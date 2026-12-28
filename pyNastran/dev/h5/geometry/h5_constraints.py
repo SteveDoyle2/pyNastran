@@ -1,12 +1,12 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import get_tree, passer
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
-def read_mpc(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_mpc(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     #{'GCA': None, 'IDENTITY': None}
     GCA = group['GCA'] # ('G', 'C', 'A')
     GG = GCA['G']
@@ -36,7 +36,7 @@ def read_mpc(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
         obj.validate()
         str(obj)
 
-def read_spc(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_spc(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     if geom_model.flags['constraint'] is False:
         return
     #('SID', 'G', 'C', 'D', 'DOMAIN_ID')
@@ -53,7 +53,7 @@ def read_spc(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> Non
         obj.validate()
         str(obj)
 
-def read_spc1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_spc1(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     if geom_model.flags['constraint'] is False:
         return
     #{'SPC1_G': {'G': None, 'IDENTITY': None}, 'SPC1_THRU': None}
@@ -89,7 +89,7 @@ def read_spc1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
         else:  # pragma: no cover
             raise RuntimeError(name)
 
-def read_mpcadd(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_mpcadd(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     if geom_model.flags['constraint'] is False:
         return
     SETS = group['S'] # ('ID',)
@@ -106,7 +106,7 @@ def read_mpcadd(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_spcadd(sid, sets, comment='')
         obj.validate()
 
-def read_spcadd(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_spcadd(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     if geom_model.flags['constraint'] is False:
         return
     SETS = group['S'] # ('ID',)
@@ -123,7 +123,7 @@ def read_spcadd(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_spcadd(sid, sets, comment='')
         obj.validate()
 
-def read_spline1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_spline1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     if geom_model.flags['aero'] is False:
         return
     #('EID', 'CAERO', 'BOX1', 'BOX2', 'SETG', 'DZ', 'METHOD', 'USAGE', 'NELEM', 'MELEM', 'DOMAIN_ID')
@@ -152,7 +152,7 @@ def read_spline1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) ->
                             obj.validate()
                             str(obj)
 
-def read_suport1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_suport1(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     if geom_model.flags['constraint'] is False:
         return
     COMPONENT = group['COMPONENT'] # ('ID', 'C')
@@ -172,7 +172,7 @@ def read_suport1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> Non
         obj.validate()
         str(obj)
 
-def read_trim(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_trim(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     TRIMS = group['TRIMS'] # ('LABEL', 'UX')
     IDENTITY = group['IDENTITY'] # ('ID', 'MACH', 'Q', 'AEQR', 'TRIMS_POS', 'TRIMS_LEN', 'DOMAIN_ID')
 

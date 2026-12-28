@@ -1,6 +1,8 @@
 from __future__ import annotations
 import os
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
+
+from cpylog import SimpleLogger
 
 from pyNastran.utils import PathLike, print_bad_path
 from pyNastran.op2.op2 import read_op2
@@ -12,7 +14,8 @@ if TYPE_CHECKING:
 def nastran_to_zaero_f06(op2_filename: PathLike,
                          f06_filename: PathLike='',
                          bdf_filename: PathLike | BDF='',
-                         build: str | None='SIMCENTER NASTRAN 11/ 8/24'):
+                         build: str | None='SIMCENTER NASTRAN 11/ 8/24',
+                         log: Optional[SimpleLogger]=None) -> None:
     assert os.path.exists(op2_filename), print_bad_path(op2_filename)
 
     if bdf_filename:
@@ -23,11 +26,11 @@ def nastran_to_zaero_f06(op2_filename: PathLike,
     assert isinstance(f06_filename, PathLike), (f06_filename, type(f06_filename))
 
     results_model = read_op2(op2_filename, load_geometry=True,
-                             include_results=['eigenvectors',])
+                             include_results=['eigenvectors',], log=log)
     # print(results_model.nodes)
     if bdf_filename and len(results_model.nodes) == 0:
         from pyNastran.bdf.bdf import read_bdf
-        model = read_bdf(bdf_filename)
+        model = read_bdf(bdf_filename, log=log)
         results_model.replace_cards(model, write_log=False)
 
     assert len(results_model.eigenvectors) == 1, len(results_model.eigenvectors)

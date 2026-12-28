@@ -5,7 +5,8 @@ Tests the correctness of:
 2. _convert_ids_to_vtk_idtypearray (numpy bulk VTK array construction)
 3. eid_to_nid_map (verifies map content is correct)
 4. _vectorized_shell_normals (vectorized np.cross vs per-element Normal())
-5. build_offset_normals_dims (vectorized vs fallback loop, mixed element types)
+5. build_offset_normals_dims (vectorized vs fallback loop, mixed element types,
+   midsurface offsets for PSHELL/PCOMP)
 """
 import unittest
 import numpy as np
@@ -414,30 +415,36 @@ class TestBuildOffsetNormalsDims(unittest.TestCase):
         assert nnodes_arr[eid_map[5]] == 2  # CELAS2
 
     def test_shell_offset_with_pshell(self):
-        """Shell elements with PSHELL get correct z0 offset from prop.z1."""
+        """
+        Offset = distance from the grids to the midsurface (atol=1e-6):
+         - PSHELL: ZOFFS (0.3; the Z1=-t/2 fiber distance isn't an offset)
+         - PCOMP, default Z0=-t/2: ZOFFS (0.1)
+         - PCOMP, Z0=0 (t=0.4): ZOFFS + Z0 + t/2 = -0.1 + 0.2
+         - OffsetZ = Offset * normal_z (the plates are in the xy plane)
+         - vectorized (xyz_cid0/nid_map) and fallback paths agree
+        """
         model = BDF(debug=False)
-        model.add_grid(1, [0., 0., 0.])
-        model.add_grid(2, [1., 0., 0.])
-        model.add_grid(3, [1., 1., 0.])
-        model.add_grid(4, [0., 1., 0.])
-        model.add_cquad4(1, 1, [1, 2, 3, 4])
+        for nid, xyz in enumerate([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
+                                   [2., 0., 0.], [2., 1., 0.], [3., 0., 0.], [3., 1., 0.]],
+                                  start=1):
+            model.add_grid(nid, xyz)
+        model.add_cquad4(1, 1, [1, 2, 3, 4], zoffset=0.3)
+        model.add_cquad4(2, 2, [2, 5, 6, 3], zoffset=0.1)
+        model.add_cquad4(3, 3, [5, 7, 8, 6], zoffset=-0.1)
         model.add_pshell(1, mid1=1, t=0.5)
+        model.add_pcomp(2, [1, 1], [0.2, 0.2], thetas=[0., 90.])
+        model.add_pcomp(3, [1, 1], [0.2, 0.2], thetas=[0., 90.], z0=0.)
         model.add_mat1(1, 1e7, None, 0.3)
         model.cross_reference()
 
-        eid_map = {1: 0}
-        nid_map = {1: 0, 2: 1, 3: 2, 4: 3}
-        xyz_cid0 = np.array([
-            [0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]
-        ], dtype='float64')
-
-        out = build_offset_normals_dims(model, eid_map, 1,
-                                        xyz_cid0=xyz_cid0, nid_map=nid_map)
-        offset_val = out[1][0]
-        # PSHELL z1 defaults to -t/2 = -0.25
-        expected_z0 = model.properties[1].z1
-        np.testing.assert_allclose(offset_val, expected_z0, atol=1e-6)
-
+        eid_map = {1: 0, 2: 1, 3: 2}
+        nid_map = {nid: nid - 1 for nid in model.nodes}
+        xyz_cid0 = np.array([model.nodes[nid].xyz for nid in sorted(model.nodes)])
+        expected = [0.3, 0.1, 0.1]
+        for kwargs in ({}, {'xyz_cid0': xyz_cid0, 'nid_map': nid_map}):
+            out = build_offset_normals_dims(model, eid_map, 3, **kwargs)
+            np.testing.assert_allclose(out[1], expected, atol=1e-6, err_msg=str(kwargs))
+            np.testing.assert_allclose(out[4], expected, atol=1e-6, err_msg=str(kwargs))
 
 if __name__ == '__main__':
     unittest.main()

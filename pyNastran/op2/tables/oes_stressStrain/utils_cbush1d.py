@@ -56,13 +56,13 @@ def oes_cbush1d(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj._times[itime] = dt
 
             if 1:  # obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 8).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 8).copy()
                 eids = ints[:, 0] // 10
                 fail = ints[:, 7]
                 obj.element[itotal:itotal2] = eids
                 obj.is_failed[itime, itotal:itotal2, 0] = fail
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 8)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 8)
             # [xxx, fe, ue, ve, ao, ae, ep, xxx]
             obj.data[itime, itotal:itotal2, :] = floats[:, 1:7].copy()
 
@@ -82,12 +82,12 @@ def oes_cbush1d(op2: OP2, data, ndata, dt, is_magnitude_phase,
             raise NotImplementedError('self.cbush1d_stress_strain; complex strain')
 
         if auto_return:
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
 
             itotal = obj.itotal
             itotal2 = itotal + nelements
@@ -95,7 +95,7 @@ def oes_cbush1d(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj._times[itime] = dt
             obj_set_element(op2, obj, itotal, itotal2, data, nelements)
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9).copy()
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9).copy()
             # [fer, uer, aor, aer,
             # fei, uei, aoi, aei]
             isave1 = [1, 3, 5, 7]

@@ -10,6 +10,7 @@ from pyNastran.bdf.cards.methods import EIGB
 from pyNastran.bdf.cards.dynamic import FREQ1, TF, DELAY, DPHASE
 from pyNastran.bdf.cards.loads.dloads import TLOAD1, TLOAD2, RLOAD1, RLOAD2, ACSRCE
 from pyNastran.op2.op2_interface.op2_reader import mapfmt # , reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block, reshape_bytes_block_strip
 from pyNastran.op2.tables.geom.geom_common import GeomCommon
 from pyNastran.op2.tables.geom.dit import get_iend_from_ints
 
@@ -108,7 +109,14 @@ class DYNAMICS(GeomCommon):
             (2701, 27, 62): ['FRFOTM', self.read_fake],
             (3501, 35, 56): ['RCROSSC', self.read_fake],
             (5407, 54, 649): ['ALOAD', self.read_fake],
+            (5507, 55, 650): ['ACPNVEL', self.read_acpnvel],
+            (5607, 56, 651): ['ACPOLE1', self.read_acpole1],
+            (5707, 58, 652): ['ACPOLE2', self.read_acpole2],
             (5807, 59, 653): ['ACPLNW', self.read_acplnw],
+            (8502, 85, 747): ['RSPECTR', self.read_fake],
+            (8606, 46, 748): ['RSPOPT', self.read_fake],
+            (8707, 87, 749): ['RSAPPLY', self.read_fake],
+            (8805, 45, 750): ['RSPLOC', self.read_fake],
             (7307, 73, 647): ['TLOAD3', self.read_fake],
             (9607, 96, 660): ['ACORDER', self.read_fake],
             (11801, 118, 657): ['NLHARM', self.read_fake],
@@ -124,6 +132,89 @@ class DYNAMICS(GeomCommon):
             (12907, 129, 675): ['FRFXIT', self.read_fake],
             #(12607, 126, 672): ['???', self.read_stop],
         }
+
+    def read_acpnvel(self, data: bytes, n: int) -> int:
+        """
+        ACPNVEL(5507,55,650) - NX acoustic normal velocity load
+        11 words: [sid, form_int, scale, real_f, real_tid, imag_f, imag_tid, bsurfs_id, 0, 0, 0]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 11 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'ACPNVEL ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'2i 2f i f i 4i', size))
+        form_map = {0: 'REAL', 1: 'PHASE'}
+        for unused_i in range(nentries):
+            sid, form_int, scale, real_f, real_tid, imag_f, imag_tid, bsurfs_id, u1, u2, u3 = structi.unpack(data[n:n + ntotal])
+            form = form_map[form_int]
+            real = real_tid if real_tid > 0 else real_f
+            imag = imag_tid if imag_tid > 0 else imag_f
+            op2.add_acpnvel(sid, bsurfs_id, form=form, scale=scale, real=real, imag=imag)
+            n += ntotal
+        op2.card_count['ACPNVEL'] = op2.card_count.get('ACPNVEL', 0) + nentries
+        return n
+
+    def read_acpole1(self, data: bytes, n: int) -> int:
+        """
+        ACPOLE1(5607,56,651) - NX acoustic monopole source
+        15 words: [sid, stype_int, form_int, scale, real_f, real_tid, imag_f, imag_tid, cid, x, y, z, 0, 0, 0]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 15 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'ACPOLE1 ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'3i 2f i f 2i 3f 3i', size))
+        stype_map = {1: 'AMP', 2: 'POWER', 3: 'VVEL', 4: 'VACC'}
+        form_map = {0: 'REAL', 1: 'PHASE'}
+        for unused_i in range(nentries):
+            (sid, stype_int, form_int, scale,
+             real_f, real_tid, imag_f, imag_tid,
+             cid, x, y, z, u1, u2, u3) = structi.unpack(data[n:n + ntotal])
+            source_type = stype_map[stype_int]
+            form = form_map[form_int]
+            real = real_tid if real_tid > 0 else real_f
+            imag = imag_tid if imag_tid > 0 else imag_f
+            op2.add_acpole1(sid, source_type=source_type, form=form, scale=scale,
+                            real=real, imag=imag, cid=cid, xyz=[x, y, z])
+            n += ntotal
+        op2.card_count['ACPOLE1'] = op2.card_count.get('ACPOLE1', 0) + nentries
+        return n
+
+    def read_acpole2(self, data: bytes, n: int) -> int:
+        """
+        ACPOLE2(5707,58,652) - NX acoustic dipole source
+        25 words: [sid, form_int, cid1, x, y, z, cid2,
+                   sx, rx_f, rx_t, ix_f, ix_t,
+                   sy, ry_f, ry_t, iy_f, iy_t,
+                   sz, rz_f, rz_t, iz_f, iz_t, 0, 0, 0]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 25 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'ACPOLE2 ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'3i 3f i 2f i f i 2f i f i 2f i f i 3i', size))
+        form_map = {0: 'REAL', 1: 'PHASE'}
+        for unused_i in range(nentries):
+            (sid, form_int, cid1, x, y, z, cid2,
+             sx, rx_f, rx_t, ix_f, ix_t,
+             sy, ry_f, ry_t, iy_f, iy_t,
+             sz, rz_f, rz_t, iz_f, iz_t,
+             u1, u2, u3) = structi.unpack(data[n:n + ntotal])
+            form = form_map[form_int]
+            reals = [rx_t if rx_t > 0 else rx_f,
+                     ry_t if ry_t > 0 else ry_f,
+                     rz_t if rz_t > 0 else rz_f]
+            imags = [ix_t if ix_t > 0 else ix_f,
+                     iy_t if iy_t > 0 else iy_f,
+                     iz_t if iz_t > 0 else iz_f]
+            op2.add_acpole2(sid, form=form, cid1=cid1, xyz=[x, y, z], cid2=cid2,
+                            scale=[sx, sy, sz], real=reals, imag=imags)
+            n += ntotal
+        op2.card_count['ACPOLE2'] = op2.card_count.get('ACPOLE2', 0) + nentries
+        return n
 
     def read_nlfreq1(self, data: bytes, n: int) -> int:
         """
@@ -289,7 +380,7 @@ class DYNAMICS(GeomCommon):
             assert b > 0, b
             if dphase == 0:
                 dphase = dphase_float
-            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=0)
+            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=tc)
             n += ntotal
             loads.append(acsrce)
         return n, loads
@@ -303,7 +394,7 @@ class DYNAMICS(GeomCommon):
         2 DAREA  I DAREA Bulk Data entry identification number
         3 DPHASE I DPHASE Bulk Data entry identification number
         4 DELAY  I DELAY Bulk Data entry identification number
-        5 TC     I TABLEDi Bulk Data entry identification number for C(f)
+        5 TC     I TABLEDi Bulk Data entry identification number for the power, P(f)
         6 RHO     RS Density of the fluid
         7 B       RS Bulk modulus of the fluid
         8 DELAYR  RS If DELAYI  = 0, constant value for delay
@@ -331,7 +422,7 @@ class DYNAMICS(GeomCommon):
                 delay = delay_float
             if tc == 0:
                 tc = tc_float
-            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=0)
+            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=tc)
             n += ntotal
             loads.append(acsrce)
         return n, loads
@@ -371,10 +462,10 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 16
+        ntotal = 16 * self.factor
         nentries = (len(data) - n) // ntotal
         op2.increase_card_count('DELAY', nentries)
-        struc = Struct(op2._endian + b'3if')
+        struc = Struct(mapfmt(op2._endian + b'3if', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -444,10 +535,10 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 16
+        ntotal = 16 * self.factor
         nentries = (len(data) - n) // ntotal
         op2.increase_card_count('DPHASE', nentries)
-        struc = Struct(op2._endian + b'3if')
+        struc = Struct(mapfmt(op2._endian + b'3if', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -543,9 +634,10 @@ class DYNAMICS(GeomCommon):
             if op2.is_debug_file:
                 op2.binary_debug.write('EIGB=%s\n' % str(out))
             #print('out = %s' % str(out))
-            method = method.strip().decode('latin1')
-            norm = norm.strip().decode('latin1')
-            eigb = EIGB(sid, method, L1, L2, nep, ndp, ndn, norm, g, c)
+            method = reshape_bytes_block_strip(method, size=self.size)
+            norm = reshape_bytes_block_strip(norm, size=self.size)
+            # G/C are 0 when blank (NORM=MAX)
+            eigb = EIGB(sid, method, L1, L2, nep, ndp, ndn, norm, g or None, c or None)
             op2._add_methods.add_method_object(eigb)
             n += ntotal
         return n
@@ -618,8 +710,8 @@ class DYNAMICS(GeomCommon):
         nentries = 0
         while i < nfields:
             sid = ints[i+0]
-            method = (strings[i+1] + strings[i+2]).strip().decode('latin1')
-            norm = (strings[i+3] + strings[i+4]).strip().decode('latin1')
+            method = reshape_bytes_block_strip(strings[i+1] + strings[i+2], size=self.size)
+            norm = reshape_bytes_block_strip(strings[i+3] + strings[i+4], size=self.size)
             grid = ints[i+5]
             component = ints[i+6]
             epsilon = floats[i+7]
@@ -700,13 +792,13 @@ class DYNAMICS(GeomCommon):
             if op2.is_debug_file:
                 op2.binary_debug.write('  EIGC=%s\n' % str(datai))
 
-            if grid == 0:
-                grid = None
+            if grid == 0 or component == 0:
+                assert grid == 0, grid
                 assert component == 0, component
-                component = None
 
             eigc = op2.add_eigc(
-                sid, method, grid, component, epsilon, neigenvalues, norm=norm,
+                sid, method, epsilon, neigenvalues,
+                norm=norm, grid=grid, component=component,
                 mblkszs=mblkszs, iblkszs=iblkszs, ksteps=ksteps, NJIs=NJIs,
                 alphaAjs=alphaAjs, omegaAjs=omegaAjs,
                 alphaBjs=alphaBjs, omegaBjs=omegaBjs,
@@ -739,19 +831,29 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 16
+        ntotal = 16 * self.factor
         nentries = (len(data) - n) // ntotal
         op2.increase_card_count('EIGP', nentries)
-        struct1 = Struct('i2fi')
+        struct1 = Struct(mapfmt(op2._endian + b'i2fi', self.size))
+        # each pole is an entry; an EIGP with 2 poles is 2 entries with the same SID
+        poles_by_sid: dict[int, list[tuple[float, float, int]]] = {}
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             sid, alpha, omega, m = out
             if op2.is_debug_file:
                 op2.binary_debug.write('EIGP=%s\n' % str(out))
-            #print('out = %s' % str(out))
-            op2.add_eigp(sid, alpha, omega, m, alpha2=None, omega2=None, m2=None)
+            poles_by_sid.setdefault(sid, []).append((alpha, omega, m))
             n += ntotal
+
+        for sid, poles in poles_by_sid.items():
+            for ipole in range(0, len(poles), 2):
+                alpha1, omega1, m1 = poles[ipole]
+                alpha2, omega2, m2 = (None, None, None)
+                if ipole + 1 < len(poles):
+                    alpha2, omega2, m2 = poles[ipole + 1]
+                op2.add_eigp(sid, alpha1, omega1, m1,
+                             alpha2=alpha2, omega2=omega2, m2=m2)
         return n
 
     def read_eigr(self, data: bytes, n: int) -> int:
@@ -786,10 +888,10 @@ class DYNAMICS(GeomCommon):
              null_c, null_d, null_e, null_f, null_g) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('EIGR=%s\n' % str(out))
-            method = method.strip().decode('latin1')
-            norm = norm.strip().decode('latin1')
-            eigr = op2.add_eigr(sid, method=method, f1=f1, f2=f2, ne=ne, nd=nd,
-                                 norm=norm, G=g, C=c, comment='')
+            method = reshape_bytes_block_strip(method, size=self.size)
+            norm = reshape_bytes_block_strip(norm, size=self.size)
+            # G/C are positional: they're grid/comp in pyNastran.bdfv
+            eigr = op2.add_eigr(sid, method, f1, f2, ne, nd, norm, g, c, comment='')
             eigr.validate()
             n += ntotal
         op2.increase_card_count('EIGR', nentries)
@@ -837,8 +939,8 @@ class DYNAMICS(GeomCommon):
             nbytes = 52
             types = 'if'
         else:
-            s = Struct('q 2d 3q d 2q 16s d i') #  TODO: why is there an i?
-            nbytes = 100
+            s = Struct('q 2d 3q d 2q 16s d q')
+            nbytes = 104
             types = 'qds'
 
         nentries = 0
@@ -852,12 +954,17 @@ class DYNAMICS(GeomCommon):
             #large: sid=12 v1=0.0 v2=0.0 nd=1 msglvl=0 maxset=0 shfscl=0.0 flag1=0 flag2=-1 norm=b'MASS\x00\x00\x00\x00' alpha=0.0 nums=0
             #small: sid=12 v1=0.0 v2=0.0 nd=1 msglvl=0 maxset=0 shfscl=0.0 flag1=0 flag2=-1 norm=b'MASS\x00\x00\x00\x00' alpha=0.0 nums=538976288
 
+            if size == 8:
+                norm = reshape_bytes_block(norm)
             norm = norm.decode('latin1').rstrip('\x00 ')
             #op2.log.warning(f'EIGRL: sid={sid} v1={v1} v2={v2} nd={nd} msglvl={msglvl} maxset={maxset} '
                             #f'shfscl={shfscl} flag1={flag1} flag2={flag2} norm={norm} alpha={alpha} nums={nums}')
 
             #print('self._nastran_format =', self._nastran_format)
-            if nums == 0: # and self._nastran_format == 'nx':
+            if nums in (0, 538976288, 2314885530818453536): # and self._nastran_format == 'nx':
+                # NX 2412 pads each entry with 14 words: zeros or blanks
+                # (538976288 = b'    '); there are no NUMS/Fi
+
                 #op2.log.warning(f'sid={sid} v1={v1} v2={v2} nd={nd} msglvl={msglvl} maxset={maxset} '
                                 #f'shfscl={shfscl} flag1={flag1} flag2={flag2} norm={norm} alpha={alpha} nums={nums}')
                 #pass
@@ -893,16 +1000,13 @@ class DYNAMICS(GeomCommon):
             assert flag1 in {-1, 0}, (flag1, flag2)
             assert flag2 in {-1, 0,  1}, (flag1, flag2)
             v1 = v1 if flag1 == 0 else None
-            v2 = v2 if flag2 == 0 else None
+            v2 = v2 if flag2 != -1 else None  # flag2=1: V2 specified
 
             op2.add_eigrl(sid, v1=v1, v2=v2, nd=nd, msglvl=msglvl,
                            maxset=maxset, shfscl=shfscl,
                            norm=norm, options=options, values=values)
             #print(eigrl)
-            if nums == 538976288:
-                n = len(data)
-            else:
-                n += nbytes + nums * 4
+            n += nbytes + nums * size
             nentries += 1
         op2.increase_card_count('EIGRL', nentries)
         if is_none:
@@ -912,8 +1016,8 @@ class DYNAMICS(GeomCommon):
     def read_epoint(self, data: bytes, n: int) -> int:
         """EPOINT(707,7,124) - Record 12"""
         op2: OP2Geom = self.op2
-        npoints = (len(data) - n) // 4
-        fmt = op2._endian + b'%ii' % npoints
+        npoints = (len(data) - n) // self.size
+        fmt = mapfmt(op2._endian + b'%ii' % npoints, self.size)
         nids = unpack(fmt, data[n:])
         if op2.is_debug_file:
             op2.binary_debug.write('EPOINT=%s\n' % str(nids))
@@ -1002,14 +1106,18 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 24 # 4*6
+        size = self.size
+        ntotal = 24 * self.factor # 4*6
         nentries = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'i 2f 4s if')
+        if size == 4:
+            struc = Struct(op2._endian + b'i 2f 4s if')
+        else:
+            struc = Struct(op2._endian + b'q 2d 8s qd')
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
             sid, f1, f2, freq_type, nef, bias = out
-            freq_type = freq_type.strip().decode('latin1')
+            freq_type = reshape_bytes_block_strip(freq_type, size=size)
             if freq_type == 'LINE':
                 freq_type = 'LINEAR'
 
@@ -1033,9 +1141,9 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 20 # 4*5
+        ntotal = 20 * self.factor # 4*5
         nentries = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'i 3f i')
+        struc = Struct(mapfmt(op2._endian + b'i 3f i', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -1058,8 +1166,8 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ints = np.frombuffer(data, dtype='int32').copy()
-        floats = np.frombuffer(data, dtype='float32').copy()
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8).copy()
         i_minus_1s = np.where(ints == -1)[0]
         nentries = len(i_minus_1s)
 
@@ -1411,8 +1519,10 @@ class DYNAMICS(GeomCommon):
     def read_randps(self, data: bytes, n: int) -> int:
         """common method for reading NX/MSC RLOAD1"""
         op2: OP2Geom = self.op2
-        n = op2.reader_geom2._read_dual_card(data, n, self._read_randps_nx, self._read_randps_msc,
-                                             'RLOAD1', op2._add_methods.add_dload_entry)
+        # the readers add the RANDPS and count them (not _read_dual_card,
+        # which would overwrite the card count)
+        n, unused_cards = op2.reader_geom2._read_dual_card_load(
+            data, n, self._read_randps_nx, self._read_randps_msc)
         return n
 
     def _read_randps_nx(self, data: bytes, n: int) -> tuple[int, list]:
@@ -1430,12 +1540,12 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 28
+        ntotal = 28 * self.factor
         ndatai = (len(data) - n)
         nentries = ndatai // ntotal
         assert ndatai % ntotal == 0
         assert nentries > 0
-        struc = Struct(op2._endian + b'3i 2f if')
+        struc = Struct(mapfmt(op2._endian + b'3i 2f if', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -1474,12 +1584,12 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 24
+        ntotal = 24 * self.factor
         ndatai = (len(data) - n)
         nentries = ndatai // ntotal
         assert ndatai % ntotal == 0
         assert nentries > 0
-        struc = Struct(op2._endian + b'3i2fi')
+        struc = Struct(mapfmt(op2._endian + b'3i2fi', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -1505,8 +1615,8 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 16  # 4*4
-        struct1 = Struct(op2._endian + b'2i 2f')
+        ntotal = 16 * self.factor  # 4*4
+        struct1 = Struct(mapfmt(op2._endian + b'2i 2f', self.size))
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
             out = struct1.unpack(data[n:n+ntotal])
@@ -2103,10 +2213,10 @@ class DYNAMICS(GeomCommon):
         #nid1, component1, a0, a1, a2
 
         ndata = len(data)
-        struct1 = Struct(op2._endian + b'3i3f')
-        struct2 = Struct(op2._endian + b'2i3f')
+        struct1 = Struct(mapfmt(op2._endian + b'3i3f', self.size))
+        struct2 = Struct(mapfmt(op2._endian + b'2i3f', self.size))
         while n < ndata:
-            n2 = n + 24 # 20=4*6
+            n2 = n + 24 * self.factor # 24=4*6
             sid, nid, component, b0, b1, b2 = struct1.unpack(data[n:n2])
             if op2.is_debug_file:
                 op2.binary_debug.write('TF header -> %s\n' % ([sid, nid, component, b0, b1, b2]))
@@ -2116,7 +2226,7 @@ class DYNAMICS(GeomCommon):
             a = []
             irow = 0
             while 1:
-                n3 = n2 + 20 # 20=4*5
+                n3 = n2 + 20 * self.factor # 20=4*5
                 nid1, component1, a0, a1, a2 = struct2.unpack(data[n2:n3])
 
                 if op2.is_debug_file:
@@ -2301,6 +2411,9 @@ class DYNAMICS(GeomCommon):
             delay = delayi
             if delayi == 0:
                 delay = delayr
+            # NX 2412 writes a blank US0/VS0 as -1.0e10
+            us0 = None if us0 < -0.99e10 else us0
+            vs0 = None if vs0 < -0.99e10 else vs0
             dload = TLOAD1(sid, darea, tid, delay=delay, Type=load_type,
                            us0=us0, vs0=vs0)
             #dload.validate()
@@ -2407,13 +2520,13 @@ class DYNAMICS(GeomCommon):
         13 VS0    RS not documented in NX
         """
         op2: OP2Geom = self.op2
-        ntotal = 44
+        ntotal = 44 * self.factor
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nentries > 0, nentries
 
         dloads = []
-        struc = Struct(op2._endian + b'4i 7f')
+        struc = Struct(mapfmt(op2._endian + b'4i 7f', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -2450,13 +2563,13 @@ class DYNAMICS(GeomCommon):
         13 T    RS Time delay
         """
         op2: OP2Geom = self.op2
-        ntotal = 52
+        ntotal = 52 * self.factor
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nentries > 0, nentries
 
         dloads = []
-        struc = Struct(op2._endian + b'4i 7f 2f')
+        struc = Struct(mapfmt(op2._endian + b'4i 7f 2f', self.size))
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -2497,10 +2610,10 @@ class DYNAMICS(GeomCommon):
 
         i = 0
         #nentries = 0
-        ntimes = []
-        dt = []
-        no = []
         while i < nfields:
+            ntimes = []
+            dt = []
+            no = []
             sid = ints[i]
             ntimesi = ints[i + 1]
             dti = ints[i + 1]
@@ -2595,10 +2708,13 @@ class DYNAMICS(GeomCommon):
         op2: OP2Geom = self.op2
 
         #op2.show_data(data[n:])
-        ntotal = 32 # 4*8
+        ntotal = 32 * self.factor # 4*8
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
-        struc = Struct(op2._endian + b'i 4s 2i 4s 2i i')
+        if self.size == 4:
+            struc = Struct(op2._endian + b'i 4s 2i 4s 2i i')
+        else:
+            struc = Struct(op2._endian + b'q 8s 2q 8s 2q q')
 
         allowed = {'DISP', 'VELO', 'ACCEL', 'OLOAD', 'SPCF', 'MPCF', 'STRESS', 'STRAIN', 'FORCE', 'PRESS'}
         #DISP Displacement Vector
@@ -2631,8 +2747,8 @@ class DYNAMICS(GeomCommon):
             if op2.is_debug_file:
                 op2.binary_debug.write('  RCROSS=%s\n' % str(out))
 
-            rtype1 = map_type[rtype1.decode('latin1').rstrip()]
-            rtype2 = map_type[rtype2.decode('latin1').rstrip()]
+            rtype1 = map_type[reshape_bytes_block_strip(rtype1, size=self.size)]
+            rtype2 = map_type[reshape_bytes_block_strip(rtype2, size=self.size)]
             assert rtype1 in allowed, rtype1
             assert rtype2 in allowed, rtype2
             op2.add_rcross(sid, rtype1, id1, comp1, rtype2, id2, comp2, curid)

@@ -26,6 +26,9 @@ from pyNastran.bdf.cards.aero.zaero_cards.ase import (
     LIMTR,
 )
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / ".." / "models"
@@ -56,7 +59,7 @@ class TestAeroZaero(unittest.TestCase):
 
     def test_zaero_mloads(self):
         bdf_file = get_mloads_file()
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = read_bdf(bdf_file, xref=True, mode="zona", debug=None, log=log)
         model.zaero.view_block_diagram(subcase_id=-1)
         model.zaero.uncross_reference()
@@ -518,7 +521,7 @@ class TestAeroZaero(unittest.TestCase):
 
     def test_zaero_1(self):
         """zaero explicit test"""
-        log = SimpleLogger(level="error", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         # log = SimpleLogger(level='debug', encoding='utf-8')
         bdf_filename = ZAERO_PATH / "f16_ma41.bdf"
         model = read_bdf(bdf_filename, xref=False, mode="zona", debug=None, log=log)
@@ -535,7 +538,7 @@ class TestAeroZaero(unittest.TestCase):
 
     def test_zaero_2(self):
         """zaero explicit test"""
-        log = SimpleLogger(level="error", encoding="utf-8")  # lots of zaero errors
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")  # lots of zaero errors
         bdf_filename = ZAERO_PATH / "ztran.bdf"
         model = read_bdf(bdf_filename, xref=False, debug=None, log=log)
         model.safe_cross_reference()
@@ -598,6 +601,8 @@ class TestAeroZaero(unittest.TestCase):
         model.zaero.view_block_diagram()
         model.zaero.uncross_reference()
 
+        # the deck has bad TRIM ids, so the full cross_reference raises
+        # (lax mode only applies to card parsing)
         with self.assertRaises((AssertionError, RuntimeError)):
             model.cross_reference()
         write_raw_fields(model.zaero)
@@ -1011,6 +1016,17 @@ class TestNewZaeroCards(unittest.TestCase):
     """Tests for newly added ZAERO cards: CONMLST, CPFACT, APCONST,
     SPLINE0, PBODY7, TRIMFLT, and generic cards (ASEOUT, OUTPUT4, etc.).
     """
+    def setUp(self):
+        # xref calls view_block_diagram -> g.view(), which renders a pdf and
+        # opens it; an open pdf is locked on Windows, so the next dot call fails
+        self._original_digraph = graphviz_interface.Digraph
+        self._original_enf = graphviz_interface.ExecutableNotFound
+        graphviz_interface.Digraph = graphviz_interface.FakeDigraph
+        graphviz_interface.ExecutableNotFound = graphviz_interface.FakeExecutableNotFound
+
+    def tearDown(self):
+        graphviz_interface.Digraph = self._original_digraph
+        graphviz_interface.ExecutableNotFound = self._original_enf
 
     def test_conmlst(self):
         """CONMLST parses scale factor + CONM ID pairs."""
@@ -1452,6 +1468,130 @@ def get_mloads_file():
     bdf_file = StringIO("\n".join(lines))
     bdf_file.bdf_filename = "cat.bdf"
     return bdf_file
+
+
+def _warning_logger() -> tuple[SimpleLogger, list[str]]:
+    """warning-level logger whose messages are appended to the returned list"""
+    msgs: list[str] = []
+    log = SimpleLogger(level='warning',
+                       log_func=lambda typ, filename, lineno, msg: msgs.append(f'{typ}: {msg}'))
+    return log, msgs
+
+
+class TestZaeroLaxMode(unittest.TestCase):
+    """ZAERO models default to lax mode: ZAERO card parse failures are warnings."""
+
+    def test_zaero_lax_mode(self):
+        """
+        Tests the lax/strict switch (``is_strict_card_parser``) for ZAERO.
+
+        Tests (no numeric tolerances):
+         - BDF(mode='zaero') and set_as_zaero() start lax; BDF() is strict;
+           an explicit is_strict_card_parser=True survives set_as_zaero()
+         - a ZAERO card that fails to parse: lax -> WARNING + kept in
+           reject_lines; strict -> raises
+         - lax mode only applies to parsing: cross_reference of a BODY7 with
+           no PANLST raises
+        """
+        self.assertTrue(BDF(debug=None).is_strict_card_parser)
+        self.assertFalse(BDF(mode='zaero', debug=None).is_strict_card_parser)
+        model = BDF(debug=None)
+        model.set_as_zaero()
+        self.assertFalse(model.is_strict_card_parser)
+        model.is_strict_card_parser = True
+        model.set_as_zaero()  # e.g., re-applied while reading the header
+        self.assertTrue(model.is_strict_card_parser)
+
+        # bad card: SETID must be an integer
+        bdf = 'BEGIN BULK\nPANLST3,ABC,WING\nENDDATA\n'
+        log, msgs = _warning_logger()
+        model = BDF(mode='zaero', log=log)
+        model.read_bdf(StringIO(bdf), xref=False)
+        self.assertEqual(model.reject_lines, [['', 'PANLST3,ABC,WING']])
+        self.assertEqual(len(model.zaero.panlsts), 0)
+        self.assertTrue(any('lax ZAERO: rejecting PANLST3' in msg for msg in msgs), msgs)
+
+        model = BDF(mode='zaero', debug=None)
+        model.is_strict_card_parser = True
+        with self.assertRaises(SyntaxError):
+            model.read_bdf(StringIO(bdf), xref=False)
+
+        # BODY7 without any PANLST: lax mode doesn't change cross-referencing
+        model = BDF(mode='zaero', debug=None)
+        self.assertFalse(model.is_strict_card_parser)
+        model.add_aefact(1, [0., 1.])
+        model.zaero.add_segmesh(10, 2, 5, 0.0, 1, [1, 1], [0., 1.], [0., 0.],
+                                [1., 1.], [1., 1.], [0, 0], [0, 0])
+        model.zaero.add_body7(1, 'FUSE', 0, 1, [10])
+        with self.assertRaises(AssertionError):
+            model.cross_reference()
+
+
+class TestZaeroMirroredNodes(unittest.TestCase):
+    """Tests ZAERO SET1 mirrored (negative) and unmirrored (positive) node xref."""
+
+    @staticmethod
+    def _make_model(set_ids: list[int], nids: list[int], log=None) -> BDF:
+        model = BDF(mode='zaero', debug=None, log=log)
+        for nid in nids:
+            model.add_grid(nid, [float(nid), 1.0, 0.0])
+        model.add_set1(10, set_ids)
+        return model
+
+    def test_cross_reference_mirrored_and_unmirrored(self):
+        # All positive nodes exist and negative nodes have matching positive nodes:
+        # succeeds and preserves original negative NIDs through get_ids/uncross_reference/write_card.
+        model = self._make_model([1, -2, 3, -1], [1, 2, 3])
+        set1 = model.sets[10]
+        set1.cross_reference_set(model, 'Node', msg=', required by SPLINE1 eid=1')
+        self.assertEqual(set1.get_ids(), [1, -2, 3, -1])
+        self.assertEqual(set1.ids_ref[0].nid, 1)
+        self.assertEqual(set1.ids_ref[1], -2)
+        self.assertEqual(set1.ids_ref[2].nid, 3)
+        self.assertEqual(set1.ids_ref[3], -1)
+        self.assertIn('-2', set1.write_card())
+        set1.uncross_reference()
+        self.assertEqual(set1.ids, [1, -2, 3, -1])
+
+        # NID=0 is invalid in cross_reference
+        model0 = self._make_model([1, 0, -2], [1, 2])
+        with self.assertRaises(ValueError):
+            model0.sets[10].cross_reference_set(model0, 'Node', msg=', required by SPLINE1 eid=1')
+
+        # Missing both unmirrored (>0) and mirrored (<0): KeyError breaks into both groups
+        model_missing = self._make_model([1, 99, -2, -88], [1, 2])
+        with self.assertRaises(KeyError) as cm:
+            model_missing.sets[10].cross_reference_set(
+                model_missing, 'Node', msg=', required by SPLINE1 eid=1')
+        err = str(cm.exception)
+        self.assertIn('unmirrored nids=[99]', err)
+        self.assertIn('mirrored nids=[-88]', err)
+
+    def test_safe_cross_reference_mirrored_and_unmirrored(self):
+        # Quiet path when all positive nodes and positive counterparts of negative nodes exist
+        log, msgs = _warning_logger()
+        model = self._make_model([1, -2, -1], [1, 2], log=log)
+        set1 = model.sets[10]
+        set1.safe_cross_reference(model, 'Node', msg=', required by SPLINE1 eid=1')
+        self.assertEqual(msgs, [])
+        self.assertEqual(set1.get_ids(), [1, -2, -1])
+
+        # NID=0 is an error even in safe_cross_reference
+        log0, msgs0 = _warning_logger()
+        model0 = self._make_model([1, 0], [1], log=log0)
+        with self.assertRaises(ValueError):
+            model0.sets[10].safe_cross_reference(
+                model0, 'Node', msg=', required by SPLINE1 eid=1')
+
+        # Missing unmirrored and mirrored nodes: single grouped warning split into both
+        log_m, msgs_m = _warning_logger()
+        model_m = self._make_model([1, 10, 20, -2, -30, -40], [1, 2], log=log_m)
+        model_m.sets[10].safe_cross_reference(
+            model_m, 'Node', msg=', required by SPLINE1 eid=1')
+        self.assertEqual(len(msgs_m), 1, msgs_m)
+        self.assertIn('unmirrored nids=[10, 20]', msgs_m[0])
+        self.assertIn('mirrored nids=[-40, -30]', msgs_m[0])
+        self.assertEqual(model_m.sets[10].get_ids(), [1, 10, 20, -2, -30, -40])
 
 
 if __name__ == "__main__":  # pragma: no cover

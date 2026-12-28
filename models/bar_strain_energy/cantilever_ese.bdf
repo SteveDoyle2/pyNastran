@@ -1,0 +1,64 @@
+$ SOL 101 cantilever beam, 10 CBAR elements along x, clamped at GRID 1
+$ SC 1: all free nodes loaded (Fz=-100 at GRIDs 2-11)
+$ SC 2: tip load only (Fz=-1000 at GRID 11)
+$ SC 3: Nastran combined case (LOAD = SC1 + SC2)
+SOL 101
+$ ESE(THRESH=0.05) drops element 10 from SC 1 (0.0052%), so SC 1/2 have different row counts
+CEND
+TITLE = CANTILEVER STRAIN ENERGY COMBINATION
+ECHO = NONE
+SPC = 1
+DISP = ALL
+FORCE = ALL
+STRESS = ALL
+ESE(THRESH=0.05) = ALL
+SUBCASE 1
+  SUBTITLE = ALL NODES
+  LOAD = 1
+SUBCASE 2
+  SUBTITLE = TIP
+  LOAD = 2
+SUBCASE 3
+  SUBTITLE = COMBINED
+  LOAD = 3
+BEGIN BULK
+PARAM,POST,-2
+PARAM,POSTEXT,YES
+PARAM,GRDPNT,0
+GRID,1,,0.0,0.,0.
+GRID,2,,1.0,0.,0.
+GRID,3,,2.0,0.,0.
+GRID,4,,3.0,0.,0.
+GRID,5,,4.0,0.,0.
+GRID,6,,5.0,0.,0.
+GRID,7,,6.0,0.,0.
+GRID,8,,7.0,0.,0.
+GRID,9,,8.0,0.,0.
+GRID,10,,9.0,0.,0.
+GRID,11,,10.0,0.,0.
+CBAR,1,1,1,2,0.,1.,0.
+CBAR,2,1,2,3,0.,1.,0.
+CBAR,3,1,3,4,0.,1.,0.
+CBAR,4,1,4,5,0.,1.,0.
+CBAR,5,1,5,6,0.,1.,0.
+CBAR,6,1,6,7,0.,1.,0.
+CBAR,7,1,7,8,0.,1.,0.
+CBAR,8,1,8,9,0.,1.,0.
+CBAR,9,1,9,10,0.,1.,0.
+CBAR,10,1,10,11,0.,1.,0.
+PBAR,1,1,1.0,0.0833,0.0833,0.1406
+MAT1,1,1.0E7,,0.3,0.1
+SPC1,1,123456,1
+FORCE,1,2,,100.,0.,0.,-1.
+FORCE,1,3,,100.,0.,0.,-1.
+FORCE,1,4,,100.,0.,0.,-1.
+FORCE,1,5,,100.,0.,0.,-1.
+FORCE,1,6,,100.,0.,0.,-1.
+FORCE,1,7,,100.,0.,0.,-1.
+FORCE,1,8,,100.,0.,0.,-1.
+FORCE,1,9,,100.,0.,0.,-1.
+FORCE,1,10,,100.,0.,0.,-1.
+FORCE,1,11,,100.,0.,0.,-1.
+FORCE,2,11,,1000.,0.,0.,-1.
+LOAD,3,1.,1.,1,1.,2
+ENDDATA

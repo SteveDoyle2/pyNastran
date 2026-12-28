@@ -14,8 +14,10 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 class QSettingsLike2:
     _tuples = {
         'background_color', 'background_color2',
-        'highlight_color', 'shear_moment_torque_color',
+        'highlight_color', 'shear_moment_torque_color', 'nan_color',
         'corner_text_color', 'annotation_color',
+        'above_range_color', 'below_range_color',
+        'legend_text_color', 'legend_background_color',
         'screen_shape', 'screen_position',
         'nastran_caero_color', 'nastran_rbe_line_color',
         'nastran_plotel_color',
@@ -23,8 +25,14 @@ class QSettingsLike2:
         'xyz_ref',
         'units_model_in',
     }
-    def __init__(self):
+    def __init__(self, filename: str | None=None):
         """
+        Parameters
+        ----------
+        filename : str; default=None
+            the settings json; None -> ~/pyNastranGUI.json
+            (a tool that embeds the GUI can keep its own settings)
+
         json gui loading location is stored in:
         1) local directory
         2) exe directory
@@ -51,7 +59,7 @@ class QSettingsLike2:
         # elif os.path.exists(exe_filename) and is_pynastrangui_exe:
         #     self._filename = exe_filename
         # if os.path.exists(home_filename):
-        self._filename = home_filename
+        self._filename = home_filename if filename is None else str(filename)
         # else:
         #     self._filename = ''
     def clear(self) -> None:
@@ -109,6 +117,12 @@ class QSettingsLike2:
                 assert isinstance(value_out, tuple), (key, value_out)
             elif key == 'recent_files':
                 value_out = value
+            elif key == 'camera_views':
+                # {name: camera_data}; tuples are already lists
+                value_out = value
+            elif key == 'format_enabled':
+                # {format: is_enabled}
+                value_out = {str(fmt): bool(is_enabled) for fmt, is_enabled in value.items()}
             elif value.__class__.__name__ == 'QByteArray':
                 value2 = bytes(value.toBase64())
                 value_out = value2.decode('ascii')

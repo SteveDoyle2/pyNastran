@@ -7,7 +7,11 @@ acoustic = {
     'CHACAB', 'PACABS',
     'CACINF3', 'CACINF4', 'PACINF',
     'CSLOT3', 'CSLOT4', 'AXSLOT', 'GRIDS',
-    'CAABSF', 'PAABSF',
+    'CAABSF', 'PAABSF', 'PAABSF1',
+
+    # NX
+    'MAT10C', 'MATF10C', 'PANEL', 'ALOAD', 'ACPRESS', 'ACPNVEL',
+    'ACPOLE1', 'ACPOLE2', 'ACMODPE', 'IPLANE',
 }
 
 aero_geom = {
@@ -166,12 +170,17 @@ dynamic_loads = {
     'DPHASE',  ## dphases
     'TF',  ## transfer_functions
     'TIC', ## initial conditions - sid (set ID)
+    'RCROSS', 'RCROSSC',  ## rcrosses
+    'MFLUID',  ## mfluids
+    'ELIST',  ## elists
 }
 transient = {
+    'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',  ## nolins
     'DELAY',  ## delays
     'NLPARM',  ## nlparms
     'NLPCI',  ## nlpcis
     'TSTEP',  ## tsteps
+    'DAMPING',  ## dampings
     'TSTEPNL', 'TSTEP1',  ## tstepnls
 }
 frequency = {
@@ -304,6 +313,7 @@ cards_to_read = [
     'SET1', 'SET3',  ## sets
     'ASET', 'ASET1',  ## asets
     'OMIT', 'OMIT1',  ## omits
+    'RVDOF', 'RVDOF1',  ## rvdofs
     'BSET', 'BSET1',  ## bsets
     'CSET', 'CSET1',  ## csets
     'QSET', 'QSET1',  ## qsets
@@ -341,11 +351,13 @@ cards_to_read = [
     'BCTPARA',  ## bctpara
     'BCRPARA',  ## bcrpara
     'BCTPARM', ## bctparm
+    'BGPARM', ## bgparm
     'BGADD',  ## bgadds
     'BGSET',  ## bgsets
     'BCTADD',  ## bctadds
     'BCTSET',  ## bctsets
     'BSURF',  ## bsurf
+    'BCPROP',  ## bcprop
     'BSURFS',  ## bsurfs
     'BCONP', ## bconp
     'BLSEG', ## blseg

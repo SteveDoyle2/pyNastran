@@ -1,12 +1,11 @@
 from __future__ import annotations
 from collections import defaultdict
 from typing import BinaryIO, TYPE_CHECKING
-from struct import pack, Struct
+from struct import pack
 import numpy as np
 
 from .geom1_writer import write_geom_header, close_geom_table
-from .geom4_writer import write_spcadd
-from pyNastran.op2.op2_interface.op2_reader import mapfmt
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
@@ -30,6 +29,8 @@ def write_ept(op2_file, op2_ascii, model: BDF, endian=b'<',
     for nsm_id, nsmadds in model.nsmadds.items():
         for card in nsmadds:
             out[card.type].append(card)
+    for unused_iview, view in getattr(model, 'views', {}).items():
+        out[view.type].append(view)
 
     #if not hasattr(model, 'nodes'):
         #return
@@ -37,8 +38,8 @@ def write_ept(op2_file, op2_ascii, model: BDF, endian=b'<',
                    len(model.nsms)) + len(out)
     if nproperties == 0:
         return
-    write_geom_header(b'EPT', op2_file, op2_ascii, endian=endian)
-    # struct_3i = Struct(endian + b'3i')
+    write_geom_header(b'EPT', op2_file, op2_ascii, endian=endian, size=size)
+    # struct_3i = struct_size(endian + b'3i', size)
 
     itable = -3
 
@@ -60,7 +61,7 @@ def write_ept(op2_file, op2_ascii, model: BDF, endian=b'<',
     #     out[prop.type].append(pid)
 
     skip_properties = [
-        'PBEND', #'PBUSH1D',
+        #'PBEND', 'PBUSH1D',
         'PBCOMP',
         #'PGAP',
         #'PCOMPG',
@@ -80,13 +81,13 @@ def write_ept(op2_file, op2_ascii, model: BDF, endian=b'<',
             func = EPT_MAP[name]
             # log.warning(f'reading EPT-{name}')
             itable = func(name, pids, itable, op2_file, op2_ascii, model, endian=endian,
-                          nastran_format=nastran_format)
+                          nastran_format=nastran_format, size=size)
         else:
             model.log.warning(f'skipping {name}')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     #-------------------------------------
 
 def write_card(op2_file, op2_ascii,
@@ -97,9 +98,8 @@ def write_card(op2_file, op2_ascii,
 
 def write_pbeam(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PBEAM"""
-    size = 4
     key = (5402, 54, 262)
     nfields = 197  # 5+16*12
     spack = None
@@ -109,9 +109,9 @@ def write_pbeam(name: str, pids: np.ndarray, itable: int,
     nbytes = _write_table_header(
         op2_file, op2_ascii, name, key, nvalues, size)
 
-    struct1 = Struct(endian + b'4if')
-    struct2 = Struct(endian + b'16f')
-    struct3 = Struct(endian + b'16f')
+    struct1 = struct_size(endian + b'4if', size)
+    struct2 = struct_size(endian + b'16f', size)
+    struct3 = struct_size(endian + b'16f', size)
 
     for pid in sorted(pids):
         nfieldsi = 0
@@ -135,16 +135,21 @@ def write_pbeam(name: str, pids: np.ndarray, itable: int,
         nfieldsi += len(data)
         op2_file.write(struct1.pack(*data))
 
-        nzero_segments = nsegments - 1
-        #print(f'nsegments={nsegments} nzero_segments={nzero_segments}')
-        j = 0
+        # the reader (pbeam_op2_data_to_init) takes station A from slot 0
+        # and the B end (x/xb=1.0) only from slot 10; other slots with
+        # x/xb=0.0 (unused) or 1.0 are skipped
+        islot_to_station = {i: i for i in range(nsegments)}
+        if nsegments > 1 and prop.xxb[-1] == 1.0:
+            del islot_to_station[nsegments - 1]
+            islot_to_station[10] = nsegments - 1
         for i in range(11):
-            if i > nzero_segments:
+            if i not in islot_to_station:
                 data = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,
                         0., 0., 0., 0., 0., 0.]
             else:
                 #(soi, xxb, a, i1, i2, i12, j, nsm, c1, c2,
                  #d1, d2, e1, e2, f1, f2) = pack
+                j = islot_to_station[i]
                 xxb = prop.xxb[j]
                 so_str = prop.so[j]
                 a = prop.A[j]
@@ -173,9 +178,8 @@ def write_pbeam(name: str, pids: np.ndarray, itable: int,
                     except ValueError:  # pragma: no cover
                         print(prop.get_stats())
                         raise NotImplementedError('SO=%s SO%s=%r' % (prop.so, j, so_str))
-                j += 1
                 data = [
-                    soi, xxb, a, i1, i2, i12, j, nsm, c1, c2,
+                    soi, xxb, a, i1, i2, i12, prop.j[j], nsm, c1, c2,
                     d1, d2, e1, e2, f1, f2]
                 #so_str = str(soi)
             assert None not in data, data
@@ -213,13 +217,13 @@ def write_pbeam(name: str, pids: np.ndarray, itable: int,
         op2_file.write(struct3.pack(*data))
         assert nfieldsi == 197, nfieldsi
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pbeaml(name: str, pids: np.ndarray, itable: int,
                  op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """writes the PBEAM"""
 
     """
@@ -234,13 +238,8 @@ def write_pbeaml(name: str, pids: np.ndarray, itable: int,
     Word 7 repeats until (-1) occurs
     """
 
-    size = 4
-    if size == 4:
-        struct1 = Struct(endian + b'2i 8s 8s')
-    else:
-        struct1 = Struct(endian + b'2q 16s 16s')
-    sm1 = Struct(endian + mapfmt(b'i', size))
-    minus1 = sm1.pack(-1)
+    struct1 = struct_size(endian + b'2i 8s 8s', size)
+    minus1 = struct_size(endian + b'i', size).pack(-1)
 
     key = (9202, 92, 53)
 
@@ -283,7 +282,7 @@ def write_pbeaml(name: str, pids: np.ndarray, itable: int,
             nsms_new = [nsms[0]] * nnew
             nsms.extend(nsms_new)
 
-        struct2 = Struct(endian + b'f'*(3+ndim))
+        struct2 = struct_size(endian + b'f'*(3+ndim), size)
         sos = []
         for so in prop.so:
             if so == 'YES':
@@ -294,7 +293,8 @@ def write_pbeaml(name: str, pids: np.ndarray, itable: int,
                 raise RuntimeError(f'Unknown SO {so!r}')
 
         for xxb, so, nsm, dims in zip(prop.xxb, sos, nsms, prop.dim):
-            data = [xxb, so] + dims.tolist() + [nsm]
+            # NX station layout: [SO, X/XB, dims..., NSM] (models/aero/aerobeam.op2)
+            data = [so, xxb] + dims.tolist() + [nsm]
             nfieldsi += len(data)  # nstation*(3 + ndim)
             assert None not in data, data
             op2_file.write(struct2.pack(*data))
@@ -304,18 +304,17 @@ def write_pbeaml(name: str, pids: np.ndarray, itable: int,
         nfields += nfieldsi + 1
 
     assert nfields == nvalues, (nfields, nvalues)
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pelast(name: str, pids: np.ndarray, itable: int,
                  op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """writes the PELAST"""
-    size = 4
     key = (1302, 13, 34)
     nfields = 4
-    spack = Struct(endian + b'4i')
+    spack = struct_size(endian + b'4i', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -328,18 +327,17 @@ def write_pelast(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s tables=%s\n' % (pid, data[1:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pmass(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PMASS"""
-    size = 4
     key = (402, 4, 44)
     nfields = 2
-    spack = Struct(endian + b'if')
+    spack = struct_size(endian + b'if', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -352,17 +350,16 @@ def write_pmass(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mass=%s\n' % (pid, prop.mass))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pvisc(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PVISC"""
-    size = 4
     key = (1802, 18, 31)
     nfields = 3
-    spack = Struct(endian + b'i2f')
+    spack = struct_size(endian + b'i2f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -375,19 +372,18 @@ def write_pvisc(name: str, pids: np.ndarray, itable: int,
         data = [pid, prop.ce, prop.cr]
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 
 def write_prod(name: str, pids: np.ndarray, itable: int,
                op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """writes the PROD"""
-    size = 4
     key = (902, 9, 29)
     nfields = 6
-    spack = Struct(endian + b'2i4f')
+    spack = struct_size(endian + b'2i4f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -401,19 +397,17 @@ def write_prod(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mid=%s data=%s\n' % (pid, prop.mid, data[2:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
-
 
 
 def write_ptube(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PSHEAR"""
-    size = 4
     key = (1602, 16, 30)
     nfields = 5
-    spack = Struct(endian + b'2i3f')
+    spack = struct_size(endian + b'2i3f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -431,19 +425,41 @@ def write_ptube(name: str, pids: np.ndarray, itable: int,
         data = [pid, prop.mid, prop.OD1, prop.t, prop.nsm]
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
+def write_pmic(name: str, pids: np.ndarray, itable: int,
+               op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+               nastran_format: str='nx', size: int=4) -> int:
+    """writes the PMIC"""
+    key = (7001, 70, 632)
+    nfields = 1
+    spack = struct_size(endian + b'i', size)
+
+    nproperties = len(pids)
+    nvalues = nfields * nproperties
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nvalues, size)
+
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        # op2.add_pmic(val)
+        # print(prop.get_stats())
+        data = [pid]
+        op2_ascii.write('  pid=%s\n' % pid)
+        op2_file.write(spack.pack(*data))
+
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
 
 
 def write_pshear(name: str, pids: np.ndarray, itable: int,
                  op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """writes the PSHEAR"""
-    size = 4
     key = (1002, 10, 42)
     nfields = 6
-    spack = Struct(endian + b'2i4f')
+    spack = struct_size(endian + b'2i4f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -457,19 +473,18 @@ def write_pshear(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mid=%s data=%s\n' % (pid, prop.mid, data[2:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 
 def write_phbdy(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PHBDY"""
-    size = 4
     key = (2802, 28, 236)
     nfields = 4
-    spack = Struct(endian + b'i3f')
+    spack = struct_size(endian + b'i3f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -487,18 +502,17 @@ def write_phbdy(name: str, pids: np.ndarray, itable: int,
         # print('  pid=%s [af,d1,d2]=%s\n' % (pid, data[1:]))
         op2_file.write(spack.pack(*data))
         # (pid, af, d1, d2) = out
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pbar(name: str, pids: np.ndarray, itable: int,
                op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """writes the PBAR"""
-    size = 4
     key = (52, 20, 181)
     nfields = 19
-    spack = Struct(endian + b'2i17f')
+    spack = struct_size(endian + b'2i17f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -519,18 +533,17 @@ def write_pbar(name: str, pids: np.ndarray, itable: int,
         assert None not in data, data
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_plplane(name: str, pids: np.ndarray, itable: int,
                   op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """writes the PLPLANE"""
-    size = 4
     key = (4606, 46, 375)
     nfields = 11
-    spack = Struct(endian + b'3i 4s f 6i')
+    spack = struct_size(endian + b'3i 4s f 6i', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -566,13 +579,13 @@ def write_plplane(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mid=%s data=%s\n' % (pid, prop.mid, data[2:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pgplsn(name: str, pids: np.ndarray, itable: int,
                   op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     writes the PGPLSN
 
@@ -594,7 +607,6 @@ def write_pgplsn(name: str, pids: np.ndarray, itable: int,
     15 CSOPT I Reserved for coordinate system definition of plane
     16 UNDEF
     """
-    size = 4
     key = (4102,41,904)
     nfields = 16
 
@@ -621,9 +633,9 @@ def write_pgplsn(name: str, pids: np.ndarray, itable: int,
         kr1_type = knr_type_map[type(prop.kr1)]
         kr2_type = knr_type_map[type(prop.kr2)]
 
-        spack = Struct(endian + b'3i f 5i 1%b 1i 1%b 1i 1%b 2i'
-                       % (data_type_map[kn_type], data_type_map[kr1_type], data_type_map[kr2_type])
-                       )
+        spack = struct_size(endian + b'3i f 5i 1%b 1i 1%b 1i 1%b 2i'
+                            % (data_type_map[kn_type], data_type_map[kr1_type], data_type_map[kr2_type]),
+                            size)
 
         data = [pid, prop.mid, prop.cgid, prop.t,
                 0, 0, 0, 0,
@@ -634,19 +646,18 @@ def write_pgplsn(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mid=%s data=%s\n' % (pid, prop.mid, data[2:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 
 def write_psolid(name: str, pids: np.ndarray, itable: int,
                op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """writes the PSOLID"""
-    size = 4
     key = (2402, 24, 281)
     nfields = 7
-    spack = Struct(endian + b'6i4s')
+    spack = struct_size(endian + b'6i4s', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -712,18 +723,17 @@ def write_psolid(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mid=%s data=%s\n' % (pid, mid, data[2:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pgap(name: str, pids: np.ndarray, itable: int,
                op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """writes the PGAP"""
-    size = 4
     key = (2102, 21, 121)
     nfields = 11
-    spack = Struct(endian + b'i10f')
+    spack = struct_size(endian + b'i10f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -739,18 +749,17 @@ def write_pgap(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s data=%s' % (pid, data[1:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pshell(name: str, pids: np.ndarray, itable: int,
                  op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """writes the PSHELL"""
-    size = 4
     key = (2302, 23, 283)
     nfields = 11
-    spack = Struct(endian + b'iififi4fi')
+    spack = struct_size(endian + b'iififi4fi', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -773,18 +782,17 @@ def write_pshell(name: str, pids: np.ndarray, itable: int,
         assert None not in data, f'  {name} pid={pid} mid1={mid1} data={data[2:]}'
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_plsolid(name: str, pids: np.ndarray, itable: int,
                   op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """writes the PLSOLID"""
-    size = 4
     key = (4706, 47, 376)
     nfields = 7
-    spack = Struct(endian + b'2i 4s 4i')
+    spack = struct_size(endian + b'2i 4s 4i', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -818,22 +826,21 @@ def write_plsolid(name: str, pids: np.ndarray, itable: int,
         op2_ascii.write('  pid=%s mid=%s data=%s\n' % (pid, prop.mid, data[2:]))
         op2_file.write(spack.pack(*data))
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pbush(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF,
                 endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PBUSH"""
-    size = 4
     key = (1402, 14, 37)
     is_mass = False
     is_alpha = False
     if nastran_format == 'nx':
         nfields = 23
-        fmt = mapfmt(endian + b'i22f', size)
+        fmt = endian + b'i22f'
     elif nastran_format == 'msc':
         # TODO: there are 3 different types of PBUSH cards...
         # if ndata == 23:
@@ -858,17 +865,17 @@ def write_pbush(name: str, pids: np.ndarray, itable: int,
                 break
         if is_alpha:
             nfields = 27
-            fmt = mapfmt(endian + b'i22f 4f', size)
+            fmt = endian + b'i22f 4f'
         elif is_mass:
             nfields = 24
-            fmt = mapfmt(endian + b'i22f f', size)
+            fmt = endian + b'i22f f'
         else:
             nfields = 23
-            fmt = mapfmt(endian + b'i22f', size)
+            fmt = endian + b'i22f'
     else:
         raise RuntimeError(f'EPT writer: PBUSH nastran_format={nastran_format}')
 
-    struct1 = Struct(fmt)
+    struct1 = struct_size(fmt, size)
     nproperties = len(pids)
     nvalues = nfields * nproperties
     nbytes = _write_table_header(
@@ -924,12 +931,12 @@ def write_pbush(name: str, pids: np.ndarray, itable: int,
         op2_file.write(struct1.pack(*data_in))
         op2_ascii.write(str(data_in) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pfast(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PFAST"""
     # TODO: there are 2 different types of PFAST cards...
 
@@ -944,14 +951,9 @@ def write_pfast(name: str, pids: np.ndarray, itable: int,
         fmt = endian + b'2if 5i 2f2i2f 3i 2i 6f'
     else:  # pragma: no cover
         raise NotImplementedError(nastran_format)
-    nvalues = nvalues_per_property * nproperties + 3 # +3 comes from the keys
-    struct1 = Struct(fmt)
-    nbytes = nvalues * 4
-    op2_file.write(pack('3i', *[4, nvalues, 4]))
-    op2_file.write(pack('i', nbytes)) #values, nbtyes))
-
-    op2_file.write(pack('3i', *key))
-    op2_ascii.write('%s %s\n' % (name, str(key)))
+    struct1 = struct_size(fmt, size)
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nvalues_per_property * nproperties, size)
     for pid in sorted(pids):
         prop = model.properties[pid]
         #print(prop.get_stats())
@@ -1001,35 +1003,46 @@ def write_pfast(name: str, pids: np.ndarray, itable: int,
         op2_file.write(struct1.pack(*data_in))
         op2_ascii.write(str(data_in) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_nsmadd(card_type: str, cards: list, itable: int,
                  op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
                  nastran_format: str='nx', size: int=4) -> int:
-    ncards = len(cards)
-    nbytes = write_spcadd(card_type, cards, ncards, op2_file, op2_ascii,
-                          endian, model.log, nastran_format=nastran_format)
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    """
+    writes the NSMADD: (sid, id1, id2, ..., -1) per card
+
+    Notes
+    -----
+    Not geom4_writer.write_spcadd: NSMADD stores sid/sets, not conid/ids.
+    """
+    key = (3401, 34, 993)
+    data = []
+    for card in cards:
+        data += [card.sid] + list(card.sets) + [-1]
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, card_type, key, len(data), size)
+    op2_file.write(struct_size(endian + b'%di' % len(data), size).pack(*data))
+    op2_ascii.write(f'  {card_type} data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pconvm(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF,
                 endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PCONMV"""
     key = (2902, 29, 420)
-    size = 4
 
     nfields = 8  # 8*4
-    structi = Struct(endian + b'4i 4f')
+    structi = struct_size(endian + b'4i 4f', size)
     # (pconid, mid, form, flag, coeff, expr, expri, exppo) = out
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
     nbytes = _write_table_header(
         op2_file, op2_ascii, name, key, nvalues, size)
-    for prop in sorted(pids):
+    for prop in sorted(pids, key=lambda card: card.pconid):
         # print(pid)
         # prop = model.convection_properties[pid]
         # print(prop.get_stats())
@@ -1038,7 +1051,7 @@ def write_pconvm(name: str, pids: np.ndarray, itable: int,
         op2_file.write(structi.pack(*data))
         op2_ascii.write(str(data) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
@@ -1111,11 +1124,11 @@ def write_nsm(name: str, nsms: list, itable: int,
         fmt += b'i'
         data.append(-1)
 
-        struct1 = Struct(fmt)
+        struct1 = struct_size(fmt, size)
         op2_file.write(struct1.pack(*data))
         op2_ascii.write(str(data) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_nsml(name: str, nsms: list, itable: int,
@@ -1186,11 +1199,11 @@ def write_nsml(name: str, nsms: list, itable: int,
         fmt += b'i'
         data.append(-1)
 
-        struct1 = Struct(fmt)
+        struct1 = struct_size(fmt, size)
         op2_file.write(struct1.pack(*data))
         op2_ascii.write(str(data) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_nsm1(name: str, nsms: list, itable: int,
@@ -1269,7 +1282,7 @@ def write_nsm1(name: str, nsms: list, itable: int,
         # fmt += b'i'
         # data.append(-2)  # end of table
         # all_data.extend(data)
-        struct1 = Struct(fmt)
+        struct1 = struct_size(fmt, size)
 
         # print(fmt, nfieldsi)
         # print(data)
@@ -1278,7 +1291,7 @@ def write_nsm1(name: str, nsms: list, itable: int,
 
     # print(all_data)
     # assert len(all_data) == nfieldsi, (nfieldsi, len(all_data), all_data)
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
@@ -1385,13 +1398,13 @@ def write_nsml1(name: str, nsms: list, itable: int,
         fmt += b'i'
         data.append(-2)  # end of table
         # all_data.extend(data)
-        struct1 = Struct(fmt)
+        struct1 = struct_size(fmt, size)
         op2_file.write(struct1.pack(*data))
         op2_ascii.write(str(data) + '\n')
 
     # print(all_data)
     # assert len(all_data) == nfieldsi, (nfieldsi, len(all_data), all_data)
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pbarl(name: str, pids: np.ndarray, itable: int,
@@ -1431,19 +1444,19 @@ def write_pbarl(name: str, pids: np.ndarray, itable: int,
 
         ndim = len(prop.dim)
         fmti = b'%ifi' % ndim
-        struct1 = Struct(fmt0 + fmti)
+        struct1 = struct_size(fmt0 + fmti, size)
         data_in += prop.dim
         data_in.append(prop.nsm)
         data_in.append(-1)
         op2_file.write(struct1.pack(*data_in))
         op2_ascii.write(str(data_in) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pcomp(name: str, pids: np.ndarray, itable: int,
                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the PCOMP"""
     key = (2706, 27, 287)
 
@@ -1458,13 +1471,8 @@ def write_pcomp(name: str, pids: np.ndarray, itable: int,
         nplies = len(prop.mids)
         nlayers += nplies
 
-    nvalues = 8 * nproperties + (4  * nlayers) + 3 # +3 comes from the keys
-    nbytes = nvalues * 4
-    op2_file.write(pack('3i', *[4, nvalues, 4]))
-    op2_file.write(pack('i', nbytes)) #values, nbtyes))
-
-    op2_file.write(pack('3i', *key))
-    op2_ascii.write('%s %s\n' % (name, str(key)))
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, 8 * nproperties + 4 * nlayers, size)
 
     #is_symmetrical = 'NO'
     #if nlayers < 0:
@@ -1472,8 +1480,8 @@ def write_pcomp(name: str, pids: np.ndarray, itable: int,
         #nlayers = abs(nlayers)
     #assert nlayers > 0, out
 
-    s1 = Struct(endian + b'2i3fi2f')
-    s2 = Struct(endian + b'i2fi')
+    s1 = struct_size(endian + b'2i3fi2f', size)
+    s2 = struct_size(endian + b'i2fi', size)
     for pid in sorted(pids):
         prop = model.properties[pid]
 
@@ -1525,12 +1533,12 @@ def write_pcomp(name: str, pids: np.ndarray, itable: int,
         #pid, z0, nsm, sb, ft, Tref, ge,
         #is_symmetrical, mids, T, thetas, souts]
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pcompg(name: str, pids: np.ndarray, itable: int,
                  op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """writes the PCOMPG"""
     key = (15006, 150, 604)
 
@@ -1546,13 +1554,8 @@ def write_pcompg(name: str, pids: np.ndarray, itable: int,
     nlayers += nproperties
 
 
-    nvalues = 8 * nproperties + (5 * nlayers) + 3 # +3 comes from the keys
-    nbytes = nvalues * 4
-    op2_file.write(pack('3i', *[4, nvalues, 4]))
-    op2_file.write(pack('i', nbytes)) #values, nbtyes))
-
-    op2_file.write(pack('3i', *key))
-    op2_ascii.write('%s %s\n' % (name, str(key)))
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, 8 * nproperties + 5 * nlayers, size)
 
     #is_symmetrical = 'NO'
     #if nlayers < 0:
@@ -1560,9 +1563,9 @@ def write_pcompg(name: str, pids: np.ndarray, itable: int,
         #nlayers = abs(nlayers)
     #assert nlayers > 0, out
 
-    s1 = Struct(endian + b'2i 3f i 2f')
-    s2 = Struct(endian + b'ii 2f i')
-    struct_i5 = Struct(endian + b'5i')
+    s1 = struct_size(endian + b'2i 3f i 2f', size)
+    s2 = struct_size(endian + b'ii 2f i', size)
+    struct_i5 = struct_size(endian + b'5i', size)
 
     lam_map = {
         None : 0,
@@ -1613,7 +1616,7 @@ def write_pcompg(name: str, pids: np.ndarray, itable: int,
         #pid, z0, nsm, sb, ft, Tref, ge,
         #is_symmetrical, mids, T, thetas, souts]
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 def write_pconv(name: str, props: list, itable: int,
@@ -1637,7 +1640,7 @@ def write_pconv(name: str, props: list, itable: int,
     # nfields = 0
 
     if nastran_format == 'nx':
-        struct_3if = Struct(endian + b'3if')
+        struct_3if = struct_size(endian + b'3if', size)
         for prop in props:
             mid = 0 if prop.mid is None else prop.mid
             data = [prop.pconid, mid, prop.form, prop.expf]
@@ -1645,7 +1648,7 @@ def write_pconv(name: str, props: list, itable: int,
             op2_ascii.write(str(data) + '\n')
     else:
         # msc
-        struct1 = Struct(endian + b'3if 4i fii 3f')
+        struct1 = struct_size(endian + b'3if 4i fii 3f', size)
         for prop in props:
             mid = 0 if prop.mid is None else prop.mid
             tid = 0 if prop.tid is None else prop.tid
@@ -1664,19 +1667,18 @@ def write_pconv(name: str, props: list, itable: int,
             op2_file.write(struct1.pack(*data))
             op2_ascii.write(str(data) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def write_pbush1d(name: str, pids: np.ndarray, itable: int,
                   op2_file: BinaryIO, op2_ascii, model: BDF,
                   endian: bytes=b'<',
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """writes the PBUSH"""
-    size = 4
     key = (3101, 31, 219)
     nfields = 38
-    spack = Struct(endian + b'i 6f i 4f 24i 2f')
+    spack = struct_size(endian + b'i 6f i 4f 24i 2f', size)
 
     nproperties = len(pids)
     nvalues = nfields * nproperties
@@ -1760,7 +1762,7 @@ def write_pbush1d(name: str, pids: np.ndarray, itable: int,
         if any(val is not None for val in geners):
             #typeg = type_map[typeg_str]
             #optional_vars['GENER'] = [idtg, idcg, idtdug, idcdug, idtdvg, idcdvg]
-            gener
+            raise NotImplementedError(f'PBUSH1D pid={pid}: GENER is not supported')
 
         typef = idtf = idcf = 0  #type_map[typef_str]  # FUSE...what is this???
         ut = uc = 0
@@ -1797,7 +1799,7 @@ def write_pbush1d(name: str, pids: np.ndarray, itable: int,
         #if min([typea, types, typed, typeg, typef]) < 0:
             #raise RuntimeError(f'typea={typea} types={types} typed={typed} typeg={typeg} typef={typef}')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
@@ -1810,7 +1812,7 @@ def write_pelas(name: str, props: list, itable: int,
     nbytes = _write_table_header(
         op2_file, op2_ascii, name, key, nfieldsi, size)
 
-    spack = Struct(endian + b'i3f')
+    spack = struct_size(endian + b'i3f', size)
     for pid in sorted(props):
         prop = model.properties[pid]
         # (pid, k, ge, s) = out
@@ -1819,7 +1821,7 @@ def write_pelas(name: str, props: list, itable: int,
         op2_file.write(spack.pack(*data))
         op2_ascii.write(str(data) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
@@ -1828,7 +1830,7 @@ def write_pdamp(name: str, props: list, itable: int,
                 model: BDF, endian: bytes=b'<',
                 nastran_format: str='nx', size: int=4) -> int:
     key = (202, 2, 45)
-    spack = Struct(endian + b'if')
+    spack = struct_size(endian + b'if', size)
 
     nfieldsi = len(props) * 2
     nbytes = _write_table_header(
@@ -1842,32 +1844,320 @@ def write_pdamp(name: str, props: list, itable: int,
         op2_file.write(spack.pack(*data))
         op2_ascii.write(str(data) + '\n')
 
-    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable)
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def write_paabsf(name: str, props: list, itable: int,
+                 op2_file: BinaryIO, op2_ascii,
+                 model: BDF, endian: bytes=b'<',
+                 nastran_format: str='nx', size: int=4) -> int:
+    """
+    PAABSF(1502,15,36)
+    Defines the properties of a frequency-dependent acoustic absorber
+    Word Name Type Description
+    1 PID     I Property identification number
+    2 TZREID  I TABLEDi entry identification number for resistance
+    3 TZMID   I TABLEDi entry identification number for reactance
+    4 S      RS Impedance scale factor
+    5 A      RS Area factor when only 1 or 2 grid points are specified
+    6 B      RS Equivalent structural damping
+    7 K      RS Equivalent stiffness
+    8 RHOC   RS Constant used for absorption coefficient
+    """
+    key = (1502, 15, 36)
+    # ntotal = 8 * size  # 8*4
+    spack = struct_size(endian + b'3i 5f', size)
+
+    nfieldsi = len(props) * 8
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nfieldsi, size)
+
+    for pid in sorted(props):
+        prop = model.properties[pid]
+        tzreid = prop.tzreid if prop.tzreid is not None else 0
+        tzimid = prop.tzimid if prop.tzimid is not None else 0
+        data = [pid, tzreid, tzimid, prop.s, prop.a, prop.b, prop.k, prop.rhoc]
+        assert None not in data, (data, data.index(None))
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(str(data) + '\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+def write_pacbar(name: str, props: list, itable: int,
+                 op2_file: BinaryIO, op2_ascii,
+                 model: BDF, endian: bytes = b'<',
+                 nastran_format: str = 'nx', size: int = 4) -> int:
+    """
+    prop = model.add_pacbar(pid, mback, mseptm, freson, kreson, comment='pacbar')
+    """
+    key = (8500, 85, 384)
+    # ntotal = 8 * size  # 8*4
+    spack = struct_size(endian + b'i 4f', size)
+
+    nfieldsi = len(props) * 5
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nfieldsi, size)
+
+    for pid in sorted(props):
+        prop = model.properties[pid]
+        # tzreid = prop.tzreid if prop.tzreid is not None else 0
+        # tzimid = prop.tzimid if prop.tzimid is not None else 0
+        # prop = model.add_pacbar(pid, mback, mseptm, freson, kreson, comment='pacbar')
+        data = [pid, prop.mback, prop.mseptm, prop.freson, prop.kreson]
+        assert None not in data, (data, data.index(None))
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(str(data) + '\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+def write_pacbar(name: str, props: list, itable: int,
+                 op2_file: BinaryIO, op2_ascii,
+                 model: BDF, endian: bytes = b'<',
+                 nastran_format: str = 'nx', size: int = 4) -> int:
+    """
+    prop = model.add_pacbar(pid, mback, mseptm, freson, kreson, comment='pacbar')
+    """
+    key = (8500, 85, 384)
+    # ntotal = 8 * size  # 8*4
+    spack = struct_size(endian + b'i 4f', size)
+
+    nfieldsi = len(props) * 5
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nfieldsi, size)
+
+    for pid in sorted(props):
+        prop = model.properties[pid]
+        # tzreid = prop.tzreid if prop.tzreid is not None else 0
+        # tzimid = prop.tzimid if prop.tzimid is not None else 0
+        # prop = model.add_pacbar(pid, mback, mseptm, freson, kreson, comment='pacbar')
+        data = [pid, prop.mback, prop.mseptm, prop.freson, prop.kreson]
+        assert None not in data, (data, data.index(None))
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(str(data) + '\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+def write_pacabs(name: str, props: list, itable: int,
+                 op2_file: BinaryIO, op2_ascii,
+                 model: BDF, endian: bytes = b'<',
+                 nastran_format: str = 'nx', size: int = 4) -> int:
+    """
+    def add_pacabs(self, pid: int, cutfr: float,
+                   b: float, k: float, m: float,
+                   synth: bool=True,
+                   tid_resistance: int=0,
+                   tid_reactance: int=0,
+                   tid_weight: int=0, comment: str='') -> PACABS:
+    TODO: wrong...
+    """
+    key = (8300, 83, 382)
+    # ntotal = 8 * size  # 8*4
+    spack = struct_size(endian + b'i 4f 4s 3i', size)  # TODO: should be 10?
+
+    nfieldsi = len(props) * 9
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nfieldsi, size)
+
+    for pid in sorted(props):
+        prop = model.properties[pid]
+        # def add_pacabs(self, pid: int, cutfr: float,
+        #                b: float, k: float, m: float,
+        #                synth: bool = True,
+        #                tid_resistance: int = 0,
+        #                tid_reactance: int = 0,
+        #                tid_weight: int = 0, comment: str = '') -> PACABS:
+        synth = b'YES ' if prop.synth else b'NO '
+        b = prop.b if prop.b is not None else 0.0
+        k = prop.k if prop.k is not None else 0.0
+        m = prop.k if prop.m is not None else 0.0
+        data = [pid, prop.cutfr,
+                b, k, m,
+                synth, prop.tid_resistance,
+                prop.tid_reactance, prop.tid_weight]
+        model.log.warning(str(data))
+        assert None not in data, (data, data.index(None))
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(str(data) + '\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+def write_pbend(name: str, pids: list[int], itable: int,
+                op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+                nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the PBEND (2502, 25, 248)
+
+    MSC: 26 words (..., RC, ZC, DELTAN)
+    NX:  33 words (MSC + SACL, ALPHA, FLANGE, KX, KY, KZ, undefined)
+
+    Notes
+    -----
+    NX stores DELTAN as an integer flag (blank -> 1), but the reader
+    keeps it as a float bit pattern (~1.4e-45), so it's written back as
+    a float to preserve the round trip.
+    """
+    key = (2502, 25, 248)
+    is_nx = nastran_format != 'msc'
+    if is_nx:
+        nfields = 33
+        spack = struct_size(endian + b'2i 4f i 21f i 4f', size)
+    else:
+        nfields = 26
+        spack = struct_size(endian + b'2i 4f i 19f', size)
+
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nfields * len(pids), size)
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        data = [
+            pid, prop.mid, _f(prop.A), _f(prop.i1), _f(prop.i2), _f(prop.j),
+            prop.fsi if prop.fsi is not None else 0,
+            _f(prop.rm), _f(prop.t), _f(prop.p), _f(prop.rb), _f(prop.theta_b),
+            _f(prop.c1), _f(prop.c2), _f(prop.d1), _f(prop.d2),
+            _f(prop.e1), _f(prop.e2), _f(prop.f1), _f(prop.f2),
+            _f(prop.k1), _f(prop.k2), _f(prop.nsm), _f(prop.rc), _f(prop.zc),
+            _f(prop.delta_n)]
+        if is_nx:
+            # SACL, ALPHA, FLANGE, KX, KY, KZ, undefined (SY/SZ aren't in the record)
+            data += [_f(prop.sacl), _f(prop.alpha),
+                     prop.flange if prop.flange is not None else 0,
+                     _f(prop.kx), _f(prop.ky), _f(prop.kz), 0.0]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  PBEND data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def _f(value: float | None) -> float:
+    """a blank (None) float field is written as 0.0"""
+    return 0.0 if value is None else value
+
+
+def write_pcomps(name: str, pids: list[int], itable: int,
+                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+                 nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the PCOMPS (16006,160,903)
+
+    1 PID, CORDM, PSDIR (I), SB, NB, TREF, GE (RS), UNDEF
+    9 GPLYID, MID (I), T, THETA (RS), FT, ILFT, SOUT, TFLAG (I)
+    Words 9-16 repeat until (-1,-1,-1,-1,-1,-1,-1,-1)
+
+    Notes
+    -----
+    TFLAG isn't stored on the PCOMPS (the reader only supports ABS=0).
+    """
+    key = (16006, 160, 903)
+    ft_map = {None: 0, 'HILL': 1, 'HOFF': 2, 'TSAI': 3, 'STRN': 4,
+              'STRS': 5, 'TS': 6, 'PFA': 9}
+    lam_ft_map = {None: 0, 'SB': 7, 'NB': 8}
+    sout_map = {'NO': 0, 'YES': 1}
+    nfields = sum(8 * (len(model.properties[pid].mids) + 2) for pid in pids)
+    nbytes = _write_table_header(op2_file, op2_ascii, name, key, nfields, size)
+    s1 = struct_size(endian + b'3i 4f i', size)
+    s2 = struct_size(endian + b'2i 2f 4i', size)
+    s_end = struct_size(endian + b'8i', size)
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        # blank SB/NB/TREF/GE are written as 0.0
+        data = [pid, prop.cordm, prop.psdir, _f(prop.sb), _f(prop.nb), _f(prop.tref), _f(prop.ge), 0]
+        op2_file.write(s1.pack(*data))
+        op2_ascii.write(f'  PCOMPS data={data}\n')
+        for ply_id, mid, t, theta, ft, lam_ft, sout in zip(
+                prop.global_ply_ids, prop.mids, prop.thicknesses, prop.thetas,
+                prop.failure_theories, prop.interlaminar_failure_theories, prop.souts):
+            datai = [ply_id, mid, t, theta, ft_map[ft], lam_ft_map[lam_ft], sout_map[sout], 0]
+            op2_file.write(s2.pack(*datai))
+            op2_ascii.write(f'    ply={datai}\n')
+        op2_file.write(s_end.pack(*[-1] * 8))
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def write_pplane(name: str, pids: list[int], itable: int,
+                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+                 nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the PPLANE (3801, 38, 979)
+
+    PID, MID, T (RS), NSM (RS), FOROPT, CSOPT, UNDEF(2)
+    """
+    key = (3801, 38, 979)
+    spack = struct_size(endian + b'2i 2f 4i', size)
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, 8 * len(pids), size)
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        data = [pid, prop.mid, _f(prop.t), _f(prop.nsm), prop.formulation_option, 0, 0, 0]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  PPLANE data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def write_view(name: str, views: list, itable: int,
+               op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+               nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the VIEW (2606, 26, 289)
+
+    IVIEW, ICAVITY, SHADE, NB, NG, DISLIN(RS)
+    SHADE: 1=NONE, 2=KSHD, 3=KBSHD, 4=BOTH
+    """
+    key = (2606, 26, 289)
+    shade_map = {'NONE': 1, 'KSHD': 2, 'KBSHD': 3, 'BOTH': 4}
+    spack = struct_size(endian + b'5if', size)
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, 6 * len(views), size)
+    for view in sorted(views, key=lambda view: view.iview):
+        data = [view.iview, view.icavity, shade_map[view.shade],
+                view.nbeta, view.ngamma, view.dislin]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  VIEW data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
 
 def _write_table_header(op2_file: BinaryIO, op2_ascii,
                         name: str, key: tuple[int, int, int],
                         nfields: int, size: int) -> int:
+    """
+    Writes the start of a card record: the [nvalues] marker, the record
+    length and the 3-word card key
+
+    Parameters
+    ----------
+    nfields : int
+        the number of words in the card data (excluding the key)
+    size : int
+        4/8 bytes per word
+
+    Returns
+    -------
+    nbytes : int
+        the record length (written again by _write_table_footer)
+    """
     nvalues = nfields + 3 # +3 comes from the keys
-    nbytes = nvalues * 4
-    op2_file.write(pack('3i', *[4, nvalues, 4]))
+    nbytes = nvalues * size
+    op2_file.write(pack_markers([nvalues], size))
     op2_file.write(pack('i', nbytes)) #values, nbtyes))
 
-    op2_file.write(pack('3i', *key))
+    op2_file.write(struct_size(b'<3i', size).pack(*key))
     op2_ascii.write('%s %s\n' % (name, str(key)))
     return nbytes
 
 
 def _write_table_footer(op2_file: BinaryIO, op2_ascii,
-                        nbytes: int, itable: int) -> int:
+                        nbytes: int, itable: int, size: int=4) -> int:
+    """writes the record length that ends a card record and the next markers"""
     op2_file.write(pack('i', nbytes))
     itable -= 1
     data = [
         4, itable, 4,
         4, 1, 4,
         4, 0, 4]
-    op2_file.write(pack('9i', *data))
+    op2_file.write(pack_markers([itable, 1, 0], size))
     op2_ascii.write(str(data) + '\n')
     return itable
 
@@ -1887,6 +2177,10 @@ EPT_MAP = {
     'PBARL': write_pbarl,
     'PBEAM': write_pbeam,
     'PBEAML': write_pbeaml,
+    'PBEND': write_pbend,
+    'VIEW': write_view,
+    'PCOMPS': write_pcomps,
+    'PPLANE': write_pplane,
     'PSHEAR': write_pshear,
     'PSHELL': write_pshell,
     'PCOMP': write_pcomp,
@@ -1905,4 +2199,8 @@ EPT_MAP = {
     'PHBDY': write_phbdy,
     'PGPLSN': write_pgplsn,
     'PCONVM': write_pconvm,
+    'PAABSF': write_paabsf,
+    'PACBAR': write_pacbar,
+    # 'PACABS': write_pacabs,
+    'PMIC': write_pmic,
 }

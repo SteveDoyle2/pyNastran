@@ -59,6 +59,7 @@ class GEOM3:
             (11302, 113, 600): ['ACCEL', self.read_accel],    # record 2 - not done
             (11402, 114, 601): ['ACCEL1', self.read_accel1],  # record 3 - not done
             (4201, 42,  18): ['FORCE', self.read_force],      # record 3
+            (4201, 42, 710018): ['FORCE', self.read_force],   # MSC 2014
             (4001, 40,  20): ['FORCE1', self.read_force1],    # record 4
             (4101, 41,  22): ['FORCE2', self.read_force2],    # record 5
             (4401, 44,  26): ['GRAV', self.read_grav],        # record 7 - buggy
@@ -296,12 +297,13 @@ class GEOM3:
         8 VALi   RS The load scale factor associated with location LOCi
         Words 7 through 8 repeat until (-1,-1) occurs.
         """
-        assert self.size == 4, self.size
+        assert self.size in (4, 8), self.size
 
         op2: OP2Geom = self.op2
         ints = np.frombuffer(data[n:], op2.idtype8).copy()
         floats = np.frombuffer(data[n:], op2.fdtype8).copy()
-        strings = np.frombuffer(data[n:], '|S4').copy()
+        # DIR is a CHAR1 in a 4/8-byte word
+        strings = np.frombuffer(data[n:], '|S4' if self.size == 4 else '|S8').copy()
         iminus1 = np.where(ints == -1)[0]
         iminus1_start = iminus1[::2]
         iminus1_end = iminus1[1::2]
@@ -337,9 +339,9 @@ class GEOM3:
         """
         op2: OP2Geom = self.op2
         #ntotal = 28  # 7*4
-        ints = np.frombuffer(data[n:], dtype='int32').copy()
-        floats = np.frombuffer(data[n:], dtype='float32').copy()
-        strings = np.frombuffer(data[n:], dtype='|S4')
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8).copy()
+        strings = np.frombuffer(data[n:], dtype='|S4' if self.size == 4 else '|S8')
         i_minus_1s = np.where(ints == -1)[0]
 
         i0 = 0
@@ -352,7 +354,7 @@ class GEOM3:
             n2 = floats[i0 + 4]
             n3 = floats[i0 + 5]
             nids = [
-                strings[i].decode('utf8').strip() if strings[i] in [b'THRU', b'BY  '] else ints[i]
+                strings[i].decode('utf8').strip() if strings[i].strip() in [b'THRU', b'BY'] else ints[i]
                 for i in range(i0+6, i_minus_1)]
             assert nids[-1] > 0
             if op2.is_debug_file:
@@ -392,16 +394,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 20 * self.factor  # 5*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'iifii')
+        s = Struct(mapfmt(op2._endian + b'iifii', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 20]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             (sid, g, f, n1, n2) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  FORCE1=%s\n' % str(out))
             load = FORCE1.add_op2_data([sid, g, f, n1, n2])
             op2._add_methods.add_load_object(load)
-            n += 20
+            n += ntotal
         op2.card_count['FORCE1'] = nentries
         return n
 
@@ -411,16 +413,16 @@ class GEOM3:
         """
         op2: OP2Geom = self.op2
         ntotal = 28 * self.factor  # 7*4
-        s = Struct(op2._endian + b'iif4i')
+        s = Struct(mapfmt(op2._endian + b'iif4i', self.size))
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
-            out = s.unpack(data[n:n + 28])
+            out = s.unpack(data[n:n + ntotal])
             (sid, g, f, n1, n2, n3, n4) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  FORCE2=%s\n' % str(out))
             load = FORCE2.add_op2_data([sid, g, f, n1, n2, n3, n4])
             op2._add_methods.add_load_object(load)
-            n += 28
+            n += ntotal
         op2.card_count['FORCE2'] = nentries
         return n
 
@@ -565,16 +567,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 20 * self.factor  # 5*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'iifii')
+        s = Struct(mapfmt(op2._endian + b'iifii', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 20]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  MOMENT1=%s\n' % str(out))
             #(sid, g, m, n1, n2) = out
             load = MOMENT1.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 20
+            n += ntotal
         op2.card_count['MOMENT1'] = nentries
         return n
 
@@ -585,16 +587,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 28 * self.factor  # 7*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'iif4i')
+        s = Struct(mapfmt(op2._endian + b'iif4i', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 28]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  MOMENT2=%s\n' % str(out))
             #(sid, g, m, n1, n2, n3, n4) = out
             load = MOMENT2.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 28
+            n += ntotal
         op2.card_count['MOMENT2'] = nentries
         return n
 
@@ -605,17 +607,17 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 24 * self.factor  # 6*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'i f 4i')
+        s = Struct(mapfmt(op2._endian + b'i f 4i', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 24]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PLOAD=%s\n' % str(out))
             #(sid, pressure, n1, n2, n3, n4) = out
             load = PLOAD.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 24
-        op2.card_count['PLOAD1'] = nentries
+            n += ntotal
+        op2.card_count['PLOAD'] = nentries
         return n
 
     def read_pload1(self, data: bytes, n: int) -> int:
@@ -645,16 +647,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 12 * self.factor  # 3*4
         nentries = (len(data) - n) // ntotal
-        struct_ifi = Struct(op2._endian + b'ifi')
+        struct_ifi = Struct(mapfmt(op2._endian + b'ifi', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 12]
+            edata = data[n:n + ntotal]
             out = struct_ifi.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PLOAD2=%s\n' % str(out))
             #(sid, p, eid) = out
             load = PLOAD2.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 12
+            n += ntotal
         op2.card_count['PLOAD2'] = nentries
         return n
 
@@ -817,15 +819,15 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 28 * self.factor  # 7*4
         nentries = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'2i2f iif')
+        struc = Struct(mapfmt(op2._endian + b'2i2f iif', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 28]
+            edata = data[n:n + ntotal]
             out = struc.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PLOADX1=%s\n' % str(out))
             load = PLOADX1.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 28
+            n += ntotal
         op2.card_count['PLOADX1'] = nentries
         return n
 
@@ -836,18 +838,18 @@ class GEOM3:
         QBDY1(4509,45,239) - the marker for Record 24
         """
         op2: OP2Geom = self.op2
-        ntotal = 12  # 3*4
+        ntotal = 12 * self.factor  # 3*4
         nentries = (len(data) - n) // ntotal
-        struct_ifi = Struct(op2._endian + b'ifi')
+        struct_ifi = Struct(mapfmt(op2._endian + b'ifi', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 12]
+            edata = data[n:n + ntotal]
             out = struct_ifi.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  QBDY1=%s\n' % str(out))
             #(sid, q0, eid) = out
             load = QBDY1.add_op2_data(out)
             op2._add_methods.add_thermal_load_object(load)
-            n += 12
+            n += ntotal
         op2.card_count['QBDY1'] = nentries
         return n
 
@@ -858,16 +860,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 40 * self.factor  # 10*4
         nentries = (len(data) - n) // ntotal
-        struct_2i8f = Struct(op2._endian + b'ii8f')
+        struct_2i8f = Struct(mapfmt(op2._endian + b'ii8f', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 40]
+            edata = data[n:n + ntotal]
             out = struct_2i8f.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  QBDY2=%s\n' % str(out))
             #(sid, eid, q1, q2, q3, q4, q5, q6, q7, q8) = out
             load = QBDY2.add_op2_data(out)
             op2._add_methods.add_thermal_load_object(load)
-            n += 40
+            n += ntotal
         op2.card_count['QBDY2'] = nentries
         return n
 
@@ -876,16 +878,16 @@ class GEOM3:
         QBDY3(2109,21,414) - the marker for Record 26
         """
         op2: OP2Geom = self.op2
-        ntotal = 16  # 4*4
+        ntotal = 16 * self.factor  # 4*4
         nentries = (len(data) - n) // ntotal
-        struct_if2i = Struct(op2._endian + b'ifii')
+        struct_if2i = Struct(mapfmt(op2._endian + b'ifii', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 16]
+            edata = data[n:n + ntotal]
             out = struct_if2i.unpack(edata)
             #(sid, q0, control_node, eid) = out
             load = QBDY3.add_op2_data(out)
             op2._add_methods.add_thermal_load_object(load)
-            n += 16
+            n += ntotal
         op2.card_count['QBDY3'] = nentries
         return n
 
@@ -947,9 +949,9 @@ class GEOM3:
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 48  # 12*4
+        ntotal = 48 * self.factor  # 12*4
         nentries = (len(data) - n) // ntotal
-        struct_if = Struct(op2._endian + b'2i2f 8i')
+        struct_if = Struct(mapfmt(op2._endian + b'2i2f 8i', self.size))
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             out = struct_if.unpack(edata)
@@ -989,7 +991,7 @@ class GEOM3:
         nentries = ndatai // ntotal
         assert nentries > 0, nentries
         assert ndatai % ntotal == 0, ndatai
-        struct_if = Struct(op2._endian + b'i 2f i if if if 2i')
+        struct_if = Struct(mapfmt(op2._endian + b'i 2f i if if if 2i', self.size))
 
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
@@ -1021,7 +1023,7 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 16 * self.factor  # 4*4
         nentries = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'if2i')
+        struc = Struct(mapfmt(op2._endian + b'if2i', self.size))
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             out = struc.unpack(edata)
@@ -1082,7 +1084,7 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 24 * self.factor  # 6*4
         nloads = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'2i 4f')
+        struc = Struct(mapfmt(op2._endian + b'2i 4f', self.size))
         for unused_i in range(nloads):
             edata = data[n:n + ntotal]
             out = struc.unpack(edata)
@@ -1124,12 +1126,10 @@ class GEOM3:
         return len(data)
 
     def read_pface(self, data: bytes, n: int) -> int:  # pragma: no cover
-        raise UnsupportedCard('PFACE')
         self.op2.log.info('geom skipping PFACE in GEOM3')
         return len(data)
 
     def read_pedge(self, data: bytes, n: int) -> int:  # pragma: no cover
-        raise UnsupportedCard('PEDGE')
         self.op2.log.info('geom skipping PEDGE in GEOM3')
         return len(data)
 

@@ -8,6 +8,9 @@ import pyNastran
 from pyNastran.converters.shabp.shabp import read_shabp
 from pyNastran.converters.shabp.shabp_results import ShabpOut
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'shabp', 'models')
 
@@ -15,7 +18,7 @@ class TestShabp(unittest.TestCase):
     """tests S/HABP"""
     def test_shabp_1(self):
         """tests nose.mk5"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         shabp_filename = os.path.join(MODEL_PATH, 'nose', 'noseX_working.mk5')
         model = read_shabp(shabp_filename, log=log)
 
@@ -52,7 +55,7 @@ class TestShabp(unittest.TestCase):
 
     def test_shabp_2(self):
         """tests the flap"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         shabp_infilename = os.path.join(MODEL_PATH, 'flap', 'flap_inviscid.mk5')
         shabp_outfilename = os.path.join(MODEL_PATH, 'flap', 'SHABP.OUT')
 

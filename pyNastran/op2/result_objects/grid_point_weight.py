@@ -6,6 +6,8 @@ from typing import TextIO, BinaryIO, cast
 import numpy as np
 
 from pyNastran.utils import object_attributes, object_methods
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_markers, pack_record, pack_table4_header)
 from pyNastran.op2.result_objects.op2_objects import _write_table_header, Date
 from pyNastran.op2.op2_interface.write_utils import get_title_subtitle_label
 #from pyNastran.op2.writer.utils import fix_table3_types
@@ -211,11 +213,10 @@ class GridPointWeight:
                        fascii: TextIO,
                        new_result: bool,
                        table_name: bytes,
-                       itable: int=-3) -> None:
-        import inspect
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+                       itable: int=-3,
+                       size: int=4) -> None:
+        """writes the IDENT (table 3) record; size=4/8 for a 32/64-bit OP2"""
+        write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -228,7 +229,10 @@ class GridPointWeight:
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         fascii.write('table_3_header = %s\n' % header)
         #op2_file.write(pack('12i', *[4, itable, 4,
                               #4, 1, 4,
@@ -290,14 +294,25 @@ class GridPointWeight:
         #print(ftable3[:j])
         #print(table3[:j])
         #pack(ftable3[:j], *table3[:j])
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def write_op2(self, op2_file: BinaryIO,
                   op2_ascii: TextIO,
                   date: Date,
-                  endian: bytes=b'<') -> int:
+                  endian: bytes=b'<',
+                  size: int=4) -> int:
+        """
+        writes the OGPWG table; size=4/8 for a 32/64-bit OP2
+
+        Notes
+        -----
+        The 64-bit header record is the table name (no date), like NX;
+        MO, S, mass/cg, I(S), I(Q), Q are written as float64.
+        """
         itable = -1
-        import inspect
         #allowed_tables = [
             #'OUGV1', 'BOUGV1', 'BOPHIG', 'BOPG1',
             #'OUPV1',
@@ -311,13 +326,12 @@ class GridPointWeight:
         #assert self.table_name in allowed_tables, self.table_name
         table_name = 'OGPWG'
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         subtable_name = b'OGPWG'
         if itable == -1:
-            _write_table_header(op2_file, op2_ascii, date, table_name, subtable_name)
+            _write_table_header(op2_file, op2_ascii, date, table_name, subtable_name,
+                                include_date=(size == 4), size=size)
             itable = -3
 
         #s = Struct(op2_format)
@@ -350,7 +364,7 @@ class GridPointWeight:
         #bad   = (4, -4, 4, 4, 1, 4, 4, 0, 4, 4, 78, 4, 312,    1057795080, 0, 0, 0, 0, 0, 0, 1057795080, 0, 0, 0, 1111254630, 0, 0, 1057795080, 0, -1036229018, 0, 0, 0, 0, 1143715840, -1451229184, 0, 0, 0, -1036229018, -1451229184, 1169886464, 0, 0, 1111254630, 0, 0, 0, 1171293184, 1065353216, 0, 0, 0, 1065353216, 0, 0, 0, 1065353216, 1057795080, 0, -2147483648, 0, 1057795080, 1118530999, 0, -2147483648, 1057795080, 1118530999, 0, 0, 1143715840, 696254464, 0, 696254464, 1156812654, 0, 0, 0, 1160033719, 1143715840, 1156812654, 1160033719, 1065353216, 0, 0, 0, 1065353216, 0, 0, 0, 1065353216, 312, -5, 4, 4, 1, 4, 4, 0, 4, 4, 0, 4, 4, 4, 2, 4, 8, 1447515471, 538976305)
         ntotal = 78  # 79 * 4 = 316
         new_result = True
-        self._write_table_3(op2_file, op2_ascii, new_result, table_name, itable)
+        self._write_table_3(op2_file, op2_ascii, new_result, table_name, itable, size=size)
 
         # record 4
         itable -= 1  # -4
@@ -359,13 +373,16 @@ class GridPointWeight:
                   4, 0, 4,
                   4, ntotal, 4,
                   4*ntotal]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
         op2_ascii.write('r4 [4, 0, 4]\n')
         op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
         op2_ascii.write('r4 [4, %i, 4]\n' % (4*ntotal))
 
         # -------------------------------------------------------
-        fmt = endian + b'78f'
+        fmt = endian + (b'78f' if size == 4 else b'78d')
         mcg = np.zeros((3, 4), dtype=self.cg.dtype)
         mcg[:, 0] = self.mass
         mcg[:, 1:] = self.cg
@@ -382,7 +399,11 @@ class GridPointWeight:
                   4, 1, 4,
                   4, 0, 4,
                   4, 0, 4, ]
-        op2_file.write(pack(endian + b'13i', *header))
+        if size == 4:
+            op2_file.write(pack(endian + b'13i', *header))
+        else:
+            op2_file.write(pack(endian + b'i', size * ntotal) +
+                           pack_markers([itable, 1, 0, 0], size))
         op2_ascii.write('footer = %s\n' % header)
         return itable
 

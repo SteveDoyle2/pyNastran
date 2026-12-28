@@ -142,11 +142,15 @@ class SPLINE1_ZAERO(Spline):
         msg = ', which is required by SPLINE1 eid=%s' % self.eid
         self.setg_ref = cross_reference_set(model, self.setg, msg=msg)
 
-        try:
-            self.setg_ref.safe_cross_reference(model, 'Node', msg=msg)
-        except KeyError:
-            model.log.warning('failed to find SETx set_id=%s%s; allowed_sets=%s' % (
-                self.setg, msg, np.unique(list(model.sets.keys()))))
+        if self.setg_ref is not None:
+            # Warnings can be created here if the referenced SET1 is missing
+            # nodes (including ZAERO negative mirrored half-span NIDs); NID=0
+            # raises ValueError.
+            try:
+                self.setg_ref.safe_cross_reference(model, 'Node', msg=msg)
+            except KeyError:
+                model.log.warning('failed to find SETx set_id=%s%s; allowed_sets=%s' % (
+                    self.setg, msg, np.unique(list(model.sets.keys()))))
 
         try:
             self.panlst_ref, self.aero_element_ids = cross_reference_panlst(
@@ -317,22 +321,32 @@ class SPLINE2_ZAERO(Spline):
     #                          curvature=curvature, comment=comment)
 
     def cross_reference(self, model: BDF) -> None:
-        msg = ', which is required by SPLINE1 eid=%s' % self.eid
+        msg = ', which is required by SPLINE2 eid=%s' % self.eid
         self.setg_ref = cross_reference_set(model, self.setg, msg=msg)
+        if self.setg_ref:
+            self.setg_ref.cross_reference_set(model, 'Node', msg=msg)
         #self.nodes_ref = model.Nodes(self.nodes, msg=msg)
         #self.caero_ref = model.CAero(self.caero, msg=msg)
         self.panlst_ref, self.aero_element_ids = cross_reference_panlst(model, self.panlst, msg=msg)
 
     def safe_cross_reference(self, model: BDF, xref_errors):
-        try:
-            msg = ', which is required by SPLINE1 eid=%s' % self.eid
-            self.setg_ref = model.Set(self.setg, msg=msg)
-            self.setg_ref.cross_reference_set(model, 'Node', msg=msg)
-        except Exception:
-            pass
+        msg = ', which is required by SPLINE2 eid=%s' % self.eid
+        self.setg_ref = cross_reference_set(model, self.setg, msg=msg)
+        if self.setg_ref is not None:
+            # Warnings can be created here if the referenced SET1 is missing
+            # nodes (including ZAERO negative mirrored half-span NIDs); NID=0
+            # raises ValueError.
+            try:
+                self.setg_ref.safe_cross_reference(model, 'Node', msg=msg)
+            except KeyError:
+                model.log.warning('failed to find SETx set_id=%s%s; allowed_sets=%s' % (
+                    self.setg, msg, np.unique(list(model.sets.keys()))))
         #self.nodes_ref = model.Nodes(self.nodes, msg=msg)
         #self.caero_ref = model.CAero(self.caero, msg=msg)
-        self.panlst_ref, self.aero_element_ids = cross_reference_panlst(model, self.panlst, msg=msg)
+        try:
+            self.panlst_ref, self.aero_element_ids = cross_reference_panlst(model, self.panlst, msg=msg)
+        except KeyError:
+            pass
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
@@ -430,13 +444,21 @@ class SPLINE3_ZAERO(Spline):
 
     def safe_cross_reference(self, model: BDF, xref_errors):
         msg = ', which is required by SPLINE3 eid=%s' % self.eid
+        self.setg_ref = cross_reference_set(model, self.setg, msg=msg)
+        if self.setg_ref is not None:
+            # Warnings can be created here if the referenced SET1 is missing
+            # nodes (including ZAERO negative mirrored half-span NIDs); NID=0
+            # raises ValueError.
+            try:
+                self.setg_ref.safe_cross_reference(model, 'Node', msg=msg)
+            except KeyError:
+                model.log.warning('failed to find SETx set_id=%s%s; allowed_sets=%s' % (
+                    self.setg, msg, np.unique(list(model.sets.keys()))))
         try:
-            self.setg_ref = model.Set(self.setg, msg=msg)
-            self.setg_ref.cross_reference_set(model, 'Node', msg=msg)
-        except Exception:
+            self.panlst_ref, self.aero_element_ids = cross_reference_panlst(
+                model, self.panlst)
+        except KeyError:
             pass
-        self.panlst_ref, self.aero_element_ids = cross_reference_panlst(
-            model, self.panlst)
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""

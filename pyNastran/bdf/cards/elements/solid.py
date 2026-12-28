@@ -21,7 +21,6 @@ import numpy as np
 from numpy.linalg import norm  # type: ignore
 
 from pyNastran.bdf.cards.elements.elements import Element
-from pyNastran.utils.mathematics import Area
 from pyNastran.bdf.bdf_interface.assign_type import integer, integer_or_blank
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -75,6 +74,43 @@ def volume4(n1: Any, n2: Any, n3: Any, n4: Any) -> float:
     """
     volume = -np.dot(n1 - n4, np.cross(n2 - n4, n3 - n4)) / 6.
     return volume
+
+def hexa_volume(n1: np.ndarray, n2: np.ndarray, n3: np.ndarray, n4: np.ndarray,
+                n5: np.ndarray, n6: np.ndarray, n7: np.ndarray, n8: np.ndarray) -> Any:
+    """
+    Gets the volume of a (possibly skewed, tapered or warped) hexahedron.
+    This is the exact integral of the linear shape functions.
+
+    Collapsed elements are found by repeating nodes:
+     - CPENTA: (n1, n2, n3, n3, n4, n5, n6, n6)
+     - CPYRAM: (n1, n2, n3, n4, n5, n5, n5, n5)
+
+    Parameters
+    ----------
+    n1 ... n8 : (3,) or (nelement, 3) float array
+        the corner nodes in CHEXA order
+
+    Returns
+    -------
+    volume : float or (nelement,) float array
+        the unsigned volume
+
+    Notes
+    -----
+    See Grandy (1997), https://www.osti.gov/servlets/purl/632793/
+    """
+    n72 = n7 - n2
+    n74 = n7 - n4
+    n75 = n7 - n5
+    n31 = n3 - n1
+    n61 = n6 - n1
+    n81 = n8 - n1
+    volume = (
+        (n72 + n81) * np.cross(n74, n31) +
+        n81 * np.cross(n74 + n61, n75) +
+        n72 * np.cross(n61, n75 + n31)
+    ).sum(axis=-1) / 12.
+    return np.abs(volume)
 
 def area_centroid(n1: Any, n2: Any, n3: Any, n4: Any) -> tuple[float, float]:
     """
@@ -439,20 +475,16 @@ class CHEXA8(SolidElement):
 
     def Volume(self):
         """Calculate the volume of the hex"""
-        (n1, n2, n3, n4, n5, n6, n7, n8) = self.get_node_positions()
-        (area1, c1) = area_centroid(n1, n2, n3, n4)
-        (area2, c2) = area_centroid(n5, n6, n7, n8)
-        volume = (area1 + area2) / 2. * np.linalg.norm(c1 - c2)
-        return abs(volume)
+        return hexa_volume(*self.get_node_positions())
 
     def centroid_mass(self) -> tuple[np.ndarray, float]:
         """Returns (centroid, mass) with a single get_node_positions() call."""
         rho = self.Rho()
         (n1, n2, n3, n4, n5, n6, n7, n8) = self.get_node_positions()
-        (area1, c1) = area_centroid(n1, n2, n3, n4)
-        (area2, c2) = area_centroid(n5, n6, n7, n8)
+        c1 = area_centroid(n1, n2, n3, n4)[1]
+        c2 = area_centroid(n5, n6, n7, n8)[1]
         centroid = (c1 + c2) / 2.
-        volume = abs((area1 + area2) / 2. * np.linalg.norm(c1 - c2))
+        volume = hexa_volume(n1, n2, n3, n4, n5, n6, n7, n8)
         return centroid, rho * volume
 
     @property
@@ -752,12 +784,7 @@ class CHEXA20(SolidElement):
         """
         .. seealso:: CHEXA8.Volume
         """
-        (n1, n2, n3, n4, n5,
-         n6, n7, n8) = self.get_node_positions()[:8]
-        (area1, c1) = area_centroid(n1, n2, n3, n4)
-        (area2, c2) = area_centroid(n5, n6, n7, n8)
-        volume = (area1 + area2) / 2. * np.linalg.norm(c1 - c2)
-        return abs(volume)
+        return hexa_volume(*self.get_node_positions()[:8])
 
     @property
     def node_ids(self):
@@ -1085,12 +1112,7 @@ class CPENTA6(SolidElement):
     def Volume(self):
         """Calculate the volume of the penta"""
         (n1, n2, n3, n4, n5, n6) = self.get_node_positions()
-        area1 = 0.5 * np.linalg.norm(np.cross(n3 - n1, n2 - n1))
-        area2 = 0.5 * np.linalg.norm(np.cross(n6 - n4, n5 - n4))
-        c1 = (n1 + n2 + n3) / 3.
-        c2 = (n4 + n5 + n6) / 3.
-        volume = (area1 + area2) / 2. * np.linalg.norm(c1 - c2)
-        return abs(volume)
+        return hexa_volume(n1, n2, n3, n3, n4, n5, n6, n6)
 
     def centroid_mass(self) -> tuple[np.ndarray, float]:
         """Returns (centroid, mass) with a single get_node_positions() call."""
@@ -1099,9 +1121,7 @@ class CPENTA6(SolidElement):
         c1 = (n1 + n2 + n3) / 3.
         c2 = (n4 + n5 + n6) / 3.
         centroid = (c1 + c2) / 2.
-        area1 = 0.5 * np.linalg.norm(np.cross(n3 - n1, n2 - n1))
-        area2 = 0.5 * np.linalg.norm(np.cross(n6 - n4, n5 - n4))
-        volume = abs((area1 + area2) / 2. * np.linalg.norm(c1 - c2))
+        volume = hexa_volume(n1, n2, n3, n3, n4, n5, n6, n6)
         return centroid, rho * volume
 
     def raw_fields(self):
@@ -1435,12 +1455,7 @@ class CPENTA15(SolidElement):
         .. seealso:: CPENTA6.Volume
         """
         (n1, n2, n3, n4, n5, n6) = self.get_node_positions()[:6]
-        area1 = Area(n3 - n1, n2 - n1)
-        area2 = Area(n6 - n4, n5 - n4)
-        c1 = (n1 + n2 + n3) / 3.
-        c2 = (n4 + n5 + n6) / 3.
-        volume = (area1 + area2) / 2. * np.linalg.norm(c1 - c2)
-        return abs(volume)
+        return hexa_volume(n1, n2, n3, n3, n4, n5, n6, n6)
 
     @property
     def node_ids(self):
@@ -1657,9 +1672,7 @@ class CPYRAM5(SolidElement):
         V = A * h / 3
         """
         (n1, n2, n3, n4, n5) = self.get_node_positions()
-        area1, c1 = area_centroid(n1, n2, n3, n4)
-        volume = area1 / 3. * np.linalg.norm(c1 - n5)
-        return abs(volume)
+        return hexa_volume(n1, n2, n3, n4, n5, n5, n5, n5)
 
     @property
     def node_ids(self):
@@ -1852,12 +1865,8 @@ class CPYRAM13(SolidElement):
         V = (l * w) * h / 3
         V = A * h / 3
         """
-        (n1, n2, n3, n4, n5,
-         n6, n7, n8, n9, n10,
-         n11, n12, n13) = self.get_node_positions()
-        area1, c1 = area_centroid(n1, n2, n3, n4)
-        volume = area1 / 3. * np.linalg.norm(c1 - n5)
-        return abs(volume)
+        (n1, n2, n3, n4, n5) = self.get_node_positions()[:5]
+        return hexa_volume(n1, n2, n3, n4, n5, n5, n5, n5)
 
     @property
     def node_ids(self):

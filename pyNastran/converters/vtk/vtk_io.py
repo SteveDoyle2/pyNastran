@@ -206,10 +206,9 @@ def _fill_case(cases: dict[int, Any],
     title = ''
     # reorg the ids
     #element_ids = np.unique(np.hstack([tris[:, 0], quads[:, 0]]))
-    #colormap = 'jet'
     icase = 0
     itime = 0
-    colormap = 'jet'
+    colormap = ''
 
     nnode = len(node_id)
     nelement = len(element_id)

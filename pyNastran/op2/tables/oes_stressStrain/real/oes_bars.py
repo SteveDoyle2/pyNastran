@@ -5,6 +5,9 @@ import numpy as np
 from numpy import zeros, searchsorted, ravel
 
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import pack_table4_header
+from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.utils.mathematics import get_abs_max
 
 from pyNastran.op2.result_objects.op2_objects import (
@@ -109,7 +112,7 @@ class RealBarArray(OES_Object):
                   table_name, element_name, isubcase,
                   is_sort1, is_random, is_msc,
                   random_code, title, subtitle, label):
-        num_wide = 17
+        num_wide = 16
         data_code = oes_real_data_code(table_name,
                                        element_name, num_wide,
                                        is_sort1=is_sort1, is_random=is_random,
@@ -228,6 +231,9 @@ class RealBarArray(OES_Object):
             ntotal = self.ntimes  # nelements
             ntimes = self.ntotal
             #ss
+
+        # 1 row per element; self.nelements was accumulated over all times
+        self.nelements = ntotal
 
         _times = np.zeros(ntimes, dtype=self.analysis_fmt)
         element = np.zeros(ntotal, dtype=idtype)
@@ -583,16 +589,14 @@ class RealBarArray(OES_Object):
         return page_num
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        import inspect
         from struct import Struct, pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -626,7 +630,7 @@ class RealBarArray(OES_Object):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'i 15f')
+            struct1 = Struct(endian + mapfmt(b'i 15f', size))
         else:
             raise NotImplementedError('SORT2')
 
@@ -638,7 +642,7 @@ class RealBarArray(OES_Object):
         datai[:, 0] = eids_device
 
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -648,7 +652,10 @@ class RealBarArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -691,7 +698,7 @@ class RealBarArray(OES_Object):
                     op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

@@ -1,3 +1,4 @@
+import copy
 import numpy as np
 from numpy import zeros
 
@@ -5,11 +6,15 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, StrainObject, OES_Object)
+    StressObject, StrainObject, OES_Object,
+    slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, write_random_rows, words_dtype)
 
 
-class RandomBeamArray(OES_Object):
+class RandomBeamArray(RandomSort2Mixin, OES_Object):
     """
     common class used by:
      - RandomBeamStressArray
@@ -31,6 +36,23 @@ class RandomBeamArray(OES_Object):
             #self.add = self.add_sort2
             #self.add_new_eid = self.add_new_eid_sort2
             #self.addNewNode = self.addNewNodeSort2
+
+    def finalize(self):
+        """nelements is the number of unique elements"""
+        OES_Object.finalize(self)
+        self.nelements = len(np.unique(self.element_node[:, 0]))
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_node[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_node = obj.element_node[irow, :]
+        obj.xxb = obj.xxb[irow]
+        obj.data = obj.data[:, irow, :]
+        obj.nelements = neid2
+        return obj
 
     @property
     def nnodes_per_element(self) -> int:
@@ -315,6 +337,42 @@ class RandomBeamArray(OES_Object):
         return page_num
 
 
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        Writes an OP2; one record per element (num_wide=67):
+        ``[eid_device, (grid, sd, sxc, sxd, sxe, sxf) * 11]``
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        Every element must have 11 stations (end A, 9 intermediate, end B),
+        which is what the reader (oes_cbeam_random_67) stores.
+        TODO: elements with fewer than 11 stations aren't supported.
+        """
+        nstation = 11
+        ntimes, nrows, ncol = self.data.shape
+        assert nrows % nstation == 0, f'{self.class_name}: nrows={nrows} is not a multiple of {nstation}'
+        nelements = nrows // nstation
+        eids = self.element_node[::nstation, 0]
+        nids = np.ascontiguousarray(self.element_node[:, 1])
+
+        fdtype = words_dtype(size)
+        nwords = 2 + ncol  # grid, sd, columns
+        values = np.empty((ntimes, nrows, nwords), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(nids, fdtype, size)
+        values[:, :, 1] = self.xxb
+        values[:, :, 2:] = self.data
+        values = values.reshape(ntimes, nelements, nstation * nwords)
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
+
+
 class RandomBeamStressArray(RandomBeamArray, StressObject):
     """Random CBEAM Stress"""
     def __init__(self, data_code, is_sort1: bool, isubcase: int, dt):
@@ -332,7 +390,8 @@ class RandomBeamStressArray(RandomBeamArray, StressObject):
     def _get_msgs(self) -> list[str]:
         assert self.element_type == 2, self.element_type
 
-        assert self.table_name in ['OESXNO1', 'OESXRMS1', 'OESATO2', 'OESATO1', 'OESCRM1', 'OESPSD1'], f'table_name={self.table_name!r}'
+        assert self.table_name in ['OESXNO1', 'OESXRMS1', 'OESNO1', 'OESRMS1',
+                                   'OESATO2', 'OESATO1', 'OESCRM1', 'OESPSD1'], f'table_name={self.table_name!r}'
         msg = [
             '                                  S T R E S S E S   I N   B E A M   E L E M E N T S        ( C B E A M )\n',
             '                    STAT DIST/\n',

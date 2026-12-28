@@ -48,7 +48,8 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
                   build_dataframe: bool=False, skip_undefined_matrices: bool=True,
                   mode: str='msc', log: SimpleLogger=None, debug: bool=True,
                   debug_file: Optional[PathLike]=None,
-                  encoding: Optional[str]=None):
+                  encoding: Optional[str]=None,
+                  stop_on_unparsed_geom_card: bool=False):
     """
     Creates the OP2 object without calling the OP2 class.
 
@@ -71,7 +72,7 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
         should the bdf be cross referenced (default=True)
     build_dataframe : bool; default=False
         builds a pandas DataFrame for op2 objects
-    skip_undefined_matrices : bool; default=False
+    skip_undefined_matrices : bool; default=True
          True : prevents matrix reading crashes
     log : Log()
         a logging object to write debug messages to
@@ -95,6 +96,7 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
 
     """
     model = OP2Geom(log=log, debug=debug, debug_file=debug_file, mode=mode)
+    model.stop_on_unparsed_geom_card = stop_on_unparsed_geom_card
     model.set_subcases(subcases)
     model.include_exclude_results(exclude_results=exclude_results,
                                   include_results=include_results)
@@ -395,7 +397,7 @@ class OP2Geom(BDF, OP2GeomCommon):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 

@@ -1,4 +1,5 @@
 import unittest
+from io import StringIO
 import numpy as np
 from pyNastran.bdf.bdf import BDF, CaseControlDeck
 from pyNastran.bdf.mesh_utils.forces_moments import get_load_arrays
@@ -28,6 +29,15 @@ class TestBDFInterface(unittest.TestCase):
         cards = model.get_cards_by_card_types(card_types, reset_type_to_slot_map=True,
                                               stop_on_missing_card=False)
         assert cards == {'GRID' : []}, cards
+
+        # card_count has ENDDATA, but it's not a card, so it's skipped
+        model2 = BDF(debug=None)
+        model2.read_bdf(StringIO('CEND\nBEGIN BULK\nGRID,1,,0.,0.,0.\nENDDATA\n'),
+                        punch=False)
+        assert 'ENDDATA' in model2.card_count, model2.card_count
+        cards = model2.get_cards_by_card_types(list(model2.card_count))
+        assert [card.nid for card in cards['GRID']] == [1], cards
+        assert 'ENDDATA' not in cards, cards
         #-------------------------------------------------------
         model.add_grid(10, [0., 1., 2.])
 

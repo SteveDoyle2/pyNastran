@@ -104,14 +104,15 @@ PLATE_STRESS_STRAIN_KEYS = [
 COMP_PLATE_STRESS_STRAIN_KEYS = BASE_STRESS_STRAIN
 
 
-def cmd_line_flutter_combine(argv=None, quiet: bool=False, log=None):
+def cmd_line_envelope(argv=None, quiet: bool=False, log=None) -> None:
+    """the interface to ``op2 envelope`` on the command line"""
     import sys
     if argv is None:
         argv = sys.argv
 
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('modal_combine', help='')
+    parser.add_argument('envelope', help='')
     parser.add_argument('bdf_filename', help='input bdf')
     parser.add_argument('op2_filename', help='input op2')
 
@@ -607,10 +608,10 @@ def envelope(
         results_dict,
         (
             ctria3_comp_eids,
-            ctria6_comp_eids,
-            ctriar_comp_eids,
             cquad4_comp_eids,
+            ctria6_comp_eids,
             cquad8_comp_eids,
+            ctriar_comp_eids,
             cquadr_comp_eids,
         ),
         _fill_comp_plate_list,
@@ -1434,7 +1435,7 @@ def _envelope_corner_stress_strain(
         nsubcase_obj = len(subcases)
         if nsubcase_obj == 0:
             warnings.warn(f"no results for {obj_name}")
-            break
+            continue
 
         neid_obj = len(eids)
         solid_data = np.full((nsubcase_obj, neid_obj), np.nan, dtype=dtype)
@@ -1476,7 +1477,7 @@ def _envelope_stress_strain(
         nsubcase_obj = len(subcases)
         if nsubcase_obj == 0:
             warnings.warn(f"no results for {obj_name}")
-            break
+            continue
 
         neid_obj = len(eids)
         comp_data = np.full((nsubcase_obj, neid_obj), np.nan, dtype=dtype)

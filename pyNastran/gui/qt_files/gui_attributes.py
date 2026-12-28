@@ -14,7 +14,7 @@ from vtkmodules.vtkRenderingCore import (
 from vtkmodules.vtkRenderingLOD import vtkLODActor
 
 from qtpy import QtGui
-from qtpy.QtWidgets import QMainWindow, QAction
+from qtpy.QtWidgets import QMainWindow, QAction, QMenu
 
 try:
     import matplotlib
@@ -36,11 +36,15 @@ from pyNastran.gui.qt_files.group_actions import GroupActions
 from pyNastran.gui.qt_files.mouse_actions import MouseActions
 from pyNastran.gui.qt_files.load_actions import LoadActions
 from pyNastran.gui.qt_files.mark_actions import MarkActions
+from pyNastran.gui.qt_files.visibility_actions import VisibilityActions
 from pyNastran.gui.utils.qt.pydialog import make_font
 
 from pyNastran.gui.menus.legend.legend_object import LegendObject
 from pyNastran.gui.menus.highlight.highlight_object import HighlightObject, MarkObject
 from pyNastran.gui.menus.preferences.preferences_object import PreferencesObject
+from pyNastran.gui.menus.model_browser.model_browser_object import ModelBrowserObject
+from pyNastran.gui.menus.goto_id import GoToIdObject
+from pyNastran.gui.menus.model_check.model_check import ModelCheckObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
 if IS_MATPLOTLIB:
@@ -51,7 +55,9 @@ if IS_MATPLOTLIB and DEV:
     IS_CUTTING_PLANE = True
 
 from pyNastran.gui.menus.clipping.clipping_object import ClippingObject
+from pyNastran.gui.menus.calculator.calculator_object import CalculatorObject
 from pyNastran.gui.menus.camera.camera_object import CameraObject
+from pyNastran.gui.menus.trajectory.trajectory_object import TrajectoryObject
 from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import (
     EditGeometryPropertiesObject)
 
@@ -137,13 +143,19 @@ class GuiAttributes:
         self.mouse_actions = MouseActions(self)
         self.load_actions = LoadActions(self)
         self.mark_actions = MarkActions(self)
+        self.visibility_actions = VisibilityActions(self)
 
         self.legend_obj = LegendObject(self)
         self.camera_obj = CameraObject(self)
+        self.trajectory_obj = TrajectoryObject(self)
         self.clipping_obj = ClippingObject(self)
+        self.calculator_obj = CalculatorObject(self)
         self.highlight_obj = HighlightObject(self)
         self.mark_obj = MarkObject(self)
         self.preferences_obj = PreferencesObject(self)
+        self.model_browser_obj = ModelBrowserObject(self)
+        self.goto_id_obj = GoToIdObject(self)
+        self.model_check_obj = ModelCheckObject(self)
         if IS_CUTTING_PLANE:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
@@ -155,6 +167,8 @@ class GuiAttributes:
         self.min_max_actors = []
 
         self.glyph_scale_factor = 1.0
+        # mean element edge length; sizes the shell normal arrows
+        self.dim_mean = 1.0
         self.html_logging = False
 
         # the result type being currently shown
@@ -165,7 +179,14 @@ class GuiAttributes:
         self.obj_names = []
         self.case_keys = []
         self.res_widget: ResultsSidebar = res_widget
-        self._show_flag = True
+        # the main model element mask (see GuiCommon.show_ids_mask);
+        # selection is None until a group/region hides something
+        self.selection = None
+        self._mask_key = None
+        self._mask_ids = None
+        # 0-based points used by the shown cells; None -> all
+        self._mask_point_ids = None
+        self._glyph_point_extract = None
         self.observers = {}
 
         # the gui is actually running
@@ -195,6 +216,11 @@ class GuiAttributes:
 
         # window variables
         self._modify_groups_window_shown = False
+        # the actors of the groups with is_visible=True (see group_actors.py)
+        self.group_actors: dict[str, Any] = {}
+        # the grid_mapper ModifiedEvent observer that keeps the use_fringe
+        # group actors on the fringe's lookup table (None: no observer)
+        self.group_fringe_observer: Optional[int] = None
         #self._label_window = None
         #-------------
         # inputs dict
@@ -212,6 +238,8 @@ class GuiAttributes:
 
         self.infile_name = None
         self.out_filename = None
+        #: every results file loaded onto the current geometry (in load order)
+        self.results_filenames: list[str] = []
 
         # file
         self.menu_bar_format = None
@@ -226,6 +254,8 @@ class GuiAttributes:
         self.icase_disp = None
         self.icase_vector = None
         self.icase_fringe = None
+        # the last sidebar settings applied to a result (see _set_case)
+        self.active_sidebar_kwargs: dict[str, Any] = {}
 
         self.nnodes = 0
         self.nelements = 0
@@ -236,11 +266,26 @@ class GuiAttributes:
         self.checkables = []
         self.actions: dict[str, QAction] = {}
         self.modules = {}
+        # Tools menu: group name (e.g., 'nastran' or a plugin name) -> action names
+        self.tools_menu_groups: dict[str, list[str]] = {}
+        # Tools menu action name -> formats it applies to; () -> all formats
+        self.tools_menu_formats: dict[str, tuple[str, ...]] = {}
+        # Tools menu group action name -> the menu it's in ('tools', 'view', ...,
+        # or a plugin-made top-level menu's text); see menus/menu_layout.py
+        self.tools_menu_locations: dict[str, str] = {}
+        # the built-in menus: layout key ('file', 'view', ...) -> (QMenu/QToolBar, items)
+        self.base_menu_items: dict[str, tuple[Any, list[Any]]] = {}
+        # what each menu holds now (update_menus only refills a changed menu)
+        self.applied_menu_layout: dict[str, Any] = {}
+        # plugin-made top-level menus: text -> QMenu
+        self.plugin_menus: dict[str, Any] = {}
 
         # actor_slots
         self.corner_text_actors: dict[int, vtkTextActor] = {}
         self.geometry_actors = {}
         self.alt_grids = {}  # additional grids
+        # name -> vtkLookupTable of an alt grid colored by cell values
+        self.alt_grid_lookup_tables = {}
 
         # coords
         self.transform = {}
@@ -265,6 +310,18 @@ class GuiAttributes:
         self.eid_maps: dict[str, dict[int, int]] = {}
         self.name = 'main'
         self.models = {}
+        # {point actor name: (its alt grid, vtkGlyph3D)} while drawn as scaled
+        # spheres (see pyNastran.gui.utils.vtk.point_scaling)
+        self.point_glyphs: dict[str, tuple] = {}
+        # screenshot magnification for the screen-scaled point spheres
+        # (see pyNastran.gui.utils.vtk.screen_scale)
+        self.screen_scale_magnify = 1.0
+        # {point actor name: its point-color legend (vtkScalarBarActor)}
+        self.point_legends: dict[str, Any] = {}
+        # {actor name: ShellThicknessData} and active 3D extruded grids
+        # (see pyNastran.gui.utils.vtk.shell_thickness)
+        self.shell_thickness_data: dict[str, Any] = {}
+        self.shell_thickness_grids: dict[str, Any] = {}
 
         #if not isinstance(res_widget, MockResWidget):
             #if qt_version == 5:
@@ -289,6 +346,26 @@ class GuiAttributes:
         self.color_function_black = vtkColorTransferFunction()
         self.color_function_black.AddRGBPoint(0.0, 0.0, 0.0, 0.0)
         self.color_function_black.AddRGBPoint(1.0, 0.0, 0.0, 0.0)
+
+    @property
+    def cfd_regions_obj(self):
+        """
+        the CFD Regions plugin (``CfdRegionsObject``); None if it isn't loaded
+
+        Notes
+        -----
+        It's a plugin (``pyNastran/gui/plugins/__init__.py``), so the core
+        GUI must handle None (e.g., the cart3d/fluent loaders skip it).
+        """
+        return self.modules.get('cfd_regions')
+
+    @property
+    def contact_display_obj(self):
+        """
+        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastranv);
+        None if it isn't loaded
+        """
+        return self.modules.get('contact_display')
 
     @property
     def geometry_properties(self):
@@ -721,7 +798,9 @@ class GuiAttributes:
         if show_msg:
             self.log_command(txt)
         try:
-            exec(txt, sys._getframe().f_locals)
+            # Python 3.13 (PEP 667): f_locals is a proxy and exec needs a
+            # dict; the copy still has self, so scripts can use it
+            exec(txt, dict(sys._getframe().f_locals))
         except TypeError as error:
             self.log_error('\n' + ''.join(traceback.format_stack()))
             #traceback.print_exc(file=self.log_error)
@@ -860,7 +939,7 @@ class GuiAttributes:
                          arrow_scale: float=1.,
                          data_format: str='%.0f',
                          is_low_to_high: bool=True,
-                         is_discrete: bool=True,
+                         is_discrete: Optional[bool]=None,
                          is_horizontal: bool=True,
                          nlabels: Optional[int]=None,
                          labelsize: Optional[int]=None,
@@ -895,7 +974,8 @@ class GuiAttributes:
                           ncolors: Optional[int]=None,
                           colormap: Optional[str]=None,
                           is_horizontal: Optional[bool]=None,
-                          is_shown: bool=True) -> None:
+                          is_shown: bool=True,
+                          labels: Optional[dict[int, str]]=None) -> None:
         """
         Updates the Scalar Bar
 
@@ -921,6 +1001,8 @@ class GuiAttributes:
                 red-green-blue array
         is_shown : bool
             show the scalar bar
+        labels : dict[int, str]; default=None
+            string labels of an integer (categorical) result
 
         """
         if colormap is None:
@@ -937,7 +1019,7 @@ class GuiAttributes:
                           ncolors=ncolors, colormap=colormap,
                           is_low_to_high=self.legend_obj.is_low_to_high,
                           is_horizontal=is_horizontal,
-                          is_shown=is_shown)
+                          is_shown=is_shown, labels=labels)
 
     #---------------------------------------------------------------------------
     def create_global_axes(self, dim_max: float) -> None:
@@ -1070,7 +1152,7 @@ class GuiAttributes:
             scalar_range = self.grid_selected.GetScalarRange()
             self.grid_mapper.ScalarVisibilityOn()
             self.grid_mapper.SetScalarRange(scalar_range)
-            self.grid_mapper.SetLookupTable(self.color_function)
+            self.scalar_bar.apply_to_mapper(self.grid_mapper)
 
             self.edge_actor = vtkLODActor()
             self.edge_actor.DragableOff()
@@ -1133,6 +1215,15 @@ class GuiAttributes:
         self.load_actions.on_load_results(out_filename=out_filename)
 
     @start_stop_performance_mode
+    def add_results(self, form: list[tuple[Any, ...]], update: bool=True) -> list[int]:
+        """
+        Adds result cases (with folders) to the Results sidebar; see
+        ``LoadActions.add_results``
+
+        Returns the new case ids (use with ``cycle_results_explicit``).
+        """
+        return self.load_actions.add_results(form, update=update)
+
     def on_load_custom_results(self,
                                out_filename=None, restype=None,
                                stop_on_failure: bool=False) -> None:
@@ -1253,13 +1344,7 @@ class GuiAttributes:
         self.settings.font_size = font_size
         font = make_font(self.settings.font_size, is_bold=False)
         self.setFont(font)
-
-        if isinstance(self, QMainWindow):
-            #self.toolbar.setFont(font)
-            self.menu_file.setFont(font)
-            self.menu_view.setFont(font)
-            self.menu_window.setFont(font)
-            self.menu_help.setFont(font)
+        self.set_menu_font(font)
 
         self.legend_obj.set_font_size(font_size)
         self.camera_obj.set_font_size(font_size)
@@ -1274,10 +1359,28 @@ class GuiAttributes:
         if hasattr(self, 'shear_moment_torque_obj'):
             self.shear_moment_torque_obj.set_font_size(font_size)
         self.edit_geometry_properties_obj.set_font_size(font_size)
+        if hasattr(self, 'update_plugin_preferences'):
+            self.update_plugin_preferences()
 
         #self.menu_scripts.setFont(font)
         self.log_command(f'self.settings.on_set_font_size({font_size})')
         return False
+
+    def set_menu_font(self, font: QtGui.QFont) -> None:
+        """
+        Applies the font to the menu bar and every menu (File, Tools, plugin menus, ...)
+
+        Notes
+        -----
+        QMenuBar and QMenu have class-specific application fonts (e.g., from
+        the Windows theme), so they don't inherit the main window's font and
+        must be set explicitly.
+        """
+        if not isinstance(self, QMainWindow) or not hasattr(self, 'menubar'):
+            return
+        self.menubar.setFont(font)
+        for menu in self.findChildren(QMenu):
+            menu.setFont(font)
 
     def make_cutting_plane(self, data) -> None:
         model_name = data['model_name']
@@ -1290,6 +1393,13 @@ class GuiAttributes:
         unused_zaxis_xyz = self.model.coords[cid_zaxis].transform_node_to_global(zaxis)
 
     #---------------------------------------------------------------------------
+    def get_result_labels(self, icase: Optional[int]) -> Optional[dict[int, str]]:
+        """string labels {code: label} of a categorical result case (None = numeric)"""
+        if icase is None or icase not in self.case_keys:
+            return None
+        obj, (i, name) = self.result_cases[icase]
+        return obj.get_labels(i, name) if hasattr(obj, 'get_labels') else None
+
     def get_result_by_xyz_cell_id(self, node_xyz: np.ndarray,
                                   cell_id: int,
                                   icase: Optional[int]=None) -> tuple[str, Any, int, np.ndarray]:
@@ -1466,9 +1576,21 @@ class GuiAttributes:
         self.tool_actions.turn_corner_text_on()
 
     @start_stop_performance_mode
-    def export_case_data(self, icases=None) -> None:
-        """exports CSVs of the requested cases"""
-        self.tool_actions.export_case_data(icases=icases)
+    def export_case_data(self, icases: int | str | list[int | str] | None=None,
+                         csv_filename: Optional[str]=None,
+                         **options: Any) -> list[str]:
+        """
+        Exports result cases to CSV; see ``ToolActions.export_case_data``
+
+        >>> self.export_case_data('Displacement', 'disp.csv', transform=1,
+        ...                       methods=['Tx', 'Ty'], derivation='Magnitude')
+        """
+        return self.tool_actions.export_case_data(
+            icases=icases, csv_filename=csv_filename, **options)
+
+    def on_export_case_csv(self, icase: int) -> str:
+        """right click -> Export Case; see ``ToolActions.on_export_case_csv``"""
+        return self.tool_actions.on_export_case_csv(icase)
 
     @start_stop_performance_mode
     def on_load_user_geom(self, csv_filename=None, name=None, color=None) -> None:
@@ -1522,6 +1644,12 @@ class GuiAttributes:
         return is_failed
 
     @start_stop_performance_mode
+    def on_export_recipe(self, json_filename=None) -> bool:
+        is_failed = self.tool_actions.on_export_recipe(
+            json_filename=json_filename)
+        return is_failed
+
+    @start_stop_performance_mode
     def on_load_csv_points(self, csv_filename: Optional[PathLike]=None,
                            name: Optional[str]=None,
                            color: Optional[list[float]]=None) -> bool:
@@ -1563,8 +1691,11 @@ class GuiAttributes:
         return self.group_actions.create_groups_by_property_id()
 
     def create_groups_by_model_group(self) -> int:
-        if hasattr(self, 'model') and hasattr(self.model, 'model_groups'):
-            return self.group_actions.create_groups_by_model_group(self.model.model_groups)
+        """Creates a group for each ``$ group:`` comment in the loaded deck."""
+        # self.model is a dict lookup, so hasattr would raise a KeyError
+        model = self.models.get(self.name)
+        if hasattr(model, 'model_groups'):
+            return self.group_actions.create_groups_by_model_group(model.model_groups)
         return 0
 
     #---------------------------------------------------------------------------
@@ -1630,7 +1761,8 @@ class GuiAttributes:
         """sets the main/toggle actors to wirefreme"""
         self.view_actions.on_wireframe()
 
-    def on_take_screenshot(self, fname=None, magnify=None, show_msg=True):
+    def on_take_screenshot(self, fname=None, magnify=None, show_msg=True,
+                           jpeg_quality: Optional[int]=None):
         """
         Take a screenshot of a current view and save as a file
 
@@ -1644,9 +1776,12 @@ class GuiAttributes:
             int : resolution increase factor
         show_msg : bool; default=True
             log the command
+        jpeg_quality : int; default=None -> the writer's default (95)
+            the JPEG quality in [0, 100] (only used for .jpg/.jpeg)
 
         """
-        self.tool_actions.on_take_screenshot(fname=fname, magnify=magnify, show_msg=show_msg)
+        self.tool_actions.on_take_screenshot(fname=fname, magnify=magnify, show_msg=show_msg,
+                                             jpeg_quality=jpeg_quality)
 
     def get_camera_data(self):
         """see ``set_camera_data`` for arguments"""
@@ -1660,36 +1795,8 @@ class GuiAttributes:
         """
         Sets the current camera
 
-        Parameters
-        ----------
-        camera_data : dict[key] : value
-            defines the camera
-            position : (float, float, float)
-                where am I is xyz space
-            focal_point : (float, float, float)
-                where am I looking
-            view_angle : float
-                field of view (angle); perspective only?
-            view_up : (float, float, float)
-                up on the screen vector
-            clip_range : (float, float)
-                start/end distance from camera where clipping starts
-            parallel_scale : float
-                ???
-            parallel_projection : bool (0/1)
-                flag?
-                TODO: not used
-            distance : float
-                distance to the camera
-
-        i_vector = focal_point - position
-        j'_vector = view_up
-
-        use:
-           i x j' -> k
-           k x i -> j
-           or it's like k'
-
+        see ``CameraObject.on_set_camera_data`` for the keys
+        (position, focal_point, view_up are required)
         """
         self.camera_obj.on_set_camera_data(camera_data, show_log=show_log)
 

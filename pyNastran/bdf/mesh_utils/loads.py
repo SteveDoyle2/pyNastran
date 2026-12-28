@@ -13,6 +13,10 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.utils import get_xyz_cid0_dict, transform_load
 from pyNastran.bdf.cards.loads.static_loads import update_pload4_vector, PLOAD, PLOAD2, PLOAD4
+from pyNastran.femutils.inertia_relief import rforce_alpha_operator, skew_stack
+
+SOLID_TYPES = {'CTETRA', 'CPENTA', 'CPYRAM', 'CHEXA'}
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf import (
@@ -20,7 +24,8 @@ if TYPE_CHECKING:  # pragma: no cover
         CBAR, CQUAD4, CTRIA3,
         PLOAD1, PLOAD2, PLOAD4,
         FORCE, FORCE1, FORCE2,
-        MOMENT, MOMENT1, MOMENT2, SLOAD)
+        MOMENT, MOMENT1, MOMENT2, SLOAD,
+        GRAV, RFORCE)
     FgLoad = (PLOAD | PLOAD2 | PLOAD4 |
               FORCE | FORCE1 | FORCE2 |
               MOMENT | MOMENT1 | MOMENT2 | SLOAD)
@@ -36,6 +41,7 @@ def sum_forces_moments(model: BDF,
                        cid: int=0,
                        include_grav: bool=False,
                        xyz_cid0: Optional[dict[int, NDArray3float]]=None,
+                       include_rforce: bool=False,
                        ) -> tuple[NDArray3float, NDArray3float]:
     """
     Sums applied forces & moments about a reference point p0 for all
@@ -44,7 +50,8 @@ def sum_forces_moments(model: BDF,
     Considers:
       - FORCE, FORCE1, FORCE2
       - MOMENT, MOMENT1, MOMENT2
-      - PLOAD, PLOAD2, PLOAD4
+      - PLOAD, PLOAD1 (CBAR/CBEAM), PLOAD2, PLOAD4
+      - GRAV, RFORCE (with include_grav / include_rforce)
       - LOAD
 
     Parameters
@@ -58,9 +65,14 @@ def sum_forces_moments(model: BDF,
     cid : int; default=0
         the coordinate system for the summation
     include_grav : bool; default=False
-        includes gravity in the summation (not supported)
+        includes GRAV loads; off by default because it lumps the model mass
+        to the grids, which is slow on large models
     xyz_cid0 : None / dict[int] = (3, ) ndarray
         the nodes in the global coordinate system
+    include_rforce : bool; default=False
+        includes RFORCE loads (same cost as include_grav).  GRAV and RFORCE
+        use the lumped grid mass (see ``get_grid_mass_blocks``), matching
+        Nastran's OLOAD, including PARAM,WTMASS and CONM2 offsets/inertia.
 
     Returns
     -------
@@ -89,6 +101,8 @@ def sum_forces_moments(model: BDF,
     xyz = get_xyz_cid0_dict(model, xyz_cid0=xyz_cid0)
 
     unsupported_types = set()
+    mass_blocks = None
+    xyz_grid = None
     for load, scale in zip(loads, scale_factors):
         #if load.type not in ['FORCE1']:
             #continue
@@ -180,17 +194,15 @@ def sum_forces_moments(model: BDF,
         elif load.type == 'PLOAD4':
             _pload4_total(loadcase_id, load, scale, xyz, F, M, xyz_ref)
 
-        elif load.type == 'GRAV':
-            if include_grav:  # this will be super slow
-                gravity = load.GravityVector() * scale
-                for eid, elem in model.elements.items():
-                    centroid = elem.Centroid()
-                    mass = elem.Mass()
-                    r = centroid - xyz_ref
-                    f = mass * gravity
-                    m = np.cross(r, f)
-                    F += f
-                    M += m
+        elif load.type in {'GRAV', 'RFORCE'}:
+            if (load.type == 'GRAV' and not include_grav) or (
+                    load.type == 'RFORCE' and not include_rforce):
+                continue
+            if mass_blocks is None:  # lump the mass once (slow)
+                unused_nids, xyz_grid, mass_blocks = get_grid_mass_blocks(model, xyz)
+            f, m = _mass_load_total(load, scale, xyz, xyz_grid, mass_blocks, xyz_ref)
+            F += f
+            M += m
         else:
             # we collect them so we only get one print
             unsupported_types.add(load.type)
@@ -208,145 +220,181 @@ def sum_forces_moments(model: BDF,
 
 
 def _pload1_total(model: BDF, loadcase_id: int, load: PLOAD1,
-                  scale: float, xyz: np.ndarray,
+                  scale: float, xyz: dict[int, np.ndarray],
                   F: np.ndarray, M: np.ndarray,
                   xyz_ref: np.ndarray) -> None:
-    """helper method for ``sum_forces_moments``"""
-    elem = load.eid_ref
-    if elem.type in ['CBAR', 'CBEAM']:
-        _pload1_bar_beam(model, loadcase_id, load, elem, scale, xyz, F, M, xyz_ref)
-    elif elem.type == 'CBEND':
-        model.log.warning('case=%s etype=%r loadtype=%r not supported' % (
-            loadcase_id, elem.type, load.type))
-    else:
-        raise RuntimeError('element.type=%r is not a CBAR, CBEAM, or CBEND' % elem.type)
+    """helper method for ``sum_forces_moments``; F and M are updated in place"""
+    out = get_pload1_nodal_loads(model, load, scale, xyz, loadcase_id=loadcase_id)
+    if out is None:
+        return
+    nids, forces, moments = out
+    for nid, force, moment in zip(nids, forces, moments):
+        F += force
+        M += np.cross(xyz[nid] - xyz_ref, force) + moment
 
 
 def _pload1_elements(model: BDF, loadcase_id: int,
                      load: PLOAD1, scale: float, eids: list[int],
-                     xyz: np.ndarray, F: np.ndarray, M: np.ndarray,
+                     xyz: dict[int, np.ndarray], F: np.ndarray, M: np.ndarray,
                      xyz_ref: np.ndarray) -> None:
     """helper method for ``sum_forces_moments_elements``"""
-    #elem = model.elements[load.eid]
-    elem = load.eid_ref
-    if elem.eid not in eids:
+    if load.Eid() not in eids:
         return
     _pload1_total(model, loadcase_id, load, scale, xyz, F, M, xyz_ref)
 
 
-def _pload1_bar_beam(model: BDF, unused_loadcase_id: int,
-                     load: PLOAD1, elem: CBAR, scale: float,
-                     xyz: dict[int, np.ndarray], F: np.ndarray, M: np.ndarray,
-                     xyz_ref: np.ndarray) -> None:
+PLOAD1_BASIC_DIRECTIONS = {
+    'FX': np.array([1., 0., 0.]), 'MX': np.array([1., 0., 0.]),
+    'FY': np.array([0., 1., 0.]), 'MY': np.array([0., 1., 0.]),
+    'FZ': np.array([0., 0., 1.]), 'MZ': np.array([0., 0., 1.]),
+}
+
+
+def get_pload1_nodal_loads(model: BDF, load: PLOAD1, scale: float,
+                           xyz: Optional[dict[int, np.ndarray]]=None,
+                           loadcase_id: int=0,
+                           ) -> Optional[tuple[list[int], np.ndarray, np.ndarray]]:
     """
-    helper method for ``sum_forces_moments`` and ``sum_forces_moments_elements``
+    Gets statically equivalent end-node loads for a PLOAD1 on a CBAR/CBEAM.
+
+    Parameters
+    ----------
+    model : BDF
+        the cross-referenced model
+    load : PLOAD1
+        the load
+    scale : float
+        the LOAD/LSEQ scale factor on the PLOAD1
+    xyz : dict[nid] = (3, ) float ndarray; default=None
+        the node locations in the basic frame; None -> GRID.get_position()
+    loadcase_id : int; default=0
+        used in warning messages
+
+    Returns
+    -------
+    None
+        the element type is not supported (CBEND); a warning is logged
+    nids : [nid_a, nid_b]
+        the end nodes (GA, GB)
+    forces : (2, 3) float ndarray
+        the forces at GA/GB in the basic frame
+    moments : (2, 3) float ndarray
+        the moments at GA/GB in the basic frame
+
+    Notes
+    -----
+    Implements the NX QRG PLOAD1 remarks:
+     - X2 == X1: concentrated load P1 at X1 (P2 unused)
+     - X2 != X1: linear intensity P1 at X1 to P2 at X2, per unit length.
+       A blank P2 on the card is 0.0 in Nastran.
+     - LE/LEPR: X is a distance; FR/FRPR: X is a fraction of the length
+     - LEPR/FRPR on a distributed FX..MZ load: the intensity is per
+       projected length, so the total is scaled by sin(theta) =
+       sqrt(1 - (ihat . d)^2), where theta is the angle between the
+       element axis and the load direction (QRG: P1 (X2-X1) cos(alpha)).
+       Projection is ignored for element (FXE..MZE) and concentrated loads.
+     - element directions: x = GA->GB including offsets, y/z from v
+
+    The load acts on the line between the offset ends (A + WA, B + WB).
+    It is split to the ends with the lever rule (fraction s from end A):
+    F_a = int(p (1 - s)), F_b = int(p s), so the total force and the moment
+    about any point are exact.  This is not the consistent finite-element
+    load vector (no fixed-end moments), so element forces/displacements
+    from these loads are not exact; the resultant (OLOAD/SPC sum) is.
+
+    TODO: CBEND is not supported.
+    TODO: CBEAM loads act on the shear center line (QRG remark 14);
+          the shear center offset is ignored.
+
     """
-    p1 = load.p1 * scale
-    p2 = load.p2 * scale
+    elem = load.eid_ref
+    if elem.type not in {'CBAR', 'CBEAM'}:
+        if elem.type == 'CBEND':
+            model.log.warning(f'case={loadcase_id} etype={elem.type!r} '
+                              f'loadtype={load.type!r} not supported')
+            return None
+        raise RuntimeError(f'element.type={elem.type!r} is not a CBAR, CBEAM, or CBEND')
 
-    nodes = elem.node_ids
-    n1, n2 = xyz[nodes[0]], xyz[nodes[1]]
-    n1 += elem.wa
-    n2 += elem.wb
+    nid_a, nid_b = elem.node_ids
+    if xyz is None:
+        xyz_a = elem.nodes_ref[0].get_position()
+        xyz_b = elem.nodes_ref[1].get_position()
+    else:
+        xyz_a = xyz[nid_a]
+        xyz_b = xyz[nid_b]
 
-    bar_vector = n2 - n1
-    L = np.linalg.norm(bar_vector)
-    try:
-        Ldir = bar_vector / L
-    except Exception:
-        msg = 'Length=0.0; nid1=%s nid2=%s\n' % (nodes[0], nodes[1])
-        msg += '%s%s' % (str(elem.nodes[0]), str(elem.nodes[1]))
-        raise FloatingPointError(msg)
+    # v, wa, wb are in the basic frame (OFFT respected)
+    is_failed, (v, unused_ihat, unused_jhat, unused_khat, wa, wb) = elem.get_axes(model)
+    if is_failed:
+        raise RuntimeError(f'cannot get the axes for PLOAD1 on:\n{elem}')
+    wa = np.asarray(wa, dtype='float64')
+    wb = np.asarray(wb, dtype='float64')
+    end_a = xyz_a + wa
+    end_b = xyz_b + wb
+    bar_vector = end_b - end_a
+    length = np.linalg.norm(bar_vector)
+    if length == 0.0:
+        raise FloatingPointError(f'Length=0.0; nid1={nid_a} nid2={nid_b}\n{elem}')
+    ihat = bar_vector / length
 
-    if load.scale == 'FR':  # x1, x2 are fractional lengths
+    load_type = load.Type
+    if load_type in PLOAD1_BASIC_DIRECTIONS:
+        direction = PLOAD1_BASIC_DIRECTIONS[load_type]
+    else:
+        khat = np.cross(ihat, v)
+        khat /= np.linalg.norm(khat)
+        jhat = np.cross(khat, ihat)
+        axis = load_type[1]
+        if load_type not in {'FXE', 'FYE', 'FZE', 'MXE', 'MYE', 'MZE'}:
+            raise NotImplementedError(
+                f'PLOAD1: Type={load_type!r} is not supported.\n'
+                'Use [FX, FXE, FY, FYE, FZ, FZE, MX, MXE, MY, MYE, MZ, MZE]')
+        direction = {'X': ihat, 'Y': jhat, 'Z': khat}[axis]
+
+    load_scale = load.scale
+    if load_scale in {'FR', 'FRPR'}:
         x1 = load.x1
         x2 = load.x2
-        #compute_fx = False
-    elif load.scale == 'LE':  # x1, x2 are actual lengths
-        x1 = load.x1 / L
-        x2 = load.x2 / L
-    elif load.scale == 'LEPR':
-        model.log.warning('PLOAD1: LEPR continue')
-        return
-        #msg = 'scale=%r is not supported.  Use "FR", "LE".' % load.scale
-        #raise NotImplementedError(msg)
-    elif load.scale == 'FRPR':
-        model.log.warning('PLOAD1: FRPR continue')
-        return
-        #msg = 'scale=%r is not supported.  Use "FR", "LE".' % load.scale
-        #raise NotImplementedError(msg)
+    elif load_scale in {'LE', 'LEPR'}:
+        x1 = load.x1 / length
+        x2 = load.x2 / length
     else:
-        msg = 'PLOAD1: scale=%r is not supported.  Use "FR", "LE".' % load.scale
-        raise NotImplementedError(msg)
+        raise NotImplementedError(f'PLOAD1: scale={load_scale!r} is not supported.  '
+                                  'Use "FR", "LE", "FRPR", "LEPR".')
+    if x1 > x2:
+        raise ValueError(f'PLOAD1: x1={load.x1} > x2={load.x2}\n{load}')
 
-    # FY - force in basic coordinate system
-    # FR - fractional;
-    assert x1 <= x2, 'x1=%s x2=%s' % (x1, x2)
-    if x1 != x2:
-        # continue
-        if load.type not in ['FX', 'FY', 'FZ']:
-            model.log.warning('PLOAD1 x1 != x2 continue; x1=%s x2=%s; scale=%r\n%s%s' % (
-                x1, x2, load.scale, str(elem), str(load)))
-            return
-        model.log.warning('check this...PLOAD1 x1 != x2; x1=%s x2=%s; scale=%r\n%s%s' % (
-            x1, x2, load.scale, str(elem), str(load)))
-
-        # y = (y2-y1)/(x2-x1)*(x-x1) + y1
-        # y = (y2-y1) * (x-x1)/(x2-x1) + y1
-        # y = y2*(x-x1)/(x2-x1) + y1*(1-(x-x1)/(x2-x1))
-        # y = y2 * r + y1 * (1-r)
-        # r = (x-x1)/(x2-x1)
-        #
-        # y = y2 * r + y1 - y1 * r
-        # yi = y2 * ri + y1 * x + y1 * ri
-        # yi = y2 * ri + y1 * (x2-x1) + y1 * ri
-        #
-        # ri = integral(r)
-        # ri = 1/(x2-x1) * (0.5) * (x1-x2)**2
-        #
-        # yi = integral(y)
-        # yi = y2 * ri + y1 * (x2-x1) + y1 * ri
-        # ri = 1./(x2-x1) * (0.5) * (x1-x2)**2
-        # y1 = p1
-        # y2 = p2
-        # yi = y2 * ri + y1 * (x2-x1) + y1 * ri
-        # F = yi
-        if np.allclose(p1, -p2):
-            Ftotal = p1
-            x = (x1 + x2) / 2.
-        else:
-            Ftotal = L * (x2-x1) * (p1 + p2)/2.
-            Mx = L * p1 * (x2-x1)/2. + L * (p2-p1) * (2./3. * x2 + 1./3. * x1)
-            x = Mx / Ftotal
-        model.log.info('L=%s x1=%s x2=%s p1/L=%s p2/L=%s Ftotal=%s Mtotal=%s x=%s' % (
-            L, x1, x2, p1, p2, Ftotal, Mx, x))
-
-        unused_i = Ldir
-        if load.Type in ['FX', 'FY', 'FZ']:
-            r = (1. - x) * n1 + x * n2
-            #print('r=%s n1=%s n2=%s' % (r, n1, n2))
-            if load.Type == 'FX':
-                force_dir = np.array([1., 0., 0.])
-            elif load.Type == 'FY':
-                force_dir = np.array([0., 1., 0.])
-            elif load.Type == 'FZ':
-                force_dir = np.array([0., 0., 1.])
-            else:
-                raise NotImplementedError('Type=%r is not supported.  '
-                                          'Use "FX", "FY", "FZ".' % load.Type)
-
-        Fi = Ftotal * force_dir
-        Mi = np.cross(r - xyz_ref, force_dir * Ftotal)
-        F += Fi
-        M += Mi
-        model.log.info('Fi=%s Mi=%s x=%s' % (Fi, Mi, x))
+    p1 = load.p1 * scale
+    p2 = load.p2 * scale
+    if x1 == x2:
+        # concentrated load at x1 (p2 is unused)
+        total = p1
+        total_b = p1 * x1
     else:
-        _bar_eq_pload1(model, load, elem, xyz, Ldir,
-                       n1, n2,
-                       x1, x2,
-                       p1, p2,
-                       F, M, xyz_ref)
-    return
+        # linear intensity over [x1, x2]; s is the fraction from end A
+        #   total   = L * int(p ds)   = L h (p1 + p2) / 2
+        #   total_b = L * int(p s ds) = L h (p1 (2 x1 + x2) + p2 (x1 + 2 x2)) / 6
+        dx = x2 - x1
+        length_eff = length
+        if load_scale in {'LEPR', 'FRPR'} and load_type in PLOAD1_BASIC_DIRECTIONS:
+            cos_theta = ihat @ direction
+            length_eff *= np.sqrt(max(0.0, 1.0 - cos_theta ** 2))
+        total = length_eff * dx * (p1 + p2) / 2.
+        total_b = length_eff * dx * (p1 * (2 * x1 + x2) + p2 * (x1 + 2 * x2)) / 6.
+    total_a = total - total_b
+
+    forces = np.zeros((2, 3), dtype='float64')
+    moments = np.zeros((2, 3), dtype='float64')
+    if load_type[0] == 'F':
+        forces[0, :] = total_a * direction
+        forces[1, :] = total_b * direction
+        # move the force from the offset end to the grid
+        moments[0, :] = np.cross(wa, forces[0, :])
+        moments[1, :] = np.cross(wb, forces[1, :])
+    else:
+        moments[0, :] = total_a * direction
+        moments[1, :] = total_b * direction
+    return [nid_a, nid_b], forces, moments
 
 
 def sum_forces_moments_elements(model: BDF,
@@ -357,6 +405,7 @@ def sum_forces_moments_elements(model: BDF,
                                 cid: int=0,
                                 include_grav: bool=False,
                                 xyz_cid0: Optional[dict[int, NDArray3float]]=None,
+                                include_rforce: bool=False,
                                 ) -> tuple[NDArray3float, NDArray3float]:
     """
     Sum the forces/moments based on a list of nodes and elements.
@@ -378,9 +427,14 @@ def sum_forces_moments_elements(model: BDF,
     loadcase_id : int
         the LOAD=ID to analyze
     include_grav : bool; default=False
-        includes gravity in the summation (not supported)
+        includes GRAV loads; off by default because it lumps the model mass
+        to the grids, which is slow on large models
     xyz_cid0 : None / dict[int] = (3, ) ndarray
         the nodes in the global coordinate system
+    include_rforce : bool; default=False
+        includes RFORCE loads (same cost as include_grav).  GRAV and RFORCE
+        use the lumped grid mass (see ``get_grid_mass_blocks``), matching
+        Nastran's OLOAD, including PARAM,WTMASS and CONM2 offsets/inertia.
 
     Returns
     -------
@@ -392,7 +446,7 @@ def sum_forces_moments_elements(model: BDF,
     Nodal Types  : FORCE, FORCE1, FORCE2,
                    MOMENT, MOMENT1, MOMENT2,
                    PLOAD
-    Element Types: PLOAD1, PLOAD2, PLOAD4, GRAV
+    Element Types: PLOAD1, PLOAD2, PLOAD4, GRAV, RFORCE
 
     If you have a CQUAD4 (eid=3) with a PLOAD4 (sid=3) and a FORCE
     card (nid=5) acting on it, you can include the PLOAD4, but
@@ -454,6 +508,8 @@ def sum_forces_moments_elements(model: BDF,
         'CTRIA3', 'CQUAD4', 'CTRIAR', 'CQUADR',
         'CTRIA6', 'CQUAD8', 'CQUAD', 'CSHEAR'}
     skip_loads = {'QVOL'}
+    mass_blocks = None
+    xyz_grid = None
     for load, scale in zip(loads, scale_factors):
         #if load.type not in ['FORCE1']:
             #continue
@@ -601,19 +657,16 @@ def sum_forces_moments_elements(model: BDF,
         elif loadtype == 'PLOAD4':
             _pload4_elements(loadcase_id, load, scale, eids, xyz, F, M, xyz_ref)
 
-        elif loadtype == 'GRAV':
-            if include_grav:  # this will be super slow
-                g = load.GravityVector() * scale
-                for eid, elem in model.elements.items():
-                    if eid not in eids:
-                        continue
-                    centroid = elem.Centroid()
-                    mass = elem.Mass()
-                    r = centroid - xyz_ref
-                    f = mass * g
-                    m = np.cross(r, f)
-                    F += f
-                    M += m
+        elif loadtype in {'GRAV', 'RFORCE'}:
+            if (loadtype == 'GRAV' and not include_grav) or (
+                    loadtype == 'RFORCE' and not include_rforce):
+                continue
+            if mass_blocks is None:  # lump the selected mass once (slow)
+                unused_nids, xyz_grid, mass_blocks = get_grid_mass_blocks(
+                    model, xyz, eids=set(eids))
+            f, m = _mass_load_total(load, scale, xyz, xyz_grid, mass_blocks, xyz_ref)
+            F += f
+            M += m
         elif loadtype in skip_loads:
             continue
         else:
@@ -629,99 +682,6 @@ def sum_forces_moments_elements(model: BDF,
     cid0 = 0
     F2, M2 = transform_load(F, M, cid0, cid, model)
     return F2, M2
-
-
-def _bar_eq_pload1(model: BDF,
-                   load: PLOAD1,
-                   elem: CBAR,
-                   xyz: dict[int, np.ndarray],
-                   Ldir: np.ndarray,
-                   n1: int, n2: int,
-                   x1: float, x2: float,
-                   p1: float, unused_p2: float,
-                   F: np.ndarray, M: np.ndarray,
-                   xyz_ref: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """helper for ``_elements_pload1`` and ``_elementi_pload1``"""
-    v = elem.get_orientation_vector(model)
-    i = Ldir
-    ki = np.cross(i, v)
-    k = ki / np.linalg.norm(ki)
-    j = np.cross(k, i)
-
-    if load.Type in ['FX', 'FY', 'FZ']:
-        #deltaL = n2 - n1
-        r = (1 - x1) * n1 + x1 * n2
-        #print('    r =', r)
-        #print('    n1 =', n1)
-        #print('    n2 =', n2)
-        #print('    x1 =', x1)
-        #print('    1-x1 =', 1-x1)
-        #print('    deltaL =', deltaL)
-        if load.Type == 'FX' and x1 == x2:
-            force_dir = np.array([1., 0., 0.])
-        elif load.Type == 'FY' and x1 == x2:
-            force_dir = np.array([0., 1., 0.])
-        elif load.Type == 'FZ' and x1 == x2:
-            force_dir = np.array([0., 0., 1.])
-        F += p1 * force_dir
-        M += np.cross(r - xyz_ref, F)
-    elif load.Type in ['MX', 'MY', 'MZ']:
-        if load.Type == 'MX' and x1 == x2:
-            moment_dir = np.array([1., 0., 0.])
-        elif load.Type == 'MY' and x1 == x2:
-            moment_dir = np.array([0., 1., 0.])
-        elif load.Type == 'MZ' and x1 == x2:
-            moment_dir = np.array([0., 0., 1.])
-        M += p1 * moment_dir
-    elif load.Type in ['FXE', 'FYE', 'FZE']:
-        r = (1 - x1) * n1 + x1 * n2
-        #print('\n    r =', r)
-        #print('    n1 =', n1)
-        #print('    n2 =', n2)
-        #print('    x1 =', x1)
-        #print('    1-x1 =', 1-x1)
-        #print('    i    =', i)
-        #print('    j    =', j)
-        #print('    k    =', k)
-        if load.Type == 'FXE' and x1 == x2:
-            force_dir = i
-        elif load.Type == 'FYE' and x1 == x2:
-            force_dir = j
-        elif load.Type == 'FZE' and x1 == x2:
-            force_dir = k
-        #print('    force_dir =', force_dir, load.Type)
-        try:
-            F += p1 * force_dir
-        except FloatingPointError:
-            msg = 'eid = %s\n' % elem.eid
-            msg += 'i = %s\n' % Ldir
-            msg += 'force_dir = %s\n' % force_dir
-            msg += 'load = \n%s' % str(load)
-            raise FloatingPointError(msg)
-        M += np.cross(r - xyz_ref, F)
-        del force_dir
-
-    elif load.Type in ['MXE', 'MYE', 'MZE']:
-        if load.Type == 'MXE' and x1 == x2:
-            moment_dir = i
-        elif load.Type == 'MYE' and x1 == x2:
-            moment_dir = j
-        elif load.Type == 'MZE' and x1 == x2:
-            moment_dir = k
-        try:
-            M += p1 * moment_dir
-        except FloatingPointError:
-            msg = 'eid = %s\n' % elem.eid
-            msg += 'moment_dir = %s\n' % moment_dir
-            msg += 'load = \n%s' % str(load)
-            raise FloatingPointError(msg)
-        del moment_dir
-    else:
-        raise NotImplementedError(
-            'Type=%r is not supported.\n'
-            'Use [FX, FXE, FY, FYE, FZ, FZE,\n'
-            '     MX, MXE, MY, MYE, MZ, MZE]' % load.Type)
-    return F, M
 
 
 def _pload4_total(loadcase_id: int, load: PLOAD4, scale: float,
@@ -759,7 +719,12 @@ def _get_pload4_area_centroid_normal_nface(
         xyz: dict[int, np.ndarray]) -> tuple[
                 list[int], float,
                 np.ndarray, np.ndarray, int]:
-    """gets the nodes, area, face_centroid, normal, and nface"""
+    """
+    Gets the nodes, area, face_centroid, normal, and nface.
+
+    ``nodes`` are the element's node ids for shells and the loaded face's
+    corner node ids for solids.
+    """
     etype = elem.type
     if etype in ['CTRIA3', 'CTRIA6', 'CTRIAR',]:
         # triangles
@@ -779,21 +744,20 @@ def _get_pload4_area_centroid_normal_nface(
         nface = 4
 
     elif etype == 'CTETRA':
-        nodes = None
         face_acn = elem.get_face_area_centroid_normal(load.g1_ref.nid, load.g34_ref.nid)
-        unused_face, area, face_centroid, normal = face_acn
+        face, area, face_centroid, normal = face_acn
+        nodes = [elem.node_ids[i] for i in face]
         nface = 3
 
     elif etype == 'CHEXA':
-        nodes = None
         face_acn = elem.get_face_area_centroid_normal(load.g34_ref.nid, load.g1_ref.nid)
         # TODO: backwards?
         #face_acn = elem.get_face_area_centroid_normal(load.g1_ref.nid, load.g34_ref.nid)
-        unused_face, area, face_centroid, normal = face_acn
+        face, area, face_centroid, normal = face_acn
+        nodes = [elem.node_ids[i] for i in face]
         nface = 4
 
     elif etype == 'CPENTA':
-        nodes = None
         g1 = load.g1_ref.nid
         if load.g34 is None:
             face_acn = elem.get_face_area_centroid_normal(g1)
@@ -801,10 +765,10 @@ def _get_pload4_area_centroid_normal_nface(
         else:
             face_acn = elem.get_face_area_centroid_normal(g1, load.g34_ref.nid)
             nface = 4
-        unused_face, area, face_centroid, normal = face_acn
+        face, area, face_centroid, normal = face_acn
+        nodes = [elem.node_ids[i] for i in face]
     elif etype == 'CPYRAM':
         #C:\Program Files\Siemens\NX 12.0\NXNASTRAN\nxn12\nast\demo\sslv09c.dat
-        nodes = None
         g1 = load.g1_ref.nid
         g3 = load.g34_ref.nid
         nids = elem.node_ids[:5]
@@ -829,6 +793,7 @@ def _get_pload4_area_centroid_normal_nface(
             v42 = p4 - p2
             normal = np.cross(v31, v42)
             face_centroid = (p1 + p2 + p3 + p4) / 4.
+            nodes = nids[:4]
             nface = 4
         elif in13 in [(0, 1), (1, 2), (2, 3), (0, 3)]:
             # For CPYRAM element triangle faces, G1 and G3 are adjacent
@@ -838,13 +803,21 @@ def _get_pload4_area_centroid_normal_nface(
             #    2
             #  /   \
             # 1-----3
-            p1 = xyzs[in13[0]]
-            p3 = xyzs[in13[1]]
+            #
+            # Walk the base edge in element order (i -> i+1, with 3 -> 0)
+            # so the normal points into the element on all 4 side faces.
+            # Sorting the pair is wrong for the 1-4 face: (0, 3) runs
+            # against the base order and flips the normal outward.
+            ia = in13[1] if in13 == (0, 3) else in13[0]
+            ib = in13[0] if in13 == (0, 3) else in13[1]
+            p1 = xyzs[ia]
+            p3 = xyzs[ib]
             p2 = xyzs[4]  # top node
             v21 = p2 - p1  # towards the top
             v31 = p3 - p1  # towards the base
             normal = np.cross(v21, v31)
             face_centroid = (p1 + p2 + p3) / 3.
+            nodes = [nids[ia], nids[4], nids[ib]]
             nface = 3
         else:
             msg = (
@@ -882,13 +855,22 @@ def _pload4_helper(loadcase_id: int, load: PLOAD4, scale: float,
     assert len(pressures) == nface
     cid = load.Cid()
     if load.surf_or_line == 'SURF':
-        pressure = _mean_pressure_on_pload4(pressures, load, elem)
         load_dir = update_pload4_vector(load, normal, cid)
-
-        r = face_centroid - xyz_ref
-        fi = pressure * area * load_dir * scale
+        if elem.type in SOLID_TYPES:
+            # TODO: map P1-P4 to the solid face corners (P1 at G1); the
+            #       corner order isn't verified against NX, so a
+            #       non-uniform solid face uses the mean pressure
+            pressure = _mean_pressure_on_pload4(pressures, load, elem)
+            face_pressures = np.full(nface, pressure)
+        else:
+            # shells: P1-P4 are at G1-G4 (verified on NX:
+            # models/unit/pload4/cquad4.bdf, ctria3.bdf)
+            face_pressures = np.asarray(pressures, dtype='float64')
+        xyz_face = np.array([xyz[nid] for nid in nodes[:nface]])
+        p_da, p_r_da = _integrate_face_pressure(xyz_face, face_pressures)
+        fi = p_da * load_dir * scale
         #load.cid_ref.transform_to_global()
-        mi = np.cross(r, fi)
+        mi = np.cross(p_r_da - p_da * xyz_ref, load_dir) * scale
 
     elif load.surf_or_line == 'LINE':
         load_dir = update_pload4_vector(load, normal, cid)
@@ -898,6 +880,61 @@ def _pload4_helper(loadcase_id: int, load: PLOAD4, scale: float,
             load.surf_or_line, str(load))
         raise NotImplementedError(msg)
     return fi, mi
+
+
+def _integrate_face_pressure(xyz_face: np.ndarray,
+                             pressures: np.ndarray) -> tuple[float, np.ndarray]:
+    """
+    Integrates a corner-interpolated pressure over a tri/quad face.
+
+    Parameters
+    ----------
+    xyz_face : (3, 3) or (4, 3) np.ndarray
+        the corner positions in face order
+    pressures : (3,) or (4,) np.ndarray
+        the corner pressures (linear on a tri, bilinear on a quad)
+
+    Returns
+    -------
+    p_da : float
+        int(p dA)
+    p_r_da : (3,) np.ndarray
+        int(p * r dA); the moment about xyz_ref of a load in the constant
+        direction ``load_dir`` is (p_r_da - p_da * xyz_ref) x load_dir
+
+    Notes
+    -----
+    Exact for a flat face: a tri uses int(Ni Nj dA) = A (1 + delta_ij) / 12;
+    a quad uses 2x2 Gauss, which is exact because p, r and |J| are at most
+    bilinear. The force acts at the center of pressure, not the vertex
+    average (they differ for a non-parallelogram quad and for non-uniform
+    pressure). Midside nodes (CTRIA6, CQUAD8, CHEXA20, ...) are ignored,
+    so curved faces are treated as flat/bilinear.
+    """
+    nface = len(pressures)
+    if nface == 3:
+        p1, p2, p3 = xyz_face
+        area = 0.5 * np.linalg.norm(np.cross(p2 - p1, p3 - p1))
+        p_da = area * pressures.sum() / 3.
+        p_r_da = area / 12. * (pressures.sum() * xyz_face.sum(axis=0) + pressures @ xyz_face)
+        return p_da, p_r_da
+
+    assert nface == 4, nface
+    gauss = 1. / np.sqrt(3.)
+    p_da = 0.
+    p_r_da = np.zeros(3)
+    for xi in (-gauss, gauss):
+        for eta in (-gauss, gauss):
+            shape = 0.25 * np.array([
+                (1 - xi) * (1 - eta), (1 + xi) * (1 - eta),
+                (1 + xi) * (1 + eta), (1 - xi) * (1 + eta)])
+            dshape_dxi = 0.25 * np.array([-(1 - eta), (1 - eta), (1 + eta), -(1 + eta)])
+            dshape_deta = 0.25 * np.array([-(1 - xi), -(1 + xi), (1 + xi), (1 - xi)])
+            jacobian = np.linalg.norm(np.cross(dshape_dxi @ xyz_face, dshape_deta @ xyz_face))
+            p_dai = (shape @ pressures) * jacobian  # unit Gauss weights
+            p_da += p_dai
+            p_r_da += p_dai * (shape @ xyz_face)
+    return p_da, p_r_da
 
 
 def _get_area_normal(axb: np.ndarray,
@@ -1337,3 +1374,190 @@ def _add_pload(Fg: np.ndarray,
             irow = dof_map[(nid, dof+1)]
             Fg[irow] += fglobal[dof]
             #model.log.warning('PLOAD havent been verified')
+
+
+def get_grid_mass_blocks(model: BDF,
+                         xyz: dict[int, np.ndarray],
+                         eids: Optional[set[int]] = None,
+                         ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Builds the lumped (PARAM,COUPMASS,-1) 6x6 mass block at each grid.
+
+    Element mass is split equally to the element's grids (translational
+    only).  A CONM2 adds its full 6x6 block, including its offset and rotary
+    inertia.  Blocks are in the basic frame and scaled by PARAM,WTMASS.
+
+    Parameters
+    ----------
+    model : BDF
+        the cross-referenced model
+    xyz : dict[nid] = (3,) float ndarray
+        grid locations in the basic frame
+    eids : set[int]; default=None
+        only include these element/mass ids (None = all)
+
+    Returns
+    -------
+    nids : (ngrid,) int ndarray
+        the grids with mass
+    xyz_grid : (ngrid,3) float ndarray
+        their locations in the basic frame
+    mass_blocks : (ngrid,6,6) float ndarray
+        their 6x6 mass blocks
+
+    Notes
+    -----
+    - This matches how Nastran lumps mass for GRAV/RFORCE, which is not the
+      same as putting each element's mass at its centroid: the force
+      resultant agrees, but the moment of an angular acceleration depends on
+      second moments (e.g., a rod lumped to its ends adds m L^2/4 about its
+      center).
+    - TODO: CONM1 and CMASS1-4 are skipped with a warning.
+    - TODO: element offsets (CBAR/CBEAM WA/WB, shell ZOFFS) are ignored.
+
+    """
+    from pyNastran.bdf.mesh_utils.mass_properties import NO_MASS
+    wtmass = model.wtmass
+    blocks: dict[int, np.ndarray] = {}
+
+    def block(nid: int) -> np.ndarray:
+        if nid not in blocks:
+            blocks[nid] = np.zeros((6, 6), dtype='float64')
+        return blocks[nid]
+
+    for eid, elem in model.elements.items():
+        if eids is not None and eid not in eids:
+            continue
+        if elem.type in NO_MASS:
+            continue
+        try:
+            mass = elem.Mass()
+        except (AttributeError, NotImplementedError):
+            # element types without a Mass() method carry no mass here
+            continue
+        if mass == 0.0:
+            continue
+        elem_nids = [nid for nid in elem.node_ids if nid is not None and nid in xyz]
+        mass_node = wtmass * mass / len(elem_nids)
+        for nid in elem_nids:
+            mblock = block(nid)
+            mblock[0, 0] += mass_node
+            mblock[1, 1] += mass_node
+            mblock[2, 2] += mass_node
+
+    skipped = set()
+    for eid, elem in model.masses.items():
+        if eids is not None and eid not in eids:
+            continue
+        if elem.type != 'CONM2':
+            skipped.add(elem.type)
+            continue
+        nid = elem.Nid()
+        mass = wtmass * elem.Mass()
+        offset = elem.Centroid() - xyz[nid]
+        skew = skew_stack(offset[np.newaxis, :])[0]
+        mblock = block(nid)
+        mblock[:3, :3] += mass * np.eye(3)
+        mblock[:3, 3:] += mass * skew.T
+        mblock[3:, :3] += mass * skew
+        # the tensor carries -I21, -I31, -I32 (QRG CONM2 remark 5)
+        mblock[3:, 3:] += wtmass * elem.Inertia() + mass * (
+            offset @ offset * np.eye(3) - np.outer(offset, offset))
+    if skipped:
+        model.log.warning(f'GRAV/RFORCE summation skips mass types {sorted(skipped)}')
+
+    nids = np.array(sorted(blocks), dtype='int32')
+    xyz_grid = np.array([xyz[nid] for nid in nids], dtype='float64').reshape(len(nids), 3)
+    mass_blocks = np.array([blocks[nid] for nid in nids], dtype='float64').reshape(len(nids), 6, 6)
+    return nids, xyz_grid, mass_blocks
+
+
+def _mass_load_total(load: GRAV | RFORCE,
+                     scale: float,
+                     xyz: dict[int, np.ndarray],
+                     xyz_grid: np.ndarray,
+                     mass_blocks: np.ndarray,
+                     xyz_ref: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Sums a GRAV or RFORCE load about ``xyz_ref`` using lumped grid mass.
+
+    See ``get_mass_load_grid`` for the per-grid load.
+    """
+    ngrid = len(xyz_grid)
+    if ngrid == 0:
+        return np.zeros(3), np.zeros(3)
+    loads = get_mass_load_grid(load, scale, xyz, xyz_grid, mass_blocks)
+    force = loads[:, :3].sum(axis=0)
+    moment = loads[:, 3:].sum(axis=0) + np.cross(xyz_grid - xyz_ref, loads[:, :3]).sum(axis=0)
+    return force, moment
+
+
+def get_mass_load_grid(load: GRAV | RFORCE,
+                       scale: float,
+                       xyz: dict[int, np.ndarray],
+                       xyz_grid: np.ndarray,
+                       mass_blocks: np.ndarray) -> np.ndarray:
+    """
+    Gets the per-grid GRAV or RFORCE load using lumped grid mass.
+
+    Parameters
+    ----------
+    load : GRAV | RFORCE
+        the cross-referenced load
+    scale : float
+        the LOAD scale factor
+    xyz : dict[nid] = (3,) float ndarray
+        grid locations in the basic frame (for the RFORCE grid G)
+    xyz_grid : (ngrid,3) float ndarray
+        locations of the grids in ``mass_blocks``, basic frame
+    mass_blocks : (ngrid,6,6) float ndarray
+        basic-frame 6x6 mass blocks (see ``get_grid_mass_blocks``)
+
+    Returns
+    -------
+    loads : (ngrid,6) float ndarray
+        [Fx, Fy, Fz, Mx, My, Mz] at each grid, basic frame
+
+    Notes
+    -----
+    GRAV (QRG GRAV remark 1): ``P = [M] D a`` with ``a = A * N``; CONM2
+    offsets give ``m e x a`` grid moments.
+
+    RFORCE (QRG RFORCE remarks 1-2)::
+
+        omega = 2 pi A R,  alpha = 2 pi RACC R   (R is not normalized)
+        F_i = -m_i omega x (omega x r_i)  +  rforce_alpha_operator @ alpha
+
+    with ``r_i`` measured from grid G (G=0: the origin of the CID system).
+    The LOAD scale multiplies the load vector, not omega (the centrifugal term
+    is quadratic in omega; QRG RFORCE remarks 11 and 19).
+    TODO: METHOD=1 CONM2 offset terms for the centrifugal (A) part.
+
+    """
+    ngrid = len(xyz_grid)
+    loads = np.zeros((ngrid, 6), dtype='float64')
+    if ngrid == 0:
+        return loads
+    if load.type == 'GRAV':
+        accel = load.GravityVector()
+        loads = mass_blocks[:, :, :3] @ accel
+    else:
+        assert load.type == 'RFORCE', load.type
+        r123 = np.asarray(load.r123, dtype='float64')
+        omega = 2 * np.pi * load.scale * r123
+        alpha = 2 * np.pi * load.racc * r123
+        cid_ref = load.cid_ref
+        xyz_axis = np.zeros(3)
+        if load.Cid() != 0:
+            beta = cid_ref.beta()  # rows are the local axes in basic
+            omega = beta.T @ omega
+            alpha = beta.T @ alpha
+            xyz_axis = cid_ref.origin
+        if load.Nid() > 0:
+            xyz_axis = xyz[load.Nid()]
+        dxyz = xyz_grid - xyz_axis[np.newaxis, :]
+        m_trans = np.diagonal(mass_blocks[:, :3, :3], axis1=1, axis2=2)
+        loads[:, :3] = -m_trans * np.cross(omega[np.newaxis, :],
+                                           np.cross(omega[np.newaxis, :], dxyz))
+        loads += rforce_alpha_operator(mass_blocks, dxyz, load.method) @ alpha
+    return loads * scale

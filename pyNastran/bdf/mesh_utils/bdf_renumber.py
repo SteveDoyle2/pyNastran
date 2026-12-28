@@ -16,6 +16,7 @@ from typing import Optional, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.bdf.bdf import BDF, Material
+from pyNastran.bdf.cards.dynamic import RCROSS_ELEMENT_RTYPES, expand_elist
 from pyNastran.utils import PathLike
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.mathematics import roundup
@@ -31,7 +32,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
                  cards_to_skip: Optional[list[str]]=None,
                  punch: bool=False,
                  log: Optional[SimpleLogger]=None,
-                 debug: bool=False) -> BDF:
+                 debug: bool=False) -> tuple[BDF, dict[str, dict[int, int]]]:
     """
     Renumbers a BDF
 
@@ -136,7 +137,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
 
      - SPOINT
      - any cards with SPOINTs
-       - DMIG/DMI/DMIJ/DMIJI/DMIK/etc.
+       - DMI/DMIJ/DMIJI/DMIK/DMIAX (DMIG grid ids are renumbered)
        - CELASx
        - CDAMPx
      - superelements
@@ -395,6 +396,8 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         model, starting_id_dict, eid,
         eid_map, mass_id_map, rigid_elements_map)
 
+    _update_dynamic_ids(model, nid_map, eid_map)
+
     _update_materials(
         model, starting_id_dict, mid,
         mid_map, all_materials)
@@ -484,6 +487,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
     tic_map = {}
     csschd_map = {}
     tranfer_function_map = {}
+    damping_map = {}
     data = (
         (model.methods, 'sid', method_map),
         (model.cMethods, 'sid', cmethod_map),
@@ -491,6 +495,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         (model.flutters, 'sid', flutter_map),
         (model.tsteps, 'sid', tstep_map),
         (model.tstepnls, 'sid', tstepnl_map),
+        (model.dampings, 'sid', damping_map),
         (model.suport1, 'conid', suport1_map),
         (model.nlparms, 'nlparm_id', nlparm_map),
         (model.nlpcis, 'nlpci_id', nlpci_map),
@@ -612,6 +617,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         'spcs': spc_map,
         'mpcs': mpc_map,
         'METHOD': method_map,
+        'METHOD(FLUID)': method_map,
         'CMETHOD': cmethod_map,
         'FLFACT': flfact_map,
         'FMETHOD': flutter_map,
@@ -630,6 +636,9 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         'SUPORT1': suport1_map,
         'NLPARM': nlparm_map,
         'SDAMPING': table_sdamping_map,
+        'SDAMPING(FLUID)': table_sdamping_map,
+        'DAMPING': damping_map,
+        'DAMPING(FLUID)': damping_map,
         'DESSUB': dessub_map,
         'DESOBJ': dresp_map,
         'GUST': gust_map,
@@ -1029,6 +1038,71 @@ def _update_elements(model: BDF,
             #pass
 
 
+def _update_dynamic_ids(model: BDF,
+                        nid_map: dict[int, int],
+                        eid_map: dict[int, int]) -> None:
+    """
+    Updates the raw GRID/element ids on NOLIN1-4, RCROSS, DMIG, and ELIST.
+
+    Notes
+    -----
+    These cards store integer ids (they can reference SPOINTs/EPOINTs
+    and, for ELIST, THRU ranges), so the xref doesn't carry the
+    renumbering.  ELIST THRU ranges are replaced by the explicit list of
+    existing (renumbered) elements because renumbering can make the
+    range non-contiguous.  SPOINT/EPOINT ids are not renumbered.
+    """
+    for nolins in model.nolins.values():
+        for nolin in nolins:
+            nolin.gi = nid_map.get(nolin.gi, nolin.gi)
+            nolin.gj = nid_map.get(nolin.gj, nolin.gj)
+            if nolin.type == 'NOLIN2':
+                nolin.gk = nid_map.get(nolin.gk, nolin.gk)
+
+    for rcrosses in model.rcrosses.values():
+        for rcross in rcrosses:
+            (rtype1, unused_id1), (rtype2, unused_id2) = rcross.response_types_ids()
+            id_map1 = eid_map if rtype1 in RCROSS_ELEMENT_RTYPES else nid_map
+            id_map2 = eid_map if rtype2 in RCROSS_ELEMENT_RTYPES else nid_map
+            rcross.id1 = id_map1.get(rcross.id1, rcross.id1)
+            rcross.id2 = id_map2.get(rcross.id2, rcross.id2)
+
+    for name, dmig in model.dmig.items():
+        if name == 'UACCEL':  # DMIG,UACCEL (DMIG_UACCEL) has no GCi/GCj
+            continue
+        dmig.GCi = _renumber_dmig_gc(dmig.GCi, nid_map)
+        dmig.GCj = _renumber_dmig_gc(dmig.GCj, nid_map)
+
+    if not eid_map:
+        return
+    for elist in model.elists.values():
+        eids_new = []
+        for eid, is_explicit in expand_elist(elist.eids):
+            eid_abs = abs(eid)
+            if eid_abs in eid_map:
+                sign = 1 if eid > 0 else -1
+                eids_new.append(sign * eid_map[eid_abs])
+            elif is_explicit:
+                eids_new.append(eid)
+        elist.eids = eids_new
+
+
+def _renumber_dmig_gc(gc: np.ndarray, nid_map: dict[int, int]) -> np.ndarray:
+    """Renumbers the grid ids in a DMIG GCi/GCj (nnz, 2) [(nid, comp), ...] array.
+
+    Notes
+    -----
+    DMIG rows/columns are g-set DOFs, so every GCi/GCj grid is a node id.
+    SPOINT/EPOINT ids aren't in nid_map and are left alone.
+    """
+    gc_array = np.array(gc, dtype='int64')
+    if gc_array.size == 0:
+        return gc_array
+    gc_array = gc_array.reshape(-1, 2)
+    gc_array[:, 0] = [nid_map.get(nid, nid) for nid in gc_array[:, 0].tolist()]
+    return gc_array
+
+
 def _update_materials(model: BDF,
                       starting_id_dict: dict[str, int], mid: int,
                       mid_map: dict[int, int],
@@ -1137,8 +1211,9 @@ def _update_case_control(model: BDF,
         'GPFORCES', 'SDISPLACEMENT', 'OLOAD',
     ]
     mapper_quantities = [
-        'FREQUENCY', 'DLOAD', 'LOAD', 'LOADSET', 'SPC', 'MPC', 'METHOD', 'CMETHOD',
-        'TSTEP', 'TSTEPNL', 'NLPARM', 'SDAMPING', 'DESSUB', 'DESOBJ', 'GUST',
+        'FREQUENCY', 'DLOAD', 'LOAD', 'LOADSET', 'SPC', 'MPC', 'METHOD', 'METHOD(FLUID)', 'CMETHOD',
+        'TSTEP', 'TSTEPNL', 'NLPARM', 'SDAMPING', 'SDAMPING(FLUID)',
+        'DAMPING', 'DAMPING(FLUID)', 'DESSUB', 'DESOBJ', 'GUST',
         'SUPORT1', 'TRIM', 'BOUTPUT', 'IC', 'CSSCHD', 'FMETHOD', 'TFL', 'CLOAD',
     ]
 

@@ -1,58 +1,76 @@
+import sys
+import argparse
 from copy import deepcopy
-from docopt import docopt
+from typing import Optional
 
 import pyNastran
 from pyNastran.converters.stl.stl import read_stl
 
-def main():
+def main(argv: Optional[list[str]]=None) -> None:
+    """Interface for stl_reshape"""
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
+    ver = str(pyNastran.__version__)
+    parser = argparse.ArgumentParser(prog='stl_reshape', description='Reshapes an STL model')
+    parser.add_argument('in_stl_filename', help='the input filename')
+    parser.add_argument('out_stl_filename', nargs='?', default=None,
+                        help='the output filename (not used by --stats)')
+    parser.add_argument('-v', '--version', action='version', version=ver)
     # --ascii <fmt> doesn't work for binary properly, so we set:
     # --ascii False
-    msg = ''
-    msg += 'Usage:\n'
-    msg += '  stl_reshape [--ascii <fmt>] <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape [--ascii <fmt>] [--xy | --yz | --xz] [--scale S] <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape [--ascii <fmt>] [--xscale X] [--yscale Y] [--zscale Z] <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape [--ascii <fmt>] --delta <xshift> <yshift> <zshift> <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape [--ascii <fmt>] --mirror <xyz> <tol> <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape [--ascii <fmt>] --flip_normals <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape [--ascii <fmt>] --stats <in_stl_filename>\n'
-    #msg += '  stl_reshape [--ascii <fmt>] <in_stl_filename> <out_stl_filename>\n'
-    msg += '  stl_reshape -h | --help\n'
-    msg += '  stl_reshape -v | --version\n'
-    msg += '\n'
-    msg += 'Options:\n'
-    msg += '  -h, --help        show this help message and exit\n'
-    msg += "  -v, --version     show program's version number and exit\n"
-    msg += '  --ascii           writes the model is ascii\n'
-    msg += '  fmt               the sscii format; False -> binary\n'
+    parser.add_argument('--ascii', dest='fmt', default=None,
+                        help='writes the model is ascii using the format fmt; False -> binary')
 
-    msg += '  --scale S         scale the xyz values by S\n'
-    msg += '  --xy              flip the x and y axes (pick one)\n'
-    msg += '  --yz              flip the y and z axes (pick one)\n'
-    msg += '  --xz              flip the x and z axes (pick one)\n'
+    axes_group = parser.add_mutually_exclusive_group()
+    axes_group.add_argument('--xy', action='store_true', help='flip the x and y axes')
+    axes_group.add_argument('--yz', action='store_true', help='flip the y and z axes')
+    axes_group.add_argument('--xz', action='store_true', help='flip the x and z axes')
+    parser.add_argument('--scale', default=None, help='scale the xyz values by S')
 
-    msg += '  --xscale X        scale the x values by X (use \'-1.0\' if < 0)\n'
-    msg += '  --yscale Y        scale the y values by Y (use \'-1.0\' if < 0)\n'
-    msg += '  --zscale Z        scale the z values by Z (use \'-1.0\' if < 0)\n'
+    parser.add_argument('--xscale', default=None, help='scale the x values by X')
+    parser.add_argument('--yscale', default=None, help='scale the y values by Y')
+    parser.add_argument('--zscale', default=None, help='scale the z values by Z')
 
-    msg += '  --delta           shift the model some <xshift,yshift,shift>\n'
-    msg += '  xshift            shift the model by xshift (use \'-1.0\' if < 0)\n'
-    msg += '  yshift            shift the model by yshift (use \'-1.0\' if < 0)\n'
-    msg += '  zshift            shift the model by zshift (use \'-1.0\' if < 0)\n'
+    action_group = parser.add_mutually_exclusive_group()
+    action_group.add_argument('--delta', nargs=3, default=None,
+                              metavar=('XSHIFT', 'YSHIFT', 'ZSHIFT'),
+                              help='shift the model by (xshift, yshift, zshift)')
+    action_group.add_argument('--mirror', nargs=2, default=None, metavar=('XYZ', 'TOL'),
+                              help='create a mirror model about the x, y, or z direction '
+                              'with tolerance TOL')
+    action_group.add_argument('--flip_normals', action='store_true',
+                              help='flip the normals of the elements')
+    action_group.add_argument('--stats', action='store_true',
+                              help='print the min/max locations')
+    args = parser.parse_args(argv[1:])
+    if args.out_stl_filename is None and not args.stats:
+        parser.error('out_stl_filename is required unless --stats is used')
 
-    msg += '  --mirror          create a mirror model\n'
-    msg += '  xyz               the x, y, or z direction to mirror about\n'
-    msg += '  tol               the tolerance\n'
-
-    msg += '  --flip_normals    flip the normals of the elements\n'
-
-    msg += '  --stats           print the min/max locations\n'
-
-    msg += '  in_stl_filename   the input filename\n'
-    msg += '  out_stl_filename  the output filename\n'
-
-    ver = str(pyNastran.__version__)
-    data = docopt(msg, version=ver)
+    # stl_reshape uses the original docopt-style keys
+    xshift, yshift, zshift = args.delta if args.delta else (None, None, None)
+    xyz, tol = args.mirror if args.mirror else (None, None)
+    data = {
+        '<in_stl_filename>': args.in_stl_filename,
+        '<out_stl_filename>': args.out_stl_filename,
+        '--ascii': args.fmt is not None,
+        '<fmt>': args.fmt,
+        '--xy': args.xy,
+        '--yz': args.yz,
+        '--xz': args.xz,
+        '--scale': args.scale,
+        '--xscale': args.xscale,
+        '--yscale': args.yscale,
+        '--zscale': args.zscale,
+        '--delta': args.delta is not None,
+        '<xshift>': xshift,
+        '<yshift>': yshift,
+        '<zshift>': zshift,
+        '--mirror': args.mirror is not None,
+        '<xyz>': xyz,
+        '<tol>': tol,
+        '--flip_normals': args.flip_normals,
+        '--stats': args.stats,
+    }
     print(data)
     stl_reshape(data)
 
@@ -98,7 +116,8 @@ def stl_reshape(data):
         is_binary = True
         fmt = None
     else:
-        fmt = data['<fmt>']
+        # --ascii not given -> use the write_stl default format
+        fmt = '%6.12f' if data['<fmt>'] is None else data['<fmt>']
         is_binary = False
     print('is_binary=%s' % is_binary)
 

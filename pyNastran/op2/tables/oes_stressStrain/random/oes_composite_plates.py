@@ -1,10 +1,14 @@
+import copy
 import numpy as np
 from numpy import zeros, searchsorted, unique, ravel
 
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, words_dtype, write_random_rows)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, StrainObject, OES_Object)
+    StressObject, StrainObject, OES_Object, slice_eids_by_index)
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.f06.f06_formatting import write_floats_12e, _eigenvalue_header
@@ -21,7 +25,7 @@ VM_TABLES = {
     #'OESXRMS1', 'OESXNO1'
 }
 
-class RandomCompositePlateArray(OES_Object):
+class RandomCompositePlateArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)
         #self.code = [self.format_code, self.sort_code, self.s_code]
@@ -66,13 +70,7 @@ class RandomCompositePlateArray(OES_Object):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
 
-        if self.element_type == 95:  # CQUAD4
-            nnodes_per_element = 1
-        elif self.element_type == 96:  # CQUAD8
-            nnodes_per_element = 1
-        elif self.element_type == 97:  # CTRIA3
-            nnodes_per_element = 1
-        elif self.element_type == 98:  # CTRIA6
+        if self.element_type in (95, 96, 97, 98, 232, 233):  # CQUAD4/CQUAD8/CTRIA3/CTRIA6/CQUADR/CTRIAR
             nnodes_per_element = 1
         else:  # pragma: no cover
             msg = 'element_name=%s element_type=%s' %(self.element_name, self.element_type)
@@ -384,8 +382,32 @@ class RandomCompositePlateArray(OES_Object):
             page_num += 1
         return page_num - 1
 
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_layer[:, 0]
+        eids, _ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_layer = obj.element_layer[irow, :]
+        obj.data = obj.data[:, irow, :]
+        obj.ntotal = len(irow)
+        obj.nelements = neid2
+        return obj
 
-class RandomCompositePlateVMArray(OES_Object):
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>', size: int=4) -> int:
+        fdtype = words_dtype(size)
+        ntimes, nrows, ncol = self.data.shape
+        eids = np.ascontiguousarray(self.element_layer[:, 0])
+        plies = np.ascontiguousarray(self.element_layer[:, 1])
+        values = np.empty((ntimes, nrows, 1 + ncol), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(plies, fdtype, size)
+        values[:, :, 1:] = self.data
+        return write_random_rows(
+            self, op2_file, op2_ascii, itable, new_result, date, eids, values, size=size)
+
+
+class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)
         #self.code = [self.format_code, self.sort_code, self.s_code]
@@ -432,13 +454,7 @@ class RandomCompositePlateVMArray(OES_Object):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
 
-        if self.element_type == 95:  # CQUAD4
-            nnodes_per_element = 1
-        elif self.element_type == 96:  # CQUAD8
-            nnodes_per_element = 1
-        elif self.element_type == 97:  # CTRIA3
-            nnodes_per_element = 1
-        elif self.element_type == 98:  # CTRIA6
+        if self.element_type in (95, 96, 97, 98, 232, 233):  # CQUAD4/CQUAD8/CTRIA3/CTRIA6/CQUADR/CTRIAR
             nnodes_per_element = 1
         else:  # pragma: no cover
             msg = 'element_name=%s element_type=%s' %(self.element_name, self.element_type)
@@ -450,12 +466,20 @@ class RandomCompositePlateVMArray(OES_Object):
         self.itotal = 0
 
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
+        if self.is_sort1:
+            ntimes = self.ntimes
+            ntotal = self.ntotal
+        else:
+            ntotal = self.ntimes
+            ntimes = self.ntotal
+            self.ntimes = ntimes
+            self.nelements = ntotal
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
 
-        self.element_layer = np.zeros((self.ntotal, 2), dtype=idtype)
+        self.element_layer = np.zeros((ntotal, 2), dtype=idtype)
 
-        #[o11, o22, t12, t1z, t2z, angle, major, minor, ovm]; 9
-        self.data = np.zeros((self.ntimes, self.ntotal, 9), dtype=fdtype)
+        #[o11, o22, t12, t1z, t2z, ovm]; 6 (NX 8-word random VM)
+        self.data = np.zeros((ntimes, ntotal, 6), dtype=fdtype)
 
     @property
     def has_von_mises(self) -> bool:
@@ -568,6 +592,49 @@ class RandomCompositePlateVMArray(OES_Object):
         self.data[itime, itotal, :] = [o11, o22, t12, t1z, t2z]
         self.itotal += 1
         #self.ielement += 1
+
+    def add_sort1_8words(self, dt, eid, layer, o11, o22, t12, t1z, t2z, ovm):
+        """nx - 8-word random composite VM"""
+        assert self.sort_method == 1, self
+        self._times[self.itime] = dt
+        self.element_layer[self.itotal, :] = [eid, layer]
+        self.data[self.itime, self.itotal, :] = [o11, o22, t12, t1z, t2z, ovm]
+        self.itotal += 1
+        self.ielement += 1
+
+    def add_sort2_8words(self, dt, eid, layer, o11, o22, t12, t1z, t2z, ovm):
+        """nx - 8-word random composite VM (SORT2)"""
+        assert self.sort_method == 2, self
+        itime = self.itotal
+        itotal = self.itime
+        self._times[itime] = dt
+        self.element_layer[itotal, :] = [eid, layer]
+        self.data[itime, itotal, :] = [o11, o22, t12, t1z, t2z, ovm]
+        self.itotal += 1
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_layer[:, 0]
+        eids, _ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_layer = obj.element_layer[irow, :]
+        obj.data = obj.data[:, irow, :]
+        obj.ntotal = len(irow)
+        obj.nelements = neid2
+        return obj
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>', size: int=4) -> int:
+        fdtype = words_dtype(size)
+        ntimes, nrows, ncol = self.data.shape
+        eids = np.ascontiguousarray(self.element_layer[:, 0])
+        plies = np.ascontiguousarray(self.element_layer[:, 1])
+        values = np.empty((ntimes, nrows, 1 + ncol), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(plies, fdtype, size)
+        values[:, :, 1:] = self.data
+        return write_random_rows(
+            self, op2_file, op2_ascii, itable, new_result, date, eids, values, size=size)
 
     def add_sort1(self, dt, eid, layer, o11, o22, t12):
         """unvectorized method for adding SORT1 transient data"""

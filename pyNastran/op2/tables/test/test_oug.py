@@ -77,6 +77,64 @@ class TestOUG(unittest.TestCase):
         os.remove('eig.op2')
         os.remove('eig.txt')
 
+    def test_eigenvector_mac(self):
+        """
+        RealEigenvectorArray.mac (rtol 1e-12 vs a per-pair loop with np.vdot):
+        - real: auto-MAC diagonal is 1 and symmetric; scaling/sign of the modes
+          does not change it; common_nodes subset
+        - complex: a mode times exp(i*theta) has MAC=1 with itself (needs the
+          conjugate transpose); the result is real and in [0, 1]
+        """
+        rng = np.random.default_rng(42)
+        nnodes, nmodes = 10, 4
+        node_gridtype = np.ones((nnodes, 2), dtype='int32')
+        node_gridtype[:, 0] = np.arange(1, nnodes + 1)
+        modes = np.arange(1, nmodes + 1, dtype='int32')
+        zeros = np.zeros(nmodes, dtype='float32')
+
+        def make(data: np.ndarray) -> RealEigenvectorArray:
+            return RealEigenvectorArray.add_modal_case(
+                'OUGV1', node_gridtype, data, 1, modes, zeros, zeros, is_sort1=True)
+
+        def reference(phi1: np.ndarray, phi2: np.ndarray) -> np.ndarray:
+            out = np.zeros((phi1.shape[1], phi2.shape[1]))
+            for i in range(phi1.shape[1]):
+                for j in range(phi2.shape[1]):
+                    out[i, j] = (np.abs(np.vdot(phi1[:, i], phi2[:, j]))**2 /
+                                 (np.vdot(phi1[:, i], phi1[:, i]).real *
+                                  np.vdot(phi2[:, j], phi2[:, j]).real))
+            return out
+
+        data = rng.standard_normal((nmodes, nnodes, 6))
+        eig = make(data)
+        auto = eig.mac(eig)
+        assert auto.shape == (nmodes, nmodes), auto.shape
+        np.testing.assert_allclose(np.diag(auto), 1.0, rtol=1e-12)
+        np.testing.assert_allclose(auto, auto.T, rtol=1e-12)
+        np.testing.assert_allclose(auto, reference(eig.get_phi(), eig.get_phi()), rtol=1e-12)
+
+        scale = np.array([2.0, -0.5, 1e3, -1.0])[:, None, None]
+        np.testing.assert_allclose(eig.mac(make(data * scale)), auto, rtol=1e-12)
+
+        common = np.array([2, 5, 7])
+        data2 = rng.standard_normal((3, nnodes, 6))
+        eig2 = RealEigenvectorArray.add_modal_case(
+            'OUGV1', node_gridtype, data2, 1, modes[:3], zeros[:3], zeros[:3], is_sort1=True)
+        cross = eig.mac(eig2, common_nodes=common)
+        assert cross.shape == (nmodes, 3), cross.shape
+        np.testing.assert_allclose(
+            cross, reference(eig.get_phi(common), eig2.get_phi(common)), rtol=1e-12)
+
+        cdata = data + 1j * rng.standard_normal((nmodes, nnodes, 6))
+        ceig = make(cdata)
+        rotated = make(cdata * np.exp(1j * np.array([0.3, 1.0, 2.0, -2.5]))[:, None, None])
+        cmac = ceig.mac(rotated)
+        assert not np.iscomplexobj(cmac)
+        np.testing.assert_allclose(np.diag(cmac), 1.0, rtol=1e-12)
+        np.testing.assert_allclose(cmac, reference(ceig.get_phi(), rotated.get_phi()),
+                                   rtol=1e-12)
+        assert cmac.min() >= 0.0 and cmac.max() <= 1.0 + 1e-12
+
     def test_transient(self):
         """tests transient displacements"""
         table_name = 'OUGV1'

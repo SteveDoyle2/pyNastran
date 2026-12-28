@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 #import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import get_tree, passer
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -12,7 +12,7 @@ def read_dload(*args):
 def read_load(*args):
     pass
 
-def read_pload(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_pload(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('SID', 'P', 'G', 'DOMAIN_ID')
     SID = group['SID']
     P = group['P']
@@ -26,7 +26,7 @@ def read_pload(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> N
         obj.validate()
         str(obj)
 
-def read_pload1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_pload1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('SID', 'EID', 'TYPE', 'SCALE', 'X1', 'P1', 'X2', 'P2', 'DOMAIN_ID')
     SID = group['SID']
     EID = group['EID']
@@ -45,7 +45,7 @@ def read_pload1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj.validate()
         str(obj)
 
-def read_pload2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_pload2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('SID', 'P', 'EID', 'DOMAIN_ID')
     SID = group['SID']
     P = group['P']
@@ -57,7 +57,7 @@ def read_pload2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj.validate()
         str(obj)
 
-def read_pload4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_pload4(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('SID', 'EID', 'P', 'G1', 'G34', 'CID', 'N', 'SORL', 'LDIR', 'DOMAIN_ID')
     SID = group['SID']
     P = group['P']

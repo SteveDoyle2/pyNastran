@@ -1,12 +1,12 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 #import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import read_basic_element, h5py_to_dataframe
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
-def read_cshear(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cshear(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'G', 'DOMAIN_ID')
     read_basic_element(group, geom_model, geom_model.add_cshear)
     #EID = group['EID']
@@ -17,7 +17,7 @@ def read_cshear(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         #obj = geom_model.add_cshear(eid, pid, nids, comment='')
         #obj.validate()
 
-def read_ctria3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_ctria3(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     geom_model.card_count[name] = len(group['EID'])
     setattr(geom_model, name, group)
     return
@@ -44,7 +44,7 @@ def read_ctria3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
             T1=t1, T2=t2, T3=t3, comment='')
         obj.validate()
 
-def read_cquad4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cquad4(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     """
     Dataset:
     attrs  : <Attributes of HDF5 object at 1739457403880>
@@ -97,7 +97,7 @@ def read_cquad4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
             T1=t1, T2=t2, T3=t3, T4=t4, comment='')
         obj.validate()
 
-def read_ctria6(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_ctria6(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     PID = group['PID']
     NIDS = group['G']
@@ -120,7 +120,7 @@ def read_ctria6(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
             tflag=tflag, T1=t1, T2=t2, T3=t3, comment='')
         obj.validate()
 
-def read_cquad8(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cquad8(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     PID = group['PID']
     NIDS = group['G']
@@ -143,7 +143,7 @@ def read_cquad8(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
             tflag=tflag, T1=t1, T2=t2, T3=t3, T4=t4, comment='')
         obj.validate()
 
-def read_ctriar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_ctriar(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     PID = group['PID']
     NIDS = group['G']
@@ -167,7 +167,7 @@ def read_ctriar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
             T1=t1, T2=t2, T3=t3, comment='')
         obj.validate()
 
-def read_cquadr(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cquadr(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'G', 'THETA', 'ZOFFS', 'TFLAG', 'T', 'MCID', 'DOMAIN_ID')
     EID = group['EID']
     PID = group['PID']

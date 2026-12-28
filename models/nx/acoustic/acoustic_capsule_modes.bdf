@@ -1,0 +1,21 @@
+$pyNastran: version=nx
+$pyNastran: punch=False
+$pyNastran: encoding=utf-8
+$EXECUTIVE CONTROL DECK
+SOL 103
+CEND
+$CASE CONTROL DECK
+DISPLACEMENT(PLOT) = ALL
+ECHO = NONE
+METHOD(STRUCTURE) = 1
+METHOD(FLUID) = 2
+SPC = 1
+SUBCASE 1
+    LABEL = capsule
+BEGIN BULK
+INCLUDE 'capsule_mesh.blk'
+$PARAMS
+PARAM       POST      -1
+$DYNAMIC
+EIGRL          1                       8
+EIGRL          2                       6

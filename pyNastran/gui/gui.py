@@ -107,8 +107,12 @@ def cmd_line():
     QApplication.setApplicationVersion(pyNastran.__version__)
     inputs = get_inputs(print_inputs=False)
     #inputs['app'] = app
-    MainWindow(inputs)
+    # keep a reference: an unreferenced window only lives through reference
+    # cycles, so the garbage collector eventually deletes it (the window
+    # vanishes without a closeEvent while plugin windows stay open)
+    main_window = MainWindow(inputs)
     app.exec_()
+    del main_window
 
 if __name__ == '__main__':   # pragma: no cover
     cmd_line()

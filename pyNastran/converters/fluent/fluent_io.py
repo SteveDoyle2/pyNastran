@@ -7,7 +7,7 @@ import vtkmodules
 from pyNastran.gui.vtk_interface import vtkTriangle, vtkQuad
 
 from pyNastran.utils.convert import convert_pressure, convert_length
-from pyNastran.converters.fluent.fluent import read_fluent, Fluent
+from pyNastran.converters.fluent.fluent import read_fluent, Fluent, compute_cp_force_moment_coefficients
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_types, numpy_to_vtk_points)
@@ -60,18 +60,18 @@ class FluentIO:
         nodes = model.xyz
         assert len(node_id) == len(np.unique(node_id))
 
-        #regions_to_remove = [] #3
-        #regions_to_include = [7, 4]
-        #regions_to_include = []
-        regions_to_remove = other_settings.cart3d_fluent_remove
-        regions_to_include = other_settings.cart3d_fluent_include
+        # Load every region; Regions (Include)/(Remove) are applied as a
+        # visibility mask after loading (cfd_regions_obj), so they can be
+        # changed live without reloading.
+        regions_to_remove = []
+        regions_to_include = []
 
         assert len(model.result_element_id) > 0
         if 1:  # hack fix
             titles = model.titles
             result_element_id, tris, quads, region, results = model.get_filtered_data(
                 regions_to_remove, regions_to_include, return_model=False)
-        else:
+        else:  # pragma: no cover
             model2 = model.get_filtered_data(
                 regions_to_remove, regions_to_include, return_model=True)
             str(model2)
@@ -132,14 +132,25 @@ class FluentIO:
         units_pressure_in = other_settings.units_model_in[-1]
         units_pressure_out = other_settings.units_pressure
 
-        if units_pressure_in not in {'', 'unitless'} and 'Pressure' in titles_list:
+        # the header doesn't say if 'Pressure' is a pressure or a Cp
+        is_pressure_cp = (other_settings.fluent_pressure_type == 'cp')
+        if is_pressure_cp and 'Pressure' in titles_list:
+            log.info('fluent_pressure_type=cp; "Pressure" is a pressure '
+                     'coefficient (no unit conversion)')
+        if (not is_pressure_cp and units_pressure_in not in {'', 'unitless'}
+                and 'Pressure' in titles_list):
             ipressure = titles_list.index('Pressure')
             results[:, ipressure] = convert_pressure(
                 results[:, ipressure],
                 units_pressure_in, units_pressure_out)
 
+        cp_name = ''
         if 'Pressure Coefficient' in titles_list:
-            icp = titles_list.index('Pressure Coefficient')
+            cp_name = 'Pressure Coefficient'
+        elif is_pressure_cp and 'Pressure' in titles_list:
+            cp_name = 'Pressure'
+        if cp_name:
+            icp = titles_list.index(cp_name)
             cp = results[:, icp]
             self.force_moment_coefficients = compute_cp_force_moment_coefficients(
                 cp, area, centroid, normal, region,
@@ -150,6 +161,10 @@ class FluentIO:
                 units_length_in=other_settings.units_model_in[0],
                 units_length_out=other_settings.units_length,
                 log_info=gui.log_info)
+
+        _set_cfd_regions(gui, region, area, centroid, normal,
+                         results, titles_list, model_name,
+                         is_pressure_cp=is_pressure_cp)
 
         nnodes = len(nodes)
         gui.nnodes = nnodes
@@ -190,100 +205,51 @@ class FluentIO:
         form, cases = _fill_fluent_case(
             cases, idi, node_id, result_element_id,
             region, results, titles, normal,
-            nnodes_array)
+            nnodes_array, model.result_labels)
 
         gui.node_ids = node_id
         gui.element_ids = result_element_id
         #log.debug(f'running _finish_results_io2')
         gui._finish_results_io2(model_name, form, cases)
+        if gui.cfd_regions_obj is not None:
+            gui.cfd_regions_obj.apply_settings()
         #log.info(f'finished')
 
 
-def compute_cp_force_moment_coefficients(
-        cp: np.ndarray, area: np.ndarray,
-        centroid: np.ndarray, normal: np.ndarray,
-        region: np.ndarray,
-        sref: float=1.0, cref: float=1.0, bref: float=1.0,
-        xyz_ref=None,
-        units_length_in: str='unitless',
-        units_length_out: str='in',
-        log_info=None) -> tuple[np.ndarray, np.ndarray,
-                                dict[int, tuple[np.ndarray, np.ndarray]]]:
+def _set_cfd_regions(gui: MainWindow,
+                     region: np.ndarray,
+                     area: np.ndarray,
+                     centroid: np.ndarray,
+                     normal: np.ndarray,
+                     results: np.ndarray,
+                     titles_list: list[str],
+                     model_name: str,
+                     is_pressure_cp: bool=False) -> None:
     """
-    Integrates the pressure coefficient into force/moment coefficients
+    Stores the per-element data for the CFD Regions menu
+    (live show/hide and multi-region load summation)
 
-    force = q * Cp * A * n = q * sref * CF
-      CF = sum(Cp * A * n) / sref
-      CM = sum((r - xyz_ref) x (Cp * A * n)) / (sref * lref)
-      lref = [bref, cref, bref]  (roll, pitch, yaw)
-
-    Parameters
-    ----------
-    cp : (nelement,) float array
-        pressure coefficient
-    area : (nelement,) float array
-        element area in units_length_in^2
-    centroid : (nelement, 3) float array
-        element centroid in units_length_in
-    normal : (nelement, 3) float array
-        unit normal
-    region : (nelement,) int array
-        the region id
-    sref / cref / bref : float
-        reference area (units_length_out^2) / chord / span (units_length_out)
-    xyz_ref : (3,) float array; default=None -> [0., 0., 0.]
-        moment reference point in units_length_out
-    units_length_in : str
-        the model length unit (e.g., 'm'); 'unitless' means no scaling
-    units_length_out : str
-        the unit of sref/cref/bref/xyz_ref (e.g., 'in')
-
-    Returns
-    -------
-    cf_total : (3,) float array
-        CFx, CFy, CFz
-    cm_total : (3,) float array
-        CMx, CMy, CMz (CMy is the pitching moment)
-    region_dict : dict[region_id] = (cf_xyz, cm_xyz)
-
+    area/centroid are in the model units, so they're scaled to the GUI
+    length units (the same as the nodes).  Pressure has already been
+    converted to units_pressure, unless is_pressure_cp (fluent_pressure_type='cp'),
+    where 'Pressure' is a pressure coefficient.
     """
-    if xyz_ref is None:
-        xyz_ref = np.zeros(3, dtype='float64')
-    xyz_ref = np.asarray(xyz_ref, dtype='float64')
-    assert xyz_ref.shape == (3,), xyz_ref.shape
-    assert sref > 0. and cref > 0. and bref > 0., (sref, cref, bref)
-
-    # put the geometry in the same units as the reference quantities
-    centroid = np.asarray(centroid, dtype='float64')
-    area = np.asarray(area, dtype='float64')
-    if units_length_in not in {'', 'unitless'}:
-        centroid = convert_length(centroid, units_length_in, units_length_out)
-        length_factor = convert_length(1.0, units_length_in, units_length_out)
-        area = area * length_factor ** 2
-
-    lref = np.array([bref, cref, bref], dtype='float64')
-    cfs = (cp * area / sref)[:, np.newaxis] * normal
-    cms = np.cross(centroid - xyz_ref, cfs) / lref
-
-    cf_total = cfs.sum(axis=0)
-    cm_total = cms.sum(axis=0)
-    region_dict = {}
-    for regioni in np.unique(region):
-        iregion = np.where(region == regioni)[0]
-        cf_xyz = cfs[iregion, :].sum(axis=0)
-        cm_xyz = cms[iregion, :].sum(axis=0)
-        region_dict[regioni] = (cf_xyz, cm_xyz)
-
-    if log_info is not None:
-        units = '' if units_length_in in {'', 'unitless'} else units_length_out
-        area_units = f' {units}^2' if units else ''
-        length_units = f' {units}' if units else ''
-        log_info(f'Sref={sref}{area_units}; cref={cref}{length_units}; '
-                 f'bref={bref}{length_units}; xyz_ref={xyz_ref.tolist()}{length_units}')
-        log_info(f'total: CFxyz={cf_total} CMxyz={cm_total}')
-        for regioni, (cf_xyz, cm_xyz) in region_dict.items():
-            log_info(f'  region {regioni}: CFxyz={cf_xyz} CMxyz={cm_xyz}')
-    return cf_total, cm_total, region_dict
+    length_factor = float(gui.scale_length(np.ones(1))[0])
+    pressures = {}
+    pressure_kinds = {
+        'Pressure': 'cp' if is_pressure_cp else 'pressure',
+        'Pressure Coefficient': 'cp',
+    }
+    for name in ('Pressure', 'Pressure Coefficient'):
+        if name in titles_list:
+            pressures[name] = results[:, titles_list.index(name)]
+    if gui.cfd_regions_obj is None:
+        # the CFD Regions plugin isn't loaded
+        return
+    gui.cfd_regions_obj.set_model(
+        region, area * length_factor**2, gui.scale_length(centroid), normal,
+        pressures, model_name=model_name,
+        pressure_kinds={name: pressure_kinds[name] for name in pressures})
 
 
 def _create_elements(ugrid: vtkUnstructuredGrid,
@@ -352,15 +318,22 @@ def _fill_fluent_case(cases: dict[int, Any],
                       results: np.ndarray,
                       titles: list[str],
                       normal: np.ndarray,
-                      nnodes_array: np.ndarray,) -> tuple[list[tuple[str, int, list]],
-                                                          dict[int, Any]]:
-    """adds the sidebar results"""
+                      nnodes_array: np.ndarray,
+                      result_labels: dict[str, dict[int, str]] | None=None,
+                      ) -> tuple[list[tuple[str, int, list]], dict[int, Any]]:
+    """
+    adds the sidebar results
+
+    result_labels : {title: {code: label}}; default=None
+        string columns (Fluent.result_labels): shown with their labels
+    """
+    result_labels = result_labels or {}
     # reorg the ids
     #element_ids = np.unique(np.hstack([tris[:, 0], quads[:, 0]]))
-    #colormap = 'jet'
+    #colormap = ''
     icase = 0
     itime = 0
-    colormap = 'jet'
+    colormap = ''
 
     nid_res = GuiResult(idi, header='NodeID', title='NodeID',
                         location='node', scalar=node_id)
@@ -411,8 +384,14 @@ def _fill_fluent_case(cases: dict[int, Any],
     for i, title in enumerate(titles[1:]):
         result = results[:, i]
         assert len(element_id) == len(result)
+        # results are stored as floats; show whole-number columns (ids, flags) as ints
+        if len(result) and np.all(np.isfinite(result)) and np.all(result == np.round(result)) and np.abs(result).max() < 2**31:
+            result = result.astype('int32')
+        labels = result_labels.get(str(title))   # string column: int codes + labels
+        if labels is not None and result.dtype.kind != 'i':
+            labels = None   # codes must be whole numbers
         pressure_res = GuiResult(idi, header=title, title=title,
-                                 location='centroid', scalar=result)
+                                 location='centroid', scalar=result, labels=labels)
         cases[icase] = (pressure_res, (itime, title))
         formi = (title, icase, [])
         form.append(formi)

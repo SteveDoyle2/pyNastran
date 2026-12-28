@@ -13,6 +13,9 @@ from vtkmodules.vtkRenderingLOD import vtkLODActor
 from vtkmodules.vtkCommonDataModel import vtkSelection
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 
+from qtpy.QtGui import QCursor
+from qtpy.QtWidgets import QMenu, QInputDialog
+
 from pyNastran.bdf.utils import write_patran_syntax_dict
 
 from pyNastran.gui.vtk_common_core import vtkIdTypeArray
@@ -127,7 +130,8 @@ class MouseActions:
 
             self.vtk_interactor.RemoveObservers('EndPickEvent')
             self.vtk_interactor.AddObserver('EndPickEvent', left_button_down)
-        elif mode in {'probe_result', 'probe_result_all', 'highlight_cell', 'highlight_node'}:
+        elif mode in {'probe_result', 'probe_result_all', 'highlight_cell', 'highlight_node',
+                      'pick_element'}:
             # hackish b/c the default setting is so bad
             self.vtk_interactor.RemoveObservers('LeftButtonPressEvent')
             self.vtk_interactor.AddObserver('LeftButtonPressEvent', left_button_down)
@@ -356,17 +360,113 @@ class MouseActions:
         self.setup_mouse_buttons('probe_result_all',
                                  left_button_down=self._probe_picker_all, revert=True)
 
+    def on_pick_element(self, enable: bool=True) -> None:
+        """
+        Turns element picking on/off.  While on, a left click picks the
+        element under the mouse and emits ``gui.element_picked``
+        (element_id, cell_id, (x, y, z)); the left button doesn't rotate.
+
+        Examples
+        --------
+        >>> gui.element_picked.connect(lambda eid, cell_id, xyz: print(eid))
+        >>> gui.mouse_actions.on_pick_element(True)
+        """
+        if enable:
+            self.setup_mouse_buttons('pick_element', left_button_down=self._pick_element_picker,
+                                     revert=False, force=True)
+        else:
+            self.setup_mouse_buttons(mode='default', force=True)
+
+    def _pick_element_picker(self, unused_obj, unused_event) -> None:
+        """picks the element under the mouse (see ``on_pick_element``)"""
+        picker = self.cell_picker
+        pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
+        picker.Pick(pixel_x, pixel_y, 0, self.rend)
+        self.emit_element_picked(self.get_picked_cell_id(picker), picker.GetPickPosition())
+
+    def emit_element_picked(self, cell_id: int, xyz) -> Optional[int]:
+        """
+        Emits ``gui.element_picked`` for a picked cell of the main grid
+
+        Returns
+        -------
+        element_id : int or None
+            None if nothing was picked (cell_id < 0) or the cell isn't in
+            the main grid
+        """
+        gui = self.gui
+        if not 0 <= cell_id < len(gui.element_ids):
+            return None
+        element_id = int(gui.element_ids[cell_id])
+        signal = getattr(gui, 'element_picked', None)
+        if signal is not None:
+            signal.emit(element_id, int(cell_id), tuple(float(value) for value in xyz))
+        return element_id
+
     def on_area_pick_callback(self, eids: list[int],
                               nids: list[int],
                               name: str) -> None:
-        """prints the message when area_pick succeeds"""
+        """
+        prints the message when area_pick succeeds and, for elements,
+        pops up the Hide/Show Only/Create Group menu
+        """
+        gui = self.gui
         msg = ''
         if eids is not None and len(eids):
             msg += write_patran_syntax_dict({'Elem' : eids})
         if nids is not None and len(nids):
             msg += '\n' + write_patran_syntax_dict({'Node' : nids})
         if msg:
-            self.gui.log_info('\n%s' % msg.lstrip())
+            gui.log_info('\n%s' % msg.lstrip())
+
+        if eids is None or len(eids) == 0 or name != 'main':
+            return
+        gui.visibility_actions.last_picked_element_ids = np.asarray(eids)
+        # the popup blocks; a headless GUI (never shown) or a test can't answer it
+        if gui.isVisible() and not gui.IS_GUI_TESTING:
+            self.show_area_pick_menu(len(eids))
+
+    def show_area_pick_menu(self, nelements: int) -> Optional[str]:
+        """
+        Pops up the actions for the area picked elements at the cursor
+
+        Returns
+        -------
+        action : str or None
+            the chosen action (None if the menu was closed)
+        """
+        gui = self.gui
+        visibility_actions = gui.visibility_actions
+        menu = QMenu(gui)
+        menu.addSection(f'{nelements} picked elements')
+        hide_action = menu.addAction('Hide')
+        isolate_action = menu.addAction('Show Only')
+        group_action = menu.addAction('Create Group...')
+        menu.addSeparator()
+        show_all_action = menu.addAction('Show All')
+        action = menu.exec_(QCursor.pos())
+
+        eids = visibility_actions.last_picked_element_ids
+        if action is hide_action:
+            visibility_actions.hide_elements(eids)
+            name = 'hide'
+        elif action is isolate_action:
+            visibility_actions.isolate_elements(eids)
+            name = 'isolate'
+        elif action is group_action:
+            group_name, is_ok = QInputDialog.getText(
+                gui, 'Create Group', 'Group Name:', text='')
+            if not is_ok:
+                return None
+            visibility_actions.create_group_from_elements(
+                eids, name=group_name.strip() or None)
+            name = 'group'
+        elif action is show_all_action:
+            visibility_actions.show_all_elements()
+            name = 'show_all'
+        else:
+            return None
+        return name
 
     def on_area_pick(self, is_eids: bool=True,
                      is_nids: bool=True,
@@ -530,7 +630,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_measure_distance_picker', cell_id)
 
         if cell_id < 0:
@@ -619,7 +719,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_probe_picker', cell_id)
 
         if cell_id < 0:
@@ -630,8 +730,10 @@ class MouseActions:
                 #return
 
             world_position = picker.GetPickPosition()
+            if self.highlight_style == 'centroid':
+                self.emit_element_picked(cell_id, world_position)
 
-            grid = self.gui.grid_selected
+            grid = self.gui.grid
             if self.highlight_style == 'centroid':
                 actor = self._highlight_picker_cell(cell_id, grid)
             elif self.highlight_style == 'node':
@@ -668,13 +770,14 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_probe_picker', cell_id)
 
         if cell_id < 0:
             pass
         else:
             gui = self.gui
+            self.emit_element_picked(cell_id, picker.GetPickPosition())
             icase = gui.icase_fringe
             if icase is None:
                 return
@@ -700,7 +803,7 @@ class MouseActions:
 
 
                 world_position = picker.GetPickPosition()
-                cell_id = picker.GetCellId()
+                cell_id = self.get_picked_cell_id(picker)
                 #ds = picker.GetDataSet()
                 #select_point = picker.GetSelectionPoint()
                 gui.log_command("self.annotate_cell_picker()")
@@ -712,7 +815,7 @@ class MouseActions:
                 #method = 'get_result_by_cell_id()' # self.model_type
                 #print('pick_state =', self.pick_state)
 
-            key = gui.case_keys[icase]
+            key = icase
             location = gui.get_case_location(key)
 
             if location is None:
@@ -745,8 +848,7 @@ class MouseActions:
             text = '(%.3g, %.3g, %.3g); %s' % (x, y, z, result_value)
             text = str(result_value)
             assert icase in gui.label_actors, icase
-            annotation = mark_actions.create_annotation(text, x, y, z)
-            gui.label_actors[icase].append(annotation)
+            mark_actions.add_labels(gui.label_actors[icase], [text], np.array([[x, y, z]]))
             self.vtk_interactor.Render()
         if self.revert:
             self.setup_mouse_buttons(mode='default')
@@ -757,7 +859,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_probe_picker', cell_id)
 
         #print(f'_probe_picker_all; cell_id={cell_id}')
@@ -773,9 +875,10 @@ class MouseActions:
             world_position = picker.GetPickPosition()
 
             ncases = len(gui.result_cases)
-            for icase in range(ncases):
+            # deleted cases leave holes in the keys, so loop over the keys
+            for icase in list(gui.result_cases):
                 gui.cycle_results(icase, update=False)
-                key = gui.case_keys[icase]
+                key = icase
                 location = gui.get_case_location(key)
 
                 # RuntimeError: invalid pick location
@@ -814,8 +917,7 @@ class MouseActions:
                 text = str(result_value)
                 assert icase in gui.label_actors, icase
                 #print(f'icase={icase}/{ncases}: text={text!r}')
-                annotation = mark_actions.create_annotation(text, x, y, z)
-                gui.label_actors[icase].append(annotation)
+                mark_actions.add_labels(gui.label_actors[icase], [text], np.array([[x, y, z]]))
             gui.cycle_results(icase_temp, show_msg=False)
             self.vtk_interactor.Render()
         if self.revert:
@@ -926,11 +1028,54 @@ class MouseActions:
     def get_grid(self, name: str):
         return self.grid
 
-    def get_grid_selected(self, name: str):
-        try:
-            return self.grid_selected
-        except Exception:
-            return self.grid
+    def get_picked_cell_id(self, picker) -> int:
+        """
+        Gets the picked cell as a 0-based cell of the main grid
+
+        Returns
+        -------
+        cell_id : int
+            -1 if nothing was picked; a cell of self.grid (matches
+            element_ids) for the main model, even when a group is shown
+
+        Notes
+        -----
+        With a group, the main mapper draws the group's extracted cells, so
+        vtkCellPicker returns a cell of that subset;
+        vtkOriginalCellIds maps it back.  The Clipping menu's CPU cut (more
+        than 6 planes) also draws new cells with vtkOriginalCellIds.  Other
+        actors (e.g., caero) are returned as-is.
+        """
+        cell_id = picker.GetCellId()
+        if cell_id < 0:
+            return cell_id
+        gui = self.gui
+        dataset = picker.GetDataSet()
+        is_main = dataset is gui.grid_selected or dataset is gui.grid_mapper.GetInput()
+        if dataset is None or dataset is gui.grid or not is_main:
+            return cell_id
+        original_ids = dataset.GetCellData().GetArray('vtkOriginalCellIds')
+        if original_ids is None:
+            return cell_id
+        return int(original_ids.GetValue(cell_id))
+
+    def get_shown_ids(self, model_name: str) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        """
+        Gets the shown element/node ids of the main model
+
+        Returns
+        -------
+        eids, nids : (n, ) int ndarray or None
+            None if everything is shown (or for another model)
+        """
+        gui = self.gui
+        if model_name != 'main' or gui.grid_selected is gui.grid or gui._mask_ids is None:
+            return None, None
+        eids = gui.element_ids[np.unique(gui._mask_ids)]
+        nids = None
+        if gui._mask_point_ids is not None:
+            nids = gui.node_ids[gui._mask_point_ids]
+        return eids, nids
 
     @property
     def grid(self):

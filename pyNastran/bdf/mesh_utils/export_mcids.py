@@ -262,7 +262,7 @@ def export_mcids_all(bdf_filename: BDF | str,
 
     elements = _get_elements(model, eids)
 
-    # -2: elment coord
+    # -2: element coord
     #  -1: MCID
     #  0: ply 1
     #  1: ply 2
@@ -296,6 +296,8 @@ def export_mcids_all(bdf_filename: BDF | str,
             continue
         else:
             raise NotImplementedError(f'element type={elem.type!r} is not supported\n{elem}')
+        # element x-axis (quads: bisects the diagonals; trias: G1->G2),
+        # not the THETA=0 material reference
         dxyz, centroid, ielement, jelement, normal = elem.element_coordinate_system()
         iaxis = centroid + ielement * dxyz
         #iaxis = centroid + imati * dxyz

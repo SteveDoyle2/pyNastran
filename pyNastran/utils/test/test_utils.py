@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import io
 import os
 import sys
 import unittest
@@ -14,9 +15,10 @@ from pyNastran.utils.dev import list_print
 from pyNastran.utils.mathematics import (
     get_abs_max, get_max_index, get_min_index, get_abs_index,
     is_list_ranged, gauss, grms,
-    list_print, print_annotated_matrix,
+    list_print, print_annotated_matrix, print_matrix,
 )
 from pyNastran.utils.dev import get_files_of_type
+from pyNastran.utils.numpy_utils import index_of
 from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
 
 
@@ -54,12 +56,15 @@ class TestUtils(unittest.TestCase):
         B = A.astype('float64')
         msg = print_annotated_matrix(A)
         msg = print_annotated_matrix(B)
+        msg = print_matrix(A)
+        msg = print_matrix(B)
         msg = list_print(B.ravel().tolist())
 
     def test_int_version(self):
         """tests int_version"""
         assert int_version('numpy', '1.20.0rc1') == [1, 20, 0], int_version('numpy', '1.20.0rc1')
         assert int_version('scipy', '1.6.0rc2') == [1, 6, 0], int_version('scipy', '1.6.0rc2')
+        assert int_version('scipy', '2.0.0rc1') == [2, 0, 0], int_version('scipy', '2.0.0rc1')
         assert int_version('matplotlib', '3.3.3') == [3, 3, 3], int_version('matplotlib', '3.3.3')
         assert int_version('matplotlib', '3.5.0b1'), int_version('matplotlib', '3.5.0')
         assert int_version('matplotlib', '3.9.1.post1'), int_version('matplotlib', '3.9.1')
@@ -71,6 +76,19 @@ class TestUtils(unittest.TestCase):
         out = object_stats(b, mode='public', keys_to_skip=None, filter_properties=False)
         assert len(out) > 0, out
         str(out)
+
+    def test_list_print_numpy_scalars(self):
+        """numpy scalars (np.int64 isn't an int) format like python ones; exact strings"""
+        stdout = sys.stdout
+        sys.stdout = captured = io.StringIO()
+        try:
+            msg_np = list_print([np.int64(3), np.int32(4), np.float32(1.5),
+                                 np.float64(2.5), np.complex64(1+2j)])
+        finally:
+            sys.stdout = stdout
+        msg_py = list_print([3, 4, 1.5, 2.5, 1+2j])
+        assert msg_np == msg_py, (msg_np, msg_py)
+        assert captured.getvalue() == '', captured.getvalue()  # no 'not supported' print
 
     def test_gauss(self):
         """tests ``gauss``"""
@@ -325,6 +343,32 @@ class TestGrms(unittest.TestCase):
         psd = dryden_psd(omega, sigma, L, V)
         rms = grms(omega, psd)
         np.testing.assert_allclose(rms**2, sigma**2, rtol=0.01)
+
+
+class TestIndexOf(unittest.TestCase):
+    def test_index_of(self):
+        """
+        index_of on sorted, unsorted, and empty ids
+
+        Tests (exact; integer indices):
+         - ids[index] == values for unsorted ids (where searchsorted is wrong)
+         - empty values -> empty index
+         - a missing value raises KeyError with the id name
+        """
+        ids = np.array([30, 10, 20, 5])
+        values = np.array([20, 5, 30, 20])
+        index = index_of(ids, values, name='element')
+        assert np.array_equal(ids[index], values), index
+        assert np.array_equal(index, [2, 3, 0, 2]), index
+
+        sorted_ids = np.sort(ids)
+        assert np.array_equal(index_of(sorted_ids, values), np.searchsorted(sorted_ids, values))
+        assert len(index_of(ids, np.array([], dtype='int32'))) == 0
+
+        with self.assertRaisesRegex(KeyError, r'element ids=\[7, 99\]'):
+            index_of(ids, np.array([10, 99, 7]), name='element')
+        with self.assertRaises(KeyError):
+            index_of(np.array([], dtype='int32'), np.array([1]))
 
 
 if __name__ == '__main__':  # pragma: no cover

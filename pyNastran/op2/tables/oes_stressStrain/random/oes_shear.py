@@ -1,13 +1,16 @@
+import copy
 import numpy as np
 from numpy import zeros, allclose
 
-from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, words_dtype, write_random_rows)
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.f06.f06_formatting import _eigenvalue_header #, get_key0
 
 
-class RandomShearArray(OES_Object):
+class RandomShearArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)
         #self.code = [self.format_code, self.sort_code, self.s_code]
@@ -17,6 +20,15 @@ class RandomShearArray(OES_Object):
             #self.add_new_eid = self.add_new_eid_sort1
         #else:
             #raise NotImplementedError('SORT2')
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element = obj.element[ieid]
+        obj.data = obj.data[:, ieid, :]
+        obj.nelements = neid2
+        return obj
 
     @property
     def is_real(self) -> bool:
@@ -62,6 +74,7 @@ class RandomShearArray(OES_Object):
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element = np.zeros(nelements, dtype=idtype)
+        self.nelements = nelements
 
         # [max_shear, avg_shear]
         self.data = np.zeros((ntimes, nelements, 2), dtype=fdtype)
@@ -215,6 +228,13 @@ class RandomShearArray(OES_Object):
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>', size: int=4) -> int:
+        fdtype = words_dtype(size)
+        values = np.asarray(self.data, dtype=fdtype)
+        return write_random_rows(
+            self, op2_file, op2_ascii, itable, new_result, date, self.element, values, size=size)
 
 
 class RandomShearStressArray(RandomShearArray, StressObject):

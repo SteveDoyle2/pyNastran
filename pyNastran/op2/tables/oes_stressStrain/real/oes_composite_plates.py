@@ -3,8 +3,10 @@ from typing import TextIO, Optional
 import numpy as np
 
 from pyNastran.femutils.utils import pivot_table
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype, pack_table4_header, FDTYPE8
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
-from pyNastran.op2.stress_reduction import von_mises_2d, max_shear
+from pyNastran.op2.stress_reduction import von_mises_2d, max_shear, principal_2d
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combination_inplace
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -86,8 +88,16 @@ class RealCompositePlateArray(OES_Object):
 
         obj.element_layer = obj.element_layer[ilayer, :]
         obj.data = obj.data[:, ilayer, :]
-        obj.nelements = len(ilayer)
+        # ilayer is the ply (row) index; nelements is the number of elements
+        obj.nelements = len(eids)
         return obj
+
+    def finalize(self):
+        """it's required that the object be in SORT1"""
+        # the number of plies varies per element, so the actual number
+        # of elements is only known once element_layer is filled
+        self.nelements = len(np.unique(self.element_layer[:, 0]))
+        self.set_as_sort1()
 
     @property
     def is_real(self) -> bool:
@@ -499,7 +509,7 @@ class RealCompositePlateArray(OES_Object):
         itotal = self.itime
         self._times[itime] = dt
         #self.element_layer[itotal, :] = [eid, layer]
-        self.data[self.itime, itotal, :] = [o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
+        self.data[itime, itotal, :] = [o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
@@ -598,16 +608,25 @@ class RealCompositePlateArray(OES_Object):
         imax = 6
         imin = 7
         ivm = 8
-        mid = (o11 + o22) / 2
+        if self.is_strain:
+            # e12 is the engineering shear strain; the tensor shear is e12/2
+            t12 = t12 / 2.
         do11_22 = o11 - o22
-        radius = np.sqrt((do11_22 / 2)**2 + t12**2)
-        theta2 = np.atan2(2*t12, do11_22)
-        maxi = mid + radius
-        mini = mid - radius
+        theta2 = np.arctan2(2*t12, do11_22)
+        # principal_2d upcasts float32 when the squares underflow
+        maxi, mini = principal_2d(o11, o22, t12, is_stress=True)
+        radius = (maxi - mini) / 2
 
+        # checked against NX (static_solid_shell_bar.op2): the strain max
+        # shear is the engineering shear (2*radius); the stress is radius
         if self.is_von_mises:
             # https://en.wikipedia.org/wiki/Von_Mises_yield_criterion
-            ovm = np.sqrt(maxi**2 + mini**2 - maxi*mini)
+            ovm = von_mises_2d(maxi, mini, np.zeros_like(maxi), is_stress=True)
+            if self.is_strain:
+                # same 2/3 factor as the NX plate/solid von Mises strain
+                ovm *= 2. / 3.
+        elif self.is_strain:
+            ovm = 2. * radius
         else:
             # https://ansyshelp.ansys.com/public/account/secured?returnurl=/Views/Secured/corp/v251/en/wb_sim/ds_Maximum_Stress.html
             ovm = (maxi - mini) / 2.
@@ -771,17 +790,26 @@ class RealCompositePlateArray(OES_Object):
             page_num += 1
         return page_num - 1
 
-    def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
-        """writes an OP2"""
-        import inspect
-        from struct import pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+    @property
+    def op2_table_name(self) -> str:
+        """
+        the table name to write (e.g., OES2C for a SORT2 table that's stored as
+        SORT1), so it re-reads into the same result key
+        """
+        if self.data_code.get('sort_method', 1) == 2:
+            return self.data_code['table_name']
+        return self.table_name_str
 
-        if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+    def write_op2(self, op2_file, op2_ascii, itable, new_result,
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
+        """writes an OP2"""
+        from struct import pack
+        write_caller(op2_ascii, self, 'write_op2')
+
+        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        if itable == -1 and not is_op2_sort2:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #print("nnodes_all =", nnodes_all)
@@ -818,29 +846,34 @@ class RealCompositePlateArray(OES_Object):
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
 
-        fdtype = fdtype_from_data(self.data, self.size)
+        fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
         data_out = np.empty((nlayers, 11), dtype=fdtype)
-        data_out[:, 0] = view_idtype_as_fdtype(eids_device, fdtype)
-        data_out[:, 1] = view_idtype_as_fdtype(layers, fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
+        data_out[:, 1] = view_ints_as_fdtype(layers, fdtype, size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
         ntimes = self.data.shape[0]
+        sort2_data = np.empty((ntimes, nlayers, 11), dtype=fdtype) if is_op2_sort2 else None
 
         for itime in range(ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            if not is_op2_sort2:
+                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
-            # record 4
-            #print('stress itable = %s' % itable)
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
-            op2_ascii.write('r4 [4, 0, 4]\n')
-            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+                # record 4
+                #print('stress itable = %s' % itable)
+                itable -= 1
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                if size == 4:
+                    op2_file.write(pack('%ii' % len(header), *header))
+                else:
+                    op2_file.write(pack_table4_header(itable, ntotal, size))
+                op2_ascii.write('r4 [4, 0, 4]\n')
+                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             #dt = self._times[itime]
             #header = _eigenvalue_header(self, header, itime, ntimes, dt)
@@ -850,13 +883,20 @@ class RealCompositePlateArray(OES_Object):
             # [                   o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
             data_out[:, 2:] = self.data[itime, :, :]
             assert data_out.size == ntotal, f'data_out.shape={data_out.shape} size={data_out.size}; ntotal={ntotal}'
+            if is_op2_sort2:
+                sort2_data[itime] = data_out
+                continue
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
+
+        if is_op2_sort2:
+            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                       eids, sort2_data, size=size)
         return itable
 
 

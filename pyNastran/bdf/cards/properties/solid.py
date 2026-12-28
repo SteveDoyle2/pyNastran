@@ -828,12 +828,16 @@ class PSOLID(Property):
             a comment for the card
         """
         pid = integer(card, 1, 'pid')
-        mid = integer(card, 2, 'mid')
+        fctn = string_or_blank(card, 7, 'fctn', 'SMECH')
+        if fctn == 'PFLUIDEX':
+            # NX: fluid properties come from the ACTEMP file; MID is blank/ignored
+            mid = integer_or_blank(card, 2, 'mid')
+        else:
+            mid = integer(card, 2, 'mid')
         cordm = integer_or_blank(card, 3, 'cordm', 0)
         integ = integer_string_or_blank(card, 4, 'integ')
         stress = integer_string_or_blank(card, 5, 'stress')
         isop = integer_string_or_blank(card, 6, 'isop')
-        fctn = string_or_blank(card, 7, 'fctn', 'SMECH')
         assert len(card) <= 8, f'len(PSOLID card) = {len(card):d}\ncard={card}'
         return cls(pid, mid, cordm, integ, stress, isop,
                    fctn, comment=comment)
@@ -900,11 +904,15 @@ class PSOLID(Property):
 
     def cross_reference(self, model: BDF) -> None:
         """cross reference method for a PSOLID"""
+        if self.mid is None:  # FCTN=PFLUIDEX
+            return
         msg = f', which is required by PSOLID pid={self.pid:d}'
         self.mid_ref = model.Material(self.mid, msg)
 
     def safe_cross_reference(self, model: BDF, xref_errors) -> None:
         """cross reference method for a PSOLID"""
+        if self.mid is None:  # FCTN=PFLUIDEX
+            return
         msg = f', which is required by PSOLID pid={self.pid:d}'
         self.mid_ref = model.safe_material(self.mid, self.pid, xref_errors, msg)
 
@@ -935,6 +943,9 @@ class PSOLID(Property):
         pid = self.Pid()
         mid = self.Mid()
         assert isinstance(pid, integer_types), 'pid=%r' % pid
+        if mid is None:
+            assert self.fctn == 'PFLUIDEX', f'mid=None; fctn={self.fctn!r}'
+            return
         assert isinstance(mid, integer_types), 'mid=%r' % mid
 
         if xref:

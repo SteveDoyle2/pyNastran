@@ -1,13 +1,17 @@
+import copy
 import numpy as np
 from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, get_scode,
     oes_complex_data_code, set_freq_case, set_complex_modes_case,
-    set_element_case)
+    set_element_case,
+    slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, _eigenvalue_header
 
 ELEMENT_NAME_TO_ELEMENT_TYPE = {
@@ -26,8 +30,16 @@ class ComplexSpringDamperArray(OES_Object):
         #self.ntotal = 0
         self.nelements = 0  # result specific
 
-        if not is_sort1:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element = obj.element[ieid]
+        obj.data = obj.data[:, ieid, :]
+        obj.nelements = neid2
+        return obj
 
     @property
     def is_real(self) -> bool:
@@ -57,20 +69,25 @@ class ComplexSpringDamperArray(OES_Object):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element = np.zeros(self.nelements, dtype=idtype)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element = np.zeros(nelements, dtype=idtype)
 
         #[spring_stress]
-        self.data = np.zeros((self.ntimes, self.ntotal, 1), dtype=cfdtype)
+        self.data = np.zeros((ntimes, nelements, 1), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -187,6 +204,16 @@ class ComplexSpringDamperArray(OES_Object):
         self.data[self.itime, self.ielement, 0] = stress
         self.ielement += 1
 
+    def add_sort2(self, dt, eid, stress):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime = self.itotal
+        self._times[itime] = dt
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, 0] = stress
+        self.itotal += 1
+
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
             return [
@@ -291,16 +318,14 @@ class ComplexSpringDamperArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        import inspect
         from struct import Struct, pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #eids = self.element
@@ -328,13 +353,13 @@ class ComplexSpringDamperArray(OES_Object):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'i2f')
+            struct1 = struct_size(endian + b'i2f', size)
         else:
             raise NotImplementedError('SORT2')
 
         op2_ascii.write('%s-nelements=%i\n' % (self.element_name, nelements))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -343,7 +368,10 @@ class ComplexSpringDamperArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -358,7 +386,7 @@ class ComplexSpringDamperArray(OES_Object):
                 op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

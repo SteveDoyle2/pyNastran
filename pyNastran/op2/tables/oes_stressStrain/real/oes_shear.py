@@ -1,10 +1,11 @@
 import copy
 from struct import Struct, pack
-import inspect
 
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
@@ -66,20 +67,25 @@ class RealShearArray(OES_Object):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
-        _times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        element = np.zeros(self.nelements, dtype=idtype)
+        _times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        element = np.zeros(nelements, dtype=idtype)
 
         # [max_shear, avg_shear, margin]
-        data = np.zeros((self.ntimes, self.ntotal, 3), dtype=fdtype)
+        data = np.zeros((ntimes, nelements, 3), dtype=fdtype)
 
         if self.load_as_h5:
             #for key, value in sorted(self.data_code.items()):
@@ -241,6 +247,14 @@ class RealShearArray(OES_Object):
         self.data[self.itime, self.ielement, :] = [max_shear, avg_shear, margin]
         self.ielement += 1
 
+    def add_sort2(self, dt, eid, max_shear, avg_shear, margin):
+        assert self.is_sort2, self
+        itime = self.itotal
+        self._times[itime] = dt
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [max_shear, avg_shear, margin]
+        self.itotal += 1
+
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
             return [
@@ -316,14 +330,13 @@ class RealShearArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -360,18 +373,18 @@ class RealShearArray(OES_Object):
 
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
-        struct1 = Struct(endian + b'i 3f')
+        struct1 = struct_size(endian + b'i 3f', size)
 
-        fdtype = fdtype_from_data(self.data, self.size)
+        fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
         # [eid, max_shear, avg_shear, margin]
         data_out = np.empty((nelements, 4), dtype=fdtype)
-        data_out[:, 0] = view_idtype_as_fdtype(eids_device, fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         for itime in range(self.ntimes):
             #print('3, %s' % itable)
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -382,7 +395,10 @@ class RealShearArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -392,7 +408,7 @@ class RealShearArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

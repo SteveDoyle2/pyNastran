@@ -28,7 +28,11 @@ from pyNastran.gui.qt_files.mark_actions import create_annotation
 from pyNastran.gui.utils.vtk.vtk_vector import build_glyph
 from pyNastran.gui.utils.vtk.vtk_edges import create_edges_from_grid
 from pyNastran.gui.utils.vtk.vtk_utils import map_element_centroid_to_node_fringe_result
+from pyNastran.gui.utils.vtk.lighting import install_lighting_observer
+from pyNastran.gui.utils.vtk.screen_scale import install_screen_scale_observer
 from pyNastran.gui.menus.menus import Group
+from pyNastran.gui.menus.groups_modify.group_actors import (
+    get_visible_group_element_ids, update_group_actors)
 
 
 #class Interactor(vtkGenericRenderWindowInteractor):
@@ -82,6 +86,18 @@ class GuiVTKCommon(GuiQtCommon):
         """creates the vtk actors used by the GUI"""
         if create_rend:
             self.rend = vtkRenderer()
+            # Without depth peeling, VTK draws translucent actors without
+            # writing depth, so a translucent model is see-through even where
+            # its own fragments are opaque (e.g., a translucent NaN color makes
+            # the whole model translucent).  VTK skips the translucent pass
+            # when nothing is translucent, so opaque models don't pay for it.
+            self.rend.SetUseDepthPeeling(True)
+            self.rend.SetMaximumNumberOfPeels(100)
+            self.rend.SetOcclusionRatio(0.0)
+        # applies settings.lighting ('shaded'/'auto'/'flat') before each render
+        install_lighting_observer(self)
+        # keeps the coords/scaled point spheres a constant size on screen
+        install_screen_scale_observer(self)
 
         xyz = [0., 0., 0.]
         self.min_max_actors.append(create_annotation(self, 'Min', *xyz))
@@ -266,12 +282,6 @@ class GuiVTKCommon(GuiQtCommon):
         create_text([5, 5], 'Word2', text_size=corner_text_size)  # text actor 3
 
         self.get_edges()
-        if self.settings.is_edges_visible:
-            prop = self.edge_actor.GetProperty()
-            prop.EdgeVisibilityOn()
-        else:
-            prop = self.edge_actor.GetProperty()
-            prop.EdgeVisibilityOff()
 
     def get_edges(self) -> None:
         """Create the edge actor"""
@@ -285,6 +295,37 @@ class GuiVTKCommon(GuiQtCommon):
             color_function,
             is_edges_visible=self.settings.is_edges_visible)
         self.rend.AddActor(edge_actor)
+        self.apply_edge_settings()
+
+    def apply_edge_settings(self) -> None:
+        """
+        Shows/hides the main model edges (settings.is_edges_visible/is_edges_black)
+
+        Notes
+        -----
+        Black edges (the default) use the main actor's EdgeVisibility, so
+        the GPU draws them with the faces: there's no extra geometry and
+        only the surface edges of solids are drawn.
+
+        The edges colored by the result need the vtkExtractEdges actor,
+        which has every edge (including the inside of solid models).  For
+        1M CHEXAs, that's ~1 s to build (on the first show and after each
+        deflection/group change) and ~3M lines that render 4-5x slower than
+        the model, so it's only shown in that mode.  An invisible actor
+        isn't rendered, so its pipeline isn't run.
+        """
+        settings = self.settings
+        is_visible = settings.is_edges_visible
+        is_black = settings.is_edges_black
+
+        prop = self.geom_actor.GetProperty()
+        prop.SetEdgeVisibility(is_visible and is_black)
+        prop.SetEdgeColor(0., 0., 0.)
+
+        self.edge_actor.SetVisibility(is_visible and not is_black)
+        self.edge_mapper.SetLookupTable(
+            self.color_function_black if is_black else self.color_function)
+        self.edge_actor.Modified()
 
     #---------------------------------------------------------------------------
     # properties
@@ -320,7 +361,7 @@ class GuiVTKCommon(GuiQtCommon):
         creates the self.result_name variable
         """
         # case_key = (1, 'ElementID', 1, 'centroid', '%.0f')
-        case_key = self.case_keys[self.icase]
+        case_key = self.icase
         assert isinstance(case_key, integer_types), case_key
         unused_obj, (unused_i, res_name) = self.result_cases[case_key]
         return res_name
@@ -462,13 +503,13 @@ class GuiVTKCommon(GuiQtCommon):
 
     def cell_centroid(self, cell_id: int, dtype: str='float32') -> None:
         """gets the cell centroid"""
-        return self.cell_centroid_grid(self.grid_selected, cell_id, dtype=dtype)
+        return self.cell_centroid_grid(self.grid, cell_id, dtype=dtype)
 
     def build_lookup_table(self) -> None:
         """build the nominal lookup table for the scalar bar"""
         scalar_range = self.grid_selected.GetScalarRange()
         self.grid_mapper.SetScalarRange(scalar_range)
-        self.grid_mapper.SetLookupTable(self.color_function)
+        self.scalar_bar.apply_to_mapper(self.grid_mapper)
         self.rend.AddActor(self.scalar_bar_actor)
 
     def _set_results(self, form, cases) -> None:
@@ -499,6 +540,9 @@ class GuiVTKCommon(GuiQtCommon):
     def show_eids(self, eids) -> None:
         pass
 
+    def show_ids_mask(self, ids_to_show: np.ndarray) -> None:
+        pass
+
     # fake functions
     #---------------
     # real functions
@@ -522,10 +566,28 @@ class GuiVTKCommon(GuiQtCommon):
         if update_groups and name not in self.groups:
             self.groups[name] = group
         eids = group.element_ids
-        if hasattr(self, 'selection'):
+        # the groups drawn as their own actor (is_visible=True) are hidden
+        # in the main actor, so they aren't covered by it
+        visible_eids = get_visible_group_element_ids(self.groups)
+        if len(visible_eids):
+            eids = np.setdiff1d(eids, visible_eids)
+        # without groups (e.g., headless), the element mask is built on the
+        # first group that hides something; 'main' doesn't need it
+        is_all = (len(eids) == len(self.element_ids) and
+                  np.array_equal(eids, self.element_ids))
+        if getattr(self, 'selection', None) is not None or not is_all:
             self.show_eids(eids)
         assert isinstance(name, str), name
         self.group_active = name
+
+    def update_group_actors(self, render: bool=True) -> None:
+        """
+        Rebuilds the actors of the groups with is_visible=True and re-posts
+        the active group, so the main actor hides those elements
+        """
+        if self.group_active in self.groups:
+            self.post_group_by_name(self.group_active)
+        update_group_actors(self, render=render)
 
     def create_group_with_name(self, name: str,
                                eids: np.ndarray,
@@ -610,7 +672,8 @@ class GuiVTKCommon(GuiQtCommon):
                                data_format,
                                nlabels=nlabels, labelsize=labelsize,
                                ncolors=ncolors, colormap=colormap,
-                               is_shown=is_legend_shown)
+                               is_shown=is_legend_shown,
+                               labels=obj.get_labels(i, name))
 
         location_nodal = 'node'
         self._update_min_max_actors(location_nodal, icase_fringe,

@@ -6,6 +6,7 @@ This includes:
  - row_col_pairs, optional_index, optional_inverse = unique_rows(
        return_index=False, return_inverse=False):
  - augmented_identity(A)
+ - complex_array = real_imag_to_complex(real, imag)
 
 """
 from typing import Optional
@@ -166,12 +167,16 @@ def pivot_table(data, rows, cols, shape: int=0) -> tuple[np.ndarray, np.ndarray]
     default_val = np.nan if data.dtype.name not in {'int32', 'int64'} else -1
     data2 = np.full(shape2, default_val, dtype=data.dtype)
 
+    # np.where returns (row, col) in sorted order, so look up which input
+    # row goes there; the input isn't necessarily sorted (e.g., a CQUAD4
+    # PCOMP with plies written as 1, 2, 4, 3)
+    idata = pivot_tablei[ipivot_row, ipivot_col]
     if nshape == 3:
-        data2[:, ipivot_row, ipivot_col, :] = data[:, icount, :]
+        data2[:, ipivot_row, ipivot_col, :] = data[:, idata, :]
     elif nshape == 2:
-        data2[ipivot_row, ipivot_col, :] = data[icount, :]
+        data2[ipivot_row, ipivot_col, :] = data[idata, :]
     elif nshape == 1:
-        data2[ipivot_row, ipivot_col] = data[icount]
+        data2[ipivot_row, ipivot_col] = data[idata]
     else:  # pragma: no cover
         raise NotImplementedError(nshape)
     return data2, rows_new
@@ -266,6 +271,37 @@ def unique_rows(A: np.ndarray, return_index=False, return_inverse=False):
             + B[1:]
     else:
         return B.view(A.dtype).reshape((-1, A.shape[1]), order='C')
+
+
+def real_imag_to_complex(real: np.ndarray, imag: np.ndarray) -> np.ndarray:
+    """
+    Combines real and imaginary arrays into a complex array.
+
+    Parameters
+    ----------
+    real / imag : np.ndarray
+        the real/imaginary parts (broadcastable shapes)
+
+    Returns
+    -------
+    complex_array : np.ndarray
+        complex64 for float32 input; complex128 for float64 input
+
+    Notes
+    -----
+    Don't use ``real + 1j * imag``.  ``1j * imag`` evaluates ``0 * imag``
+    for the real part, so an ``inf`` in ``imag`` gives ``0 * inf = nan``.
+    That silently corrupts the real part, or raises FloatingPointError
+    when ``np.seterr(all='raise')`` is active (many test modules set it at
+    import, so the failure depends on test order).
+    """
+    real = np.asarray(real)
+    imag = np.asarray(imag)
+    dtype = np.result_type(real.dtype, imag.dtype, np.complex64)
+    complex_array = np.empty(np.broadcast_shapes(real.shape, imag.shape), dtype=dtype)
+    complex_array.real = real
+    complex_array.imag = imag
+    return complex_array
 
 
 def cross2d(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -404,32 +440,80 @@ def perpendicular_vector2d(v_array: np.ndarray) -> np.ndarray:
     return vout
 
 
-_dtype_map = {
-    'float32': 'float64',
-    'complex64': 'complex128',
-}
-
-
-def safe_norm(t123: np.ndarray,
-              ord=None,
-              axis: Optional[int]=None) -> np.ndarray:
+def hypot_norm(x: np.ndarray, axis: int) -> np.ndarray:
     """
-    float32s are apparently buggy in numpy if you have small numbers
-    see models/elements/loadstep_elememnts.op2
+    Euclidean (2-) norm along an axis that never squares the values.
 
+    Parameters
+    ----------
+    x : np.ndarray
+        real or complex values (e.g., (n, 3) translations)
+    axis : int
+        the axis to reduce (e.g., 1 for the xyz components)
+
+    Returns
+    -------
+    xnorm : np.ndarray
+        the norm; float32 for float32/complex64 input
+
+    Notes
+    -----
+    ``np.linalg.norm`` computes sqrt(sum(x**2)).  For float32 results, x**2
+    underflows when |x| < ~1e-19 (see models/elements/loadstep_elements.op2),
+    which raises under ``np.seterr(all='raise')`` and otherwise flushes small
+    norms to 0.  ``np.hypot.reduce`` avoids the squares, so there's no need to
+    upcast to float64.  It's about as fast as ``np.linalg.norm``.
+    ``np.abs`` of a complex value is also a hypot, so complex64 stays safe.
+    An empty ``axis`` raises a ValueError (hypot has no identity).
+
+    hypot(nan, tiny) sets a spurious underflow flag (numpy 2.5, float32) even
+    though the result (nan) is right, and a ~1e-38 result rounds to a
+    subnormal.  hypot never loses a value to underflow, so it's ignored.
     """
-    assert ord is None, ord
+    if np.iscomplexobj(x):
+        x = np.abs(x)
+    with np.errstate(under='ignore'):
+        xnorm = np.hypot.reduce(x, axis=axis)
+    return xnorm
 
-    try:
-        tnorm = np.linalg.norm(t123, axis=axis)
-    except FloatingPointError:
-        dtype_str = t123.dtype.name
-        if dtype_str not in _dtype_map:  # pragma: no cover
-            raise
-        dtype = _dtype_map[dtype_str]
-        t123 = t123.astype(dtype=dtype)
-        tnorm = np.linalg.norm(t123, axis=axis)
-    return tnorm
+
+def hypot_nanstd(x: np.ndarray, axis: Optional[int]=None) -> np.ndarray:
+    """
+    Population standard deviation (ddof=0) ignoring nans, like
+    ``np.nanstd``, but without squaring the deviations.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        the values
+    axis : int; default=None
+        the axis to reduce; None reduces all the values
+
+    Returns
+    -------
+    std : np.ndarray
+        same dtype as x (float32 stays float32); nan for an all-nan slice
+
+    Notes
+    -----
+    ``np.nanstd`` squares the deviations from the mean, which underflows for
+    float32 deviations below ~1e-19 and raises under ``np.seterr(all='raise')``.
+    std = hypot(dev_1, ..., dev_n) / sqrt(n) has no squares, so no upcast
+    to float64 is needed.  The mean and the final division can round a ~1e-38
+    value to a subnormal, which is a correct result, so that underflow
+    is ignored (see ``hypot_norm`` for the nan/hypot underflow flag).
+    """
+    if axis is None:
+        x = x.ravel()
+        axis = 0
+    is_nan = np.isnan(x)
+    nvalid = (~is_nan).sum(axis=axis, keepdims=True).astype(x.dtype)
+    with np.errstate(under='ignore', invalid='ignore', divide='ignore'):
+        x0 = np.where(is_nan, 0., x)
+        mean = x0.sum(axis=axis, keepdims=True) / nvalid
+        dev = np.where(is_nan, 0., x - mean)
+        std = np.hypot.reduce(dev, axis=axis, keepdims=True) / np.sqrt(nvalid)
+    return np.squeeze(std, axis=axis)
 
 #def underflow_norm(x: np.ndarray,
                    #ord=None, axis=None,
@@ -468,15 +552,69 @@ def abs_nan_min_max(x: np.ndarray, axis: int) -> np.ndarray:
     return y
 
 
-def safe_nanstd(x: np.ndarray, axis: int) -> np.ndarray:
-    try:
-        out = np.nanstd(x, axis=axis)
-    except FloatingPointError:
-        # underflow
-        dtype_str = x.dtype.name
-        if dtype_str not in _dtype_map:  # pragma: no cover
-            raise
-        dtype = _dtype_map[dtype_str]
-        x2 = x.astype(dtype=dtype)
-        out = np.nanstd(x2, axis=axis)
-    return out
+class ElementRowMap:
+    """
+    Maps ids (e.g., element ids) to their rows in an array that may not be
+    sorted by id (e.g., a GUI whose cells are grouped by element type).
+
+    Use ``get_rows`` so a plain sorted id array keeps working.
+
+    Attributes
+    ----------
+    element_id : (n,) int np.ndarray
+        the ids in row order
+    isort : (n,) int np.ndarray | None
+        the argsort of element_id; None if element_id is already sorted
+    """
+    def __init__(self, element_id: np.ndarray):
+        element_id = np.asarray(element_id)
+        self.element_id = element_id
+        is_sorted = len(element_id) < 2 or bool(np.all(element_id[1:] > element_id[:-1]))
+        self.isort = None if is_sorted else np.argsort(element_id, kind='stable')
+
+    def __len__(self) -> int:
+        return len(self.element_id)
+
+    def rows(self, ids: np.ndarray) -> np.ndarray:
+        """
+        Gets the row of each id.
+
+        Returns
+        -------
+        rows : (nid,) int np.ndarray
+            ids past the largest id are len(self), like np.searchsorted
+
+        Notes
+        -----
+        Like np.searchsorted, ids that aren't in element_id (but are in
+        range) aren't detected; check element_id[rows] == ids if needed.
+        """
+        if self.isort is None:
+            return np.searchsorted(self.element_id, ids)
+        n = len(self.element_id)
+        i = np.searchsorted(self.element_id, ids, sorter=self.isort)
+        rows = np.full(len(i), n, dtype=self.isort.dtype)
+        is_valid = i < n
+        rows[is_valid] = self.isort[i[is_valid]]
+        return rows
+
+
+def get_rows(element_id: np.ndarray, ids: np.ndarray,
+             element_rows: Optional[ElementRowMap]=None) -> np.ndarray:
+    """
+    Gets the row of each id in element_id.
+
+    Parameters
+    ----------
+    element_id : (n,) int np.ndarray
+        the ids in row order; must be sorted if element_rows is None
+    ids : (nid,) int np.ndarray
+        the ids to find
+    element_rows : ElementRowMap; default=None
+        the map for an unsorted element_id (built once per model);
+        None -> np.searchsorted(element_id, ids)
+    """
+    if element_rows is None:
+        return np.searchsorted(element_id, ids)
+    assert len(element_rows) == len(element_id), (len(element_rows), len(element_id))
+    return element_rows.rows(ids)

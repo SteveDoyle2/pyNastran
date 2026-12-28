@@ -14,8 +14,12 @@ from itertools import combinations
 from typing import Optional, TYPE_CHECKING
 import numpy as np
 from numpy.linalg import norm  # type: ignore
-import scipy
-from scipy.spatial import KDTree
+try:
+    from scipy.spatial import KDTree
+    IS_SCIPY = True
+except ImportError:  # scipy is optional; only equivalencing needs it
+    KDTree = None
+    IS_SCIPY = False
 
 from pyNastran.nptyping_interface import NDArrayNint, NDArrayN3float
 from pyNastran.femutils.utils import unique2d
@@ -745,6 +749,8 @@ def _get_tree(nodes_xyz: NDArrayN3float, msg: str='') -> KDTree:
     """gets the kdtree"""
     assert isinstance(nodes_xyz, np.ndarray), type(nodes_xyz)
     assert nodes_xyz.shape[0] > 0, 'nnodes=0%s' % msg
+    if not IS_SCIPY:
+        raise ImportError('node equivalencing requires scipy (scipy.spatial.KDTree)')
 
     # build the kdtree
     try:

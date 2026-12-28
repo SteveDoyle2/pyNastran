@@ -19,6 +19,9 @@ from pyNastran.bdf.mesh_utils.cut.utils import p1_p2_zaxis_to_cord2r, get_statio
 from pyNastran.bdf.mesh_utils.cut.cut_model_by_plane import (
     get_element_centroids)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = (PKG_PATH / '..' / 'models').resolve()
 
@@ -72,7 +75,7 @@ class TestGridPointForcesSMT(unittest.TestCase):
     def test_wingbox_gpforce_exclude(self):
         dirname = MODEL_PATH / 'wingbox'
         op2_filename = dirname / 'wingbox_stitched_together-000.op2'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = OP2(log=log)
         tables = {
             b'OGPFB1': [model._table_passer, model._table_passer],
@@ -89,7 +92,7 @@ class TestGridPointForcesSMT(unittest.TestCase):
         csv_filename = dirname / 'wingbox_stitched_together-000.csv'
         root_filename = dirname / 'wingbox'
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         include_results = 'grid_point_forces'
         bdf_model = read_bdf(bdf_filename, log=log)
         op2_model = read_op2(op2_filename, include_results=include_results, log=log)
@@ -236,7 +239,7 @@ class TestGridPointForcesSMT(unittest.TestCase):
 
     def test_op2_bwb_smt_setup(self):  # pragma: no cover
         """how to plot an shear-moment-torque"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'bwb' / 'bwb_saero.bdf'
         model = BDF(debug=False, log=log)
         #model.load_as_h5 = True
@@ -262,7 +265,7 @@ class TestGridPointForcesSMT(unittest.TestCase):
     @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_op2_bwb_axial(self):  # pragma: no cover
         """how to plot an shear-moment-torque"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         BWB_PATH = MODEL_PATH / 'bwb'
         op2_filename = BWB_PATH / 'bwb_saero.op2'
         model = OP2Geom(debug=False, log=log, debug_file=None, mode=None)
@@ -495,7 +498,7 @@ class TestGridPointForces(unittest.TestCase):
             #itime=0,
             #debug=True,
             #log=op2.log)
-        print('------------')
+        # print('------------')
 
         eids = [1]
         nids = [1, 2]
@@ -509,9 +512,55 @@ class TestGridPointForces(unittest.TestCase):
             log=op2.log)
         #print(gpforce)
 
+    def test_gpforce_make_rows_common(self):
+        """
+        Times with different rows (F-OF-SPC only at time 0, APP-LOAD only
+        at time 1) are aligned to one row list by make_rows_common: every
+        (node, element, name) keeps its data, missing rows are 0 (exact).
+        slice_by_node_id updates _ntotals to the kept rows per time.
+        """
+        data_code = {
+            'nonlinear_factor': 1, 'sort_bits': [0, 0, 0], 'is_msc': True,
+            'format_code': 1, 'sort_code': 0, 'table_code': 19, 'data_names': ['mode'],
+            'device_code': 1, 'size': 4, 'analysis_code': 2, 'table_name': 'OGPFB1',
+            'approach_code': 21, 'tCode': 19, 'thermal': 0,
+        }
+        gpforce = RealGridPointForcesArray(data_code, True, 1, 1)
+        gpforce.ntimes = 2
+        gpforce.ntotal = 5
+        gpforce._ntotals = [5, 5]
+        gpforce.build()
+        gpforce.node_element[0] = [[1, 1], [1, 0], [1, 0], [2, 1], [2, 0]]
+        gpforce.node_element[1] = [[1, 1], [1, 0], [2, 1], [2, 0], [2, 0]]
+        gpforce.element_names[0] = ['BAR', 'F-OF-SPC', '*TOTALS*', 'BAR', '*TOTALS*']
+        gpforce.element_names[1] = ['BAR', '*TOTALS*', 'BAR', 'APP-LOAD', '*TOTALS*']
+        gpforce.data[0, :, 0] = [1., 2., 3., 4., 5.]
+        gpforce.data[1, :, 0] = [6., 7., 8., 9., 10.]
+        expected = {
+            (1, 1, 'BAR'): [1., 6.],
+            (1, 0, 'F-OF-SPC'): [2., 0.],
+            (1, 0, '*TOTALS*'): [3., 7.],
+            (2, 1, 'BAR'): [4., 8.],
+            (2, 0, 'APP-LOAD'): [0., 9.],
+            (2, 0, '*TOTALS*'): [5., 10.],
+        }
+
+        sliced = gpforce.slice_by_node_id(np.array([2]))
+        assert sliced._ntotals == [2, 3], sliced._ntotals
+
+        gpforce.make_rows_common()
+        assert gpforce.data.shape == (2, 6, 6), gpforce.data.shape
+        assert gpforce._ntotals == [6, 6], gpforce._ntotals
+        assert np.array_equal(gpforce.node_element[0], gpforce.node_element[1])
+        assert np.array_equal(gpforce.element_names[0], gpforce.element_names[1])
+        for irow, (nid, eid) in enumerate(gpforce.node_element[0]):
+            key = (int(nid), int(eid), gpforce.element_names[0, irow].strip())
+            assert np.array_equal(gpforce.data[:, irow, 0], expected.pop(key)), key
+        assert not expected, expected
+
     def test_gpforce_02(self):
         IS_MATPLOTLIB = False
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         (model, coord_out, nid_cp_cd, icd_transform,
          all_nids, xyz_cid0,
          all_eids, element_centroids_cid0,
@@ -793,14 +842,14 @@ class TestGridPointForces(unittest.TestCase):
         op2_1 = read_op2_geom(op2_filename1, xref=False, debug=False)
         #print("disp_orig =\n", op2_1.displacements[1].data[0, :2, :])
         #print("spc_orig =\n", op2_1.spc_forces[1].data[0, -3:, :])
-        print("gpf_orig =\n", op2_1.grid_point_forces[1].data[0, :2, :])
+        # print("gpf_orig =\n", op2_1.grid_point_forces[1].data[0, :2, :])
 
         nids_all, nids_transform_1, icd_transform_1 = op2_1.get_displacement_index()
         op2_1.transform_displacements_to_global(icd_transform_1, op2_1.coords)
         op2_1.transform_gpforce_to_global(nids_all, nids_transform_1, icd_transform_1, op2_1.coords)
         #print("disp_new =\n", op2_1.displacements[1].data[0, :2, :])
         #print("spc_new =\n", op2_1.spc_forces[1].data[0, -3:, :])
-        print("gpf_new =\n", op2_1.grid_point_forces[1].data[0, :2, :])
+        # print("gpf_new =\n", op2_1.grid_point_forces[1].data[0, :2, :])
 
         gpforce = op2_1.grid_point_forces[1]
         op2_1.cross_reference(xref_elements=False,
@@ -825,7 +874,7 @@ class TestGridPointForces(unittest.TestCase):
 
         #print("disp_goal =\n", op2_2.displacements[1].data[0, :2, :])
         #print("spc_goal =\n", op2_2.spc_forces[1].data[0, -3:, :])
-        print("gpf_goal =\n", op2_2.grid_point_forces[1].data[0, :2, :])
+        # print("gpf_goal =\n", op2_2.grid_point_forces[1].data[0, :2, :])
 
         msg = 'displacements baseline=\n%s\ndisplacements xyz=\n%s' % (
             op2_1.displacements[1].data[0, :, :], op2_2.displacements[1].data[0, :, :])
@@ -881,8 +930,8 @@ class TestGridPointForces(unittest.TestCase):
             self.assertTrue(np.allclose(total_moment_local_expected, total_moment_local, atol=0.005), msg)
 
     def test_op2_solid_shell_bar_01_gpforce_radial_global_cd(self):
-        warning_log = SimpleLogger(level='warning')
-        debug_log = SimpleLogger(level='debug')
+        warning_log = SimpleLogger(level=LOG_LEVEL)
+        debug_log = SimpleLogger(level=LOG_LEVEL)
         folder = os.path.join(MODEL_PATH, 'sol_101_elements')
         op2_filename1 = os.path.join(folder, 'static_solid_shell_bar_global_radial_cd.op2')
         op2_1 = read_op2_geom(op2_filename1, xref=False, log=warning_log)
@@ -890,7 +939,7 @@ class TestGridPointForces(unittest.TestCase):
 
         #print("disp_orig =\n", op2_1.displacements[1].data[0, :4, :])
         #print("spc_orig =\n", op2_1.spc_forces[1].data[0, -3:, :])
-        print("gpf_orig =\n", op2_1.grid_point_forces[1].data[0, 2:8, :])
+        # print("gpf_orig =\n", op2_1.grid_point_forces[1].data[0, 2:8, :])
 
         op2_1.cross_reference(xref_elements=False,
                               xref_nodes_with_elements=False,
@@ -930,7 +979,7 @@ class TestGridPointForces(unittest.TestCase):
 
         #print("disp_new =\n", op2_1.displacements[1].data[0, :4, :])
         #print("spc_new =\n", op2_1.spc_forces[1].data[0, -3:, :])
-        print("gpf_new =\n", op2_1.grid_point_forces[1].data[0, 2:8, :])
+        # print("gpf_new =\n", op2_1.grid_point_forces[1].data[0, 2:8, :])
 
         #-----------------------------------------------------------------------
         op2_filename2 = os.path.join(folder, 'static_solid_shell_bar.op2')
@@ -941,7 +990,7 @@ class TestGridPointForces(unittest.TestCase):
 
         #print("disp_goal =\n", op2_2.displacements[1].data[0, :4, :])
         #print("spc_goal =\n", op2_2.spc_forces[1].data[0, -3:, :])
-        print("gpf_goal =\n", op2_2.grid_point_forces[1].data[0, 2:8, :])
+        # print("gpf_goal =\n", op2_2.grid_point_forces[1].data[0, 2:8, :])
 
         #return
         #msg = 'displacements baseline=\n%s\ndisplacements xyz=\n%s' % (
@@ -994,16 +1043,15 @@ class TestGridPointForces(unittest.TestCase):
                 np.abs(total_moment_local_expected - total_moment_local))
             self.assertTrue(np.allclose(total_moment_local_expected, total_moment_local, atol=0.005), msg)
 
-    #@unittest.expectedFailure
     def test_op2_solid_shell_bar_01_gpforce_radial(self):
-        warning_log = SimpleLogger(level='warning')
-        debug_log = SimpleLogger(level='debug')
+        warning_log = SimpleLogger(level=LOG_LEVEL)
+        debug_log = SimpleLogger(level=LOG_LEVEL)
         folder = os.path.join(MODEL_PATH, 'sol_101_elements')
         op2_filename = os.path.join(folder, 'static_solid_shell_bar_radial.op2')
         op2_1 = read_op2_geom(op2_filename, xref=False, log=warning_log)
         op2_1.log = debug_log
 
-        print("disp_orig =\n", op2_1.displacements[1].data[0, :2, :])
+        # print("disp_orig =\n", op2_1.displacements[1].data[0, :2, :])
         #print("spc_orig =\n", op2_1.spc_forces[1].data[0, -3:, :])
         #print("gpf_orig =\n", op2_1.grid_point_forces[1].data[0, :2, :])
 
@@ -1044,7 +1092,7 @@ class TestGridPointForces(unittest.TestCase):
             #print('%10.4e %10.4e %10.4e' % tuple(line))
         #print(disp.data[0, :, :3])
 
-        print("disp_new =\n", op2_1.displacements[1].data[0, :2, :])
+        # print("disp_new =\n", op2_1.displacements[1].data[0, :2, :])
         #print("spc_new =\n", op2_1.spc_forces[1].data[0, -3:, :])
         #print("gpf_new =\n", op2_1.grid_point_forces[1].data[0, :2, :])
 
@@ -1056,7 +1104,7 @@ class TestGridPointForces(unittest.TestCase):
         op2_2.transform_gpforce_to_global(
             nids_all, nids_transform_2, icd_transform_2, op2_2.coords)
 
-        print("disp_goal =\n", op2_2.displacements[1].data[0, :2, :])
+        # print("disp_goal =\n", op2_2.displacements[1].data[0, :2, :])
         #print("spc_goal =\n", op2_2.spc_forces[1].data[0, -3:, :])
         #print("gpf_goal =\n", op2_2.grid_point_forces[1].data[0, :2, :])
 
@@ -1243,7 +1291,7 @@ class TestGridPointForces(unittest.TestCase):
 
         _transform_spherical_gpforce(
             inode_xyz, inode_gp, data_gpf, beta,
-            cord2s, xyz_cid0, SimpleLogger(level='warning'))
+            cord2s, xyz_cid0, SimpleLogger(level=LOG_LEVEL))
 
         # Same expected as displacement e_r case
         assert np.allclose(data_gpf[0, :, :3], expected_er, atol=1e-14), (
@@ -1402,7 +1450,7 @@ class TestGridPointForces(unittest.TestCase):
 
         _transform_spherical_gpforce(
             inode_xyz, inode_gp, data, beta,
-            cord2s, xyz_cid0, SimpleLogger(level='warning'))
+            cord2s, xyz_cid0, SimpleLogger(level=LOG_LEVEL))
 
         # Expected forces: F_r * radial unit vector from coord origin
         radial_vecs = xyz_cid0 - origin
@@ -1471,7 +1519,7 @@ class TestGridPointForces(unittest.TestCase):
 
         _transform_spherical_gpforce(
             inode_gp_xyz, inode_gp, data, beta,
-            cord2s, xyz_cid0, SimpleLogger(level='warning'))
+            cord2s, xyz_cid0, SimpleLogger(level=LOG_LEVEL))
 
         # Expected: all entries for node i get the same radial direction
         radial_vecs = xyz_cid0 - origin
@@ -1579,7 +1627,7 @@ class TestGridPointForces(unittest.TestCase):
             data[itime, 7, 0] = 0.2 * scale
 
         result = MockResult(data)
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
 
         # --- Run full transform ---
         transform_displacement_to_global(
@@ -1785,7 +1833,7 @@ class TestGridPointForces(unittest.TestCase):
 
         _transform_cylindrical_gpforce(
             inode_gp_xyz, inode_gp, data, beta,
-            cord2c, xyz_cid0, SimpleLogger(level='warning'))
+            cord2c, xyz_cid0, SimpleLogger(level=LOG_LEVEL))
 
         # Expected: F_r * radial unit vector in global
         # Radial in local rect = (cos(a), sin(a), 0)
@@ -1810,7 +1858,7 @@ class TestGridPointForces(unittest.TestCase):
 
         _transform_cylindrical_gpforce(
             inode_gp_xyz, inode_gp, data, beta,
-            cord2c, xyz_cid0, SimpleLogger(level='warning'))
+            cord2c, xyz_cid0, SimpleLogger(level=LOG_LEVEL))
 
         # theta_hat in local rect = (-sin(a), cos(a), 0)
         t_hat_local = np.column_stack([
@@ -1832,7 +1880,7 @@ class TestGridPointForces(unittest.TestCase):
 
         _transform_cylindrical_gpforce(
             inode_gp_xyz, inode_gp, data, beta,
-            cord2c, xyz_cid0, SimpleLogger(level='warning'))
+            cord2c, xyz_cid0, SimpleLogger(level=LOG_LEVEL))
 
         # z_hat in local = (0, 0, 1), in global = (0,0,1) @ beta = beta[2,:]
         z_hat_global = beta[2, :]  # 3rd row of beta

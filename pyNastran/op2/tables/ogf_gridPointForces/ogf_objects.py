@@ -1,7 +1,6 @@
 from __future__ import annotations
 import io
 import sys
-import inspect
 import warnings
 from itertools import count
 from copy import deepcopy
@@ -15,6 +14,8 @@ from cpylog import SimpleLogger
 from pyNastran.op2.result_objects.op2_objects import (
     BaseElement, get_times_dtype, combination_inplace)
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_markers, pack_record, pack_table4_header, interlace_bytes)
 from pyNastran.f06.f06_formatting import (
     write_floats_13e, write_floats_13e_long,
     _eigenvalue_header, write_imag_floats_13e)
@@ -25,7 +26,7 @@ from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
 from pyNastran.op2.writer.utils import fix_table3_types
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    set_static_case, set_transient_case,
+    set_static_case, set_transient_case, set_freq_case,
     # set_modal_case, set_freq_case, set_complex_modes_case,
 )
 
@@ -34,6 +35,9 @@ if TYPE_CHECKING:  # pragma: no cover
         NDArrayN3float, NDArray3float, NDArrayN2int, NDArrayNint, NDArrayNfloat)
     from pyNastran.bdf.bdf import BDF, Coord
 
+
+# row order within a node (Nastran); elements are 3
+_GPFORCE_SOURCE_RANK = {'APP-LOAD': 0, 'F-OF-SPC': 1, 'F-OF-MPC': 2, '*TOTALS*': 4}
 
 table_name_to_table_code = {
     'OGPFB1': 19,
@@ -52,10 +56,69 @@ class GridPointForces(BaseElement):
         self.ntotal = 0
         self.itotal = 0
 
-    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime): #, itable=-3, itime=0):
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+    def slice_by_node_id(self, nids: np.ndarray,
+                         assume_exists: bool=False, inplace: bool=False):
+        """keeps all the rows (elements, loads, totals) for the given nodes"""
+        nids = np.unique(nids)
+        if self.node_element.ndim == 3:
+            return self._slice_by_node_id_unique(nids, assume_exists, inplace)
+
+        nodes = self.node_element[:, 0]
+        if not assume_exists:
+            nids = np.intersect1d(nodes, nids)
+        irow = np.where(np.isin(nodes, nids))[0]
+        assert len(irow) > 0, irow
+        obj = self if inplace else deepcopy(self)
+        obj.node_element = obj.node_element[irow, :]
+        obj.element_names = obj.element_names[irow]
+        obj.data = obj.data[:, irow, :]
+        obj.ntotal = len(irow)
+        return obj
+
+    def _slice_by_node_id_unique(self, nids: np.ndarray,
+                                 assume_exists: bool, inplace: bool):
+        """
+        node_element is (ntimes, ntotal, 2) and the rows can differ by time
+        (e.g., F-OF-SPC rows only exist at frequencies where the SPC force
+        is nonzero).  Shorter time steps are padded at the end with
+        nid=0/eid=0/name=''/data=0, which is how the reader builds them.
+
+        For each time, the matching rows are packed to the front and the
+        result is padded to the longest time step the same way.
+        """
+        node_element = self.node_element
+        nodes = node_element[:, :, 0]  # (ntimes, ntotal)
+        nids = nids[nids > 0]  # nid=0 is padding, not a node
+        if not assume_exists:
+            nids = np.intersect1d(np.unique(nodes), nids)
+        is_kept = np.isin(nodes, nids)  # (ntimes, ntotal)
+        nkept = is_kept.sum(axis=1)
+        ntotal = int(nkept.max())
+        assert ntotal > 0, nkept
+
+        ntimes = node_element.shape[0]
+        node_element2 = np.zeros((ntimes, ntotal, 2), dtype=node_element.dtype)
+        element_names2 = np.full((ntimes, ntotal), '', dtype=self.element_names.dtype)
+        data2 = np.zeros((ntimes, ntotal, self.data.shape[2]), dtype=self.data.dtype)
+        for itime in range(ntimes):
+            irow = np.where(is_kept[itime, :])[0]
+            nrow = len(irow)
+            node_element2[itime, :nrow, :] = node_element[itime, irow, :]
+            element_names2[itime, :nrow] = self.element_names[itime, irow]
+            data2[itime, :nrow, :] = self.data[itime, irow, :]
+
+        obj = self if inplace else deepcopy(self)
+        obj.node_element = node_element2
+        obj.element_names = element_names2
+        obj.data = data2
+        obj.ntotal = ntotal
+        # rows after _ntotals[itime] are padding (write_f06/op2, linear combinations)
+        obj._ntotals = nkept.tolist()
+        return obj
+
+    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime,
+                       size: int=4):
+        write_caller(op2_ascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -68,7 +131,10 @@ class GridPointForces(BaseElement):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
 
         approach_code = self.approach_code
@@ -145,7 +211,10 @@ class GridPointForces(BaseElement):
         #print(data)
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def print_f06(self) -> str:
         f06_file = io.StringIO()
@@ -356,11 +425,61 @@ class RealGridPointForcesArray(GridPointForces):
         return new_table
 
     def linear_combination(self, factor: integer_float_types,
-                           data: Optional[np.ndarray]=None,
-                           update: bool=True) -> None:
+                           data: Optional[np.ndarray] = None,
+                           update: bool = True) -> None:
         combination_inplace(self.data, data, factor)
-        # if update:
-        #     self.update_data_components()
+        if update:
+            self.update_data_components()
+
+    def linear_combination_from_tables(self, tables: list[RealGridPointForcesArray],
+                                       factors: list[float],
+                                       update: bool=True) -> None:
+        """
+        self = sum(factor * table)
+
+        APP-LOAD, F-OF-SPC, and F-OF-MPC rows only exist where they are
+        nonzero, so tables can have a different number of rows, or the same
+        number of rows on different nodes.  Every time step of every table
+        is aligned with stack_grid_point_force(diff_method='same'), so self
+        has common rows (the rows in any table/time; 0 where a table doesn't
+        have the row) and _ntotals is the same for every time.
+        """
+        assert len(tables) == len(factors), f'ntables={len(tables)} nfactors={len(factors)}'
+        node_element, element_names, data = align_grid_point_force_tables(tables)
+        ntimes, ntotal = data.shape[1:3]
+        self.data = np.zeros((ntimes, ntotal, 6), dtype=self.data.dtype)
+        for factor, data_table in zip(factors, data):
+            self.data += factor * data_table
+        self._set_common_rows(node_element, element_names)
+        if update:
+            self.update_data_components()
+
+    def make_rows_common(self) -> None:
+        """
+        Aligns every time step (mode/frequency/load step) to the same rows
+        (node, element) in place, so node_element[itime] is identical for
+        every itime.
+
+        APP-LOAD, F-OF-SPC, and F-OF-MPC rows only exist where they are
+        nonzero, so a row index can mean a different (node, element) at
+        different times.  After this, data[:, irow, :] is one (node, element)
+        row for every time (0 where the time didn't have the row), so a
+        result that is linear in the rows (e.g., an interface load) uses the
+        same rows for every time.  Same alignment as
+        ``linear_combination_from_tables``.
+        """
+        node_element, element_names, data = align_grid_point_force_tables([self])
+        self.data = data[0].astype(self.data.dtype, copy=False)
+        self._set_common_rows(node_element, element_names)
+
+    def _set_common_rows(self, node_element: np.ndarray, element_names: np.ndarray) -> None:
+        """sets the (ntotal, 2) node_element / (ntotal,) element_names for every time"""
+        ntimes, ntotal = self.data.shape[:2]
+        self.node_element = np.repeat(node_element[None, :, :], ntimes, axis=0)
+        self.element_names = np.repeat(element_names[None, :], ntimes, axis=0)
+        self._ntotals = [ntotal] * ntimes
+        self.ntotal = ntotal
+        self.is_unique = True
 
     def update_data_components(self):
         return
@@ -1558,14 +1677,13 @@ class RealGridPointForcesArray(GridPointForces):
         return headers
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date, subtable_name_default=b'OGPFB1  ',
+            self._write_table_header(op2_file, op2_ascii, date, size=size, subtable_name_default=b'OGPFB1  ',
                                      include_date=False)
             itable = -3
 
@@ -1596,12 +1714,13 @@ class RealGridPointForcesArray(GridPointForces):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'2i 8s 6f')
+            # size=8: 2q 16s 6d with an interlaced element name
+            struct1 = Struct(endian + (b'2i 8s 6f' if size == 4 else b'2q 16s 6d'))
         else:
             raise NotImplementedError('SORT2')
 
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -1630,7 +1749,10 @@ class RealGridPointForcesArray(GridPointForces):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -1650,13 +1772,16 @@ class RealGridPointForcesArray(GridPointForces):
                  range(nrows), nids_device, eids, enames, t1, t2, t3, r1, r2, r3):
 
                 #print(nid, eid, ename, t1i)
-                data = [nid, eid, ename.encode('ascii'), t1i, t2i, t3i, r1i, r2i, r3i]
+                ename_bytes = ename.encode('ascii')
+                if size == 8:
+                    ename_bytes = interlace_bytes(b'%-8s' % ename_bytes)
+                data = [nid, eid, ename_bytes, t1i, t2i, t3i, r1i, r2i, r3i]
                 #print('  nid=%s eid=%s data=%s' % (nid, eid, str(data[2:])))
                 op2_ascii.write('  nid=%-3s eid=%-3s data=%s\n' % (nid, eid, str(data[2:])))
                 op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -1771,7 +1896,7 @@ class ComplexGridPointForcesArray(GridPointForces):
             self.node_element = np.zeros((self.ntotal, 2), dtype=idtype)
             self.element_names = np.empty(self.ntotal, dtype='U8')
         #[t1, t2, t3, r1, r2, r3]
-        self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype=('complex128' if self.size == 8 else 'complex64'))
 
     def build_dataframe(self):
         """
@@ -1923,6 +2048,53 @@ class ComplexGridPointForcesArray(GridPointForces):
                 major_axis=node_element, minor_axis=headers).to_frame()
             self.data_frame.columns.names = column_names
             self.data_frame.index.names = ['NodeID', 'ElementID', 'Item']
+
+    @classmethod
+    def add_freq_case(cls,
+                      table_name: str,
+                      node_element: np.ndarray,
+                      element_names: np.ndarray,
+                      data: np.ndarray,
+                      isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False,
+                      is_msc: bool=True,
+                      random_code: int=0, title: str='',
+                      subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response grid point force result
+
+        Parameters
+        ----------
+        node_element : (nrows, 2) int ndarray
+            the [node_id, element_id] of each row (same for every frequency)
+        element_names : (nrows, ) U8 ndarray
+            the element name of each row (e.g., 'CQUAD4', '*TOTALS*')
+        data : (nfreqs, nrows, 6) complex ndarray
+            [f1, f2, f3, m1, m2, m3]
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        assert isinstance(element_names[0], str), element_names
+        assert isinstance(node_element[0, 0], integer_types), node_element
+        assert data.ndim == 3, data.shape
+        nfreqs = len(freqs)
+        assert data.shape[0] == nfreqs, (data.shape, nfreqs)
+        data_code = ogpf_data_code(table_name,
+                                   is_complex=True,
+                                   is_sort1=is_sort1, is_random=is_random,
+                                   random_code=random_code,
+                                   title=title, subtitle=subtitle, label=label,
+                                   is_msc=is_msc)
+        # set_real_table stacks one (1, nrows, 6) block per frequency;
+        # it doesn't depend on the data being real
+        obj = set_freq_case(
+            cls, is_sort1, isubcase, data_code,
+            set_real_table, ([node_element] * nfreqs, [element_names] * nfreqs,
+                             [data[[ifreq], :, :] for ifreq in range(nfreqs)]),
+            freqs)
+        return obj
 
     def __eq__(self, table):  # pragma: no cover
         self._eq_header(table)
@@ -2233,16 +2405,13 @@ class ComplexGridPointForcesArray(GridPointForces):
         return headers
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
-        """writes an OP2"""
-        import inspect
+                  date, is_mag_phase=False, endian='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         from struct import Struct, pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         # table 4 info
@@ -2263,12 +2432,13 @@ class ComplexGridPointForcesArray(GridPointForces):
         #print('ntotal=%s' % (ntotal))
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'2i 8s 12f')
+            # size=8: 2q 16s 12d with an interlaced element name
+            struct1 = Struct(endian + (b'2i 8s 12f' if size == 4 else b'2q 16s 12d'))
         else:
             raise NotImplementedError('SORT2')
 
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -2297,7 +2467,10 @@ class ComplexGridPointForcesArray(GridPointForces):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -2317,7 +2490,10 @@ class ComplexGridPointForcesArray(GridPointForces):
                  range(nrows), nids_device, eids, enames, t1, t2, t3, r1, r2, r3):
 
                 #print(nid, eid, ename, t1i)
-                data = [nid, eid, ename.encode('ascii'),
+                ename_bytes = ename.encode('ascii')
+                if size == 8:
+                    ename_bytes = interlace_bytes(b'%-8s' % ename_bytes)
+                data = [nid, eid, ename_bytes,
                         t1i.real, t2i.real, t3i.real, r1i.real, r2i.real, r3i.real,
                         t1i.imag, t2i.imag, t3i.imag, r1i.imag, r2i.imag, r3i.imag]
                 #print('  nid=%s eid=%s data=%s' % (nid, eid, str(data[2:])))
@@ -2326,7 +2502,7 @@ class ComplexGridPointForcesArray(GridPointForces):
                 assert len(data) + 1 == num_wide
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -2421,10 +2597,14 @@ def ogpf_data_code(table_name: str,
         #7 : "Print, Plot, and Punch",
     #}
 
+    # [nid_device, eid, elem_name(2 words), f1, f2, f3, m1, m2, m3];
+    # complex has the 6 imaginary/phase terms after the real/magnitude terms
     if is_real:
-        num_wide = 8
+        num_wide = 10
     elif is_complex:
-        num_wide = 14
+        num_wide = 16
+    else:  # pragma: no cover
+        raise NotImplementedError((is_real, is_complex))
 
     table_code = table_name_to_table_code[table_name]
     sort_code = 1 # TODO: what should this be???
@@ -2474,12 +2654,11 @@ def set_real_table(cls,
         assert datai.ndim == 3, datai.shape
         assert datai.shape == (1, nelement_node, 6), (datai.shape, (1, nelement_node, 6))
 
-    #         13,   101,         1,     1, 0,   APPLIED, 30.9864, 19.7278, 70.2515, 53.3872, 80.9687, 77.4302
-    #         13,   101,         1,     1, 301, RBE3,    41.9012, 53.6651, 0.09483, 76.041,  67.506,  98.0225
-    #         13,   101,         1,     1, 0,   SPC,     71.6306, 97.0527, 89.8733, 5.89262, 61.0523, 48.9043
-    #         13,   101,         1,     1, 301, CTRIA3,  84.5273, 69.36,   92.3295, 52.7074, 77.9904, 68.905
-    #         13,   101,         1,     1, 302, CQUAD4,  97.7843, 11.7545, 99.3901, 44.9476, 70.818,  7.47876
-
+    # 13, 101, 1, 1, 0,   APPLIED, 30.9864, 19.7278, 70.2515, 53.3872, 80.9687, 77.4302
+    # 13, 101, 1, 1, 301, RBE3,    41.9012, 53.6651, 0.09483, 76.041,  67.506,  98.0225
+    # 13, 101, 1, 1, 0,   SPC,     71.6306, 97.0527, 89.8733, 5.89262, 61.0523, 48.9043
+    # 13, 101, 1, 1, 301, CTRIA3,  84.5273, 69.36,   92.3295, 52.7074, 77.9904, 68.905
+    # 13, 101, 1, 1, 302, CQUAD4,  97.7843, 11.7545, 99.3901, 44.9476, 70.818,  7.47876
     dt = times[0]
     data_code['sort_code'] = 0
     obj = cls(data_code, is_sort1, isubcase, dt)
@@ -2524,12 +2703,18 @@ def _check_element_names(element_names: np.ndarray) -> None:
         'BUSH    ', 'BUSH1D  ',  # 'BUSH2D  ',
         'GAP     ',
         'ELAS1   ', 'ELAS2   ', 'ELAS3   ', 'ELAS4   ',
+        'DAMP1   ', 'DAMP2   ', 'DAMP3   ', 'DAMP4   ', 'VISC    ',  # NX 2412 SOL 112 dampers
+        # NX 2412 SOL 109 inertia forces of mass elements (verified:
+        # models/elements/time_mass_gpforce_nx); CONMi keep the C, CMASSi drop it.
+        # CMASS4 (MASS4?) wrote no rows there, so it is not listed
+        'CONM1   ', 'CONM2   ', 'MASS1   ', 'MASS2   ', 'MASS3   ',
         #-------
         'BAR     ', 'BEAM    ', 'BEND    ', 'BEAM3   ',
         #-------
         'SHEAR   ',
         'TRIA3   ', 'TRIA6   ', 'TRIAR   ',
         'QUAD4   ', 'QUAD8   ', 'QUADR   ', # 'QUAD    ',
+        'CQUAD8N ', 'CTRIA6N ',  # NX 2412 GPFORCE names for CQUAD8/CTRIA6
         'TRIAX6  ',
         # -----------------------------------
         # fd-elements (Hyperelastic
@@ -2546,6 +2731,7 @@ def _check_element_names(element_names: np.ndarray) -> None:
         #--------
         'GENEL   ', 'MATK    ',
         'K11X    ', 'K22X    ', 'K33X    ', 'K44X    ',
+        'KAAX    ',
         'SEAMP   ',
         'FASTP   ',  # 'FASTC   ',
        #'WELDP   ',  # 'WELDC   ',
@@ -2559,6 +2745,56 @@ def _check_element_names(element_names: np.ndarray) -> None:
     missing_names = np.setdiff1d(element_names, allowed_names)
     if len(missing_names):
         raise ValueError(f'unallowed GridPointForce names={str(missing_names)}; allowed=[{str(allowed_names_stripped.tolist())}]')
+
+
+def align_grid_point_force_tables(tables: list[RealGridPointForcesArray],
+                                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Aligns every time step of every table to common (node, element) rows.
+
+    Parameters
+    ----------
+    tables : list[RealGridPointForcesArray]
+        tables with the same number of times
+
+    Returns
+    -------
+    node_element : (ntotal, 2) int ndarray
+        the rows in any table/time
+    element_names : (ntotal, ) str ndarray
+        the element name of each row
+    data : (ntables, ntimes, ntotal, 6) float ndarray
+        0 where a table/time doesn't have the row
+
+    Notes
+    -----
+    APP-LOAD, F-OF-SPC, and F-OF-MPC rows only exist where they are
+    nonzero, so tables (and the times of one table) can have a different
+    number of rows, or the same number of rows on different nodes.  Rows
+    after ``_ntotals[itime]`` are padding and are skipped.  Uses
+    stack_grid_point_force(diff_method='same').
+    """
+    assert len(tables) > 0
+    ntimes = tables[0].data.shape[0]
+    for table in tables:
+        assert table.data.shape[0] == ntimes, f'ntimes={table.data.shape[0]}; expected {ntimes}'
+
+    # one entry per (table, time)
+    node_element_list = []
+    element_names_list = []
+    data_list = []
+    for table in tables:
+        for itime, nrow in enumerate(table._ntotals):
+            node_element_list.append(table.node_element[itime, :nrow, :])
+            element_names_list.append(table.element_names[itime, :nrow])
+            data_list.append(table.data[itime:itime+1, :nrow, :])
+    _is_square_ntotal, _is_unique, node_element, element_names, data = stack_grid_point_force(
+        node_element_list, element_names_list, data_list, diff_method='same')
+
+    # data is (ntables*ntimes, ntotal, 6) with common rows
+    ntotal = data.shape[1]
+    data = data.reshape(len(tables), ntimes, ntotal, 6)
+    return node_element[0], element_names[0], data
 
 
 def stack_grid_point_force(node_element_list: list[np.ndarray],
@@ -2691,30 +2927,14 @@ def stack_different_shapes_combo(
         'F-OF-MPC', 'F-OF-SPC',
     ]
 
-    # 1. update the element id for '*TOTALS*' to be -1
-    # this will fix the sort issue downstream
-    itotals = []
-    for i, names, node_element in zip(count(), element_names_list, node_element_list):
-        # hacking the node id so we can stack data...
-        # node_element[:, 0] = np.arange(len(names))
-
-        itotal = (names == '*TOTALS*')
-        if itotal.sum() == 0:  # pragma: no cover
+    # 1. every table needs *TOTALS*
+    for i, names in enumerate(element_names_list):
+        if (names == '*TOTALS*').sum() == 0:  # pragma: no cover
             raise RuntimeError(f'no *TOTALS* found in element_names[{i}]={names}')
-        itotali = np.where(itotals)[0]
-        itotals.append(itotali)
-        # print(f'itotal = {itotal}')
-        # print(node_element, node_element.shape)
-        node_element[itotal, 1] = -1
 
-    # 2. get the list of elements and results that are used
-    # uall_names = np.unique(np.hstack([np.unique(element_names) for element_names in element_names_list]))
-    # names0 = element_names_list[0]
-    all_names = np.hstack(element_names_list[0])
-    uall_names = np.unique(all_names)
-
-    removed_names = np.setdiff1d(uall_names, names_to_keep_list)
-    names_to_keep = np.setdiff1d(uall_names, removed_names)
+    # 2. get the list of results that are used (in any table)
+    names_to_keep = [name for name in names_to_keep_list
+                     if any((names == name).any() for names in element_names_list)]
 
     # nodes = np.unique(node_element_out[:, :, 0])
     # nnode = len(nodes)
@@ -2723,6 +2943,7 @@ def stack_different_shapes_combo(
     assert len(nodes) > 0, nodes
     nnode = itotal.sum()
     assert len(nodes) == nnode
+    inodes_sort = np.argsort(nodes)  # nodes are in file order, not necessarily sorted
 
     node_element_list1 = []
     element_names_list1 = []
@@ -2742,13 +2963,8 @@ def stack_different_shapes_combo(
     for itime, element_names, node_element, data in zip(
             count(), element_names_list, node_element_list, data_list):
 
-        # 3. pull out all the elements and totals
-        istored_list = []
-        for name in removed_names:  # CQUADs
-            # put CQUAD4s in correct spot (it's unsorted, but fine)
-            iname = np.where(element_names == name)[0]
-            istored_list.append(iname)
-        istored = np.hstack(istored_list)
+        # 3. pull out all the elements and totals (in file order)
+        istored = np.where(~np.isin(element_names, names_to_keep_list))[0]
 
         node_element_list1.append(node_element[istored, :])
         element_names_list1.append(element_names[istored])
@@ -2762,14 +2978,13 @@ def stack_different_shapes_combo(
         data_stack_list = []
         for name in names_to_keep:
             log.info(f'working on name={str(name)!r}')
-            iname = (element_names == name)
-            assert iname.sum() > 0, iname.sum()
+            iname = (element_names == name)  # may be empty for this table
 
             node_elementi = node_element[iname, :]
             nodei = node_elementi[:, 0]
             log.debug(f'  nodes = {nodes}')
             log.debug(f'  nodei = {nodei}')
-            idata = np.searchsorted(nodes, nodei)
+            idata = inodes_sort[np.searchsorted(nodes, nodei, sorter=inodes_sort)]
             log.debug(f'  idata = {idata}')
             element_names_out_namei = np.full(nnode, name, dtype='U8')
             element_names_outi = np.full(nnode, '', dtype='U8')
@@ -2796,9 +3011,10 @@ def stack_different_shapes_combo(
         assert data_stack.ndim == 2, data_stack.shape
 
         nnodes2 = len(element_names_stack)
-        assert element_names_stack.shape == (nnodes2,), (element_names_stack, element_names2.shape)  # the times
-        assert node_element_stack.shape == (nnodes2, 2), (node_element_stack.shape, (ntimes, nnodes2, 2))  # the times
-        assert data_stack.shape == (nnodes2, 6), (data_stack.shape, (nnodes2, 6))  # the times
+        # the times
+        assert element_names_stack.shape == (nnodes2,), element_names_stack
+        assert node_element_stack.shape == (nnodes2, 2), (node_element_stack.shape, (ntimes, nnodes2, 2))
+        assert data_stack.shape == (nnodes2, 6), (data_stack.shape, (nnodes2, 6))
 
         node_element_list2.append(node_element_stack)
         element_names_list2.append(element_names_stack)
@@ -2818,14 +3034,16 @@ def stack_different_shapes_combo(
     assert data1.ndim == 3, data1.shape
 
     nnodes1 = element_names1.shape[1]
-    assert element_names1.shape == (ntimes, nnodes1), (element_names1, element_names1.shape)  # the times
-    assert node_element1.shape == (ntimes, nnodes1, 2), (node_element1.shape, (ntimes, nnodes1, 2))  # the times
-    assert data1.shape == (ntimes, nnodes1, 6), data2.shape  # the times
+
+    # the times
+    assert element_names1.shape == (ntimes, nnodes1), (element_names1, element_names1.shape)
+    assert node_element1.shape == (ntimes, nnodes1, 2), (node_element1.shape, (ntimes, nnodes1, 2))
+    assert data1.shape == (ntimes, nnodes1, 6), data1.shape
 
     # these are oversized
     # print('stacking oversized')
     node_element2 = np.array(node_element_list2, dtype=node_element_dtype)
-    element_names2 = np.column_stack(element_names_list2)
+    element_names2 = np.array(element_names_list2, dtype='U8')
     element_names_full = np.array(element_names_list2_full, dtype='U8')
     data2 = np.array(data_list2, dtype=data_dtype)
 
@@ -2834,18 +3052,19 @@ def stack_different_shapes_combo(
     assert data2.ndim == 3, data2.shape
 
     nnodes2 = element_names2.shape[1]
-    assert element_names2.shape == (ntimes, nnodes2), (element_names2, element_names2.shape)  # the times
-    assert node_element2.shape == (ntimes, nnodes2, 2), (node_element2.shape, (ntimes, nnodes2, 2))  # the times
-    assert data2.shape == (ntimes, nnodes2, 6), data2.shape  # the times
+    # the times
+    assert element_names2.shape == (ntimes, nnodes2), (element_names2, element_names2.shape)
+    assert node_element2.shape == (ntimes, nnodes2, 2), (node_element2.shape, (ntimes, nnodes2, 2))
+    assert data2.shape == (ntimes, nnodes2, 6), data2.shape
 
     # 5. Are there any names across the element_names_out2 column?
     #    If there were, we have a node with an F-OF-SPC.
-    is_name = np.any(element_names2, axis=1)  # element_names is 2d
-    element_names2[is_name, :] = element_names_full[0, is_name]
+    is_name = np.any(element_names2 != '', axis=0)  # element_names2 is (ntimes, nnodes2)
+    element_names2[:, is_name] = element_names_full[0, is_name]
     # del element_names_full
 
     # 6. "save" the name across all columns
-    element_names2 = element_names2[is_name, :]
+    element_names2 = element_names2[:, is_name]
     node_element2 = node_element2[:, is_name, :]
     data2 = data2[:, is_name, :]
 
@@ -2865,13 +3084,16 @@ def stack_different_shapes_combo(
     assert element_names_out.ndim == 2, element_names_out.shape
     assert data_out.ndim == 3, data_out
 
-    # 7. We put the data in the wrong order, so use an
-    #    reversed sort of the elements fixes this because
-    #    we set the *TOTALS* flags to -1
-    node_element_out0 = node_element_out[0, :, :]
-    isort = np.argsort(node_element_out0[:, 1])[::-1]
-    # sort over the nodes
-    isort = np.argsort(node_element_out0[isort, 1])
+    # 7. We put the data in the wrong order, so sort like Nastran:
+    #    by node (in *TOTALS* order), then APP-LOAD, F-OF-SPC, F-OF-MPC,
+    #    elements (in file order), *TOTALS*
+    nids_out = node_element_out[0, :, 0]
+    inode = inodes_sort[np.searchsorted(nodes, nids_out, sorter=inodes_sort)]
+    names_out0 = np.char.strip(element_names_out[0, :])
+    rank = np.full(len(names_out0), 3)  # elements
+    for name, ranki in _GPFORCE_SOURCE_RANK.items():
+        rank[names_out0 == name] = ranki
+    isort = np.lexsort((np.arange(len(names_out0)), rank, inode))
 
     # 8. apply the sort
     element_names_out = element_names_out[:, isort]

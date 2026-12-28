@@ -16,6 +16,8 @@ import numpy as np
 from numpy import zeros, where, searchsorted
 
 from pyNastran.utils.numpy_utils import float_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
@@ -42,16 +44,16 @@ class RealSolidArrayNx(OES_Object):
 
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         nnode = self.nnodes_per_element
-        neid = self.get_neid()
+        neid = self.element_cid.shape[0]
         ntime, _, nresult = self.data.shape
 
         element_node = self.element_node.reshape(neid, nnode, 2)
-        element = element_node[:, :, 0]
+        element = element_node[:, 0, 0]
         eids, ieid, neid2 = slice_eids_by_index(element, eids, assume_exists)
         obj = self if inplace else copy.deepcopy(self)
         element_node2 = element_node[ieid, :, :]
-        data = self.data.reshape(ntime, neid, 2, nresult)
-        
+        data = self.data.reshape(ntime, neid, nnode, nresult)
+
         obj.element_cid = obj.element_cid[ieid, :]
         obj.element_node = element_node2.reshape(neid2*nnode, 2)
         obj.data = data[:, ieid, :, :].reshape(ntime, neid2*nnode, nresult)
@@ -575,16 +577,14 @@ class RealSolidArrayNx(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        import inspect
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             #print('***************', itable)
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -627,15 +627,16 @@ class RealSolidArrayNx(OES_Object):
 
         if self.is_sort1:
             #op2_format = endian + b'2i6f'
-            struct1 = Struct(endian + b'ii4si')
-            struct2 = Struct(endian + b'i7f')
+            # [eid_device, cid, ctype]; see _oes_csolid2_real
+            struct1 = struct_size(endian + b'ii4s', size)
+            struct2 = struct_size(endian + b'i7f', size)
         else:
             raise NotImplementedError('SORT2')
 
         cen = b'GRID'
         op2_ascii.write(f'nelements={nelements:d}\n')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -645,7 +646,10 @@ class RealSolidArrayNx(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -676,8 +680,8 @@ class RealSolidArrayNx(OES_Object):
                     assert len(j) > 0, j
                     cid = cids3[j][0]
 
-                    data = [deid * 10 + self.device_code, cid, cen, nnodes_expected]
-                    op2_ascii.write('  eid=%s cid=%s cen=%s nnodes = %s\n' % tuple(data))
+                    data = [deid * 10 + self.device_code, cid, cen]
+                    op2_ascii.write('  eid=%s cid=%s cen=%s\n' % tuple(data))
                     op2_file.write(
                         struct1.pack(*data)
                         #pack(b'2i 4s i', *data)
@@ -685,18 +689,19 @@ class RealSolidArrayNx(OES_Object):
                 #else:
                 op2_ascii.write('    nid=%i\n' % node_id)
 
+                # [grid, sxx, syy, szz, txy, tyz, txz, ovm]; see _oes_csolid2_real
                 data = [node_id,
-                        doxx, dtxy, dovm,
-                        doyy, dtyz,
-                        dozz, dtxz, ]
-                op2_ascii.write('      oxx, txy, ovm = %s\n' % data[:3])
-                op2_ascii.write('      oyy, tyz,     = %s\n' % data[3:5])
-                op2_ascii.write('      ozz, txz,     = %s\n' % data[5:])
+                        doxx, doyy, dozz,
+                        dtxy, dtyz, dtxz,
+                        dovm]
+                op2_ascii.write('      oxx, oyy, ozz = %s\n' % data[1:4])
+                op2_ascii.write('      txy, tyz, txz = %s\n' % data[4:7])
+                op2_ascii.write('      ovm           = %s\n' % data[7:])
                 op2_file.write(struct2.pack(*data))
                 i += 1
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

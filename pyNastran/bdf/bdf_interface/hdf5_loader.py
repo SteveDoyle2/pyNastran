@@ -3,7 +3,7 @@ from __future__ import annotations
 from itertools import count
 from typing import Any, TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 
 from pyNastran.bdf.bdf import DMIAX, MDLPRM
 from pyNastran.utils.dict_to_h5py import _cast, _cast_array, cast_string, cast_strings
@@ -36,7 +36,7 @@ def load_bdf_from_hdf5_file(h5_file, model: BDF):
     Parameters
     ----------
     h5_file : H5File()
-        an h5py file object
+        an h5_tables.File object
     model : BDF()
         the BDF file to put the data into
 
@@ -70,6 +70,9 @@ def load_bdf_from_hdf5_file(h5_file, model: BDF):
         'dload_entries' : hdf5_load_dload_entries,
         'bcs' : hdf5_load_bcs,
         'transfer_functions' : hdf5_load_transfer_functions,
+        'nolins' : hdf5_load_nolins,
+        'rcrosses' : hdf5_load_rcrosses,
+        'mfluids' : hdf5_load_mfluids,
         'dvgrids': hdf5_load_dvgrids,
 
         'nsms' : hdf5_load_nsms,
@@ -251,6 +254,11 @@ def _load_minor_attributes(unused_key: str, group, model: BDF,
     str_attrs = {'nastran_format', 'include_dir'}
     #skip_attrs = []
     for keyi in keys_attrs:
+        if keyi == 'encoding':
+            # already loaded as model._encoding in load_bdf_from_hdf5_file;
+            # setting model.encoding adds an unknown attribute that fails
+            # get_bdf_stats (and so the GUI)
+            continue
         sub_group = group[keyi]
         #model.log.debug('  %s' % keyi)
 
@@ -474,7 +482,7 @@ def hdf5_load_materials(model: BDF, group, encoding: str) -> None:
             mcsid = _cast_array(sub_group['mcsid'])
             for midi, Ei, Gi, nui, rhoi, ai, trefi, gei, Sti, Sci, Ssi, mcsidi in zip(
                     mid, E, G, nu, rho, a, tref, ge, St, Sc, Ss, mcsid):
-                model.add_mat1(midi, Ei, Gi, nui, rho=rhoi, a=ai, tref=trefi,
+                model.add_mat1(midi, Ei, Gi, nui, rho=rhoi, alpha=ai, tref=trefi,
                                ge=gei, St=Sti, Sc=Sci, Ss=Ssi, mcsid=mcsidi, comment='')
 
         elif card_type == 'MAT2':
@@ -893,6 +901,32 @@ def hdf5_load_transfer_functions(model: BDF, group, encoding: str) -> None:
             _put_keys_values_into_dict_list(model, 'transfer_functions', itf_id, lkeys, values)
             model.card_count[card_type] = len(lkeys)
 
+def _hdf5_load_sid_dict_list(model: BDF, name: str, group, encoding: str) -> None:
+    """loads a dict[sid, list[card]] attribute (e.g., nolins)"""
+    keys = list(group.keys())
+    keys.remove('keys')
+    for sid in keys:
+        isid = int(sid)
+        cards_group = group[sid]
+        for card_type in cards_group.keys():
+            sub_group = cards_group[card_type]
+            lkeys, values = load_cards_from_keys_values(
+                f'{name}/{sid}/{card_type}',
+                sub_group, encoding, model.log)
+            _put_keys_values_into_dict_list(model, name, isid, lkeys, values)
+
+def hdf5_load_nolins(model: BDF, group, encoding: str) -> None:
+    """loads the nolins"""
+    _hdf5_load_sid_dict_list(model, 'nolins', group, encoding)
+
+def hdf5_load_rcrosses(model: BDF, group, encoding: str) -> None:
+    """loads the rcrosses"""
+    _hdf5_load_sid_dict_list(model, 'rcrosses', group, encoding)
+
+def hdf5_load_mfluids(model: BDF, group, encoding: str) -> None:
+    """loads the mfluids"""
+    _hdf5_load_sid_dict_list(model, 'mfluids', group, encoding)
+
 def hdf5_load_dvgrids(model: BDF, group, encoding: str) -> None:
     """loads the dvgrids"""
     keys = list(group.keys())
@@ -1157,7 +1191,7 @@ def hdf5_load_dti(model: BDF, group, encoding: str):
                 lst = _load_indexed_list(irecord, sub_groupi, encoding)
                 lst2 = [val.decode(encoding) if isinstance(val, bytes) else val for val in lst]
             else:
-                if isinstance(sub_groupi, h5py._hl.dataset.Dataset):
+                if isinstance(sub_groupi, h5_tables.Dataset):
                     #print(sub_group, sub_groupi)
                     lst = _cast(sub_groupi).tolist()
                     lst2 = [val.decode(encoding) if isinstance(val, bytes) else val for val in lst]
@@ -1287,7 +1321,8 @@ def hdf5_load_dresps(model: BDF, group, encoding: str):
 
                 atti = []
                 if 'atti' in drespi_group:
-                    atti = _cast_array(drespi_group['atti']).tolist()
+                    atti = [v.decode(encoding) if isinstance(v, bytes) else v
+                            for v in _cast_array(drespi_group['atti']).tolist()]
 
                 model.add_dresp1(dresp_idi, labeli, response_typei, property_typei,
                                  attai, attbi, atti, region=regioni, validate=False, comment='')
@@ -1436,9 +1471,9 @@ def hdf5_load_properties(model: BDF, properties_group, encoding: str):
                  (c1, c2), (d1, d2), (e1, e2), (f1, f2), (k1, k2), nsmi) in zip(
                      pid, mid, A, J, I,
                      c, d, e, f, k, nsm):
-                if k1 == np.nan:
+                if np.isnan(k1):
                     k1 = None
-                if k2 == np.nan:
+                if np.isnan(k2):
                     k2 = None
                 model.add_pbar(pidi, midi, A=Ai, i1=i1, i2=i2, i12=i12, j=Ji, nsm=nsmi,
                                c1=c1, c2=c2, d1=d1, d2=d2, e1=e1, e2=e2,
@@ -1476,7 +1511,7 @@ def _put_keys_values_into_dict(model: BDF, name: str, keys, values,
     card_count = model.card_count
 
     # 'dmig', 'dmik', 'dmij', 'dmiji', 'dmi', 'dmiax'
-    if cast_int_keys and name not in ['dscreen', 'dti', 'aecomps', 'seconct', 'sebndry']:
+    if cast_int_keys and name not in ['dscreen', 'dti', 'aecomps', 'seconct', 'sebndry', 'radmtx']:
         #print('keys =', keys, cast_int_keys, name)
         try:
             keys = [int(key) for key in keys]
@@ -1496,7 +1531,7 @@ def _put_keys_values_into_dict(model: BDF, name: str, keys, values,
             print('values = ', values)
             raise
 
-    tuple_integer_casts = ('seconct', 'sebndry')
+    tuple_integer_casts = ('seconct', 'sebndry', 'radmtx')
     if name in tuple_integer_casts:
         for key, value in zip(keys, values):
             key = tuple(key)
@@ -1654,7 +1689,10 @@ def _load_class(key: str, value, card_type: str, encoding: str):
 
 def _cast_encoding(value_h5, encoding: str):
     valuei = _cast(value_h5)
-    if isinstance(valuei, (int, float, np.ndarray)):
+    if isinstance(valuei, np.ndarray) and valuei.dtype.kind == 'S':
+        # lists of strings are stored as fixed-length byte strings
+        valuei = [val.decode(encoding) for val in valuei.tolist()]
+    elif isinstance(valuei, (int, float, np.ndarray)):
         pass
     elif isinstance(valuei, bytes):
         valuei = valuei.decode(encoding)
@@ -1667,7 +1705,7 @@ def _cast_encoding(value_h5, encoding: str):
 
 def _get_casted_value(value, key_to_cast: str, encoding: str) -> Any:
     value_h5 = value[key_to_cast]
-    if isinstance(value_h5, h5py._hl.dataset.Dataset):
+    if isinstance(value_h5, h5_tables.Dataset):
         valuei = _cast_encoding(value_h5, encoding)
     else:
         h5_keys = list(value_h5.keys())
@@ -1679,9 +1717,9 @@ def _get_casted_value(value, key_to_cast: str, encoding: str) -> Any:
             for h5_key in h5_keys:
                 slot_h5 = value_h5[h5_key]
 
-                if isinstance(slot_h5, h5py._hl.dataset.Dataset):
+                if isinstance(slot_h5, h5_tables.Dataset):
                     valueii = _cast(slot_h5)
-                elif isinstance(slot_h5, h5py._hl.group.Group):
+                elif isinstance(slot_h5, h5_tables.Group):
                     valueii = _load_indexed_list(h5_key, slot_h5, encoding)
                 else:  # pragma: no cover
                     print(key_to_cast, h5_key)
@@ -1838,8 +1876,10 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                     eids, pids, nodes, x, g0, offt, pa, pb, wa, wb):
                 if g0i == -1:
                     g0i = None
-                if xi[0] == np.nan:
-                    xi = [None, None, None]
+                if np.isnan(xi[0]):
+                    # g0 is used; x is stored as NaN in the HDF5 file.
+                    # x=[None, None, None] fails CBAR/CBEAM.validate (norm of None)
+                    xi = None
                 model.add_cbar(eid, pid, nids, xi, g0i, offt=offti.decode(encoding),
                                pa=pai, pb=pbi, wa=wai, wb=wbi, comment='')
 
@@ -1861,10 +1901,14 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                     eids, pids, nodes, x, g0, offt, bit, pa, pb, wa, wb, sa, sb):
                 if g0i == -1:
                     g0i = None
-                if xi[0] == np.nan:
-                    xi = [None, None, None]
-                if biti == np.nan:
+                if np.isnan(xi[0]):
+                    # g0 is used; x is stored as NaN in the HDF5 file.
+                    # x=[None, None, None] fails CBAR/CBEAM.validate (norm of None)
+                    xi = None
+                # x == np.nan is always False, so use np.isnan
+                if np.isnan(biti):
                     offti = offti.decode(encoding)
+                    biti = None
                 else:
                     offti = None
                 model.add_cbeam(eid, pid, nids, xi, g0i, offt=offti, bit=biti,
@@ -1949,7 +1993,7 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                 if cidi == -1:
                     cidi = None
 
-                if si2[0] == np.nan:
+                if np.isnan(si2[0]):
                     si2 = [None, None, None]
                 elem = model.add_cbush(eid, pid, nids, xi, g0i, cid=cidi, s=s2, ocid=ocidi, si=si2,
                                        comment='')

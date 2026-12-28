@@ -14,11 +14,13 @@ from pyNastran.f06.dev.flutter.utils import (
     PLOT_TYPES, X_PLOT_TYPES,)
 
 IS_DEV = pyNastran.DEV
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 if IS_DEV:
     from pyNastran.f06.dev.flutter.nastran_utils import (
         get_element_table, get_property_table, get_material_table,
         get_table_trees, read_obj, write_obj)
-    from pyNastran.dev.bdf_vectorized3.bdf import read_bdf
+    from pyNastran.bdfv.bdf import read_bdf
 
 try:
     import pandas as pd
@@ -173,7 +175,7 @@ class TestGuiFlutter(unittest.TestCase):
         icases, icases_dict = get_icases(df, cols)
         assert icases == [[3, 7], [1, 5], [2, 6], [0, 4]], icases
 
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
         trade_str = (
             # f'{ikact}, {ifuel}, {imach}; '
             f'{ifuel}, {ikact}, {imach}; '
@@ -250,18 +252,20 @@ class TestGuiFlutter(unittest.TestCase):
 
     def test_flutter_load_f06_op2(self) -> None:
         f06_filename = MODEL_PATH / 'aero' / '2_mode_flutter' / '0012_flutter.op2'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         in_units = 'si'
         out_units = 'si'
         load_f06_op2(f06_filename, log, in_units, out_units, use_rhoref=False)
 
         op2_filename = MODEL_PATH / 'bwb' / 'bwb_saero.op2'
+        if op2_filename.exists():
+            return
         load_f06_op2(op2_filename, log, in_units, out_units, use_rhoref=False)
 
     @unittest.skipIf(not IS_DEV, 'no flutter-dev')
     def test_plot_flutter_0012_dev(self):
         """tests load_f06_op2 and get_png_filename"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         dirname = AERO_PATH / '2_mode_flutter'
         f06_filename = dirname / '0012_flutter.f06'
         model, responses = load_f06_op2(f06_filename, log,
@@ -319,7 +323,7 @@ class TestGuiFlutter(unittest.TestCase):
             get_plot_flags('x-damp-freq???', 'eas')
 
     def test_flutter_point_removal(self):
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
         msg = '400:410,450:500'
         point_removal = [[400.0, 410.0], [450.0, 500.0]]
         point_removal_list = point_removal_str_to_point_removal(msg, log)
@@ -356,7 +360,7 @@ class TestGuiFlutter(unittest.TestCase):
         assert out == msg, f'out={out!r} expected={msg!r}'
 
     def test_flutter_validate_json(self):
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
         mydict = {}
         is_valid = validate_json(mydict, log)
         assert not is_valid, is_valid

@@ -183,9 +183,15 @@ def validate_bdf(model: BDF) -> None:
     _validate_dict(model, model.nlpcis)
     _validate_dict(model, model.nlparms)
     _validate_dict(model, model.rotors)
+    _validate_dict(model, model.rotorgs)
     _validate_dict(model, model.tsteps)
+    _validate_dict(model, model.dampings)
     _validate_dict(model, model.tstepnls)
     _validate_dict_list(model, model.transfer_functions)
+    _validate_dict_list(model, model.nolins)
+    _validate_dict_list(model, model.rcrosses)
+    _validate_dict_list(model, model.mfluids)
+    _validate_dict(model, model.elists)
     _validate_dict(model, model.delays)
 
     #------------------------------------------------
@@ -231,6 +237,7 @@ def validate_bdf(model: BDF) -> None:
     _validate_dict(model, model.bctsets)
     _validate_dict(model, model.bsurf)
     _validate_dict(model, model.bsurfs)
+    _validate_dict(model, model.bcprop)
 
     #------------------------------------------------
     _validate_dict(model, model.suport1)
@@ -278,6 +285,7 @@ def validate_bdf(model: BDF) -> None:
 
     _validate_list(model, model.asets)
     _validate_list(model, model.omits)
+    _validate_list(model, model.rvdofs)
     _validate_list(model, model.bsets)
     _validate_list(model, model.csets)
     _validate_list(model, model.qsets)
@@ -348,7 +356,10 @@ def _validate_dict_list(model: BDF, objects_dict: dict[Any, Any]) -> None:
 
 
 def _validate_dict(model: BDF, objects: dict[Any, Any]) -> None:
-    """helper method for validate_bdf"""
+    """
+    helper method for validate_bdf
+
+    """
     assert isinstance(objects, dict), type(objects)
     ifailed = 0
     nmax_failed = 0

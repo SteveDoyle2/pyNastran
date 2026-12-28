@@ -1,11 +1,14 @@
 # import warnings
 from itertools import zip_longest
+import copy
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
+from pyNastran.op2.op2_interface.write_utils import write_caller, view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows, words_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
-from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
 from pyNastran.f06.f06_formatting import (
     write_float_12e, write_imag_floats_12e,
     # write_float_13e,
@@ -122,9 +125,11 @@ class ComplexLayeredCompositesVMArray(OES_Object):
         if self.is_sort1:
             ntimes = self.ntimes
             nlayers = self.ntotal
-            # print(f'  SORT1: ntimes={ntimes} nlayers={nlayers} {self.element_name}-{self.element_type}')
         else:
-            raise NotImplementedError(self.code_information())
+            nlayers = self.ntimes
+            ntimes = self.ntotal
+            self.ntimes = ntimes
+            self.ntotal = nlayers
         # elif self.is_sort2:
         #     nelements = self.ntimes
         #     nlayers = nelements * 2 * nnodes
@@ -200,6 +205,55 @@ class ComplexLayeredCompositesVMArray(OES_Object):
         self.data[self.itime, self.itotal] = [o1, o2, t12, o1z, o2z, ovm]
         self.element_layer[self.itotal, :] = [eid, ply_id]
         self.itotal += 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OESVM1C/OSTRVM1C (NX) table
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record (num_wide=13) per layer:
+          [eid_device, ply, o1r, o2r, t12r, o1zr, o2zr,
+                            o1i, o2i, t12i, o1zi, o2zi, ovm]
+        (see oes_shell_composite_complex_13); real/imaginary is written
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        if self.num_wide != 13:  # pragma: no cover
+            raise NotImplementedError(f'{self.class_name}: num_wide={self.num_wide}')
+        fdtype = words_dtype(size)
+        ntimes, nlayers = self.data.shape[:2]
+        values = np.empty((ntimes, nlayers, 12), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(self.element_layer[:, 1], fdtype, size)
+        values[:, :, 1:6] = self.data[:, :, :5].real
+        values[:, :, 6:11] = self.data[:, :, :5].imag
+        values[:, :, 11] = self.data[:, :, 5].real
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element_layer[:, 0], values, size=size)
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_layer[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        ilayer = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_layer = obj.element_layer[ilayer, :]
+        obj.data = obj.data[:, ilayer, :]
+        obj.nelements = neid2
+        return obj
+
+    def finalize(self):
+        """Calls any OP2 objects that need to do any post matrix calcs"""
+        # after build(), nelements is a row count (rows per element and/or
+        # summed over the times); nelements is the *actual* number of elements
+        self.nelements = len(np.unique(self.element_layer[:, 0]))
+        self.set_as_sort1()
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
@@ -432,9 +486,11 @@ class ComplexLayeredCompositesArray(OES_Object):
         if self.is_sort1:
             ntimes = self.ntimes
             nlayers = self.ntotal
-            # print(f'  SORT1: ntimes={ntimes} nlayers={nlayers} {self.element_name}-{self.element_type}')
         else:
-            raise NotImplementedError(self.code_information())
+            nlayers = self.ntimes
+            ntimes = self.ntotal
+            self.ntimes = ntimes
+            self.ntotal = nlayers
         # elif self.is_sort2:
         #     nelements = self.ntimes
         #     nlayers = nelements * 2 * nnodes
@@ -497,6 +553,24 @@ class ComplexLayeredCompositesArray(OES_Object):
         self.data[self.itime, self.itotal] = [oxx, oyy, t12, t1z, t2z]
         self.element_layer[self.itotal, :] = [eid, ply_id]
         self.itotal += 1
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_layer[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        ilayer = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_layer = obj.element_layer[ilayer, :]
+        obj.data = obj.data[:, ilayer, :]
+        obj.nelements = neid2
+        return obj
+
+    def finalize(self):
+        """Calls any OP2 objects that need to do any post matrix calcs"""
+        # after build(), nelements is a row count (rows per element and/or
+        # summed over the times); nelements is the *actual* number of elements
+        self.nelements = len(np.unique(self.element_layer[:, 0]))
+        self.set_as_sort1()
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

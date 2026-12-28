@@ -34,11 +34,11 @@ Defines various tables that don't fit in other sections:
     - _print_month(self, month, day, year, zero, one)
     - read_results_table(self)
   - functions
-    - _get_matrix_row_fmt_nterms_nfloats(nvalues, tout, endian)
 
 """
 from __future__ import annotations
 import os
+import re
 import sys
 import warnings
 from copy import deepcopy
@@ -89,6 +89,10 @@ from pyNastran.op2.op2_interface.read_optimization import (
     read_dbcopt, read_descyc, read_destab, read_dscmcol,
     read_hisadd, read_r1tabrg)
 from pyNastran.op2.op2_interface.read_trmbu_trmbd import read_trmbu, read_trmbd
+from pyNastran.op2.op2_interface.read_superelement_tables import (
+    read_slist, read_emap, read_dnids, read_uset, read_maps,
+    read_xycdbdrs, read_data_recovery_table, read_tougv1_or_drm,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
@@ -114,6 +118,25 @@ EXTSEOUT = [
 ]
 
 
+PARAM_TABLES = {b'PVT', b'PVT0', b'PVTS'}
+
+
+def _is_interlaced_name(data: bytes) -> bool:
+    """
+    True if a 64-bit (16 byte) name record is interlaced ('EQEX    IN      ').
+
+    Notes
+    -----
+    NX DMAP OUTPUT2 with PARAM,OP2FMT,64 writes an 'XXXX    XXXX    ' label,
+    which reads as MSC (non-interlaced), but interlaced table names
+    ('KDIC    T       ', 'ELAM    DA      '). A non-interlaced name has only
+    blanks after byte 8, so non-blank bytes 8-12 after a blank 4-8 mean
+    interlaced. Names of 4 characters or less read the same either way.
+    """
+    return (len(data) >= 16 and data[4:8] == b'    '
+            and data[8:12].strip() != b'')
+
+
 class OP2Reader:
     """Stores methods that aren't useful to an end user"""
     def __init__(self, op2: OP2):
@@ -130,6 +153,10 @@ class OP2Reader:
         # deck could crash.
         self._dump_deck = False
 
+        #: (op2_filename, table start) -> table end for "standard" matrices
+        #: read on read_mode=1, so read_mode=2 can jump over them
+        self.matrix_table_ends: dict[tuple[str, int], int] = {}
+
         self.op2: OP2 = op2
 
         fread_gpdt = partial(read_gpdt, self)
@@ -139,30 +166,30 @@ class OP2Reader:
         fread_mef1 = partial(read_mef1, self)
         fread_matrix_matpool = partial(read_matrix_matpool, self)
         self.mapped_tables = {
-            b'RST': (self.read_rst, 'restart file?'),
+            b'RST': (self.read_rst, 'SOL 401/402 restart subcase and time step table'),
             b'GPL': (self.read_gpl, 'grid point list'),
             b'GPLS': (self.read_gpls, 'grid point list (superelement)'),
 
             # GPDT  - Grid point definition table
-            b'GPDT': (fread_gpdt, 'grid point locations'),
-            b'GPDTS': (fread_gpdt, 'grid point locations (superelement)'),
+            b'GPDT': (fread_gpdt, 'grid point definition table (locations in cp frame)'),
+            b'GPDTS': (fread_gpdt, 'grid point definition table (superelement)'),
 
             # BGPDT - Basic grid point definition table.
-            b'BGPDT': (fread_bgpdt, 'grid points in cid=0 frame'),
-            b'BGPDTS': (fread_bgpdt, 'grid points in cid=0 (superelement)'),
-            b'BGPDTOLD': (fread_bgpdt, 'grid points in cid=0 frame'),
-            b'BGPDTVU': (fread_bgpdt, 'VU grid points in cid=0 frame'),
+            b'BGPDT': (fread_bgpdt, 'basic grid point definition table (cid=0 frame)'),
+            b'BGPDTS': (fread_bgpdt, 'basic grid point definition table (cid=0, superelement)'),
+            b'BGPDTOLD': (fread_bgpdt, 'baseline/undeformed grid points in cid=0 frame'),
+            b'BGPDTVU': (fread_bgpdt, 'p-element VU grid points in cid=0 frame'),
 
             # optimization
-            b'DESCYC': (partial(read_descyc, self), 'design iteration'),
-            b'DBCOPT': (partial(read_dbcopt, self), 'design variable history table'),
-            b'DSCMCOL': (partial(read_dscmcol, self), 'creates op2_results.responses.dscmcol'),
-            b'DESTAB':  (partial(read_destab, self), 'creates op2_results.responses.desvars'),
+            b'DESCYC': (partial(read_descyc, self), 'design optimization cycle marker'),
+            b'DBCOPT': (partial(read_dbcopt, self), 'design optimization history table for postprocessing'),
+            b'DSCMCOL': (partial(read_dscmcol, self), 'design sensitivity parameters; creates op2_results.responses.dscmcol'),
+            b'DESTAB':  (partial(read_destab, self), 'design variable attributes; creates op2_results.responses.desvars'),
 
-            #b'MEFF': self.read_meff,
+            #b'MEFF': (self.read_meff, 'modal effective mass'),
 
             # flutter
-            b'OVG': (partial(read_ovg, self), 'aeroelastic velocity; creates op2_results.vg_vf_responses'),
+            b'OVG': (partial(read_ovg, self), 'aeroelastic V-g and V-f curve output; creates op2_results.vg_vf_responses'),
 
             # trim
             b'OAEROTV': (partial(read_oaerotv, self), 'trim variables'),
@@ -172,111 +199,223 @@ class OP2Reader:
             b'OAEROP': (partial(read_oaerop, self), 'aero pressures'),
             b'OAEROF': (partial(read_oaerof, self), 'aero forces'),
 
-            b'INTMOD': (self.read_intmod, '???'),
+            b'INTMOD': (self.read_intmod, 'internal/interface modes table?'),
             b'HISADD': (partial(read_hisadd, self), 'optimization history; op2_results.responses.convergence_data'),
-            #b'MEF1': (self.read_extdb, 'external superlelement matrix'),
-            b'EXTDB': (fread_extdb, 'external superlelements'),
-            b'OMM2': (self.read_omm2, 'max/min table'),
-            b'STDISP': (self.read_stdisp, 'aero-structural displacement?'),
-            b'TOL': (self.read_tol, 'time output list?'),
+            #b'MEF1': (self.read_extdb, 'external superelement element force OTM matrix'),
+            b'EXTDB': (fread_extdb, 'external superelement data block (EXTSEOUT DMIGOP2: geometry, DMIG, or OTM)'),
+            b'OMM2': (self.read_omm2, 'output max/min summary table'),
+            b'STDISP': (self.read_stdisp, 'structural displacement monitor point table (MONDSP1)'),
+            b'TOL': (self.read_tol, 'transient response time step output list'),
             b'PCOMPT': (self._read_pcompts, 'NX: LAM option input from the PCOMP bulk entry'),
             b'PCOMPTS': (self._read_pcompts, 'NX: LAM option input from the PCOMP bulk entry (superelement)'),
-            b'MONITOR': (self.read_monitor, 'MONITOR point output'),
-            b'AEMONPT': (self.read_aemonpt, 'aero matrix'),
-            b'FOL': (self.read_fol, 'frequency output list'),
+            b'MONITOR': (self.read_monitor, 'structural monitor point table (MONPNT1/MONPNT3)'),
+            b'AEMONPT': (self.read_aemonpt, 'aerodynamic monitor point table (COEF and HM)'),
+            b'FOL': (self.read_fol, 'frequency response frequency output list'),
             b'FRL': (self.read_frl, 'frequency response list'),
             b'SDF': (self.read_sdf, 'aero-structural displacement?'),
-            b'IBULK': (self.read_ibulk, 'explicit bulk data'),
-            b'ICASE': (self.read_icase, 'explicit case control'),
-            b'CASECC': (self.read_casecc, 'case control'),
-            b'XCASECC': (self.read_xcasecc, 'case control'),
+            b'IBULK': (self.read_ibulk, 'sorted bulk data entry images (XSORT)'),
+            b'ICASE': (self.read_icase, 'input case control entry images'),
+            b'CASECC': (self.read_casecc, 'case control command images table'),
+            b'XCASECC': (self.read_xcasecc, 'selected/extracted case control table (IFP1)'),
 
-            b'CDDATA': (self.read_cddata, 'Cambell diagram'),
-            b'CMODEXT': (partial(read_cmodext, self), 'Component mode synthesis - external'),
+            b'CDDATA': (self.read_cddata, 'Campbell diagram data table'),
+            b'CMODEXT': (partial(read_cmodext, self), 'external component modes (CMS / MNF)'),
 
             #MSC
             #msc / units_mass_spring_damper
-            b'UNITS': (self._read_units, 'units'),
-            #b'CPHSF': self._read_cphsf,
+            b'UNITS': (self._read_units, 'model units table (DTI,UNITS / ADAMSMNF)'),
 
-            # element matrices
-            #b'KELM': self._read_element_matrix,
-            #b'MELM': self._read_element_matrix,
-            #b'BELM': self._read_element_matrix,
-            #b'KELMP': self._read_element_matrix,
-            #b'MELMP': self._read_element_matrix,
+            # element matrices (indexed by the corresponding *DICT tables)
+            #b'KELM': (self._read_element_matrix, 'element stiffness matrices (indexed by KDICT)'),
+            #b'MELM': (self._read_element_matrix, 'element mass matrices (indexed by MDICT)'),
+            #b'BELM': (self._read_element_matrix, 'element viscous damping matrices (indexed by BDICT)'),
+            #b'KELMP': (self._read_element_matrix, 'p-element stiffness matrices (indexed by KDICTP)'),
+            #b'MELMP': (self._read_element_matrix, 'p-element mass matrices (indexed by MDICTP)'),
 
-            # element dictionaries
-            b'KDICT': (self._read_dict, 'matrix'),
-            b'MDICT': (self._read_dict, 'matrix'),
-            b'BDICT': (self._read_dict, 'matrix'),
-            b'KDICTP': (self._read_dict, 'matrix'),
-            b'MDICTP': (self._read_dict, 'matrix'),
-            b'KDICTDS': (self._read_dict, 'matrix'),
-            b'KDICTX': (self._read_dict, 'matrix'),
-            b'XDICT': (self._read_dict, 'matrix'),
-            b'XDICTB': (self._read_dict, 'matrix'),
-            b'XDICTDS': (self._read_dict, 'matrix'),
-            b'XDICTX': (self._read_dict, 'matrix'),
+            # element matrix dictionary tables (element connectivity & pointers into *ELM)
+            b'KDICT': (self._read_dict, 'element stiffness matrix dictionary (for KELM)'),
+            b'MDICT': (self._read_dict, 'element mass matrix dictionary (for MELM)'),
+            b'BDICT': (self._read_dict, 'element viscous damping matrix dictionary (for BELM)'),
+            b'KDICTP': (self._read_dict, 'p-element stiffness matrix dictionary (for KELMP)'),
+            b'MDICTP': (self._read_dict, 'p-element mass matrix dictionary (for MELMP)'),
+            b'KDICTDS': (self._read_dict, 'perturbed element stiffness matrix dictionary (design sensitivity, for KELMDS)'),
+            b'KDICTX': (self._read_dict, 'baseline/modified element stiffness matrix dictionary (design sensitivity or external SE QSET)'),
+            b'KDICTC': (self._read_dict, 'linear contact element stiffness matrix dictionary (NX PHASE1D EMC, for KELMC)'),
+            b'XDICT': (self._read_dict, 'generic element matrix dictionary (K/M/B/K4, for XELM)'),
+            b'XDICTB': (self._read_dict, 'generic element matrix dictionary (baseline/damping)'),
+            b'XDICTDS': (self._read_dict, 'perturbed generic element matrix dictionary (design sensitivity, for XELMDS)'),
+            b'XDICTX': (self._read_dict, 'baseline or backward-perturbed element matrix dictionary (design sensitivity, for XELMX)'),
 
             # coordinate system transformation matrices
-            b'CSTM': (self.read_cstm, 'coordinate transforms'),
-            b'CSTMS': (self.read_cstm, 'coordinate transforms (superelement)'),
+            b'CSTM': (self.read_cstm, 'coordinate system transformation matrices'),
+            b'CSTMS': (self.read_cstm, 'coordinate system transformation matrices (superelement)'),
             b'TRMBD': (partial(read_trmbd, self), 'euler angles for transforming from material to (deformed) basic csys'),
             b'TRMBU': (partial(read_trmbu, self), 'euler angles for transforming from material to (undeformed) basic csys'),
 
-            b'R1TABRG': (partial(read_r1tabrg, self), 'DRESP1 optimization table'),
-            # Qualifier info table???
-            b'QUALINFO': (self.read_qualinfo, 'Qualifier info table'),
+            b'R1TABRG': (partial(read_r1tabrg, self), 'retained DRESP1 design response attributes table'),
+            # Qualifier info table
+            b'QUALINFO': (self.read_qualinfo, 'MSC database qualifier info table'),
 
             # Equivalence between external and internal grid/scalar numbers
-            b'EQEXIN': (self.read_eqexin, 'internal/external ids'),
-            b'EQEXINS': (self.read_eqexin, 'internal/external ids (superelement)'),
+            b'EQEXIN': (self.read_eqexin, 'external/internal grid and scalar point ID equivalence'),
+            b'EQEXINS': (self.read_eqexin, 'external/internal grid and scalar point ID equivalence (superelement)'),
 
-            b'XSOP2DIR': (self.read_xsop2dir, 'list of external superelement matrices?'),
-            b'TUG1': (fread_tug1, 'table Displacement g-set sort 1'),
-            b'TEF1': (fread_tug1, 'table element forces sort 1'),
-            b'TES1': (fread_tug1, 'table stress sort 1'),
-            b'TEE1': (fread_tug1, 'table strain energy sort 1'),
-            b'TQMG1': (fread_tug1, 'table mpc forces sort 1'),
+            b'XSOP2DIR': (self.read_xsop2dir, 'external superelement OP2 directory / table of contents (EXTSEOUT DMIGOP2)'),
+            b'TUG1': (fread_tug1, 'external SE displacement OTM table (g-set, SORT1)'),
+            b'TEF1': (fread_tug1, 'external SE element force OTM table (SORT1)'),
+            b'TES1': (fread_tug1, 'external SE element stress OTM table (SORT1)'),
+            b'TEE1': (fread_tug1, 'external SE element strain OTM table (SORT1)'),
+            b'TQMG1': (fread_tug1, 'external SE MPC force OTM table (g-set, SORT1)'),
 
-            b'MEF1': (fread_mef1, 'external superelement'),
-            b'MES1': (fread_mef1, 'external superelement'),
-            b'MEE1': (fread_mef1, 'external superelement'),
-            b'MEE1O': (fread_mef1, 'external superelement'),
-            b'MES1O': (fread_mef1, 'external superelement'),
-            b'MEF1O': (fread_mef1, 'external superelement'),
-            b'MUG1B': (fread_mef1, 'external superelement'),
-            b'MUG1OB': (fread_mef1, 'external superelement'),
-            b'MKQG1': (fread_mef1, 'external superelement'),
+            # Superelement / CLA (NAS2CAM) tables and matrices
+            b'SLIST': (partial(read_slist, self), 'superelement tree table ([seid, downstream_seid])'),
+            b'EMAP': (partial(read_emap, self), 'superelement map and downstream boundary grid IDs'),
+            b'DNIDS': (partial(read_dnids, self), 'superelement downstream boundary grid IDs matrix'),
+            b'USET': (partial(read_uset, self), 'DOF-set bitmask table'),
+            b'USETTAB': (partial(read_uset, self), 'DOF-set bitmask table (NAS2CAM)'),
+            b'MAPS': (partial(read_maps, self), 'upstream-to-downstream A-set mapping matrix'),
+            b'SUPERID': (fread_mef1, 'superelement ID matrix (NAS2CAM)'),
 
-            b'MMQMG1': (fread_mef1, 'external superelement'),
-            b'MBQMG1': (fread_mef1, 'external superelement'),
-            b'MKQMG1': (fread_mef1, 'external superelement'),
-            b'MK4QMG1': (fread_mef1, 'external superelement'),
+            # Data recovery directory tables (PARAM,POST,-1 and DRM1/DRM2 DMAPs)
+            b'XYCDBDRS': (partial(read_xycdbdrs, self), 'DRM1/DRM2 data recovery request table'),
+            b'TUGD': (partial(read_data_recovery_table, self), 'displacement data recovery directory table'),
+            b'TUGF': (partial(read_data_recovery_table, self), 'fluid/modal displacement data recovery directory table'),
+            b'TEFD': (partial(read_data_recovery_table, self), 'element force data recovery directory table'),
+            b'TEFF': (partial(read_data_recovery_table, self), 'fluid/modal element force data recovery directory table'),
+            b'TESD': (partial(read_data_recovery_table, self), 'element stress data recovery directory table'),
+            b'TEED': (partial(read_data_recovery_table, self), 'element strain data recovery directory table'),
+            b'TQGD': (partial(read_data_recovery_table, self), 'SPC force data recovery directory table'),
+            b'TOUGV1': (partial(read_tougv1_or_drm, self), 'grid point temperature (OUG) or DRM2 displacement directory table'),
+            b'TOUGS1': (partial(read_data_recovery_table, self), 'DRM2 static displacement data recovery directory table'),
+            b'TOUGD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic displacement data recovery directory table'),
+            b'TOQGS1': (partial(read_data_recovery_table, self), 'DRM2 static SPC force data recovery directory table'),
+            b'TOQGD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic SPC force data recovery directory table'),
+            b'TOEFS1': (partial(read_data_recovery_table, self), 'DRM2 static element force data recovery directory table'),
+            b'TOEFD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic element force data recovery directory table'),
+            b'TOESS1': (partial(read_data_recovery_table, self), 'DRM2 static element stress data recovery directory table'),
+            b'TOESD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic element stress data recovery directory table'),
 
-            b'MMQG1': (fread_mef1, 'external superelement'),
-            b'MBQG1': (fread_mef1, 'external superelement'),
-            b'MK4QG1': (fread_mef1, 'external superelement'),
+            b'MEF1': (fread_mef1, 'external SE element force OTM matrix'),
+            b'MES1': (fread_mef1, 'external SE element stress OTM matrix'),
+            b'MEE1': (fread_mef1, 'external SE element strain OTM matrix'),
+            b'MEE1O': (fread_mef1, 'external SE element strain OTM matrix (loaded interior DOF)'),
+            b'MES1O': (fread_mef1, 'external SE element stress OTM matrix (loaded interior DOF)'),
+            b'MEF1O': (fread_mef1, 'external SE element force OTM matrix (loaded interior DOF)'),
+            b'MUG1B': (fread_mef1, 'external SE displacement OTM matrix (basic frame)'),
+            b'MUG1OB': (fread_mef1, 'external SE displacement OTM matrix (basic frame, loaded interior DOF)'),
+            b'MKQG1': (fread_mef1, 'external SE SPC force OTM matrix (stiffness contribution)'),
 
-            b'MATPOOL': (fread_matrix_matpool, 'matrices'),
+            b'MMQMG1': (fread_mef1, 'external SE MPC force OTM matrix (mass contribution)'),
+            b'MBQMG1': (fread_mef1, 'external SE MPC force OTM matrix (viscous damping contribution)'),
+            b'MKQMG1': (fread_mef1, 'external SE MPC force OTM matrix (stiffness contribution)'),
+            b'MK4QMG1': (fread_mef1, 'external SE MPC force OTM matrix (structural damping contribution)'),
 
-            #b'OBC1': (self.read_obc1, 'Contact pressures and tractions at grid points'),
-            #b'OBG1': (self.read_obc1, 'Glue normal and tangential tractions at grid point in cid=0 frame'),
-            b'PTMIC': (self._read_ptmic, 'property of VATV microphone points'),
+            b'MMQG1': (fread_mef1, 'external SE SPC force OTM matrix (mass contribution)'),
+            b'MBQG1': (fread_mef1, 'external SE SPC force OTM matrix (viscous damping contribution)'),
+            b'MK4QG1': (fread_mef1, 'external SE SPC force OTM matrix (structural damping contribution)'),
+
+            b'MATPOOL': (fread_matrix_matpool, 'DMIG/DMIAX, virtual mass, hydroelastic, and radiation matrix pool table'),
+
+            #b'OBC1': (self.read_obc1, 'contact pressures and tractions at grid points (SORT1)'),
+            #b'OBG1': (self.read_obc1, 'glue normal and tangential tractions at grid points in cid=0 frame (SORT1)'),
+            b'PTMIC': (self._read_ptmic, 'ATV/VATV microphone grid point properties table'),
 
             # OVG: Table of aeroelastic x-y plot data for V-g or V-f curves
-            b'MKLIST': (self._read_mklist, 'M/K aero pairs'),
+            b'MKLIST': (self._read_mklist, 'aeroelastic Mach number and reduced frequency (M, k) pairs table'),
+
+            # ------------------------------------------------------------------
+            # Future / unregistered DMAP matrices & tables (not yet in
+            # MSC_MATRIX_TABLES / NX_MATRIX_TABLES or mapped_tables)
+            # ------------------------------------------------------------------
+            # Element matrix dictionaries (self._read_dict)
+            #b'KDDICT': (self._read_dict, 'element differential stiffness matrix dictionary (SOL 105, for KDELM)'),
+            #b'KDICTNL': (self._read_dict, 'material nonlinear element stiffness matrix dictionary'),
+            #b'X4DICT': (self._read_dict, 'element structural damping matrix dictionary (for X4ELM)'),
+            #b'XDICTP': (self._read_dict, 'generic p-element matrix dictionary (for XELMP)'),
+            #b'MDICTX': (self._read_dict, 'modified element mass matrix dictionary (external SE QSET)'),
+            #b'BDICTX': (self._read_dict, 'modified element viscous damping matrix dictionary (external SE QSET)'),
+
+            # Element matrices (self._read_element_matrix)
+            #b'KDELM': (self._read_element_matrix, 'element differential stiffness matrices (indexed by KDDICT)'),
+            #b'X4ELM': (self._read_element_matrix, 'element structural damping matrices (indexed by X4DICT)'),
+            #b'XELM': (self._read_element_matrix, 'generic element matrices (indexed by XDICT)'),
+            #b'XELMP': (self._read_element_matrix, 'generic p-element matrices (indexed by XDICTP)'),
+            #b'KELMDS': (self._read_element_matrix, 'perturbed element stiffness matrices (design sensitivity, indexed by KDICTDS)'),
+            #b'XELMDS': (self._read_element_matrix, 'perturbed generic element matrices (design sensitivity, indexed by XDICTDS)'),
+            #b'XELMX': (self._read_element_matrix, 'baseline or backward-perturbed element matrices (design sensitivity, indexed by XDICTX)'),
+
+            # Structural, dynamics, and buckling DMAP matrices (also register in *_MATRIX_TABLES)
+            #b'BGG': (fread_mef1, 'global g-set viscous damping matrix'),
+            #b'K4GG': (fread_mef1, 'global g-set structural (GE) damping matrix'),
+            #b'KDGG': (fread_mef1, 'global g-set differential stiffness matrix (SOL 105)'),
+            #b'KFF': (fread_mef1, 'f-set (free) stiffness matrix'),
+            #b'MNN': (fread_mef1, 'n-set (post-MPC) mass matrix'),
+            #b'MFF': (fread_mef1, 'f-set (free) mass matrix'),
+            #b'PHH': (fread_mef1, 'h-set (modal) eigenvectors'),
+            #b'UGV': (fread_mef1, 'g-set displacement solution vector'),
+            #b'CKDD': (fread_mef1, 'complex direct d-set stiffness matrix (SOL 108/146)'),
+            #b'CMDD': (fread_mef1, 'complex direct d-set mass matrix (SOL 108/146)'),
+            #b'PDFX': (fread_mef1, 'd-set frequency-response applied load matrix (SOL 108/146)'),
+
+            # Aeroelasticity DMAP matrices (SOL 144/145/146)
+            #b'AJJ': (fread_mef1, 'aerodynamic influence coefficient (AIC) matrix (j x j)'),
+            #b'AJJ0': (fread_mef1, 'current (M, k) AIC matrix (PFAERO)'),
+            #b'AJJL': (fread_mef1, 'stacked AIC matrix list across (M, k) pairs'),
+            #b'MIRR': (fread_mef1, 'rigid-body inertial relief / trim matrix (SOL 144 AESTATRS)'),
+            #b'QKX': (fread_mef1, 'aeroelastic k-set force per trim variable (x-set) matrix (SOL 144)'),
+            #b'QKK': (fread_mef1, 'aeroelastic k-set aerodynamic force matrix (includes q_inf)'),
+            #b'QKKS': (fread_mef1, 'steady aeroelastic k-set aerodynamic force matrix (includes q_inf)'),
+            #b'QQKV': (fread_mef1, 'aeroelastic k-set trim force vectors (SOL 144 AESTATRS)'),
+            #b'QQGV': (fread_mef1, 'aeroelastic g-set trim force vectors (SOL 144 AESTATRS)'),
+            #b'WKK': (fread_mef1, 'k-set aerodynamic force/moment weighting matrix'),
+            #b'WTFACT': (fread_mef1, 'aerodynamic weighting factor matrix'),
+            #b'W2GJ': (fread_mef1, 'j-set downwash correction (camber/twist) matrix'),
+            #b'FA2J': (fread_mef1, 'j-set aerodynamic force correction matrix'),
+
+            # Acoustics / fluid-structure DMAP matrices (SOL 108/111)
+            #b'AHH': (fread_mef1, 'modal fluid-structure coupling matrix (-Phf^T A^T Phs)'),
+            #b'A1PP': (fread_mef1, 'p-set fluid-structure coupling matrix (GMA)'),
+            #b'A1DD': (fread_mef1, 'd-set fluid-structure coupling matrix (GMA)'),
+            #b'A1DDT': (fread_mef1, 'transposed d-set fluid-structure coupling matrix (GMA)'),
+            #b'KJJ': (fread_mef1, 'g-set block-diagonal structure + fluid stiffness matrix (SEMG)'),
+            #b'MJJ': (fread_mef1, 'g-set block-diagonal structure + fluid mass matrix (SEMG)'),
+            #b'BJJ': (fread_mef1, 'g-set block-diagonal structure + fluid damping matrix (SEMG)'),
+            #b'K4JJ': (fread_mef1, 'g-set block-diagonal structure + fluid structural damping matrix (SEMG)'),
+            #b'CKDDF': (fread_mef1, 'frequency-dependent d-set acoustic/structural stiffness matrix (FREQDEP)'),
+            #b'CBDDF': (fread_mef1, 'frequency-dependent d-set acoustic/structural damping matrix (FREQDEP)'),
+            #b'CMDDF': (fread_mef1, 'frequency-dependent d-set acoustic/structural mass matrix (FREQDEP)'),
+
+            # NX SOL 101 linear contact DMAP matrices (PHASE1D; KGGC/ELAMDA/KTT/KELMC are in NX_MATRIX_TABLES)
+            #b'KLLCOM': (fread_mef1, 'l-set combined structure + contact stiffness matrix (factored in PHASE1D)'),
+            #b'KTTCOM': (fread_mef1, 't-set combined structure + contact stiffness matrix (PHASE1D)'),
+            #b'KFSC': (fread_mef1, 'f x s contact penalty stiffness partition (PHASE1D)'),
+            #b'KSSC': (fread_mef1, 's x s contact penalty stiffness partition (PHASE1D)'),
+            #b'CONFOR': (fread_mef1, 'g-set nodal contact force from accumulated multipliers (PHASE1D)'),
+            #b'CONFON': (fread_mef1, 'g-set converged nodal contact force from ELAMDA (PHASE1D FONOTR)'),
+            #b'PLCUR': (fread_mef1, 'l-set applied load vector for current contact subcase (PHASE1D)'),
+            #b'PSC': (fread_mef1, 's-set contact force vector (PHASE1D)'),
+            #b'UGC': (fread_mef1, 'g-set displacement vector inside contact force loop (PHASE1D)'),
+
+            # External superelement OTM tables & matrices (EXTSEOUT)
+            #b'TGPF': (fread_tug1, 'external SE grid point force balance OTM table'),
+            #b'TELAF1': (fread_tug1, 'external SE elastic element force OTM table'),
+            #b'TES1C': (fread_tug1, 'external SE composite ply stress OTM table'),
+            #b'TEE1C': (fread_tug1, 'external SE composite ply strain OTM table'),
+            #b'MGPF': (fread_mef1, 'external SE grid point force balance OTM matrix'),
+            #b'MGPFO': (fread_mef1, 'external SE grid point force balance OTM matrix (loaded interior DOF)'),
+            #b'MELAF1': (fread_mef1, 'external SE elastic element force OTM matrix'),
+            #b'MKQG1O': (fread_mef1, 'external SE SPC force stiffness OTM matrix (loaded interior DOF)'),
+            #b'MKQMG1O': (fread_mef1, 'external SE MPC force stiffness OTM matrix (loaded interior DOF)'),
+            #b'MATA': (fread_mef1, 'external SE partitioned acoustic coupling matrix'),
+            #b'MATGP': (fread_mef1, 'external SE aerodynamic transformation matrix for loads'),
+            #b'MATGD': (fread_mef1, 'external SE aerodynamic transformation matrix for displacements'),
         }
         desc_map = {
-            b'PERF': 'aero matrix',
-            b'META': 'string matrix',
-            b'TUG1': 'external superelement',
-            b'TQG1': 'external superelement',
-            b'MKQG1': 'external superelement',
-            b'MATRV': 'external superelement',
-            b'MUG1B': 'external superelement',
-            #b'MEF1': 'external superelement',
+            b'PERF': 'MONPNT1 external applied load frequency-response matrix',
+            b'META': 'user metadata string table/matrix (by superelement)',
+            b'TQG1': 'external SE SPC force OTM table (g-set, SORT1)',
+            b'MATRV': 'external SE residual vector partitioning vector',
+            #b'MEF1': 'external SE element force OTM matrix',
         }
         desc_map.update({key: values[1] for key, values in self.mapped_tables.items()})
         #desc_map = {key: values[1] for key, values in self.mapped_tables.items()}
@@ -419,7 +558,7 @@ class OP2Reader:
         op2: OP2 = self.op2
         size = self.size
         unused_table_name = self._read_table_name(rewind=False)
-        assert size == 4, size
+        assert size in (4, 8), size
         self.read_markers([-1])
 
         #(101, 82, 0, 0, 0, 0, 0)
@@ -437,7 +576,7 @@ class OP2Reader:
         #(0.45, 0.00283, ...
         # 0.45, 0.02833)
         data = self._read_record()
-        mk_data = np.frombuffer(data, dtype=op2.fdtype)
+        mk_data = np.frombuffer(data, dtype=op2.fdtype8)  # float64 in a 64-bit OP2
         nmk = len(mk_data)
         assert nmk > 0, nmk
         assert nmk % 2 == 0, nmk
@@ -564,19 +703,25 @@ class OP2Reader:
         #op2.show(100, 'ifsqd')
         #aa
 
-    def read_xsop2dir(self):
-        """
-        Matrix datablocks are named with the matrix name, and they contain
-        only the matrices with no row and column DOF information.
+    def read_xsop2dir(self) -> None:
+        r"""
+        Reads the XSOP2DIR table (directory of an EXTSEOUT DMIGOP2 file)
 
-        External superelements are written to the OP2 in the XSOP2DIR datablock
-        which contains the directory of matrices, and multiple EXTDB datablocks
-        that contain these matrices.  The information in XSOP2DIR can be used
-        to rename the EXTDB datablocks to their corresponding matrix name.
+        An external superelement written with ``EXTSEOUT(...,DMIGOP2=unit)``
+        is an OP2 that starts with XSOP2DIR, followed by PVT0 and one EXTDB
+        table per remaining entry.  Every EXTDB table has the table name
+        ``EXTDB``, so XSOP2DIR is the only way to know what each one holds::
 
-        The MATPOOL datablock contains matrices of several different formats.
-        MATPOOL matrices are DMIG-formatted matrices. Matrices from all of
-        these sources can be stored as structured array.
+          XSOP2DIR PVT0 GEOM1EX GEOM2EX GEOM4EX GEOM1EXA GEOM2EXA GEOM4EXA
+          MATK MATM MATV TUG1 MUG1 TES1 MES1
+
+        Sets ``self.xsop2dir_names`` (XSOP2DIR and PVT* removed), so the
+        i-th EXTDB table (1-based) is ``xsop2dir_names[i-1]``.
+
+        Notes
+        -----
+        The names are needed in both read modes (matrices are read on
+        read_mode=1) and without geometry, so this is never skipped.
 
         """
         # C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\extse04c_cnv1_0.op2
@@ -584,12 +729,6 @@ class OP2Reader:
         # C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\atv005mat.op2
         op2: OP2 = self.op2
         self.xsop2dir_names = []
-        if op2.read_mode == 1 or op2.make_geom is False:
-            table_name = self._read_table_name(rewind=True)
-            self._skip_table(table_name, warn=False)
-            return
-
-        #op2: OP2 = self.op2
         unused_table_name = self._read_table_name(rewind=False)
 
         self.read_markers([-1])
@@ -608,7 +747,8 @@ class OP2Reader:
         self.read_3_markers([itable, 1, 0])
         #marker = self.get_marker1(rewind=True, macro_rewind=False)
 
-        skip_tables = {'PVT', 'PVT0'}
+        # the directory lists itself and the PVT0 parameter table
+        skip_tables = {'XSOP2DIR', 'PVT', 'PVT0'}
         if self.size == 4:
             #self.show(1000, types='ifs', endian=None, force=False)
             struct_8s = Struct(self._endian + b'8s')
@@ -624,9 +764,7 @@ class OP2Reader:
                 self.read_3_markers4([itable, 1, 0])
                 #marker = self.get_marker1_4(rewind=True, macro_rewind=False)
                 if name in skip_tables:
-                    self.log.warning(f'skipping {name}')
                     continue
-                self.log.warning(f'{len(self.xsop2dir_names)} {name}')
                 self.xsop2dir_names.append(name)
         else:
             struct_16s = Struct(self._endian + b'16s')
@@ -638,11 +776,10 @@ class OP2Reader:
                 self.read_3_markers([itable, 1, 0])
                 #marker = self.get_marker1_8(rewind=True, macro_rewind=False)
                 if name in skip_tables:
-                    self.log.warning(f'skipping {name}')
                     continue
-                self.log.warning(f'{len(self.xsop2dir_names)} {name}')
                 self.xsop2dir_names.append(name)
         self.read_markers([0])
+        self.log.debug(f'XSOP2DIR: {self.xsop2dir_names}')
         #self.log.warning(f'XSOP2DIR itable={itable}')
         # (101, 14, 0, 0, 0, 0, 0)
         #b'XSOP2DIR',
@@ -668,7 +805,7 @@ class OP2Reader:
         fmt1 = mapfmt(self._endian + b'7i', self.size)
 
         idata = unpack(fmt1, data)
-        assert idata[0] == 101, idata
+        assert idata[0] >= 101, idata
         unused_nnodes = idata[1]
         assert idata[2] == 0, idata
         assert idata[3] == 0, idata
@@ -685,12 +822,12 @@ class OP2Reader:
         # ints - sort order
         self.read_3_markers([-3, 1, 0])
         data = self._read_record()
-        eqexin1 = np.frombuffer(data, dtype=op2.idtype)
+        eqexin1 = np.frombuffer(data, dtype=op2.idtype8)
 
         # ints - nid, dof_type
         self.read_3_markers([-4, 1, 0])
         data = self._read_record()
-        eqexin2 = np.frombuffer(data, dtype=op2.idtype)
+        eqexin2 = np.frombuffer(data, dtype=op2.idtype8)
 
         self.read_markers([-5, 1, 0, 0])
 
@@ -721,10 +858,10 @@ class OP2Reader:
         if op2.read_mode == 2:
             a, bi, c, d, e, f, g = unpack(self._endian + b'7i', data)
             assert a == 101, a
-            assert bi in [0, 1, 3], bi
+            assert bi >= 0, bi
             assert c == 27, c
-            assert d == 1, d
-            assert e in [6, 11], e
+            assert d >= 0, d
+            assert e >= 0, e
             assert f == 0, f
             assert g == 0, g
         #print('-----------------------')
@@ -740,7 +877,7 @@ class OP2Reader:
         self.read_3_markers([-3, 1, 0])
         #self.show_data(data)
 
-        structi = Struct(self._endian + b'8s 56s 5i 4s 8s 3i')
+        structi = Struct(self._endian + b'8s 56s 2i 3f 4s 8s 3i')
         itable = -4
         markers = self.get_nmarkers(1, rewind=True)
         while markers[0] != 0:
@@ -752,21 +889,18 @@ class OP2Reader:
             else:
                 n = 8 + 56 + 20 + 12 + 12
                 out = structi.unpack(data[:n])
-                (aero_bytes, name_bytes, comps, cp, bi, c, d, coeff, word_bytes, e, f, g) = out
+                (aero_bytes, name_bytes, comps, cp, x, y, z, coeff, word_bytes, e, f, g) = out
                 aero = aero_bytes.decode('latin1').rstrip()
                 name = name_bytes.decode('latin1').rstrip()
                 word = word_bytes.decode('latin1').rstrip()
-                print('aero=%r' % aero)
-                print('  name=%r' % name)
-                print('  comps=%r cp=%s b,c,d=(%s, %s, %s)' % (comps, cp, bi, c, d))
-                print('  coeff=%r' % coeff)
-                print('  word=%r (e, f, g)=(%s, %s, %s)' % (word, e, f, g))  # (1, 2, 0)
-                assert cp in [0, 2], cp
-                assert bi == 0, bi
-                assert c == 0, c
-                assert d == 0, d
-                assert e in [1, 7, 9], e
-                assert f in [0, 2], f
+                if op2.is_debug_file:
+                    op2.binary_debug.write(
+                        f'  AEMONPT: aero={aero!r} name={name!r} comps={comps} cp={cp} '
+                        f'xyz=({x}, {y}, {z}) coeff={coeff!r} word={word!r} (e,f,g)=({e},{f},{g})\n'
+                    )
+                assert cp >= 0, cp
+                assert e >= 0, e
+                assert f >= 0, f
                 assert g == 0, g
 
             self.read_3_markers([itable, 1, 0])
@@ -823,17 +957,15 @@ class OP2Reader:
                 aero = aero_bytes.decode('latin1').rstrip()
                 name = name_bytes.decode('latin1').rstrip()
                 word = word_bytes.decode('latin1').rstrip()
-                print('aero=%r' % aero)
-                print('  name=%r' % name)
-                print('  comps=%s cp=%s (x, y, z)=(%s, %s, %s)' % (comps, cp, x, y, z))
-                print('  coeff=%r' % coeff)
-                print('  word=%r (column, cd, ind_dof)=(%s, %s, %s)' % (word, column, cd, ind_dof))
-                assert cp in [0, 2], cp
-                assert x == 0.0, x
-                assert y == 0.0, y
-                assert z == 0.0, z
-                assert column in [1, 7], column
-                assert cd in [0, 2], cd
+                if op2.is_debug_file:
+                    op2.binary_debug.write(
+                        f'  MONITOR: aero={aero!r} name={name!r} comps={comps} cp={cp} '
+                        f'xyz=({x}, {y}, {z}) coeff={coeff!r} word={word!r} '
+                        f'(column,cd,ind_dof)=({column},{cd},{ind_dof})\n'
+                    )
+                assert cp >= 0, cp
+                assert column >= 0, column
+                assert cd >= 0, cd
                 assert ind_dof == 0, ind_dof
                 monitor = {
                     'name': name,
@@ -877,6 +1009,8 @@ class OP2Reader:
     def _read_dict(self) -> None:
         """testing the KDICT"""
         op2: OP2 = self.op2
+        if self._skip_empty_dict():
+            return
         if op2.read_mode == 1:
             table_name = self._read_table_name(rewind=True)
             self._skip_table(table_name, warn=False)
@@ -887,11 +1021,18 @@ class OP2Reader:
         data = self._read_record()
         #self.show_data(data)
 
-        unused_ints = unpack(self._endian + b'7i', data)
+        # 64-bit (PARAM,OP2FMT,64): 8-byte ints/reals, interlaced name
+        size = self.size
+        int_fmt = b'q' if size == 8 else b'i'
+        float_fmt = b'd' if size == 8 else b'f'
+        unused_ints = unpack(self._endian + b'7' + int_fmt, data)
         #print('date?  = (?, month, day, ?, ?, ?) =', ints)
 
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
+        if size == 8:
+            data = reshape_bytes_block(
+                data, is_interlaced_block=op2.is_interlaced or _is_interlaced_name(data))
         name, = unpack(self._endian + b'8s', data)
         name = name.decode('ascii').strip()
         #print('name = %r' % name)
@@ -908,8 +1049,9 @@ class OP2Reader:
             n0 = 0
             ndata = len(data)
 
-            eltype, numwids, numgrid, dof_per_grid, form = unpack(self._endian + b'5i', data[:20])
-            n0 += 20
+            eltype, numwids, numgrid, dof_per_grid, form = unpack(
+                self._endian + b'5' + int_fmt, data[:5 * size])
+            n0 += 5 * size
             #print('etype', eltype)
             #print('numwids', numwids)
             #print('numgrid', numgrid)
@@ -923,19 +1065,21 @@ class OP2Reader:
             while n0 < ndata:
                 #print("--------")
                 #print('n0=%s ndata=%s' % (n0, ndata))
-                eid, unused_nactive_grid, gei, address1, address2 = unpack(self._endian + b'2i f 2i', data[n0:n0+20])
+                eid, unused_nactive_grid, gei, address1, address2 = unpack(
+                    self._endian + b'2' + int_fmt + float_fmt + b'2' + int_fmt,
+                    data[n0:n0 + 5 * size])
                 eids.append(eid)
                 ge.append(gei)
                 address.append([address1, address2])
-                n0 += 20
+                n0 += 5 * size
                 #print('eid', eid)
                 #print('nactive_grid', nactive_grid)
                 #print('ge', ge)
                 #print('address1', address1)
                 #print('address2', address2)
                 if form in [3, 4, 5, 6]:
-                    nbytes = numgrid * 4
-                    sil = unpack('%ii' % numgrid, data[n0:n0+nbytes])
+                    nbytes = numgrid * size
+                    sil = unpack(self._endian + b'%i' % numgrid + int_fmt, data[n0:n0+nbytes])
                     n0 += nbytes
                     #print('sil =', sil)
                     assert min(sil) >= 0, sil
@@ -966,6 +1110,40 @@ class OP2Reader:
             itable -= 1
         self.read_markers([0])
         self.op2.matdicts[name] = matdict
+
+    def _skip_empty_dict(self) -> bool:
+        """
+        Skips an element dictionary table that has a header but no records.
+
+        Returns True if the table was empty (and has been skipped); otherwise
+        the file is rewound to the start of the table and False is returned.
+
+        Notes
+        -----
+        NX 2412 OUTPUT2 of the linear-contact dictionary KDICTC (PHASE1D)
+        writes the header record and the [-2, 1, 0], [-3, 1, 0], ... markers
+        with no data records, even though the trailer reports elements.
+        """
+        op2: OP2 = self.op2
+        n0 = op2.n
+        self._read_table_name(rewind=False)
+        self.read_markers([-1])
+        self._skip_record()
+        self.read_3_markers([-2, 1, 0])
+        markers = self.get_nmarkers(1, rewind=True)
+        if markers != [-3]:
+            op2.n = n0
+            op2.f.seek(op2.n)
+            return False
+
+        itable = -3
+        while markers != [0]:
+            self.read_3_markers([itable, 1, 0])
+            itable -= 1
+            markers = self.get_nmarkers(1, rewind=True)
+        self.read_markers([0])
+        self.log.warning(f'skipping empty dictionary table {op2.table_name!r}')
+        return True
 
     def read_cstm(self):
         """
@@ -1065,6 +1243,12 @@ class OP2Reader:
                     print(op2.coords)
                 raise RuntimeError(msg)
 
+            # Populate op2_results.cstm consistently with the 2-block branch
+            cstm = CSTM()
+            zeros = np.zeros((ncstm, 2), dtype=floats.dtype)
+            cstm.data = np.concatenate([ints.astype(floats.dtype), zeros, floats], axis=1)
+            op2.op2_results.cstm = cstm
+
             if not is_geometry:
                 return
             for intsi, valuesi in zip(ints, floats):
@@ -1117,27 +1301,30 @@ class OP2Reader:
                 str(coord)
         elif nblocks == 2:
             # cstm style
-            #block4 - 4 values  - cid, type, int_index, double_index
-            #block5 - 12 values - ox, oy, oz, T11, T12, T13, T21, T22, T23, T31, T32, T33
+            # block4 - 4 ints per coord: cid, type, int_index, double_index (1-based)
+            # block5 - 12 doubles per entry: ox, oy, oz, T11..T33
             ints = np.frombuffer(blocks[0], dtype=self.op2.idtype8)
-            doubles = np.frombuffer(blocks[1], dtype='float64')
+            doubles = np.frombuffer(blocks[1], dtype=self._uendian + 'f8')
             nints = len(ints)
             ndoubles = len(doubles)
             ncoords = nints // 4
             ints = ints.reshape(ncoords, 4)
-            #doubles2 = doubles.reshape(ncoords, 12)
 
-            # origins = doubles[:, 3]
-            # zaxes = origins + doubles[:, 9:12]
-            # xzplanes = origins + doubles[:, 6:9]
-
-            #print('ints =', ints.tolist())
-            if ncoords == ndoubles // 12:
+            double_indices = ints[:, 3]
+            has_valid_offsets = (
+                ncoords > 0
+                and np.all(double_indices >= 1)
+                and np.all(double_indices - 1 + 12 <= ndoubles)
+            )
+            if has_valid_offsets:
+                values = np.empty((ncoords, 12), dtype=doubles.dtype)
+                for row_idx, start_1based in enumerate(double_indices):
+                    start = int(start_1based) - 1
+                    values[row_idx, :] = doubles[start : start + 12]
+            elif ncoords == ndoubles // 12:
                 values = doubles.reshape(ncoords, 12)
-                #print('doubles =', doubles.tolist())
             else:
-                values = np.frombuffer(blocks[1], dtype='float32').reshape(ncoords // 4, 12)
-                #print('floats =', floats.tolist())
+                values = np.frombuffer(blocks[1], dtype=self._uendian + 'f4').reshape(ncoords // 4, 12)
 
             cstm = CSTM()
             cstm.data = np.concatenate([ints, values], axis=1)
@@ -1353,14 +1540,18 @@ class OP2Reader:
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
         ndata = len(data)
-        subtable_name_raw, = op2.struct_8s.unpack(data[:8])
+        # NAME(2) is 2 words: 8 bytes (32-bit) or 16 bytes (64-bit; each
+        # CHAR4 sits in the first 4 bytes of an 8-byte word)
+        nname = 8 * self.factor
+        subtable_name_raw = data[:nname]
+        if self.size == 8:
+            subtable_name_raw = subtable_name_raw[:4] + subtable_name_raw[8:12]
         subtable_name = subtable_name_raw.strip()
         assert subtable_name == b'FOL', 'subtable_name=%r' % subtable_name
 
-        nfloats = (ndata - 8) // 4
-        assert nfloats * 4 == (ndata - 8)
-        fmt = self._endian + b'%if' % nfloats
-        freqs = np.array(list(unpack(fmt, data[8:])), dtype='float32')
+        nfloats = (ndata - nname) // self.size
+        assert nfloats * self.size == (ndata - nname)
+        freqs = np.frombuffer(data[nname:], dtype=op2.fdtype8).copy()
 
         if op2.read_mode == 2:
             if op2._frequencies is not None and not np.array_equal(freqs, op2._frequencies):
@@ -1401,23 +1592,13 @@ class OP2Reader:
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
 
-        if len(data) == 12:
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
-            subtable_name = subtable_name_raw.strip()
-            assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
-        elif len(data) == 16:
-            #(FRL, 200, 201)
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
-            subtable_name = subtable_name_raw.strip()
-            assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
-        elif len(data) == 20:
-            #(FRL, 70, 71, 72)
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
-            subtable_name = subtable_name_raw.strip()
-            assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
-        elif len(data) == 24:
-            #(FRL, 71, 72, 73, 74)
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
+        # (FRL, 200, ...): NAME(2) + 1-4 ints; 64-bit words are 8 bytes and
+        # each CHAR4 of the name sits in the first 4 bytes of a word
+        nwords = len(data) // self.size
+        if nwords in [3, 4, 5, 6] and len(data) % self.size == 0:
+            subtable_name_raw = data[:8 * self.factor]
+            if self.size == 8:
+                subtable_name_raw = subtable_name_raw[:4] + subtable_name_raw[8:12]
             subtable_name = subtable_name_raw.strip()
             assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
         else:
@@ -1433,7 +1614,7 @@ class OP2Reader:
             else:
                 data = self._read_record()
                 #self.show_data(data)
-                freqs = np.frombuffer(data, dtype=op2.fdtype).copy()
+                freqs = np.frombuffer(data, dtype=op2.fdtype8).copy()
                 #print('read_mode=%s itable=%s freqs=%s' % (op2.read_mode, isubtable, freqs.tolist()))
                 if isubtable == -3:
                     if op2._frequencies is not None and not np.array_equal(freqs, op2._frequencies):
@@ -1926,8 +2107,11 @@ class OP2Reader:
         cddata, method = Struct(self._endian + b'8si').unpack(data)
 
         marker = -3
+        solution = None
         cddata_list = []
         if method == 1:
+            if op2.read_mode == 2:
+                op2.log.warning('skipping CDDATA method=1')
             while 1:
                 #print(f'read marker={marker}...')
                 self.read_3_markers([marker, 1, 0])
@@ -2013,7 +2197,7 @@ class OP2Reader:
             #print('------------------------------------')
         else:  # pragma: no cover
             raise NotImplementedError(f'CDDATA method={method}')
-        if op2.read_mode == 2:
+        if op2.read_mode == 2 and solution is not None and cddata_list:
             #plt.grid(True)
             #plt.show()
             cambell = CampbellData(solution, cddata_list)
@@ -2036,23 +2220,13 @@ class OP2Reader:
 
         self.read_3_markers([-3, 1, 0])
         data = self._read_record()
-        a, b1, b2, b3, b4, b5, b6, b7, b8, b9 = Struct('64s 5i 12s 3i').unpack(data)
-        #a 345 0 0 0 0 b'DISPSTWING  ' 1 0 123
-        out = (b1, b2, b3, b4, b5, b6, b7, b8, b9)
-        assert b1 == 345, out
-        assert b2 == 0, out
-        assert b3 == 0, out
-        assert b4 == 0, out
-        assert b5 == 0, out
-        assert b6 == b'DISPSTWING  ', out
-        assert b7 == 1, out
-        assert b8 == 0, out
-        assert b9 == 123, out
-        #print(a, b1, b2, b3, b4, b5, b6, b7, b8, b9)
-        #'STWING  COMPLETE STRUCTURAL WING                                '
-        #(345, 0,   0,   0,   0,   1347635524,   1230459987,   538986318,      1, 0, 123)
-        #(345, 0.0, 0.0, 0.0, 0.0, 14179176448.0, 881989.1875, 1.35761196e-19, 1, 0.0, 1.72359)
-        #self.show_data(data[96:], types='ifs', endian=None)
+        # Header record layout: 64s (description) + 5i + 12s (table/set name) + 3i
+        # Values are model-specific (e.g. b'DISPSTWING  ', b'DISPG38     ').
+        if len(data) == 108:
+            a, b1, b2, b3, b4, b5, b6, b7, b8, b9 = Struct(op2._endian + b'64s 5i 12s 3i').unpack(data)
+            if op2.is_debug_file:
+                op2.binary_debug.write(f'  STDISP header: {a!r} ({b1}, {b2}, {b3}, {b4}, {b5}, {b6!r}, {b7}, {b8}, {b9})\n')
+        op2.log.info('skipping STDISP table')
 
         self.read_3_markers([-4, 1, 0])
         self.read_markers([0])
@@ -2226,7 +2400,6 @@ class OP2Reader:
 
     def read_meff(self):
         """reads the MEFF table"""
-        asdf
         op2: OP2 = self.op2
         op2.table_name = self._read_table_name(rewind=False)
         op2.log.debug('table_name = %r' % op2.table_name)
@@ -2346,7 +2519,7 @@ class OP2Reader:
         print(f'*sdf ndata={ndata} nbytes={nbytes}')
         self.show_data(record, types='ifs', endian=None, force=False)
 
-        self.show_ndata(100, types='ifs', force=False, endian=None)
+        #self.show_ndata(100, types='ifs', force=False, endian=None)
 
         #markers1 = self.get_nmarkers4(1, rewind=True)
         #print('markers1', markers1)
@@ -2961,7 +3134,8 @@ class OP2Reader:
         if stop_on_failure:
             data = self._read_record(debug=False, macro_rewind=rewind)
             if self.size == 8:
-                data = reshape_bytes_block(data, is_interlaced_block=is_interlaced_block)
+                data = reshape_bytes_block(
+                    data, is_interlaced_block=is_interlaced_block or _is_interlaced_name(data))
             table_name = self.unpack_table_name(data)
 
             if self.is_debug_file and not rewind:
@@ -2973,7 +3147,8 @@ class OP2Reader:
                 #data = self.read_string_block(is_interlaced_block=False)
                 data = self._read_record(macro_rewind=rewind)
                 if self.size == 8:
-                    data = reshape_bytes_block(data, is_interlaced_block=is_interlaced_block)
+                    data = reshape_bytes_block(
+                        data, is_interlaced_block=is_interlaced_block or _is_interlaced_name(data))
                 table_name = self.unpack_table_name(data)
             except (NameError, MemoryError):
                 raise
@@ -2994,7 +3169,7 @@ class OP2Reader:
                         if last_table_name:
                             self.log.error(f'finished table_name = {last_table_name}')
 
-                        msg = ('There was a Nastran FATAL Error.  Check the F06.\n'
+                        msg = (f'There was a Nastran FATAL Error.  Check the F06 for {op2.op2_filename}.\n'
                                f'last table={op2.table_name!r}; post={op2.post} '
                                f'version={self.op2._nastran_format!r}')
                         self.log.error(msg)
@@ -3903,7 +4078,9 @@ class OP2Reader:
         oes_nl = [b'OESNLXD', b'OESNL1X', b'OESNLXR']  # 'OESCP'?
         factor = self.factor
         #print('record_len =', record_len)
-        if record_len == 584 * factor:  # table3 has a length of 584
+        # table3 has a length of 584, but a PARAM (PVT/PVT0/PVTS) data record can
+        # also be 584 bytes long and must go to the table4 parser
+        if record_len == 584 * factor and table_name not in PARAM_TABLES:
             if table_name in oes_nl and hasattr(op2, 'num_wide') and op2.num_wide == 146:
                 data_code_old = deepcopy(op2.data_code)
 
@@ -4197,7 +4374,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     result_name = 'flutter_response'
     if 0:
@@ -4224,7 +4401,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OVGX    ', data
+    assert _aero_bytes(data, size) == b'OVGX    ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4237,7 +4414,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     modes = [imode_old]
     datafs = []
     dataf = []
-    structi = Struct(endian + b'5i 3f 3i 156s 128s 128s 128s')
+    structi = _aero_struct(endian, b'5i 3f 3i 156s 128s 128s 128s', size)
     while 1:
         op2_reader.read_3_markers([itable, 1, 0])
         itablei = op2_reader.get_marker1()
@@ -4269,10 +4446,10 @@ def read_ovg(op2_reader: OP2Reader) -> None:
         assert device_code == 0, (acode, device_code)
         #point_id = point_device // 10
 
-        b = b.strip()
-        title = title.strip()
-        subtitle = subtitle.strip()
-        subcase = subcase.strip()
+        b = _aero_bytes(b, size).strip()
+        title = _aero_bytes(title, size).strip()
+        subtitle = _aero_bytes(subtitle, size).strip()
+        subcase = _aero_bytes(subcase, size).strip()
 
         #print(f'a = {a!r}')
         #print(f'b = {b!r}')
@@ -4367,6 +4544,31 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     return
 
 
+def _init_data_code(op2_reader: OP2Reader) -> None:
+    """Resets ``op2.data_code`` before a hand-parsed table 3 header.
+
+    Notes
+    -----
+    ``_read_subtable_3_4`` does this for the standard result tables. The aero
+    readers (OAEROP, OAEROTV, OAERCSHM, OAEROHMD) parse their own table 3 and
+    used to rely on a ``data_code`` left over from an earlier result table
+    (e.g., OGPWG from PARAM,GRDPNT).  In an NX SOL 144 run without one, the aero
+    tables are the first result tables, so ``parse_approach_code`` raised
+    ``AttributeError: 'OP2' object has no attribute 'data_code'``.
+    ``is_table_1`` (used by ``_parse_sort_code``) had the same problem
+    (``AttributeError: ... 'is_table_1'``); the aero tables are SORT1.
+    """
+    op2 = op2_reader.op2
+    op2.is_table_1 = True
+    op2.is_table_2 = False
+    op2.data_code = {
+        '_encoding': op2_reader._encoding,
+        'load_as_h5': op2_reader.load_as_h5,
+        'h5_file': op2_reader.h5_file,
+        'size': op2_reader.size,
+    }
+
+
 def _skip_table(op2_reader: OP2Reader, itable: int) -> None:
     while 1:
         op2_reader.read_3_markers([itable, 1, 0])
@@ -4390,6 +4592,29 @@ def _skip_table(op2_reader: OP2Reader, itable: int) -> None:
     return
 
 
+def _aero_struct(endian: bytes, fmt: bytes, size: int) -> Struct:
+    """
+    Struct for an OAERO* trim table record, 32- or 64-bit.
+
+    Notes
+    -----
+    64-bit (PARAM,OP2FMT,64): ints/reals are 8 bytes (``mapfmt``) and each
+    4-character word is padded to 8 bytes, so ``Ns`` becomes ``2Ns``.
+    Decode those character fields with ``_aero_bytes``.
+    """
+    if size == 8:
+        fmt = re.sub(rb'(\d+)s', lambda match: b'%ds' % (2 * int(match.group(1))), fmt)
+        fmt = mapfmt(fmt, size)
+    return Struct(endian + fmt)
+
+
+def _aero_bytes(data: bytes, size: int) -> bytes:
+    """Converts a 64-bit OAERO* character field (4 characters per 8 bytes) to 32-bit."""
+    if size == 8:
+        return reshape_bytes_block(data, is_interlaced_block=True)
+    return data
+
+
 def read_oaerotv(op2_reader: OP2Reader) -> None:
     """trim variables"""
     op2: OP2 = op2_reader.op2
@@ -4397,7 +4622,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
     #if op2.read_mode == 1 or is_not_saved_result:
@@ -4411,7 +4636,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROTV ', data
+    assert _aero_bytes(data, size) == b'OAEROTV ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4449,8 +4674,8 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
     #6: f
     #7: f
     #                              Ma q aero ? ? ? c.b.Sref ?            subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i fff      35i 128s    128s  128s')
-    structi2 = Struct(endian + b'8s ii f')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i fff      35i 128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'8s ii f', size)
     trim_type_map = {
         0: ('Intercept', ''),
         1: ('Rigid body', 'load/rate'),
@@ -4516,6 +4741,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             assert tcode == 103, tcode
             assert numwide == 5, numwide
 
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
             # log.info(
@@ -4524,9 +4750,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             #     f'symxy={symxy} symxz={symxz} cref={cref} bref={bref} sref={sref} '
             #     f'out={outi}')
 
-            # nastran lies about what the values are
-            symxy = 0
-            symxz = 0
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
 
             assert isinstance(cref, float), cref
             assert isinstance(bref, float), bref
@@ -4572,14 +4796,16 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             data = op2_reader._read_record(debug=False)  # table 4
             idata = 0
             trim_values_list = []
+            trim_type_int_list = []
+            trim_status_int_list = []
             name_trimtype_trimstatus_units_list = []
-            while idata*4 < len(data):
-                datai = data[idata*4:(idata+5)*4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata+5)*size]
                 #print(op2.show_data(datai))
                 name, trim_type_int, trim_status_int, value = structi2.unpack(datai)
                 trim_type, units = trim_type_map[trim_type_int]
                 trim_status = trim_status_map[trim_status_int]
-                name = name.rstrip().decode('latin1')
+                name = _aero_bytes(name, size).rstrip().decode('latin1')
                 if name == 'INTERCPT':
                     name = 'INTERCEPT'
                     units = ''   # trim_type_int is wrong...
@@ -4594,6 +4820,8 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
 
                 name_trimtype_trimstatus_units_list.append((name, trim_type, trim_status, units))
                 trim_values_list.append(value)
+                trim_type_int_list.append(trim_type_int)
+                trim_status_int_list.append(trim_status_int)
                 # print(f'name={name!r} trim_type_int={trim_type_int} trim_status_int={trim_status_int} value={value}')
                 # (b'INTERCPT', 1, 3, 1.0)
                 # (b'ANGLEA  ', 1, 1, 0.104)
@@ -4634,7 +4862,10 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
                 ids=ids,
                 subcase=subcase_id, title=title,
                 subtitle=subtitle, label=label,
-                symxy=symxy, symxz=symxz)
+                symxy=symxy, symxz=symxz,
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip(),
+                trim_type_int=np.array(trim_type_int_list, dtype='int32'),
+                trim_status_int=np.array(trim_status_int_list, dtype='int32'))
             trim_vars.print_f06()
             assert subcase_key not in trim.variables, subcase_key
             # log.debug(f'trim.variables: {subcase_key}')
@@ -4658,7 +4889,7 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
     #if op2.read_mode == 1 or is_not_saved_result:
@@ -4672,7 +4903,7 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROF  ', data
+    assert _aero_bytes(data, size) == b'OAEROF  ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4684,8 +4915,8 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
     #6: f
     #7: f
     #                              Ma q aero ? ? ? c.b.Sref ?            subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i fff      35i 128s    128s  128s')
-    structi2 = Struct(endian + b'i 4s 6f')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i fff      35i 128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'i 4s 6f', size)
 
     result_name = 'trim.aero_force'
     is_saved = op2._results.is_saved(result_name)
@@ -4727,17 +4958,15 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
             # 15 AREA RS Reference area
             # 16 UNDEF(39)     None
             #(60, 2002, 4, 1, 10, 1039199643, 1067257355, 0, 1, 4, 1)
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
             (acode, tcode, method_int, subcase_id,
-             point_device, mach, q, aerosg2d, numwide, zero, coord,
+             point_device, mach, q, aerosg2d, numwide, symxy, symxz,
              cref, bref, sref, *outi,
              title_bytes, subtitle_bytes, subcase_bytes) = out
 
             op2._results._found_result(result_name)
-            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} coord={coord}\n'
+            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} symxy={symxy} symxz={symxz}\n'
                       f'  cbs_ref=[{cref:g},{bref:g},{sref:g}]')
-            if zero != 0:
-                log.error(f'Expected zero; got {zero}')
-            # assert zero == 0, zero
             if max(outi) != 0 or min(outi) != 0:
                 log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
 
@@ -4756,6 +4985,9 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
             assert tcode == 102, tcode
             assert numwide == 8, numwide
 
+            # set analysis_code explicitly; otherwise _get_code uses the stale
+            # value from the previous table, which blocks combine_results
+            op2.analysis_code = acode // 10  # 1=statics
             op2.tCode = tcode  # trim
             op2.sort_code = 0  # SORT1, real, not-random
             subcase_key = op2._get_code()
@@ -4766,13 +4998,13 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
             grid_list = []
             label_list = []
             force_list = []
-            while idata*4 < len(data):
-                datai = data[idata*4:(idata+numwide)*4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata+numwide)*size]
                 #print(op2.show_data(datai))
                 nid, labeli, *forcei = structi2.unpack(datai)
                 #print(nid, label, *force)
                 grid_list.append(nid)
-                label_list.append(labeli.rstrip().decode('latin1'))
+                label_list.append(_aero_bytes(labeli, size).rstrip().decode('latin1'))
                 force_list.append(forcei)
                 idata += numwide
 
@@ -4787,7 +5019,8 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
                 mach, q, cref, bref, sref,
                 nodes, force, force_labels,
                 title=title, subtitle=subtitle, label=label,
-                symxy=0, symxz=0)
+                symxy=symxy, symxz=symxz,
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             op2.op2_results.trim.aero_force[subcase_key] = aforce
@@ -4813,7 +5046,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
     #if op2.read_mode == 1 or is_not_saved_result:
@@ -4827,7 +5060,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROP  ', data
+    assert _aero_bytes(data, size) == b'OAEROP  ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4839,8 +5072,8 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
     #6: f
     #7: f
     #                              Ma q aero ? ? ? c.b.Sref ?            subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i fff      35i 128s    128s  128s')
-    structi2 = Struct(op2._endian + b'i 4s ff')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i fff      35i 128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'i 4s ff', size)
 
     result_name = 'trim.aero_pressure'
     is_saved = op2._results.is_saved(result_name)
@@ -4867,19 +5100,18 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             # 3  METHOD      I Method flag; 1=K, 2=KE, 3=PK, 4=PKNL
             # 4  SUBCASE     I Subcase identification number
             # (60, 2002, 4, 1, 10, 1039199643, 1067257355, 0, 1, 4, 1)
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
             (acode, tcode, method_int, subcase_id,
-             point_device, mach, q, aerosg2d, numwide, zero, coord,
+             point_device, mach, q, aerosg2d, numwide, symxy, symxz,
              cref, bref, sref, *outi,
              title_bytes, subtitle_bytes, subcase_bytes) = out
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
 
-            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} coord={coord}\n'
+            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} symxy={symxy} symxz={symxz}\n'
                       f'  cbs_ref=[{cref:g},{bref:g},{sref:g}]')
 
-            if zero != 0:
-                log.error(f'Expected zero; got {zero}')
-            # assert zero == 0, zero
             if max(outi) != 0 or min(outi) != 0:
                 log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
 
@@ -4898,6 +5130,9 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             assert tcode == 101, tcode
             assert numwide == 4, numwide
 
+            # set analysis_code explicitly; otherwise _get_code uses the stale
+            # value from the previous table, which blocks combine_results
+            op2.analysis_code = acode // 10  # 1=statics
             op2.tCode = tcode  # trim
             op2.sort_code = 0  # SORT1, real, not-random
             subcase_key = op2._get_code()
@@ -4913,12 +5148,12 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             cp_list = []
             pressure_list = []
             idata = 0
-            while idata * 4 < len(data):
-                datai = data[idata * 4:(idata + numwide) * 4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata + numwide)*size]
                 # print(op2.show_data(datai))
                 nid, labeli, aero_pressure_coeff, aero_pressure = structi2.unpack(datai)
                 grid_list.append(nid)
-                label_list.append(labeli.rstrip().decode('latin1'))
+                label_list.append(_aero_bytes(labeli, size).rstrip().decode('latin1'))
                 cp_list.append(aero_pressure_coeff)
                 pressure_list.append(aero_pressure)
                 idata += numwide
@@ -4935,9 +5170,11 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             apress = AeroPressure(
                 subcase_id,
                 mach, q, cref, bref, sref,
-                nodes, elements, cp, pressure,  # labels,
+                nodes, elements, cp, pressure,
                 title=title, subtitle=subtitle, label=label,
-                symxy=0, symxz=0)
+                symxy=symxy, symxz=symxz,
+                box_labels=labels,
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             # log.debug(f'trim.aero_pressure: {subcase_key}')
@@ -4965,7 +5202,7 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
@@ -4980,7 +5217,7 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROSCD', data
+    assert _aero_bytes(data, size) == b'OAEROSCD', data
 
     itable = -3
     if op2_reader.read_mode == 1:
@@ -4992,8 +5229,8 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
     #                              Ma q cofnig numwide symxy symxz chord,span,sref zeros subcase title subtitle (no)
     #                              Ma q cofnig numwide symxy       chord,span,sref zeros subcase title subtitle
     # structi = Struct(endian + b'5i f  f 8s     i       i     f     3f              35i  128s    128s  128s')
-    structi = Struct(endian + b'5i f  f 8s     i       i     i     3i              35i  128s    128s  128s')
-    structi2 = Struct(endian + b'8s 36f')
+    structi = _aero_struct(endian, b'5i f  f 8s     i       i     i     3i              35i  128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'8s 36f', size)
     result_name = 'trim.derivatives'
     is_saved = op2._results.is_saved(result_name)
     op2 = op2_reader.op2
@@ -5123,12 +5360,12 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
             names = []
             all_values = []
             idata = 0
-            while idata*4 < len(data):
-                datai = data[idata*4:(idata+numwide)*4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata+numwide)*size]
                 #print(op2.show_data(datai))
                 name_bytes, *data_list = structi2.unpack(datai)
-                name = name_bytes.rstrip(b' ').decode(op2._encoding)
-                data_values = np.array(data_list, dtype='float32')
+                name = _aero_bytes(name_bytes, size).rstrip(b' ').decode(op2._encoding)
+                data_values = np.array(data_list, dtype='float64' if size == 8 else 'float32')
                 values = data_values.reshape(6, 6)
 
                 names.append(name)
@@ -5147,7 +5384,8 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
             trim_derivatives = TrimDerivatives(
                 mach, q, chord, span, sref,
                 names_array, derivatives_array,
-                subcase=subcase_id, title=title, subtitle=subtitle, label=label)
+                subcase=subcase_id, title=title, subtitle=subtitle, label=label,
+                symxy=symxy, configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
             trim = op2.op2_results.trim
             assert subcase_key not in trim.derivatives, subcase_key
             trim.derivatives[subcase_key] = trim_derivatives
@@ -5173,7 +5411,7 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
@@ -5188,7 +5426,7 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAERCSHM', data
+    assert _aero_bytes(data, size) == b'OAERCSHM', data
 
     itable = -3
     # log.info('op2_reader.read_mode = %s' % op2_reader.read_mode)
@@ -5199,9 +5437,9 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
     #     return
 
     #                              Ma q aero ? ? ? cbs_ref zero subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i 3f      35i  128s    128s  128s')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i 3f      35i  128s    128s  128s', size)
 
-    structi2 = Struct(endian + b'8s 6f')
+    structi2 = _aero_struct(endian, b'8s 6f', size)
     trim = op2.op2_results.trim
 
     result_name = 'trim.control_surface_position_hinge_moment'
@@ -5234,18 +5472,20 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
             #10 NUMWDE      I Number of words per entry in DATA record, set to 4
             #11 MODENUM     I Mode number – METHOD = KE, PK, or PKNL
             # 12 UNDEF(39)    None
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
             (acode, tcode, method_int, subcase_id,
-             point_device, mach, q, aerosg2d, numwide, zero, coord,
+             point_device, mach, q, aerosg2d, numwide, symxy, symxz,
              cref, bref, sref, *outi,
              title, subtitle, subcase) = out
 
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
 
             assert isinstance(cref, float), cref
             assert isinstance(bref, float), bref
             assert isinstance(sref, float), sref
-            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} coord={coord}')
+            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} symxy={symxy} symxz={symxz}')
             log.debug(f'  cbs_ref=[{cref:.3f},{bref:.3f},{sref:.3f}]')
             #assert zero == 0, zero
             if max(outi) != 0 or min(outi) != 0:
@@ -5266,6 +5506,9 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
             assert tcode == 104, tcode
             assert numwide == 8, numwide
 
+            # set analysis_code explicitly; otherwise _get_code uses the stale
+            # value from the previous table, which blocks combine_results
+            op2.analysis_code = acode // 10  # 1=statics
             op2.tCode = tcode  # trim
             op2.sort_code = 0  # SORT1, real, not-random
             subcase_key = op2._get_code()
@@ -5303,12 +5546,12 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
             names_list = []
             trim_values_list = []
             data_list = []
-            while idata*4 < len(data):
+            while idata*size < len(data):
                 # TFLAP [-4.5418206e-01 -1.5707964e+00  1.5707964e+00  1.6729131e+06
                 #        -1.0000000e+10  1.0000000e+10]
-                datai = data[idata*4:(idata+numwide)*4]
+                datai = data[idata*size:(idata+numwide)*size]
                 name, trim_value, *data_listi = structi2.unpack(datai)
-                name = name.rstrip().decode(op2.encoding)
+                name = _aero_bytes(name, size).rstrip().decode(op2.encoding)
                 if name == 'INTERCPT':
                     name = 'INTERCEPT'
                 # name = name_map.get(name, name)
@@ -5327,7 +5570,9 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
                 mach, q, cref, bref, sref,
                 names, trim_values, data_array,
                 subcase=subcase_id, title=title,
-                subtitle=subtitle, label=label)
+                subtitle=subtitle, label=label,
+                symxy=symxy, symxz=symxz,
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
             #log.info(f'adding control_surface_position_hinge_moment subcase_key={subcase_key}')
             assert subcase_key not in trim.control_surface_position_hinge_moment, subcase_key
             trim.control_surface_position_hinge_moment[subcase_key] = trim_control_surface_position_hinge_moment
@@ -5350,7 +5595,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
@@ -5365,7 +5610,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROHMD', data
+    assert _aero_bytes(data, size) == b'OAEROHMD', data
 
     itable = -3
     if op2_reader.read_mode == 1:
@@ -5373,8 +5618,8 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         return
 
     #                              Ma q aero ? ? ? name one one zero subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i 8s   i   i   34i  128s    128s  128s')
-    structi2 = Struct(endian + b'8s 5f')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i 8s   i   i   34i  128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'8s 5f', size)
     trim = op2.op2_results.trim
 
     result_name = 'trim.hinge_moment_derivatives'
@@ -5424,30 +5669,35 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         # op2.show_data(data[:-nzero*4-128*3])
 
         # op2.show_data(data[4*10:-nzero*4-128*3])
+        # The QRG layout is wrong. NX writes: 11 SYMXY, 12 AEROS REFC (int),
+        # 13-14 CNTLSURF, 15 CREFC, 16 CREFS; e.g., (0, 131, 'TFLAP', 1, 1)
+        # Words 15/16 are integers, never the real AESURF CREFC/CREFS:
+        #  - 64-bit (OP2FMT=64): int(CREFC), int(CREFS) truncated
+        #    (15.0 -> 15, 12.7 -> 12, 1950.6 -> 1950, 1.5 -> 1, 0.5 -> 0)
+        #  - 32-bit: 1 if 1 <= CREFC (CREFS) < 2, else 0
+        #    (15.0 -> 0, 2.0 -> 0, 12.7 -> 0, 1.5 -> 1, 0.5 -> 0; blank = 1.0 -> 1)
+        # NX 2412; the word is stored as-is.  The f06 has the real values.
         (acode, tcode, method_int, subcase_id,
-         point_device, mach, q, aerosg2d_bytes, numwide, symxy, symxz,
-         cs_name_bytes, one_a, one_b, *outi,
+         point_device, mach, q, aerosg2d_bytes, numwide, symxy, aeros_chord,
+         cs_name_bytes, crefc, crefs, *outi,
          title, subtitle, subcase) = out
-        cs_name = cs_name_bytes.decode('latin1').rstrip()
-        aerosg2d = aerosg2d_bytes.decode('latin1').rstrip()
+        cs_name = _aero_bytes(cs_name_bytes, size).decode('latin1').rstrip()
+        aerosg2d = _aero_bytes(aerosg2d_bytes, size).decode('latin1').rstrip()
         # log.info(f'acode={acode} tcode={tcode}; method={method_int} subcase={subcase_id} point_device={point_device} '
         #          f'mach={mach} q={q} aerosg2d={aerosg2d!r} numwide={numwide} '
-        #          f'symxy={symxy} symxz={symxz} cs_name={cs_name!r} one_a={one_a} one_b={one_b} '
+        #          f'symxy={symxy} aeros_chord={aeros_chord} cs_name={cs_name!r} crefc={crefc} crefs={crefs} '
         #          f'out={outi}')
         # print(f'cs_name = {cs_name_bytes}')
 
+        _init_data_code(op2_reader)
         op2.subtable_name = ''
         op2.parse_approach_code(data)
 
         #op2.show_data(data[14*4:15*4])
-        log.debug(f'mach={mach:g} q={q:.3f} cs_name={cs_name!r} aerosg2d={aerosg2d!r} symxy={symxy}; symxz={symxz}')
+        log.debug(f'mach={mach:g} q={q:.3f} cs_name={cs_name!r} aerosg2d={aerosg2d!r} symxy={symxy}; aeros_chord={aeros_chord}')
         #log.debug(f'  name=[{name}]')
 
-        allowed = [
-            (1, 1),
-            (1, 0),
-        ]
-        assert (one_a, one_b) in allowed, f'Allowed={allowed}; actual=({one_a:d} ,{one_b:d})'
+        assert crefc >= 0 and crefs >= 0, f'expected int(CREFC), int(CREFS) >= 0; actual=({crefc:d}, {crefs:d})'
 
         if max(outi) != 0 or min(outi) != 0:
             log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
@@ -5487,12 +5737,12 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
 
             names_list = []
             values_list = []
-            while idata*4 < len(data):
+            while idata*size < len(data):
                 # TFLAP [-4.5418206e-01 -1.5707964e+00  1.5707964e+00  1.6729131e+06
                 #        -1.0000000e+10  1.0000000e+10]
-                datai = data[idata*4:(idata+numwide)*4]
+                datai = data[idata*size:(idata+numwide)*size]
                 name, *data_listi = structi2.unpack(datai)
-                name = name.rstrip().decode(op2.encoding)
+                name = _aero_bytes(name, size).rstrip().decode(op2.encoding)
                 if name == 'INTERCPT':
                     name = 'INTERCEPT'
                 names_list.append(name)
@@ -5501,16 +5751,16 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
                 idata += numwide
 
             nnames = len(names_list)
-            names = np.array(names_list, dtype='U8')
+            names = np.array(names_list)  # not U8; INTERCEPT is 9 characters
             values = np.array(values_list)
             assert values.shape == (nnames, 5), (nnames, values.shape)
-            chord = 0.
-            span = 0.
-            sref = 0.
+            span = 0
             derivs = HingeMomentDerivatives(
-                mach, q, chord, span, sref,
+                mach, q, crefc, span, crefs,
                 cs_name, names, values, subcase=subcase_id,
-                title=title, subtitle=subtitle, label=label)
+                title=title, subtitle=subtitle, label=label,
+                symxy=symxy, aeros_chord=aeros_chord,
+                configuration=aerosg2d)
 
             # print(cs_name, names)
             # print(f'subcase_key = {subcase_key}')

@@ -462,7 +462,7 @@ class CSSCHD(Aero):
         lmach = integer_or_blank(card, 4, 'lMach')    # AEFACT
         lschd = integer(card, 5, 'lSchd')             # AEFACT
         assert len(card) <= 6, f'len(CSSCHD card) = {len(card):d}\ncard={card}'
-        return CSSCHD(sid, aesurf_id, lalpha, lmach, lschd, comment=comment)
+        return CSSCHD(sid, aesurf_id, lschd, lalpha=lalpha, lmach=lmach, comment=comment)
 
     @classmethod
     def add_op2_data(cls, data, comment: str=''):
@@ -471,7 +471,7 @@ class CSSCHD(Aero):
         lalpha = data[2]      # AEFACT
         lmach = data[3]       # AEFACT
         lschd = data[4]       # AEFACT
-        return CSSCHD(sid, aesurf_id, lalpha, lmach, lschd, comment=comment)
+        return CSSCHD(sid, aesurf_id, lschd, lalpha=lalpha, lmach=lmach, comment=comment)
 
     def cross_reference(self, model: BDF) -> None:
         """
@@ -958,6 +958,7 @@ class TRIM(BaseCard):
         nminus = ntrim + naelink + nsuport_dofs + nsuport1_dofs
 
         ndelta = nplus - nminus + 0*2*ntrim_aesurfs
+        unused_names = list(set(labels) - set(trim_labels) - set(aelink_labels))
         if ndelta != 0:
             # msg = (
             #     '(naestat + naesurf + naeparm) - (ntrim + ntrim_aesurf? + naelink + '
@@ -984,6 +985,7 @@ class TRIM(BaseCard):
                 f'  -naelink = {naelink}; {aelink_labels}\n'
                 f'  -nsuport_dofs = {nsuport_dofs}\n'
                 f'  -nsuport1_dofs = {nsuport1_dofs}\n'
+                f'  unused = {unused_names}\n'
                 f'{suport_dof_msg2}\n\n'
             )
             msg += str(self)

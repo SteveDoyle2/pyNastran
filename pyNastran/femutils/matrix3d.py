@@ -13,6 +13,11 @@ This includes:
 from itertools import count
 import numpy as np
 
+from pyNastran.utils import int_version
+
+# ndarray.reshape(..., copy=...) was added in numpy 2.1
+IS_RESHAPE_COPY = tuple(int_version('numpy', np.__version__)[:2]) >= (2, 1)
+
 
 def norm2d(v: np.ndarray) -> np.ndarray:
     """takes N norms of a (N,3) set of vectors"""
@@ -21,7 +26,7 @@ def norm2d(v: np.ndarray) -> np.ndarray:
     return mag
 
 
-def normalize_vector2d(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def normalize_vector2d(v: np.ndarray) -> tuple[np.ndarray, int]:
     """normalzes a series of (N,3) vectors"""
     mag = norm2d(v)
     nmag = len(mag)
@@ -32,13 +37,29 @@ def normalize_vector2d(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def axes_stack(i: np.ndarray,
                j: np.ndarray,
                k: np.ndarray,
-               nmag: int) -> np.ndarray:
+               nmag: int, copy: bool=True) -> np.ndarray:
     """stack coordinate axes in 3d"""
-    i.shape = (nmag, 1, 3)
-    j.shape = (nmag, 1, 3)
-    k.shape = (nmag, 1, 3)
+    shape = (nmag, 1, 3)
+    i = _reshape(i, shape, copy)
+    j = _reshape(j, shape, copy)
+    k = _reshape(k, shape, copy)
     ijk = np.hstack([i, j, k])
     return ijk
+
+
+def _reshape(array: np.ndarray, shape: tuple[int, ...], copy: bool) -> np.ndarray:
+    """
+    ``array.reshape(shape, copy=copy)`` that also works on numpy<2.1
+
+    Notes
+    -----
+    On numpy<2.1, copy=False returns a view when possible instead of
+    raising when a copy is required.
+    """
+    if IS_RESHAPE_COPY:
+        return array.reshape(shape, copy=copy)
+    out = array.reshape(shape)
+    return out.copy() if copy else out
 
 
 def dot_33_n33(A: np.ndarray, B: np.ndarray,

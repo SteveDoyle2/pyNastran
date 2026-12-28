@@ -16,7 +16,7 @@ defines:
 """
 from __future__ import annotations
 import numpy as np
-from typing import cast, TYPE_CHECKING
+from typing import cast, Optional, TYPE_CHECKING
 
 try:
     import matplotlib.pyplot as plt

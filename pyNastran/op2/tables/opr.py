@@ -328,6 +328,10 @@ class OPR:
         n = self._read_opr(data, ndata, 'no.')
         return n
 
+    def _read_opr_rms(self, data: bytes, ndata: int) -> int:
+        n = self._read_opr(data, ndata, 'rms.')
+        return n
+
     def _read_opr(self, data: bytes, ndata: int, prefix: str) -> int:
         """
       POINT ID.   TYPE           P              P              P              P              P              P
@@ -360,6 +364,11 @@ class OPR:
             elif op2.table_code == 701:
                 # displacement
                 assert op2.table_name in [b'OPRATO1', b'OPRATO2'], 'op2.table_name=%r' % op2.table_name
+                result_name = prefix + 'pressures'
+                obj = RealPressureArray
+            elif op2.table_code == 801:
+                # RMS pressure (SOL 111 random; same layout as OUGRMS1)
+                assert op2.table_name in [b'OPRRMS1', b'OPRRMS2'], 'op2.table_name=%r' % op2.table_name
                 result_name = prefix + 'pressures'
                 obj = RealPressureArray
             elif op2.table_code == 901:

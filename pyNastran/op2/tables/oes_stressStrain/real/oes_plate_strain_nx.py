@@ -1,13 +1,17 @@
 # coding: utf-8
 #pylint disable=C0103
 from itertools import count
+import copy
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_table4_header, view_ints_as_fdtype, strings_as_float64, FDTYPE8)
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.f06.f06_formatting import (
     write_floats_13e, write_floats_13e_long, _eigenvalue_header)
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
-from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
 
 
 class RealCPLSTRNPlateArray(OES_Object):
@@ -130,6 +134,18 @@ class RealCPLSTRNPlateArray(OES_Object):
                 if i > 0:
                     raise ValueError(msg)
         return True
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_node[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element = obj.element[np.isin(obj.element, eids)]
+        obj.element_node = obj.element_node[irow, :]
+        obj.data = obj.data[:, irow, :]
+        obj.nelements = neid2
+        return obj
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
@@ -260,6 +276,96 @@ class RealCPLSTRNPlateArray(OES_Object):
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (NX CPLSTN3/4/6/8; SORT1 only)
+
+        CPLSTN3 (num_wide=6):
+            record = [eid_device, oxx, oyy, ozz, txy, ovm]
+        CPLSTN4/6/8 (num_wide=32/26/32):
+            record = [eid_device, 'CEN ', nid, oxx, oyy, ozz, txy, ovm]
+                     + (nnodes_cen - 1) * [nid, oxx, oyy, ozz, txy, ovm]
+        (see utils_cplstn.py)
+        """
+        from struct import Struct
+        write_caller(op2_ascii, self, 'write_op2')
+        if not self.is_sort1:  # pragma: no cover
+            # TODO: SORT2 CPLSTN writing
+            raise NotImplementedError('SORT2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        nnodes_cen = {271: 1, 272: 5, 273: 4, 274: 5}[self.element_type]
+        ntotal_nodes = self.element_node.shape[0]
+        assert ntotal_nodes % nnodes_cen == 0, (ntotal_nodes, nnodes_cen)
+        nelements = ntotal_nodes // nnodes_cen
+        ntotali = self.num_wide
+        is_centroid = self.element_type == 271
+        if is_centroid:
+            assert ntotali == 6, ntotali
+        else:
+            assert ntotali == 2 + 6 * nnodes_cen, ntotali
+        ntotal = ntotali * nelements
+
+        max_id = self.element_node.max()
+        if size == 4 and max_id > 99999999:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eids_device = self.element_node[::nnodes_cen, 0] * 10 + self.device_code
+        eids_device_floats = view_ints_as_fdtype(
+            eids_device.reshape(nelements, 1), fdtype, size)
+        if not is_centroid:
+            nids_floats = view_ints_as_fdtype(
+                self.element_node[:, 1].reshape(ntotal_nodes, 1), fdtype, size)
+            cen_bytes = np.full(nelements, b'CEN ', dtype='|S4')
+            if size == 4:
+                cen_floats = cen_bytes.view(fdtype).reshape(nelements, 1)
+            else:
+                cen_floats = strings_as_float64(cen_bytes, 4)
+
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        op2_ascii.write(f'nelements={nelements:d}\n')
+        struct_i = Struct(endian + b'i')
+        struct_13i = Struct(endian + b'13i')
+        for itime in range(self.ntimes):
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+            # record 4
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write('r4 [4, 0, 4]\n')
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+
+            datai = self.data[itime, :, :].astype(fdtype)
+            if is_centroid:
+                data_out = np.hstack([eids_device_floats, datai])
+            else:
+                node_data = np.hstack([nids_floats, datai]).reshape(nelements, nnodes_cen * 6)
+                data_out = np.hstack([eids_device_floats, cen_floats, node_data])
+            data_out = np.ascontiguousarray(data_out)
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
+
+            itable -= 1
+            op2_file.write(struct_i.pack(size * ntotal))
+            op2_ascii.write(f'footer = {[size * ntotal]}\n')
+            new_result = False
+        return itable
 
 
 class RealCPLSTRNPlateStressNXArray(RealCPLSTRNPlateArray, StressObject):

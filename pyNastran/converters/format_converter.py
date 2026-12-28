@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import glob
+import argparse
 from typing import Optional, Any, TYPE_CHECKING
 
 from pyNastran import DEV
@@ -336,63 +337,18 @@ def run_format_converter(fmt1: str, fname1: str,
                                   f'use {", ".join(format1s)}')
 
 
-def cmd_line_format_converter(argv=None, log: Optional[SimpleLogger]=None, quiet: str=False) -> None:
+def cmd_line_format_converter(argv: Optional[list[str]]=None,
+                              log: Optional[SimpleLogger]=None,
+                              quiet: bool=False) -> None:
     """Interface for format_converter"""
     if argv is None:  # pragma: no cover
         argv = sys.argv
     format1_dev = ', abaqus, vrml' if DEV else ''
 
+    import pyNastran
     default_encoding = sys.getdefaultencoding()
-    msg = (
-        "Usage:\n"
-        #format1s = ['nastran', 'cart3d', 'stl', 'ugrid', 'tecplot', 'vrml']
-        #format2s = ['nastran', 'cart3d', 'stl', 'ugrid', 'tecplot']
-        "  format_converter nastran   <INPUT> <format2> <OUTPUT> [-o <OP2>] --no_xref [--punch]\n"
-        "  format_converter <format1> <INPUT> tecplot   <OUTPUT> [-b] [--scale SCALE] [-r RESTYPE...] [--block] [-x <X>] [-y <Y>] [-z <Z>]\n"
-        "  format_converter <format1> <INPUT> stl       <OUTPUT> [-b] [--scale SCALE]\n"
-        '  format_converter cart3d    <INPUT> <format2> <OUTPUT> [-b] [--scale SCALE]\n'
-        '  format_converter <format1> <INPUT> <format2> <OUTPUT> [--scale SCALE] [--encoding ENCODING]\n'
-        #"  format_converter nastran  <INPUT> <format2> <OUTPUT>\n"
-        #"  format_converter cart3d   <INPUT> <format2> <OUTPUT>\n"
-        '  format_converter -h | --help\n'
-        '  format_converter -v | --version\n'
-        '\n'
-        'Required Arguments:\n'
-        f'  format1        format type (nastran, cart3d, stl, ugrid, tecplot{format1_dev})\n'
-        '  format2        format type (nastran, cart3d, stl, ugrid, tecplot, abaqus)\n'
-        '  INPUT          path to input file\n'
-        '  OUTPUT         path to output file\n'
-        '\n'
-
-        'Nastran Options:\n'
-        '  -o OP2, --op2 OP2  path to results file (nastran-specific)\n'
-        '                 only used for Tecplot (not supported)\n'
-        "  --no_xref      Don't cross-reference (nastran-specific)\n"
-        "  --punch        Assume a punch file\n"
-        '\n'
-
-        'Abaqus Options:\n' # 'utf8bom' = 'utf-8-sig'
-        f'  -encoding ENCODING  Specify the encoding (e.g., latin1, cp1252, utf8, utf-8-sig); default={default_encoding!s}\n'
-        '\n'
-
-        'Tecplot Options:\n'
-        '  -x X, --xx X   Creates a constant x slice; keeps points < X\n'
-        '  -y Y, --yy Y   Creates a constant y slice; keeps points < Y\n'
-        '  -z Z, --zz Z   Creates a constant z slice; keeps points < Z\n'
-        '  --block        Writes the data in BLOCK (vs. POINT) format\n'
-        '  -r, --results  Specifies the results to write to limit output\n'
-
-        '\n'
-        'Tecplot/Cart3d/STL Options:\n'
-        '  --scale SCALE  Apply a scale factor to the XYZ locations (default=1.0)\n'
-        '  -b, --binary   writes the STL in binary (not supported for Tecplot)\n'
-        '\n'
-
-        'Info:\n'
-        '  -h, --help     show this help message and exit\n'
-        "  -v, --version  show program's version number and exit\n"
-        '\n'
-
+    description = 'Converts between mesh formats'
+    epilog = (
         'Notes:\n'
         '  Nastran->Tecplot assumes sequential nodes and consistent types (shell/solid)\n'
         '  STL/Tecplot supports globbing as the input filename\n'
@@ -408,53 +364,74 @@ def cmd_line_format_converter(argv=None, log: Optional[SimpleLogger]=None, quiet
         '  tecplot: nastran, cart3d, stl, tecplot\n'
         '  ugrid:   nastran, cart3d, stl, tecplot\n'
         '  abaqus:  nastran\n'
-
     )
-    from docopt import docopt
-    import pyNastran
-    ver = str(pyNastran.__version__)
-    data = docopt(msg, version=ver, argv=argv[1:])
+    parser = argparse.ArgumentParser(
+        prog='format_converter', description=description, epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('format1', help=f'format type (nastran, cart3d, stl, ugrid, tecplot{format1_dev})')
+    parser.add_argument('INPUT', help='path to input file')
+    parser.add_argument('format2', help='format type (nastran, cart3d, stl, ugrid, tecplot, abaqus)')
+    parser.add_argument('OUTPUT', help='path to output file')
+    parser.add_argument('-v', '--version', action='version',
+                        version=str(pyNastran.__version__))
 
-    # because we have special blocks for tecplot/stl/cart3d
-    is_nastran = data['nastran']
-    format1 = data['<format1>']
-    if is_nastran:
-        format1 = 'nastran'
-        data['<format1>'] = format1
+    nastran_group = parser.add_argument_group('Nastran Options')
+    nastran_group.add_argument('-o', '--op2', default=None,
+                               help='path to results file (nastran-specific); '
+                               'only used for Tecplot (not supported)')
+    nastran_group.add_argument('--no_xref', action='store_true',
+                               help="Don't cross-reference (nastran-specific)")
+    nastran_group.add_argument('--punch', action='store_true', help='Assume a punch file')
 
-    format2 = data['<format2>']
-    is_stl = data['stl']
-    if is_stl:
-        format2 = 'stl'
-        data['<format2>'] = format2
+    abaqus_group = parser.add_argument_group('Abaqus Options')
+    abaqus_group.add_argument('--encoding', default=default_encoding,
+                              help='Specify the encoding (e.g., latin1, cp1252, utf8, utf-8-sig); '
+                              f'default={default_encoding!s}')
 
-    is_tecplot = data['tecplot']
-    if is_tecplot:
-        format2 = 'tecplot'
-        data['<format2>'] = format2
+    tecplot_group = parser.add_argument_group('Tecplot Options')
+    tecplot_group.add_argument('-x', '--xx', type=float, default=None,
+                               help='Creates a constant x slice; keeps points < X')
+    tecplot_group.add_argument('-y', '--yy', type=float, default=None,
+                               help='Creates a constant y slice; keeps points < Y')
+    tecplot_group.add_argument('-z', '--zz', type=float, default=None,
+                               help='Creates a constant z slice; keeps points < Z')
+    tecplot_group.add_argument('--block', action='store_true',
+                               help='Writes the data in BLOCK (vs. POINT) format')
+    tecplot_group.add_argument('-r', '--results', nargs='+', default=[], metavar='RESTYPE',
+                               help='Specifies the results to write to limit output')
 
-    is_cart3d = data['cart3d']
-    if is_cart3d:
-        format1 = 'cart3d'
-        data['<format1>'] = format1
+    common_group = parser.add_argument_group('Tecplot/Cart3d/STL Options')
+    common_group.add_argument('--scale', type=float, default=1.0,
+                              help='Apply a scale factor to the XYZ locations (default=1.0)')
+    common_group.add_argument('-b', '--binary', action='store_true',
+                              help='writes the STL in binary (not supported for Tecplot)')
 
-    #is_abaqus = data['<format1>']
-    #if is_abaqus:
-        #format1 = 'abaqus'
-        #data['<format1>'] = format1
+    args = parser.parse_args(argv[1:])
 
-    # common options
-    if data['--scale']:
-        data['--scale'] = eval(data['--scale'])
-    else:
-        data['--scale'] = 1.0
-
-    if not data['ENCODING']:
-        data['ENCODING'] = default_encoding
+    # the process_* functions use the original docopt-style keys
+    data = {
+        '<format1>': args.format1,
+        '<INPUT>': args.INPUT,
+        '<format2>': args.format2,
+        '<OUTPUT>': args.OUTPUT,
+        '--op2': args.op2,
+        '--no_xref': args.no_xref,
+        '--punch': args.punch,
+        'ENCODING': args.encoding,
+        '--xx': args.xx,
+        '--yy': args.yy,
+        '--zz': args.zz,
+        '--block': args.block,
+        'RESTYPE': args.results,
+        '--scale': args.scale,
+        '--binary': args.binary,
+    }
     if not quiet:  # pragma: no cover
         print(data)
-    input_filename = data['<INPUT>']
-    output_filename = data['<OUTPUT>']
+    format1 = args.format1
+    format2 = args.format2
+    input_filename = args.INPUT
+    output_filename = args.OUTPUT
     if log is None:
         level = 'warning' if quiet else 'debug'
         from cpylog import SimpleLogger

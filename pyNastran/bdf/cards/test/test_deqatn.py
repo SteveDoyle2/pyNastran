@@ -6,6 +6,7 @@ import numpy as np
 
 #import pyNastran
 from pyNastran.bdf.bdf import BDF, DEQATN
+from pyNastran.bdf.errors import CrossReferenceError
 from pyNastran.bdf.cards.test.utils import save_load_deck
 
 
@@ -185,8 +186,9 @@ class TestDEQATN(unittest.TestCase):
             'd = x + y + z + c'
         ]
         unused_deqatn = model.add_deqatn(equation_id, eqs, comment='')
-        with self.assertRaises(SyntaxError):
+        with self.assertRaises(CrossReferenceError) as context:
             model.cross_reference()
+        self.assertIn('SyntaxError: only 1 = sign', str(context.exception))
         #print(deqatn.func_str)
 
     def test_deqatn_6c(self):

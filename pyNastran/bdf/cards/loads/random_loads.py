@@ -138,7 +138,7 @@ class RANDPS(RandomLoad):
             subcase_j = model.subcases[self.j]
             self.j_ref = subcase_j.get_int_parameter('DLOAD')
 
-        if self.k and isinstance(self.tid, integer_types):
+        if self.k and isinstance(self.k, integer_types):
             # Subcase identification number of the applied load set
             msg = f', which is required by RANDPS sid={self.sid:d}'
             #self.tid = model.Table(self.tid, msg=msg)
@@ -160,7 +160,7 @@ class RANDPS(RandomLoad):
             except Exception as error:
                 warnings.warn(f'error safe-xref of RANDPS\n{str(error)}')
 
-        if self.k and isinstance(self.tid, integer_types):
+        if self.k and isinstance(self.k, integer_types):
             # Subcase identification number of the applied load set
             #msg = f', which is required by RANDPS sid={self.sid:d}'
             try:

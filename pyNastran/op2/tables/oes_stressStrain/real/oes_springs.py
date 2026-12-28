@@ -6,6 +6,8 @@ import numpy as np
 from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types, float_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.op2_objects import (
     get_times_dtype, get_sort_element_sizes)
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
@@ -17,6 +19,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
 from pyNastran.f06.f06_formatting import write_float_13e, write_float_13e_long, _eigenvalue_header
 from pyNastran.op2.op2_interface.write_utils import set_table3_field, view_dtype, view_idtype_as_fdtype
 from pyNastran.op2.writer.utils import fdtype_from_data
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows
 
 ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CELAS1': 11,
@@ -124,9 +127,9 @@ class RealSpringArray(OES_Object):
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
         obj = self if inplace else copy.deepcopy(self)
-        self.element = obj.element[ieid]
-        self.data = obj.data[:, ieid, :]
-        self.nelements = len(ieid)
+        obj.element = obj.element[ieid]
+        obj.data = obj.data[:, ieid, :]
+        obj.nelements = len(ieid)
         return obj
 
     @property
@@ -357,8 +360,8 @@ class RealSpringArray(OES_Object):
         self._times[itime] = dt
         #if self.itime == 0:
         #print('itime=%s eid=%s' % (self.itime, eid))
-        self.element[self.ielement] = eid
-        self.data[itime, self.ielement, :] = [stress]
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [stress]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
@@ -497,16 +500,14 @@ class RealSpringArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        import inspect
         from struct import pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #eids = self.element
@@ -535,16 +536,16 @@ class RealSpringArray(OES_Object):
 
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
-        #struct1 = Struct(endian + b'if')
+        #struct1 = struct_size(endian + b'if', size)
 
-        fdtype = fdtype_from_data(self.data, self.size)
+        fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
         # [eid, stress]
         data_out = np.empty((nelements, 2), dtype=fdtype)
-        data_out[:, 0] = view_idtype_as_fdtype(eids_device, fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write('%s-nelements=%i\n' % (self.element_name, nelements))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -553,7 +554,10 @@ class RealSpringArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -563,7 +567,7 @@ class RealSpringArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -803,6 +807,25 @@ class RealNonlinearSpringStressArray(OES_Object):
         self.element[self.ielement] = eid
         self.data[self.itime, self.ielement, :] = [force, stress]
         self.ielement += 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (OESNLXR CELAS1/CELAS3)
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record (num_wide=3) per element: [eid_device, force, stress]
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element, self.data, size=size)
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

@@ -105,7 +105,7 @@ class PanairIO:
     def load_panair_results(self, panair_filename: PathLike):
         model_name = 'main'
         #colormap = self.colormap
-        colormap = 'jet'
+        colormap = ''
         cases = self.gui.result_cases
         model = AGPS(log=self.gui.log, debug=self.gui.debug)
         model.read_agps(panair_filename)
@@ -197,7 +197,7 @@ def _fill_panair_geometry_case(cases, ID,
                                elements: np.ndarray,
                                regions: np.ndarray,
                                kt, cp_norm, unused_loads):
-    colormap = 'jet' # self.colormap
+    colormap = '' # self.colormap
     nnids = nodes.shape[0]
     neids = elements.shape[0]
     nids = np.arange(0, nnids, dtype='int32') + 1
@@ -315,7 +315,7 @@ def _fill_panair_geometry_case(cases, ID,
     return form, cases, nids, eids
 
 def add_networks(out_networks, out_headers, is_beta0,
-                 ID, icase, cases, geom_model, nelements, log, colormap='jet'):
+                 ID, icase, cases, geom_model, nelements, log, colormap=''):
     out_form = []
     unused_nsolutions = len(out_networks)
     for isolution, networks in sorted(out_networks.items()):

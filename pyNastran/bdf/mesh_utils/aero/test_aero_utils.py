@@ -30,6 +30,9 @@ from pyNastran.bdf.mesh_utils.cmd_line.bdf_cmd_line import cmd_line
 from pyNastran.bdf.mesh_utils.normals import get_normals_at_nodes, get_normals_at_elements
 import pyNastran.bdf.mesh_utils.add_remove_mesh
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 TEST_DIR = (Path(__file__) / '..').resolve()
 PKG_PATH = Path(pyNastran.__path__[0])
@@ -45,7 +48,7 @@ DIRNAME = Path(os.path.dirname(__file__))
 class TestMeshUtilsAero(unittest.TestCase):
     def test_bwb_caero_map(self):
         bdf_filename = BWB_PATH / 'bwb_saero.bdf'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         map_caero(bdf_filename, log=log)
 
     @unittest.skipIf(not IS_SCIPY, 'scipy not installed')
@@ -53,7 +56,7 @@ class TestMeshUtilsAero(unittest.TestCase):
         """tests ``map_aero_model``"""
         bdf_filename = BWB_PATH / 'bwb_saero.bdf'
         bdf_filename_out = BWB_PATH / 'bwb_saero_mapped.bdf'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model_old = read_bdf(bdf_filename, log=log)
         get_normals_at_nodes(model_old)
         get_normals_at_elements(model_old)
@@ -71,7 +74,7 @@ class TestMeshUtilsAero(unittest.TestCase):
     def test_deform_aero_spline(self):
         bdf_filename = BWB_PATH / 'bwb_saero.bdf'
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         structure_model = read_bdf(bdf_filename, log=log, debug=False)
         displacement_aero = deform_aero_spline(
@@ -95,7 +98,7 @@ class TestMeshUtilsAero(unittest.TestCase):
             )
 
     def test_export_caero_mesh_caero1_wkk(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, debug=None)
         model.bdf_filename = 'test'
         p1 = [0., 0., 0.]
@@ -124,7 +127,7 @@ class TestMeshUtilsAero(unittest.TestCase):
                       Real, Complex=None, tout=tout, comment='wkk')
 
     def test_export_caero_mesh_caero1_w2gj_dmik(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = 'caero1_w2gj'
         p1 = [0., 0., 0.]
@@ -165,7 +168,7 @@ class TestMeshUtilsAero(unittest.TestCase):
         #                run_mirror=False)
 
     def test_export_caero_mesh_caero1_wkk2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = 'test'
         p1 = [0., 0., 0.]
@@ -212,7 +215,7 @@ class TestMeshUtilsAero(unittest.TestCase):
         #               main structure will be pid=1
         #    'caero' : write the CAERO1 as the property id
         #    'paero' : write the PAERO1 as the property id
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_bdf(bdf_filename, log=log)
         skj = get_skj(model, percent_location=25)
         # print(skj.tolist())
@@ -422,7 +425,7 @@ class TestExportCaeroMeshRotation(unittest.TestCase):
         the hinge line (x=0.5) so that rotating about iaxis=1
         deflects the flap panels.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, debug=None)
         model.bdf_filename = 'rotation_test'
 
@@ -477,7 +480,7 @@ class TestExportCaeroMeshRotation(unittest.TestCase):
                           is_aerobox_model=True,
                           write_panel_xyz=False,
                           **kwargs)
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         out_model = read_bdf(fname, log=log, debug=False)
         grids = {}
         for nid, node in out_model.nodes.items():
@@ -660,7 +663,7 @@ class TestGetSKJAgainstNastran(unittest.TestCase):
         """Moment rows (area*arm) must match Nastran's SKJ."""
         from pyNastran.op4.op4 import read_op4
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_bdf(BWB_PATH / 'bwb_saero.bdf', xref=True, log=log)
         skj_ours = get_skj(model, percent_location=25)
 
@@ -684,7 +687,7 @@ class TestGetSKJAgainstNastran(unittest.TestCase):
 
     def test_skj_bwb_shape_and_structure(self):
         """SKJ for the BWB model has 225 panels with banded structure."""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_bdf(BWB_PATH / 'bwb_saero.bdf', xref=True, log=log)
         skj = get_skj(model, percent_location=25)
 

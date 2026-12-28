@@ -227,7 +227,7 @@ class F06Writer(OP2_F06_Common):
             # 'bolt_results',
             'modal_contribution', 'solution_set',
             'strength_ratio', 'failure_indices',
-            'strain_energy', 'kinetic_energy',
+            'strain_energy', 'kinetic_energy', 'unit_kinetic_energy',
             'RADEFFM', 'ROQGM1', 'ROUGV1',
             'RAECONS', 'RASCONS', 'RAFCONS', 'RADCONS',
             'RARCONS', 'RANCONS', 'RAPCONS', 'RAGCONS',
@@ -294,6 +294,12 @@ class F06Writer(OP2_F06_Common):
             elif 'force' in result.lower():  # could use more validation...
                 self._results.add('force')
             # thermalLoad_VU_3D, thermalLoad_1D, conv_thermal_load, thermalLoad_2D_3D
+            # prefixed results (psd.cquad4_stress, modal_contribution.cquad4_stress) are
+            # also gated on their container (e.g., the OES reader skips a 'psd.' table
+            # unless 'psd' is saved)
+            base = result.split('.', 1)[0]
+            if base != result and base in all_results:
+                self._results.add(base)
             self._results.add(result)
             #assert 'displacements' not in self._results.saved, result
 
@@ -748,7 +754,8 @@ class F06Writer(OP2_F06_Common):
                         element_name = ''
                         if hasattr(result, 'element_name'):
                             element_name = ' - ' + result.element_name
-                            is_ignored = 'StrainEnergy' not in class_name and 'GridPointForces' not in class_name
+                            is_ignored = ('StrainEnergy' not in class_name and 'KineticEnergy' not in class_name
+                                          and 'GridPointForces' not in class_name)
                             has_nnodes = not hasattr(result, 'nnodes_per_element')
                             if has_nnodes and is_ignored and getpass.getuser() == 'sdoyle':
                                 log.error(f'{class_name} is missing nnodes_per_element')

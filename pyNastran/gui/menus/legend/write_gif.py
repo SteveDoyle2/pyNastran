@@ -528,7 +528,7 @@ def update_animation_inputs(phases: Optional[list[float]],
         raise ValueError(f'ncases_fringe={len(icases_fringe):d} nphases={len(phases):d}')
 
     if isteps is None:
-        isteps = np.linspace(0, len(scales), endpoint=False, dtype='int32')
+        isteps = np.arange(len(scales), dtype='int32')
         #print("setting isteps in make_gif")
 
     if len(scales) != len(isteps):

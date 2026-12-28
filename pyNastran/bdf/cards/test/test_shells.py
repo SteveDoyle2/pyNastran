@@ -10,6 +10,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.cards.properties.shell import PCOMP, get_Qbar_matrix
 from pyNastran.bdf.cards.materials import get_mat_props_S
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran.op2.data_in_material_coord import get_eid_to_theta_rad
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, mass_properties_no_xref, mass_properties_nsm,
     mass_properties_breakdown, _breakdown_ipids)
@@ -21,11 +22,15 @@ try:
     from pyNastran.bdf.cards.elements.shell_laminate_plot import plot_equivalent_lamina_vs_theta
 except ModuleNotFoundError:
     IS_MATPLOTLIB = False
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestShells(unittest.TestCase):
     def test_pshell(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         pid = 10
         pshell = model.add_pshell(pid, mid1=1, mid2=2, mid3=3, mid4=4, tst=3.14)
@@ -245,7 +250,7 @@ class TestShells(unittest.TestCase):
         self._make_ctria3(model, rho, nu, G, E, t, nsm)
 
     def test_cquad4_01(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 20
@@ -592,7 +597,7 @@ class TestShells(unittest.TestCase):
 
     def test_cshear(self):
         """tests a PSHEAR/CSHEAR"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -644,7 +649,7 @@ class TestShells(unittest.TestCase):
 
     def test_shells(self):
         """tests a CTRIA3/CQUAD4/PSHELL and CTRIA6/CQUAD8/CQUAD/PCOMP"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -744,8 +749,8 @@ class TestShells(unittest.TestCase):
         model._verify_bdf(xref=False)
 
     def test_trax(self):
-        """tests a CTRAX3/CTRAX6/???"""
-        log = SimpleLogger(level='warning')
+        """tests a CTRAX3/CTRAX6/???, which are axisymmetric elements"""
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -770,6 +775,7 @@ class TestShells(unittest.TestCase):
         pid = 1
         nids = [1, 2, 3]
         ctrax3 = model.add_ctrax3(1, pid, nids, theta=0., comment='ctrax3')
+        ctrax3.Mass()
         #model.add_pshell(pid, mid1=2, t=0.1)
 
         psolid = model.add_psolid(pid, mid1, cordm=0, integ=None, stress=None,
@@ -791,7 +797,7 @@ class TestShells(unittest.TestCase):
 
         ctrax6.raw_fields()
         ctrax6.write_card(size=8)
-
+        # ctrax6.Mass()
 
         psolid.raw_fields()
         psolid.write_card(size=8)
@@ -822,7 +828,7 @@ class TestShells(unittest.TestCase):
         save_load_deck(model, run_convert=False)
 
     def test_plsolid(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 1
         E = 30.e7
@@ -845,7 +851,7 @@ class TestShells(unittest.TestCase):
 
     def test_ctriar_cquadr(self):
         """tests a CTRIAR/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -890,7 +896,7 @@ class TestShells(unittest.TestCase):
 
     def test_pgplsn(self):
         """tests a PGPLSN property card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         # create control grid point, mat1 material and pgplsn property
@@ -914,7 +920,7 @@ class TestShells(unittest.TestCase):
             save_load_deck(model)
 
     def test_cplsts3(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         # cplsts3 = model.cplsts3
         # cplsts4 = model.cplsts4
@@ -967,7 +973,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplsts34(self):
         """tests a CPLSTS3, CPLSTS4/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1015,7 +1021,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplstn34(self):
         """tests a CPLSTN3, CPLSTN4/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1063,7 +1069,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplsts68(self):
         """tests a CPLSTS6, CPLSTS8/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(5, [.5, 0., 0.])
@@ -1109,7 +1115,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplstn68(self):
         """tests a CPLSTN6, CPLSTN8/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(5, [.5, 0., 0.])
@@ -1155,7 +1161,7 @@ class TestShells(unittest.TestCase):
 
     def test_ctrishell68(self):
         """tests a CPLSTN6, CPLSTN8/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(5, [.5, 0., 0.])
@@ -1204,7 +1210,7 @@ class TestShells(unittest.TestCase):
         pid_pshell = 11
 
         mid = 100
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1271,7 +1277,7 @@ class TestShells(unittest.TestCase):
 
     def test_cquadx4(self):
         """tests a CQUADX4"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 2
@@ -1303,7 +1309,7 @@ class TestShells(unittest.TestCase):
 
     def test_ctria6_cquad8_cquad9(self):
         """tests a CQUAD8 and CQUAD9"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 10
@@ -1382,7 +1388,7 @@ class TestShells(unittest.TestCase):
 
     def test_cquadx8(self):
         """tests a CQUADX, CTRIAX, CTRIAX6"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 10
@@ -1425,7 +1431,7 @@ class TestShells(unittest.TestCase):
 
     def test_shell_mcid(self):
         """tests that mcids=0 are correctly identified as not 0.0 and thus not dropped"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1476,7 +1482,7 @@ class TestShells(unittest.TestCase):
 
     def test_abd_1(self):
         """tests some ABD matrix functionality for a PCOMP"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1543,7 +1549,7 @@ class TestShells(unittest.TestCase):
 
     def test_abd_2(self):
         """tests some ABD matrix functionality for a PCOMP"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         #--------------------------
@@ -1812,6 +1818,183 @@ class TestShells(unittest.TestCase):
         assert np.allclose(jmat, jmat_expected), jmat
         assert np.allclose(normal, normal_expected), normal
 
+    def test_shell_mcid_cylindrical_spherical(self):
+        """tests CORD1C/CORD2C and CORD1S/CORD2S material_coordinate_system projection"""
+        model = BDF(debug=False, log=None, mode='nx')
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+
+        # Standard CORD2C and CORD2S at origin, z=(0,0,1), xz=(1,0,0)
+        model.add_cord2c(10, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cord2s(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+
+        # Quad in z=0 plane centered at (0, 1.5, 0): local e_r = (0, 1, 0), NOT i = (1, 0, 0)
+        model.add_grid(1, [-0.5, 1.0, 0.0])
+        model.add_grid(2, [0.5, 1.0, 0.0])
+        model.add_grid(3, [0.5, 2.0, 0.0])
+        model.add_grid(4, [-0.5, 2.0, 0.0])
+        model.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=10)
+        model.add_ctria3(2, 1, [1, 2, 3], theta_mcid=10)
+
+        # Quad in x=1 plane centered at (1, 0.5, 0.5): normal=(1,0,0) == cord2s.i,
+        # but local e_R = (1, 0.5, 0.5)/norm projects cleanly onto (0, 1, 1)/sqrt(2)
+        model.add_grid(5, [1.0, 0.0, 0.0])
+        model.add_grid(6, [1.0, 1.0, 0.0])
+        model.add_grid(7, [1.0, 1.0, 1.0])
+        model.add_grid(8, [1.0, 0.0, 1.0])
+        model.add_cquad4(3, 1, [5, 6, 7, 8], theta_mcid=20)
+
+        # CORD1C / CORD1S via auxiliary grids
+        model.add_grid(101, [0.0, 0.0, 0.0])
+        model.add_grid(102, [0.0, 0.0, 1.0])
+        model.add_grid(103, [1.0, 0.0, 0.0])
+        model.add_cord1c(30, 101, 102, 103)
+        model.add_cord1s(40, 101, 102, 103)
+        model.add_cquad4(4, 1, [1, 2, 3, 4], theta_mcid=30)
+        model.add_cquad4(5, 1, [5, 6, 7, 8], theta_mcid=40)
+
+        # Degenerate cylinder wall at y=1: normal=(0,1,0) == local e_r -> ValueError
+        model.add_grid(9, [-0.5, 1.0, 1.0])
+        model.add_grid(10, [0.5, 1.0, 1.0])
+        model.add_cquad4(6, 1, [1, 2, 10, 9], theta_mcid=10)
+
+        # Degenerate centroid on cylindrical z-axis / spherical origin -> ValueError
+        model.add_grid(11, [-0.5, -0.5, 0.0])
+        model.add_grid(12, [0.5, -0.5, 0.0])
+        model.add_grid(13, [0.5, 0.5, 0.0])
+        model.add_grid(14, [-0.5, 0.5, 0.0])
+        model.add_cquad4(7, 1, [11, 12, 13, 14], theta_mcid=10)
+        model.add_cquad4(8, 1, [11, 12, 13, 14], theta_mcid=20)
+
+        model.cross_reference()
+
+        _, _, imat1, jmat1, _ = model.elements[1].material_coordinate_system()
+        assert np.allclose(imat1, [0., 1., 0.]), imat1
+        assert np.allclose(jmat1, [-1., 0., 0.]), jmat1
+
+        # CTRIA3 centroid = (1/6, 4/3, 0) -> e_r = (1, 8, 0) / sqrt(65)
+        _, _, imat2, _, _ = model.elements[2].material_coordinate_system()
+        e_r_tri = np.array([1., 8., 0.]) / np.hypot(1., 8.)
+        assert np.allclose(imat2, e_r_tri), imat2
+
+        sqrt2_2 = 2 ** 0.5 / 2
+        _, _, imat3, jmat3, _ = model.elements[3].material_coordinate_system()
+        assert np.allclose(imat3, [0., sqrt2_2, sqrt2_2]), imat3
+        assert np.allclose(jmat3, [0., -sqrt2_2, sqrt2_2]), jmat3
+
+        _, _, imat4, _, _ = model.elements[4].material_coordinate_system()
+        assert np.allclose(imat4, [0., 1., 0.]), imat4
+        _, _, imat5, _, _ = model.elements[5].material_coordinate_system()
+        assert np.allclose(imat5, [0., sqrt2_2, sqrt2_2]), imat5
+
+        with self.assertRaises(ValueError):
+            model.elements[6].material_coordinate_system()
+        with self.assertRaises(ValueError):
+            model.elements[7].material_coordinate_system()
+        with self.assertRaises(ValueError):
+            model.elements[8].material_coordinate_system()
+
+    def test_quad_element_coord_skewed(self):
+        """
+        Quad element x-axis bisects the diagonals; THETA=0 material x is G1->G2
+
+        Tests (QRG CQUAD4, Figure 12-81), for CQUAD4/CQUADR/CQUAD8/CQUAD on a
+        flat parallelogram and a flat trapezoid, both in the xy plane and in
+        a rotated plane:
+         - element i = unit(unit(G3-G1) - unit(G4-G2)), j = n x i
+         - i is at alpha = (beta + gamma) / 2 from the diagonals
+         - THETA=0 material i = unit(G2-G1) (differs from element i)
+         - THETA=30 rotates the material i by 30 deg from G1->G2
+         - the signed element->material angle matches
+           ``get_eid_to_theta_rad`` (alpha - beta correction) for
+           CQUAD4/CQUADR/CQUAD8
+
+        Tolerances: np.allclose defaults (atol=1e-8)
+        """
+        shapes = {
+            'parallelogram': np.array([[0., 0., 0.], [2., 0., 0.], [3., 1., 0.], [1., 1., 0.]]),
+            'trapezoid': np.array([[0., 0., 0.], [4., 0., 0.], [3., 2., 0.], [0., 2., 0.]]),
+        }
+        # rotate the plane so the frame is not just the xy plane
+        ang = np.radians(35.)
+        rx = np.array([[1., 0., 0.], [0., np.cos(ang), -np.sin(ang)], [0., np.sin(ang), np.cos(ang)]])
+        rz = np.array([[np.cos(ang), -np.sin(ang), 0.], [np.sin(ang), np.cos(ang), 0.], [0., 0., 1.]])
+        rotation = rz @ rx
+
+        def unit(vec: np.ndarray) -> np.ndarray:
+            return vec / np.linalg.norm(vec)
+
+        for shape_name, xyz_flat in shapes.items():
+            for is_rotated in [False, True]:
+                xyz_corner = xyz_flat @ rotation.T if is_rotated else xyz_flat
+                model = BDF(debug=False, log=None, mode='msc')
+                mid = 30
+                model.add_mat1(mid, 3.0e7, None, 0.3)
+                pid = 20
+                model.add_pshell(pid, mid1=mid, t=0.1, mid2=mid)
+                for inid, xyz in enumerate(xyz_corner):
+                    model.add_grid(inid + 1, xyz)
+                # mid-side (5-8) and center (9) nodes for CQUAD8/CQUAD
+                for inid in range(4):
+                    xyz = (xyz_corner[inid] + xyz_corner[(inid + 1) % 4]) / 2.
+                    model.add_grid(inid + 5, xyz)
+                model.add_grid(9, xyz_corner.mean(axis=0))
+                model.add_cquad4(10, pid, [1, 2, 3, 4], theta_mcid=0.)
+                model.add_cquadr(11, pid, [1, 2, 3, 4], theta_mcid=0.)
+                model.add_cquad8(12, pid, [1, 2, 3, 4, 5, 6, 7, 8], theta_mcid=0.)
+                model.add_cquad(13, pid, [1, 2, 3, 4, 5, 6, 7, 8, 9], theta_mcid=0.)
+                model.cross_reference()
+
+                g1, g2, g3, g4 = xyz_corner
+                d1 = unit(g3 - g1)
+                d2 = unit(g4 - g2)
+                i_expected = unit(d1 - d2)
+                j_expected = unit(d1 + d2)
+                n_expected = unit(np.cross(d1, d2))
+                g12 = unit(g2 - g1)
+                assert not np.allclose(i_expected, g12), (shape_name, i_expected, g12)
+
+                # alpha = (beta + gamma) / 2, measured from the diagonals
+                beta = np.arccos(d1 @ g12)
+                gamma = np.arccos(d2 @ unit(g1 - g2))
+                alpha = (beta + gamma) / 2.
+                assert np.isclose(np.arccos(i_expected @ d1), alpha), (shape_name, alpha)
+
+                for eid, elem in sorted(model.elements.items()):
+                    msg = f'{shape_name} rotated={is_rotated} {elem.type}'
+                    elem.theta_mcid = 0.
+                    dxyz, centroid, imat, jmat, normal = elem.element_coordinate_system()
+                    assert np.allclose(normal, n_expected), (msg, normal)
+                    assert np.allclose(imat, i_expected), (msg, imat)
+                    assert np.allclose(jmat, j_expected), (msg, jmat)
+                    assert np.allclose(np.cross(imat, jmat), normal), msg
+
+                    dxyz, centroid, imat0, jmat0, normal = elem.material_coordinate_system()
+                    assert np.allclose(imat0, g12), (msg, imat0)
+                    assert np.allclose(jmat0, np.cross(n_expected, g12)), (msg, jmat0)
+
+                    # THETA rotates from G1->G2, not from the element x-axis
+                    elem.theta_mcid = 30.
+                    dxyz, centroid, imat30, jmat30, normal = elem.material_coordinate_system()
+                    theta = np.radians(30.)
+                    imat30_expected = np.cos(theta) * g12 + np.sin(theta) * jmat0
+                    assert np.allclose(imat30, imat30_expected), (msg, imat30)
+                    # the element frame does not depend on THETA
+                    dxyz, centroid, imat, jmat, normal = elem.element_coordinate_system()
+                    assert np.allclose(imat, i_expected), (msg, imat)
+
+                # cross-check get_eid_to_theta_rad: theta from the element
+                # x-axis to the material x-axis (THETA + alpha - beta)
+                eid_to_theta_rad = get_eid_to_theta_rad(model, debug=False)
+                for eid in [10, 11, 12]:
+                    elem = model.elements[eid]
+                    msg = f'{shape_name} rotated={is_rotated} {elem.type}'
+                    dxyz, centroid, ielem, jelem, normal = elem.element_coordinate_system()
+                    dxyz, centroid, imat, jmat, normal = elem.material_coordinate_system()
+                    theta_signed = np.arctan2(np.cross(ielem, imat) @ normal, ielem @ imat)
+                    assert np.isclose(eid_to_theta_rad[eid], theta_signed), (
+                        msg, eid_to_theta_rad[eid], theta_signed)
+
     def test_mass_breakdown_pcompg(self):
         """PCOMPG used to be skipped by mass_properties_breakdown"""
         for pid_pcompg in [5, 20]:  # sorts before/after the PSHELL
@@ -1869,7 +2052,7 @@ class TestShells(unittest.TestCase):
 
     def test_mass_breakdown_nsml1_pcompg_only(self):
         """a PCOMPG-only model used to crash mass_properties_breakdown"""
-        model = BDF(log=SimpleLogger(level='warning'))
+        model = BDF(log=SimpleLogger(level=LOG_LEVEL))
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [2., 0., 0.])
         model.add_grid(3, [2., 2., 0.])
@@ -1892,7 +2075,7 @@ class TestShells(unittest.TestCase):
 
     def test_mass_breakdown_pmic(self):
         """PMIC is massless and allowed on CROD, CTRIA3, CQUAD4, CHEXA, CPENTA, CTETRA, CPYRAM"""
-        model = BDF(log=SimpleLogger(level='warning'))
+        model = BDF(log=SimpleLogger(level=LOG_LEVEL))
         xyz = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
                [0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.], [0.5, 0.5, 2.]]
         for nid, xyzi in enumerate(xyz, start=1):
@@ -1922,7 +2105,7 @@ class TestShells(unittest.TestCase):
 
     def test_mass_breakdown_unsupported_pid_message(self):
         """unsupported properties on line/shell/solid elements fail loudly and say why"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         xyz = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 0., 1.]]
         # (element adder, nodes, property adder); the good property is pid=10,
         # the unsupported one is pid=5 (sorts first) or pid=20 (sorts last)
@@ -1977,7 +2160,7 @@ def _mass_breakdown_model(pid_pcompg: int) -> BDF:
       - eid=2: PCOMPG pid=pid_pcompg, t=1+3 -> mass/area=0.4
       - eid=3: PCOMP  pid=30, t=2, SYM      -> mass/area=0.4
     """
-    model = BDF(log=SimpleLogger(level='warning'))
+    model = BDF(log=SimpleLogger(level=LOG_LEVEL))
     for i, x in enumerate([0., 2., 4., 6.]):
         model.add_grid(2 * i + 1, [x, 0., 0.])
         model.add_grid(2 * i + 2, [x, 2., 0.])

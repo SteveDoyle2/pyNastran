@@ -23,6 +23,9 @@ from pyNastran.bdf.mesh_utils.cut.cut_body7 import (
     get_cut_points,
     cut_and_generate_body7,)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 TEST_PATH = Path(__file__).parent
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models'
@@ -64,7 +67,7 @@ class TestCutAndGenerateBody7(unittest.TestCase):
     """
     def test_tube_body7_generation(self) -> None:
         """Cut a cylinder at 3 stations and verify BODY7/SEGMESH/AEFACT output."""
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = build_tube_model(log, radius=5.0, length=20.0, ncircum=16, nspan=5)
 
         stations = [4.0, 10.0, 16.0]
@@ -124,7 +127,7 @@ class TestCutAndGenerateBody7(unittest.TestCase):
 
     def test_tube_body7_with_pbody7(self) -> None:
         """Verify PBODY7 card is generated when pbody7_id > 0."""
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = build_tube_model(
             log, radius=3.0, length=10.0, ncircum=12, nspan=4)
 
@@ -175,7 +178,7 @@ class TestCutAndGenerateBody7(unittest.TestCase):
 
     def test_output_file_written(self) -> None:
         """Verify that output_filename writes the cards to disk."""
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = build_tube_model(
             log, radius=2.0, length=8.0, ncircum=12, nspan=3)
 
@@ -233,7 +236,7 @@ class TestCutAndGenerateBody7(unittest.TestCase):
 
     def test_no_cuts_found_raises(self) -> None:
         """Stations placed outside the model should raise RuntimeError."""
-        log = SimpleLogger(level="error", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = build_tube_model(
             log, radius=2.0, length=8.0, ncircum=12, nspan=3)
 
@@ -264,7 +267,7 @@ class TestCutAndGenerateBody7(unittest.TestCase):
 
     def test_single_station(self) -> None:
         """A single cut station should still produce valid output."""
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = build_tube_model(
             log, radius=4.0, length=12.0, ncircum=16, nspan=4)
 
@@ -334,7 +337,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
         Stations:  fuselage at x=[2.5, 7.5, 12.5, 17.5]
                    nacelle  at x=[27, 30, 33]
         """
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = BDF(log=log, debug=False)
         model.add_mat1(1, E=1.0e7, G=None, nu=0.3)
         model.add_pshell(1, 1, t=0.1)
@@ -463,7 +466,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
 
     def test_two_x_cylinders_write_output(self) -> None:
         """Write both BODY7 card sets to a single file."""
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = BDF(log=log, debug=False)
         model.add_mat1(1, E=1.0e7, G=None, nu=0.3)
         model.add_pshell(1, 1, t=0.1)
@@ -599,7 +602,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
         station count : 4 exact
         hull radii : within 5% of R=10 (outer cylinder dominates)
         """
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = BDF(log=log, debug=False)
         model.add_mat1(1, E=1.0e7, G=None, nu=0.3)
         model.add_pshell(1, 1, t=0.1)
@@ -686,7 +689,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
     def test_bwb(self) -> None:
         bdf_filename = MODEL_PATH / 'bwb' / 'bwb_saero.bdf'
         normal_plane = None
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         stations = np.linspace(-100., 1600., num=21)
         coords = [
             make_x_cut_coord(100 + i, dx, center_y=0.0, center_z=0.0)
@@ -721,7 +724,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
             ax.set_zlabel("Z")
             ax.set_title("BWB BODY7 3D")
             fig.tight_layout()
-            plt.show()
+            plt.close(fig)
 
         plot_cross_sections(
             [result],
@@ -747,7 +750,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
         hull radii : within 6% of analytic R(x) (24-gon inscribed polygon)
         station count : 10 exact
         """
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = BDF(log=log, debug=False)
         model.add_mat1(1, E=1.0e7, G=None, nu=0.3)
         model.add_pshell(1, 1, t=0.1)
@@ -886,8 +889,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
 
             profile_path = TEST_PATH / "tmp_sears_haack_profile.png"
             fig.savefig(profile_path, dpi=150)
-            plt.show()
-            # plt.close(fig)
+            plt.close(fig)
             assert profile_path.exists()
             assert profile_path.stat().st_size > 0
             os.remove(profile_path)
@@ -1106,9 +1108,7 @@ def plot_cross_sections(
     fig.suptitle(title, fontsize=11)
     fig.tight_layout()
     fig.savefig(plot_path, dpi=150)
-    if show:
-        fig.show()
-    # plt.close(fig)
+    plt.close(fig)
     assert plot_path.exists()
     assert plot_path.stat().st_size > 0
     os.remove(plot_path)

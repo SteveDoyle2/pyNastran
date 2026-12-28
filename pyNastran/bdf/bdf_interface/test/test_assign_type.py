@@ -12,6 +12,8 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     parse_components_or_blank,
     modal_components_or_blank, string_choice_or_blank,
     exact_string_or_blank, filename_or_blank, check_string, loose_string,
+    fields, string_multifield, string_multifield_dollar_int,
+    string_multifield_dollar_int_or_blank, string_multifield_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_integer, force_double, force_integer_or_blank,
@@ -1423,6 +1425,236 @@ class TestAssignType(unittest.TestCase):
         # starts with digit -> SyntaxError
         with self.assertRaises(SyntaxError):
             loose_string(BDFCard(['1LABEL'], has_none=False), 0, 'f')
+
+
+class _FieldOnlyCard:
+    """Minimal duck-typed card without .card to test AttributeError fallbacks."""
+    def __init__(self, card_fields):
+        self._fields = list(card_fields)
+
+    def field(self, i):
+        if 0 <= i < len(self._fields):
+            return self._fields[i]
+        return None
+
+    def __repr__(self):
+        return repr(self._fields)
+
+
+class TestAssignTypeEdgeCases(unittest.TestCase):
+    """Additional edge-case tests for assign_type.py branches and multifield helpers."""
+
+    def test_components_edge_cases(self):
+        # parse_components: out-of-range, AttributeError fallback, empty string
+        with self.assertRaises(SyntaxError):
+            parse_components(BDFCard(['1'], has_none=False), 5, 'c')
+        self.assertEqual(parse_components(_FieldOnlyCard(['123']), 0, 'c'), '123')
+        with self.assertRaises(SyntaxError):
+            parse_components(BDFCard([''], has_none=False), 0, 'c')
+
+        # parse_components_or_blank: neg IndexError, AttributeError, empty str, 0+pos, duplicates
+        self.assertEqual(parse_components_or_blank(BDFCard(['1'], has_none=False), -5, 'c', '0'), '0')
+        self.assertEqual(parse_components_or_blank(_FieldOnlyCard(['135']), 0, 'c', '0'), '135')
+        self.assertEqual(parse_components_or_blank(BDFCard([''], has_none=False), 0, 'c', '0'), '0')
+        with self.assertRaises(SyntaxError):
+            parse_components_or_blank(BDFCard(['012'], has_none=False), 0, 'c')
+        with self.assertRaises(SyntaxError):
+            parse_components_or_blank(BDFCard(['112'], has_none=False), 0, 'c')
+
+        # components_or_blank: out-of-range pos/neg, AttributeError, padded valid/blank, native int
+        self.assertEqual(components_or_blank(BDFCard(['1'], has_none=False), 5, 'c', '0'), '0')
+        self.assertEqual(components_or_blank(BDFCard(['1'], has_none=False), -5, 'c', '0'), '0')
+        self.assertEqual(components_or_blank(_FieldOnlyCard(['246']), 0, 'c', '0'), '246')
+        self.assertEqual(components_or_blank(BDFCard(['  '], has_none=False), 0, 'c', '0'), '0')
+        self.assertEqual(components_or_blank(BDFCard([' 123 '], has_none=False), 0, 'c', '0'), '123')
+        self.assertEqual(components_or_blank(BDFCard([321], has_none=False), 0, 'c', '0'), '123')
+
+    def test_blank_and_fields_edge_cases(self):
+        # blank: pos/neg out-of-range, AttributeError, empty & whitespace string
+        self.assertEqual(blank(BDFCard([''], has_none=False), 5, 'b', 'd'), 'd')
+        self.assertEqual(blank(BDFCard([''], has_none=False), -5, 'b', 'd'), 'd')
+        self.assertEqual(blank(_FieldOnlyCard([None]), 0, 'b', 'd'), 'd')
+        self.assertEqual(blank(BDFCard(['   '], has_none=False), 0, 'b', 'd'), 'd')
+
+        # fields with j=None
+        card = BDFCard(['1', '2', '3'], has_none=False)
+        self.assertEqual(fields(integer, card, 'f', 0), [1, 2, 3])
+        self.assertEqual(fields(integer, card, 'f', 1, 3), [2, 3])
+
+    def test_integer_double_string_or_blank_edge_cases(self):
+        self.assertEqual(integer_double_string_or_blank(BDFCard(['1'], has_none=False), -5, 'f', 'd'), 'd')
+        self.assertEqual(integer_double_string_or_blank(_FieldOnlyCard(['42']), 0, 'f'), 42)
+        self.assertEqual(integer_double_string_or_blank(BDFCard([None]), 0, 'f', 'd'), 'd')
+        self.assertEqual(integer_double_string_or_blank(BDFCard([''], has_none=False), 0, 'f', 'd'), 'd')
+        self.assertEqual(integer_double_string_or_blank(BDFCard(['   '], has_none=False), 0, 'f', 'd'), 'd')
+        self.assertEqual(integer_double_string_or_blank(BDFCard(['1-ABC'], has_none=False), 0, 'f'), '1-ABC')
+        self.assertEqual(integer_double_string_or_blank(BDFCard([object()], has_none=False), 0, 'f', 'd'), 'd')
+
+    def test_integer_and_double_edge_cases(self):
+        # integer: AttributeError, empty string
+        self.assertEqual(integer(_FieldOnlyCard(['7']), 0, 'i'), 7)
+        with self.assertRaises(SyntaxError):
+            integer(BDFCard([''], has_none=False), 0, 'i')
+
+        # integer_or_blank: neg IndexError, AttributeError, '', '   ', native int, non-int
+        self.assertEqual(integer_or_blank(BDFCard(['1'], has_none=False), -5, 'i', 9), 9)
+        self.assertEqual(integer_or_blank(_FieldOnlyCard(['7']), 0, 'i'), 7)
+        self.assertEqual(integer_or_blank(BDFCard([''], has_none=False), 0, 'i', 9), 9)
+        self.assertEqual(integer_or_blank(BDFCard(['   '], has_none=False), 0, 'i', 9), 9)
+        self.assertEqual(integer_or_blank(BDFCard([42], has_none=False), 0, 'i'), 42)
+        with self.assertRaises(SyntaxError):
+            integer_or_blank(BDFCard([3.5], has_none=False), 0, 'i')
+
+        # double: AttributeError, empty string, native float, _double_fallback/nodot D/E branches
+        self.assertEqual(double(_FieldOnlyCard(['1.5']), 0, 'd'), 1.5)
+        self.assertEqual(double(BDFCard([2.5], has_none=False), 0, 'd'), 2.5)
+        self.assertEqual(double(BDFCard(['1E+3'], has_none=False), 0, 'd'), 1e3)
+        self.assertEqual(double(BDFCard(['1D+3'], has_none=False), 0, 'd'), 1e3)
+        with self.assertRaises(SyntaxError):
+            double(BDFCard([''], has_none=False), 0, 'd')
+        with self.assertRaises(SyntaxError):
+            double(BDFCard(['1.Dabc'], has_none=False), 0, 'd')
+        with self.assertRaises(SyntaxError):
+            double(BDFCard(['1+abc'], has_none=False), 0, 'd')
+
+        # double_from_str: Nastran dot-fallback, E/D+sign, invalid strings
+        self.assertEqual(double_from_str('1.5+2'), 150.0)
+        self.assertEqual(double_from_str('1E+3'), 1e3)
+        self.assertEqual(double_from_str('1D+3'), 1e3)
+        with self.assertRaises(SyntaxError):
+            double_from_str('1.abc')
+        with self.assertRaises(SyntaxError):
+            double_from_str('abc')
+
+        # double_or_blank: neg IndexError, AttributeError, '', '   ', E/D+sign, D nodot, native float, native int
+        self.assertEqual(double_or_blank(BDFCard(['1.0'], has_none=False), -5, 'd', 2.0), 2.0)
+        self.assertEqual(double_or_blank(_FieldOnlyCard(['2.5']), 0, 'd'), 2.5)
+        self.assertEqual(double_or_blank(BDFCard([''], has_none=False), 0, 'd', 2.0), 2.0)
+        self.assertEqual(double_or_blank(BDFCard(['   '], has_none=False), 0, 'd', 2.0), 2.0)
+        self.assertEqual(double_or_blank(BDFCard(['1E+3'], has_none=False), 0, 'd'), 1e3)
+        self.assertEqual(double_or_blank(BDFCard(['1D+3'], has_none=False), 0, 'd'), 1e3)
+        self.assertEqual(double_or_blank(BDFCard(['1D3'], has_none=False), 0, 'd'), 1e3)
+        self.assertEqual(double_or_blank(BDFCard([3.5], has_none=False), 0, 'd'), 3.5)
+        with self.assertRaises(SyntaxError):
+            double_or_blank(BDFCard(['1+abc'], has_none=False), 0, 'd')
+        with self.assertRaises(SyntaxError):
+            double_or_blank(BDFCard([5], has_none=False), 0, 'd')
+
+    def test_mixed_types_edge_cases(self):
+        # double_or_string
+        self.assertEqual(double_or_string(_FieldOnlyCard(['CAT']), 0, 'f'), 'CAT')
+        self.assertEqual(double_or_string(BDFCard([2.5], has_none=False), 0, 'f'), 2.5)
+        with self.assertRaises(SyntaxError):
+            double_or_string(BDFCard([''], has_none=False), 0, 'f')
+        with self.assertRaises(SyntaxError):
+            double_or_string(BDFCard(['1+abc'], has_none=False), 0, 'f')
+
+        # double_string_or_blank
+        self.assertEqual(double_string_or_blank(BDFCard(['1.0'], has_none=False), -5, 'f', 'd'), 'd')
+        self.assertEqual(double_string_or_blank(_FieldOnlyCard(['CAT']), 0, 'f'), 'CAT')
+        self.assertEqual(double_string_or_blank(BDFCard([''], has_none=False), 0, 'f', 'd'), 'd')
+        self.assertEqual(double_string_or_blank(BDFCard(['   '], has_none=False), 0, 'f', 'd'), 'd')
+        self.assertEqual(double_string_or_blank(BDFCard([2.5], has_none=False), 0, 'f'), 2.5)
+        with self.assertRaises(SyntaxError):
+            double_string_or_blank(BDFCard(['1+abc'], has_none=False), 0, 'f')
+        with self.assertRaises(SyntaxError):
+            double_string_or_blank(BDFCard([5], has_none=False), 0, 'f')
+
+        # integer_or_double
+        self.assertEqual(integer_or_double(_FieldOnlyCard(['5']), 0, 'f'), 5)
+        self.assertEqual(integer_or_double(BDFCard(['1E3'], has_none=False), 0, 'f'), 1000.0)
+        with self.assertRaises(SyntaxError):
+            integer_or_double(BDFCard([''], has_none=False), 0, 'f')
+
+        # integer_double_or_blank
+        self.assertEqual(integer_double_or_blank(BDFCard(['1'], has_none=False), -5, 'f', 0), 0)
+        self.assertEqual(integer_double_or_blank(_FieldOnlyCard(['5']), 0, 'f'), 5)
+        self.assertEqual(integer_double_or_blank(BDFCard([''], has_none=False), 0, 'f', 0), 0)
+        self.assertEqual(integer_double_or_blank(BDFCard(['   '], has_none=False), 0, 'f', 0), 0)
+        self.assertEqual(integer_double_or_blank(BDFCard(['1E3'], has_none=False), 0, 'f'), 1000.0)
+        self.assertEqual(integer_double_or_blank(BDFCard([5], has_none=False), 0, 'f'), 5)
+        with self.assertRaises(SyntaxError):
+            integer_double_or_blank(BDFCard(['1+abc'], has_none=False), 0, 'f')
+        with self.assertRaises(SyntaxError):
+            integer_double_or_blank(BDFCard([object()], has_none=False), 0, 'f')
+
+        # integer_or_string
+        self.assertEqual(integer_or_string(_FieldOnlyCard(['CAT']), 0, 'f'), 'CAT')
+        self.assertEqual(integer_or_string(BDFCard([42], has_none=False), 0, 'f'), 42)
+        self.assertEqual(integer_or_string(BDFCard(['-abc'], has_none=False), 0, 'f'), '-ABC')
+        with self.assertRaises(SyntaxError):
+            integer_or_string(BDFCard([''], has_none=False), 0, 'f')
+        with self.assertRaises(SyntaxError):
+            integer_or_string(BDFCard(['a b'], has_none=False), 0, 'f')
+        with self.assertRaises(SyntaxError):
+            integer_or_string(BDFCard(['.5'], has_none=False), 0, 'f')
+
+        # integer_string_or_blank
+        self.assertEqual(integer_string_or_blank(BDFCard(['1'], has_none=False), -5, 'f', 'd'), 'd')
+        self.assertEqual(integer_string_or_blank(_FieldOnlyCard(['CAT']), 0, 'f'), 'CAT')
+        self.assertEqual(integer_string_or_blank(BDFCard([''], has_none=False), 0, 'f', 'd'), 'd')
+        self.assertEqual(integer_string_or_blank(BDFCard(['   '], has_none=False), 0, 'f', 'd'), 'd')
+        self.assertEqual(integer_string_or_blank(BDFCard(['-abc'], has_none=False), 0, 'f'), '-ABC')
+        self.assertEqual(integer_string_or_blank(BDFCard([42], has_none=False), 0, 'f'), 42)
+        with self.assertRaises(SyntaxError):
+            integer_string_or_blank(BDFCard(['.5'], has_none=False), 0, 'f')
+        with self.assertRaises(SyntaxError):
+            integer_string_or_blank(BDFCard([3.5], has_none=False), 0, 'f')
+
+        # integer_double_or_string
+        self.assertEqual(integer_double_or_string(_FieldOnlyCard(['CAT']), 0, 'f'), 'CAT')
+        self.assertEqual(integer_double_or_string(BDFCard(['=FOO'], has_none=False), 0, 'f'), '=FOO')
+        self.assertEqual(integer_double_or_string(BDFCard([5], has_none=False), 0, 'f'), 5)
+        with self.assertRaises(SyntaxError):
+            integer_double_or_string(BDFCard([''], has_none=False), 0, 'f')
+
+        # _get_dtype on unknown type
+        self.assertIn('object', _get_dtype(object()))
+
+    def test_string_and_multifield_edge_cases(self):
+        # string, check_string, string_or_blank, string_choice_or_blank, filename_or_blank
+        self.assertEqual(string(_FieldOnlyCard(['abc']), 0, 's'), 'ABC')
+        with self.assertRaises(SyntaxError):
+            string(BDFCard([''], has_none=False), 0, 's')
+        with self.assertRaises(SyntaxError):
+            check_string('   ', 0, 's')
+
+        self.assertEqual(string_or_blank(BDFCard(['a'], has_none=False), -5, 's', 'd'), 'd')
+        self.assertEqual(string_or_blank(_FieldOnlyCard(['abc']), 0, 's'), 'ABC')
+        self.assertEqual(string_or_blank(BDFCard([''], has_none=False), 0, 's', 'd'), 'd')
+        self.assertEqual(string_or_blank(BDFCard(['   '], has_none=False), 0, 's', 'd'), 'd')
+        with self.assertRaises(SyntaxError):
+            string_or_blank(BDFCard([5], has_none=False), 0, 's')
+
+        choices = ('YES', 'NO')
+        self.assertEqual(string_choice_or_blank(BDFCard(['YES'], has_none=False), 5, 's', choices, 'NO'), 'NO')
+        self.assertEqual(string_choice_or_blank(BDFCard(['YES'], has_none=False), -5, 's', choices, 'NO'), 'NO')
+        self.assertEqual(string_choice_or_blank(_FieldOnlyCard(['yes']), 0, 's', choices), 'YES')
+        self.assertEqual(string_choice_or_blank(BDFCard([''], has_none=False), 0, 's', choices, 'NO'), 'NO')
+        self.assertEqual(string_choice_or_blank(BDFCard(['   '], has_none=False), 0, 's', choices, 'NO'), 'NO')
+
+        self.assertEqual(filename_or_blank(BDFCard(['A'], has_none=False), 5, 'f', 'D'), 'D')
+        self.assertEqual(filename_or_blank(BDFCard(['A'], has_none=False), -5, 'f', 'D'), 'D')
+        self.assertEqual(filename_or_blank(_FieldOnlyCard(['file.bdf']), 0, 'f'), 'FILE.BDF')
+        self.assertEqual(filename_or_blank(BDFCard([''], has_none=False), 0, 'f', 'D'), 'D')
+        self.assertEqual(filename_or_blank(BDFCard(['   '], has_none=False), 0, 'f', 'D'), 'D')
+
+        # string_multifield*
+        card = BDFCard(['CARD', 'foo_', 'bar.bdf', None, '$42', '  '], has_none=False)
+        self.assertEqual(string_multifield(card, (1, 2), 'fn'), 'foo_bar.bdf')
+        self.assertEqual(string_multifield(card, (1, 3, 2), 'fn'), 'foo_bar.bdf')
+        with self.assertRaises(AssertionError):
+            string_multifield(card, (3, 5), 'fn')
+
+        self.assertEqual(string_multifield_dollar_int(card, (1, 2), 'fn'), 'foo_bar.bdf')
+        self.assertEqual(string_multifield_dollar_int(card, (4,), 'fn'), 42)
+
+        self.assertEqual(string_multifield_or_blank(card, (1, 2), 'fn'), 'foo_bar.bdf')
+        self.assertEqual(string_multifield_or_blank(card, (3, 5), 'fn', default='DEF'), 'DEF')
+
+        self.assertEqual(string_multifield_dollar_int_or_blank(card, (1, 2), 'fn'), 'foo_bar.bdf')
+        self.assertEqual(string_multifield_dollar_int_or_blank(card, (4,), 'fn'), 42)
+        self.assertEqual(string_multifield_dollar_int_or_blank(card, (3, 5), 'fn', default=''), '')
 
 
 if __name__ == '__main__':  # pragma: no cover

@@ -137,6 +137,18 @@ class TestMethods(unittest.TestCase):
         model.validate()
         save_load_deck(model)
 
+    def test_eigc_clan_minimal(self):
+        """EIGC CLAN needs only the shifts and NJi (MBLKSZ/IBLKSZ/KSTEPS default
+        to 7/2/5 and are written blank); round trip is exact."""
+        model = BDF(debug=None)
+        eigc = model.add_eigc(7, 'CLAN', alphaAjs=[0.0], omegaAjs=[1000.], NJIs=[20])
+        assert eigc.mblkszs == [7.0] and eigc.iblkszs == [2.0] and eigc.ksteps == [5]
+        lines = eigc.write_card().splitlines()
+        assert lines[1].split() == ['1000.', '20'], lines
+        with self.assertRaises(ValueError):
+            model.add_eigc(8, 'CLAN', alphaAjs=[0.0, 0.0], omegaAjs=[1., 2.], NJIs=[20])
+        save_load_deck(model, run_test_bdf=False)
+
     def test_eigc_1(self):
         """tests the EIGC"""
         model = BDF(debug=True, log=None, mode='msc')

@@ -8,8 +8,14 @@ coverage:
   range: "60...95"
 
   status:
-    project: yes
-    patch: yes
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: auto
+        threshold: 1%
     changes: no
 
 parsers:

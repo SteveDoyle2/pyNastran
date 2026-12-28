@@ -7,37 +7,49 @@ from typing import Optional, Any, TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.femutils.utils import safe_norm
+from pyNastran.femutils.utils import hypot_norm, get_rows, ElementRowMap
 from pyNastran.gui.gui_objects.gui_result import GuiResult, GuiResultIDs
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
     ForceTableResults) #, TransientElementResults
 from pyNastran.op2.result_objects.stress_object import (
+    StressObject,
     _get_nastran_header,
     get_rod_stress_strain,
     get_bar_stress_strain, get_bar100_stress_strain, get_beam_stress_strain,
     get_plate_stress_strain, get_solid_stress_strain
 )
+from pyNastran.op2.tools.result_transforms import ResultGeometry
 from pyNastran.gui.gui_objects.gui_result import GridPointForceResult
 from pyNastran.gui.gui_objects.types import Form, FormDict, HeaderDict, Case, Cases
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
 from pyNastran.op2.tables.oef_forces.oef_force_objects import RealCBarForceArray
 
+from .acoustic_results import (
+    fill_nastran_acoustic, get_acoustic_times, get_acoustic_reference_pressure,
+    get_panel_element_ids)
 from .geometry_helper import NastranGuiAttributes
 from .stress import (
+    _get_subcase_id,
     get_spring_stress_strains, get_rod_stress_strains,
     get_bar_stress_strains, get_beam_stress_strains,
+    get_bush_stress_strains, get_shear_stress_strains,
     #get_plate_stress_strains, get_composite_plate_stress_strains, get_solid_stress_strains,
     get_plate_stress_strains2, get_composite_plate_stress_strains2, get_solid_stress_strains2,
 )
-from .force import get_spring_force, get_bar_force, get_plate_force
+from .force import (
+    get_spring_force, get_rod_force, get_bar_force, get_beam_force,
+    get_bush_force, get_shear_force, get_plate_force,
+)
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.gui.gui_objects.force_results import ForceResults2
 
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.bdf.bdf import BDF
+    from pyNastran.bdf.cards.coordinate_systems import Coord
     from pyNastran.op2.op2 import OP2
+    from pyNastran.op2.tools.result_transforms import ResultGeometry
     from pyNastran.gui.gui_objects.settings import Settings, NastranSettings
     from pyNastran.op2.result_objects.table_object import RealTableArray
     #from pyNastran.op2.result_objects.design_response import Desvars
@@ -55,6 +67,18 @@ class NastranGuiResults(NastranGuiAttributes):
     """Defines OP2 specific methods NastranIO"""
     def __init__(self):
         super(NastranGuiResults, self).__init__()
+        # maps element ids to GUI rows when self.element_ids isn't sorted
+        # (e.g., cells grouped by element type); None -> sorted
+        self.element_rows: Optional[ElementRowMap] = None
+        self._gui = None
+
+    @property
+    def gui(self):
+        return self if self._gui is None else self._gui
+
+    @gui.setter
+    def gui(self, value) -> None:
+        self._gui = value
 
     def _fill_grid_point_forces(self, cases: Cases,
                                 model: OP2, key, icase: int,
@@ -70,7 +94,7 @@ class NastranGuiResults(NastranGuiAttributes):
             #raise RuntimeError(grid_point_forces.is_real)
             return icase
 
-        subcase_id = key[0]
+        subcase_id = _get_subcase_id(key)
         title = 'Grid Point Forces'
         header = 'Grid Point Forces'
         node_ids = self.node_ids
@@ -105,6 +129,10 @@ class NastranGuiResults(NastranGuiAttributes):
         dim_max = settings.dim_max
         nnodes = self.nnodes
         node_ids = self.node_ids
+        # coordinate systems for the 'Transform' pulldown (the model's coords
+        # dict for the standard BDF; resolved CORD2x objects for the vectorized BDF)
+        geometry = self.result_geometry
+        coords = geometry.coords if geometry is not None else None
 
         icase = _fill_nastran_displacements(
             cases, model, key, icase,
@@ -112,16 +140,7 @@ class NastranGuiResults(NastranGuiAttributes):
             self.xyz_cid0,
             nnodes, node_ids, log,
             dim_max=dim_max,
-            stop_on_failure=stop_on_failure,
-        )
-
-        icase = _fill_nastran_displacements(
-            cases, model, key, icase,
-            form_dict, header_dict, keys_map,
-            self.xyz_cid0,
-            nnodes, node_ids, log,
-            dim_max=dim_max,
-            prefix='acoustic',
+            coords=coords,
             stop_on_failure=stop_on_failure,
         )
 
@@ -142,14 +161,11 @@ class NastranGuiResults(NastranGuiAttributes):
                            log: SimpleLogger,
                            stop_on_failure: bool) -> int:
         """Creates the time accurate grid point stress objects"""
-        if key in model.grid_point_stress_discontinuities:
-            case = model.grid_point_stress_discontinuities[key]
-            del case
-            log.warning('skipping grid_point_stress_discontinuities')
-        if key in model.grid_point_stresses_volume_principal:
-            case = model.grid_point_stresses_volume_principal[key]
-            del case
-            log.warning('skipping grid_point_stresses_volume_principal')
+        grid_point_stress = model.op2_results.grid_point_stress
+        if key in grid_point_stress.discontinuities:
+            log.warning('skipping grid_point_stress.discontinuities')
+        if key in grid_point_stress.volume_principal:
+            log.warning('skipping grid_point_stress.volume_principal')
 
         icase = _fill_op2_grid_point_surface_stresses(
             self.element_ids,
@@ -171,53 +187,84 @@ class NastranGuiResults(NastranGuiAttributes):
                                            keys_map: KeysMap,
                                            log: SimpleLogger,
                                            stop_on_failure: bool) -> int:
-        """Creates the time accurate strain energy objects"""
+        """
+        Creates the time accurate element energy objects:
+         - strain energy (ONRGY1)
+         - kinetic energy (OEKE1); in a 'Kinetic Energy' folder
+         - unit kinetic energy (ONRGY2, PARAM,OUMU); in a 'Unit Kinetic Energy' folder
+        """
+        icase = self._fill_op2_centroidal_energy(
+            cases, model, times, key, icase, form_dict, header_dict, keys_map,
+            log, 'strain')
+        for energy_type, folder in (('kinetic', 'Kinetic Energy'),
+                                    ('unit_kinetic', 'Unit Kinetic Energy')):
+            folder_dict: FormDict = defaultdict(list)
+            icase = self._fill_op2_centroidal_energy(
+                cases, model, times, key, icase, folder_dict, header_dict, keys_map,
+                log, energy_type)
+            for key_itime, formi in folder_dict.items():
+                form_dict[key_itime].append((folder, None, formi))
+        return icase
+
+    def _fill_op2_centroidal_energy(self, cases: Cases, model: OP2,
+                                    times: np.ndarray, key, icase: int,
+                                    form_dict: FormDict,
+                                    header_dict: HeaderDict,
+                                    keys_map: KeysMap,
+                                    log: SimpleLogger,
+                                    energy_type: str) -> int:
+        """
+        Creates the time accurate element energy objects of one type
+
+        Parameters
+        ----------
+        energy_type : str
+            'strain' (op2_results.strain_energy),
+            'kinetic' (op2_results.kinetic_energy),
+            'unit_kinetic' (op2_results.unit_kinetic_energy)
+
+        Notes
+        -----
+        The kinetic energy objects use the strain energy layout
+        (energy, percent, density) with *_kinetic_energy names.
+        """
         case = None
 
         # (isubcase, analysis_code, sort_method,
         #  count, ogs, superelement_adaptivity_index, pval_step) = key ????
-        subcase_id = key[0]
+        subcase_id = _get_subcase_id(key)
 
-        strain_energy = model.op2_results.strain_energy
-        strain_energies = [
-            # results_dict, name, flag of the element being supported
-            (strain_energy.cquad4_strain_energy, 'CQUAD4', True),
-            (strain_energy.cquad8_strain_energy, 'CQUAD8', True),
-            (strain_energy.cquadr_strain_energy, 'CQUADR', True),
-            (strain_energy.cquadx_strain_energy, 'CQUADX', True),
+        energy_results, suffix, title, percent_title, density_title = {
+            'strain': (model.op2_results.strain_energy, 'strain_energy', 'Strain Energy',
+                       'Percent of Total Strain', 'Strain Energy Density'),
+            'kinetic': (model.op2_results.kinetic_energy, 'kinetic_energy', 'Kinetic Energy',
+                        'Percent of Total Kinetic', 'Kinetic Energy Density'),
+            'unit_kinetic': (model.op2_results.unit_kinetic_energy, 'kinetic_energy',
+                             'Unit Kinetic Energy', 'Percent of Total Unit Kinetic',
+                             'Unit Kinetic Energy Density'),
+        }[energy_type]
 
-            (strain_energy.ctria3_strain_energy, 'CTRIA3', True),
-            (strain_energy.ctria6_strain_energy, 'CTRIA6', True),
-            (strain_energy.ctriar_strain_energy, 'CTRIAR', True),
-            (strain_energy.ctriax_strain_energy, 'CTRIAX', True),
-            (strain_energy.ctriax6_strain_energy, 'CTRIAX6', True),
-
-            (strain_energy.ctetra_strain_energy, 'CTETRA', True),
-            (strain_energy.cpenta_strain_energy, 'CPENTA', True),
-            (strain_energy.chexa_strain_energy, 'CHEXA', True),
-            (strain_energy.cpyram_strain_energy, 'CPYRAM', True),
-
-            (strain_energy.crod_strain_energy, 'CROD', True),
-            (strain_energy.ctube_strain_energy, 'CTUBE', True),
-            (strain_energy.conrod_strain_energy, 'CONROD', True),
-
-            (strain_energy.cbar_strain_energy, 'CBAR', True),
-            (strain_energy.cbeam_strain_energy, 'CBEAM', True),
-
-            (strain_energy.cgap_strain_energy, 'CGAP', True),
-            (strain_energy.celas1_strain_energy, 'CELAS1', True),
-            (strain_energy.celas2_strain_energy, 'CELAS2', True),
-            (strain_energy.celas3_strain_energy, 'CELAS3', True),
-            (strain_energy.celas4_strain_energy, 'CELAS4', True),
-            (strain_energy.cdum8_strain_energy, 'CDUM8', False),
-            (strain_energy.cbush_strain_energy, 'CBUSH', True),
-            #(strain_energy.chexa8fd_strain_energy, '', False),
-            (strain_energy.cbend_strain_energy, 'CBEND', False),
-            (strain_energy.dmig_strain_energy, 'DMIG', False),
-            (strain_energy.genel_strain_energy, 'GENEL', False),
-            (strain_energy.cshear_strain_energy, 'CSHEAR', True),
-            (strain_energy.conm2_strain_energy, 'CONM2', False),
+        # element type, flag of the element being supported
+        etypes = [
+            ('CQUAD4', True), ('CQUAD8', True), ('CQUADR', True), ('CQUADX', True),
+            ('CTRIA3', True), ('CTRIA6', True), ('CTRIAR', True), ('CTRIAX', True),
+            ('CTRIAX6', True),
+            ('CTETRA', True), ('CPENTA', True), ('CHEXA', True), ('CPYRAM', True),
+            ('CROD', True), ('CTUBE', True), ('CONROD', True),
+            ('CBAR', True), ('CBEAM', True),
+            ('CGAP', True),
+            ('CELAS1', True), ('CELAS2', True), ('CELAS3', True), ('CELAS4', True),
+            ('CDAMP1', True), ('CDAMP2', True), ('CDAMP3', True), ('CDAMP4', True),
+            ('CDUM8', False), ('CBUSH', True),
+            #('CHEXA8FD', False),
+            ('CBEND', False), ('DMIG', False), ('GENEL', False), ('CSHEAR', True),
+            ('CONM2', False),
         ]
+        # results_dict, name, flag; StrainEnergy doesn't have the CDAMPx
+        # (dampers have no strain energy), so a missing attribute is no results
+        strain_energies = [
+            (getattr(energy_results, f'{etype.lower()}_{suffix}', {}), etype, flag)
+            for etype, flag in etypes]
         #  find the cases that have results for this key
         has_strain_energy = [key in res[0] for res in strain_energies]
         if not any(has_strain_energy):
@@ -268,7 +315,7 @@ class NastranGuiResults(NastranGuiAttributes):
                 eidsi2 = case.element[itime, :itotal]
 
                 # find eids2i in eids
-                i = np.searchsorted(eids, eidsi2)
+                i = get_rows(eids, eidsi2, self.element_rows)
                 #if 0 and name == 'CELAS1':  # pragma: no cover
                     ## check that the elements were mapped correctly
                     #eids_actual = self.element_ids[i]
@@ -278,7 +325,7 @@ class NastranGuiResults(NastranGuiAttributes):
                     #assert np.all(eids_actual == eidsi2)
 
                 if len(i) != len(np.unique(i)):
-                    msg = 'Strain Energy i%s=%s is not unique because there are missing elements' % (name, str(i))
+                    msg = f'{title} i{name}={i} is not unique because there are missing elements'
                     log.warning(msg)
                     continue
 
@@ -290,7 +337,7 @@ class NastranGuiResults(NastranGuiAttributes):
                     percent[i] = data[itime, :itotal, 1]
                     strain_energy_density[i] = data[itime, :itotal, 2]
                 except IndexError:
-                    log.warning('error reading Strain Energy')
+                    log.warning(f'error reading {title}')
                     continue
 
             # helicopter.dat
@@ -301,24 +348,24 @@ class NastranGuiResults(NastranGuiAttributes):
             # nelements = 12093
 
             if np.any(np.isfinite(ese)):
-                ese_res = GuiResult(subcase_id, header='Strain Energy: ' + header,
-                                    title='Strain Energy', data_format='%.3e',
+                ese_res = GuiResult(subcase_id, header=f'{title}: {header}',
+                                    title=title, data_format='%.3e',
                                     location='centroid', scalar=ese)
                 percent_res = GuiResult(subcase_id, header='Percent of Total: '+ header,
                                         title='Percent of Total', data_format='%.3f',
                                         location='centroid', scalar=percent)
-                cases[icase] = (ese_res, (subcase_id, 'Strain Energy'))
-                cases[icase + 1] = (percent_res, (subcase_id, 'Percent of Total Strain'))
+                cases[icase] = (ese_res, (subcase_id, title))
+                cases[icase + 1] = (percent_res, (subcase_id, percent_title))
 
-                form_dict[(key, itime)].append(('Strain Energy', icase, []))
-                form_dict[(key, itime)].append(('Percent of Total Strain', icase + 1, []))
+                form_dict[(key, itime)].append((title, icase, []))
+                form_dict[(key, itime)].append((percent_title, icase + 1, []))
                 icase += 2
                 if np.any(np.isfinite(strain_energy_density)):
-                    sed_res = GuiResult(subcase_id, header='Strain Energy Density: ' + header,
-                                        title='Strain Energy Density', data_format='%.3e',
+                    sed_res = GuiResult(subcase_id, header=f'{density_title}: {header}',
+                                        title=density_title, data_format='%.3e',
                                         location='centroid', scalar=strain_energy_density)
-                    cases[icase] = (sed_res, (subcase_id, 'Strain Energy Density'))
-                    form_dict[(key, itime)].append(('Strain Energy Density', icase, []))
+                    cases[icase] = (sed_res, (subcase_id, density_title))
+                    form_dict[(key, itime)].append((density_title, icase, []))
                     icase += 1
         return icase
 
@@ -353,22 +400,22 @@ class NastranGuiResults(NastranGuiAttributes):
         force = model.op2_results.force
         for res_type in (force.conrod_force, force.crod_force, force.ctube_force):
             if key in res_type:
-                found_force = True
                 case = res_type[key]
                 if case.is_complex:
                     continue
-                keys_map[key] = KeyMap(case.subtitle, case.label,
-                                       case.superelement_adaptivity_index,
-                                       case.pval_step)
-                data = case.data
                 if case.nonlinear_factor is None:
+                    found_force = True
+                    keys_map[key] = KeyMap(case.subtitle, case.label,
+                                           case.superelement_adaptivity_index,
+                                           case.pval_step)
+                    data = case.data
                     unused_ntimes = data.shape[:1]
                     eids = case.element
                     dt = case._times[itime]
                     header = _get_nastran_header(case, dt, itime)
                     header_dict[(key, itime)] = header
                     #eids_to_find = intersect1d(self.element_ids, eids)
-                    i = np.searchsorted(element_ids, eids)
+                    i = get_rows(element_ids, eids, self.element_rows)
                     assert np.array_equal(element_ids[i], eids)
                     fxi = data[itime, :, 0]
                     rxi = data[itime, :, 1]
@@ -383,13 +430,13 @@ class NastranGuiResults(NastranGuiAttributes):
                     continue
 
         if key in force.cbar_force:
-            found_force = True
             case: RealCBarForceArray = force.cbar_force[key]
             if case.element_type == 34:
                 ## CBAR-34
                 if case.is_real:
+                    found_force = True
                     eids = case.element
-                    i = np.searchsorted(element_ids, eids)
+                    i = get_rows(element_ids, eids, self.element_rows)
                     is_element_on[i] = 1.
 
                     dt = case._times[itime]
@@ -437,6 +484,8 @@ class NastranGuiResults(NastranGuiAttributes):
                                        case.superelement_adaptivity_index,
                                        case.pval_step)
 
+                # TODO: assumes self.element_ids is sorted (element_rows is None);
+                #       the station slicing below needs contiguous rows
                 j = np.searchsorted(self.element_ids, ueids)
                 di = j[1:-1] - j[0:-2]
                 if len(di) == 0:
@@ -522,7 +571,7 @@ class NastranGuiResults(NastranGuiAttributes):
         found_force, fx, fy, fz, rx, ry, rz, is_element_on = out
 
         #new_cases = True
-        subcase_id = key[2]
+        subcase_id = _get_subcase_id(key)
         if found_force:
             fmt = '%.4f'
             # header = _get_nastran_header(case, dt, itime)
@@ -649,22 +698,25 @@ class NastranGuiResults(NastranGuiAttributes):
         ioff = np.where(is_element_on == 0)[0]
         num_off = len(ioff)
 
-        eids_off = []
-        for eid in self.element_ids[ioff]:
-            element = self.model.elements[eid]
-            if element.type not in {'CTRIA3', 'CQUAD4', 'CHEXA', 'CPENTA', 'CTETRA',
-                                    'CELAS1', 'CELAS2', 'CELAS3', 'CELAS4', 'CSHEAR',
-                                    'CQUADR', 'CTRIAR', 'CQUAD8', 'CTRIA6', 'CVISC',
-                                    'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CTUBE',
-                                    'CONROD', 'CROD'}:
-                eids_off.append(eid)
-        for eid in eids_off[:20]:
-            element = self.model.elements[eid]
-            print(element.rstrip())
+        # elements without force output that aren't expected to be off
+        eids_off = self.element_ids[ioff]
+        etypes_off = self.result_geometry.get_element_type(eids_off)
+        is_unexpected = ~np.isin(etypes_off, [
+            'CTRIA3', 'CQUAD4', 'CHEXA', 'CPENTA', 'CTETRA',
+            'CELAS1', 'CELAS2', 'CELAS3', 'CELAS4', 'CSHEAR',
+            'CQUADR', 'CTRIAR', 'CQUAD8', 'CTRIA6', 'CVISC',
+            'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CTUBE',
+            'CONROD', 'CROD'])
+        eids_off = eids_off[is_unexpected]
+        if len(eids_off):
+            msgs = ['Elements are lacking results:']
+            for eid, etype in zip(eids_off[:20].tolist(), etypes_off[is_unexpected][:20].tolist()):
+                msgs.append(f' - {etype} eid={eid}')
+            log.warning('\n'.join(msgs))
+            del msgs
 
-        if eids_off:
-            print('force_eids_off = %s; n=%s' % (eids_off, num_off))
-            log.error('force_eids_off = %s; n=%s' % (eids_off, num_off))
+        if len(eids_off):
+            log.error(f'force_eids_off = {eids_off.tolist()}; n={num_off}')
         force_on_res = GuiResult(subcase_id, header='Force - IsElementOn',
                                  title='Force\nIsElementOn',
                                  location='centroid', scalar=is_element_on)
@@ -715,7 +767,7 @@ class NastranGuiResults(NastranGuiAttributes):
 
         #form0 = (word, None, [])
         #unused_formis = form0[2]
-        subcase_id = key[2]
+        subcase_id = _get_subcase_id(key)
         if np.any(np.isfinite(oxx)):
             header = header_dict[(key, itime)]
             oxx_res = GuiResultIDs(subcase_id, header=word + f'XX: {header}', title=word + 'XX',
@@ -733,7 +785,6 @@ class NastranGuiResults(NastranGuiAttributes):
                                     form_dict: FormDict,
                                     header_dict: HeaderDict,
                                     keys_map: KeysMap,
-                                    eid_to_nid_map: dict[int, list[int]],
                                     log: SimpleLogger,
                                     stop_on_failure: bool) -> int:
         """Creates the time accurate stress objects"""
@@ -746,7 +797,7 @@ class NastranGuiResults(NastranGuiAttributes):
         nastran_settings: NastranSettings = settings.nastran_settings
         use_new_terms = settings.use_new_terms
         assert isinstance(icase, int), icase
-        if nastran_settings.stress:
+        if nastran_settings.stress and self.element_rows is None:
             for itime in range(len(times)):
                 # shell stress
                 try:
@@ -777,52 +828,78 @@ class NastranGuiResults(NastranGuiAttributes):
             icase = get_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, eid_to_nid_map,
-                log, use_new_terms, is_stress=True)
+                form_dict, header_dict, keys_map,
+                log, use_new_terms, is_stress=True,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
             icase = get_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, eid_to_nid_map,
+                form_dict, header_dict, keys_map,
                 log, use_new_terms, is_stress=True,
-                 prefix='modal_contribution')
+                 prefix='modal_contribution',
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.composite_plate_stress:
             icase = get_composite_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map,
-                log, is_stress=True)
+                log, is_stress=True,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.rod_stress:
             icase = get_rod_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=True)
+                form_dict, header_dict, keys_map, log, is_stress=True,
+                element_rows=self.element_rows)
 
         if nastran_settings.bar_stress:
             icase = get_bar_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=True)
+                form_dict, header_dict, keys_map, log, is_stress=True,
+                element_rows=self.element_rows)
 
         if nastran_settings.beam_stress:
             icase = get_beam_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=True)
+                form_dict, header_dict, keys_map, log, is_stress=True,
+                element_rows=self.element_rows)
 
         if nastran_settings.solid_stress:
             icase = get_solid_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, log,
-                use_new_terms, is_stress=True)
+                use_new_terms, is_stress=True,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.spring_stress:
             icase = get_spring_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=True)
+                form_dict, header_dict, keys_map, log, is_stress=True,
+                element_rows=self.element_rows)
+
+        if getattr(nastran_settings, 'cbush_stress', True):
+            icase = get_bush_stress_strains(
+                log, stop_on_failure,
+                cases, eids, model, times, key, icase,
+                form_dict, header_dict, keys_map, log, is_stress=True,
+                element_rows=self.element_rows)
+
+        if getattr(nastran_settings, 'cshear_stress', True):
+            icase = get_shear_stress_strains(
+                log, stop_on_failure,
+                cases, eids, model, times, key, icase,
+                form_dict, header_dict, keys_map, log, is_stress=True,
+                element_rows=self.element_rows)
         assert isinstance(icase, int), icase
         return icase
 
@@ -843,7 +920,7 @@ class NastranGuiResults(NastranGuiAttributes):
             print(_key)
             print('-----------')
             if key == _key:
-                subcase_id = key[2]
+                subcase_id = _get_subcase_id(key)
                 title = scalar.title
                 header = scalar.header
                 res = GuiResult(
@@ -876,31 +953,48 @@ class NastranGuiResults(NastranGuiAttributes):
                         raise
 
         eids = self.element_ids
+        if getattr(nastran_settings, 'rod_force', True):
+            icase = get_rod_force(
+                eids, cases, model, times, key, icase,
+                form_dict, header_dict, keys_map, log,
+                element_rows=self.element_rows)
+
         if nastran_settings.bar_force:
             icase = get_bar_force(
                 eids, cases, model, times, key, icase,
-                form_dict, header_dict, keys_map, log)
+                form_dict, header_dict, keys_map, log,
+                element_rows=self.element_rows)
 
         if nastran_settings.beam_force:
-            #icase = get_beam_force(
-                #eids, cases, model, times, key, icase,
-                #force_dict, header_dict, keys_map)
-            if key in force.cbeam_force:
-                log.info('skipping nastran beam force')
+            icase = get_beam_force(
+                eids, cases, model, times, key, icase,
+                form_dict, header_dict, keys_map, log,
+                element_rows=self.element_rows)
 
         if nastran_settings.plate_force:
             icase = get_plate_force(
                 eids, cases, model, times, key, icase,
-                form_dict, header_dict, keys_map, log)
+                form_dict, header_dict, keys_map, log,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.spring_force:
             icase = get_spring_force(
                 eids, cases, model, times, key, icase,
-                form_dict, header_dict, keys_map, log)
+                form_dict, header_dict, keys_map, log,
+                element_rows=self.element_rows)
 
         if nastran_settings.cbush_force:
-            if key in force.cbush_force:
-                log.warning('skipping nastran bush force')
+            icase = get_bush_force(
+                eids, cases, model, times, key, icase,
+                form_dict, header_dict, keys_map, log,
+                element_rows=self.element_rows)
+
+        if getattr(nastran_settings, 'cshear_force', True):
+            icase = get_shear_force(
+                eids, cases, model, times, key, icase,
+                form_dict, header_dict, keys_map, log,
+                element_rows=self.element_rows)
         #if key in model.bush1d_force:
             #log.warning('skipping nastran bush1d force')
 
@@ -917,14 +1011,13 @@ class NastranGuiResults(NastranGuiAttributes):
                                     form_dict: FormDict,
                                     header_dict: HeaderDict,
                                     keys_map: KeysMap,
-                                    eid_to_nid_map: dict[int, list[int]],
                                     log: SimpleLogger,
                                     stop_on_failure: bool) -> int:
         """Creates the time accurate strain objects"""
         settings = self.settings
         use_new_terms = settings.use_new_terms
         nastran_settings: NastranSettings = settings.nastran_settings
-        if nastran_settings.strain:
+        if nastran_settings.strain and self.element_rows is None:
             for itime in range(len(times)):
                 try:
                     icase = self._fill_op2_time_centroidal_stress(
@@ -946,55 +1039,83 @@ class NastranGuiResults(NastranGuiAttributes):
             icase = get_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, eid_to_nid_map,
+                form_dict, header_dict, keys_map,
                 log, use_new_terms,
-                is_stress=False)
+                is_stress=False,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
             icase = get_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, eid_to_nid_map,
+                form_dict, header_dict, keys_map,
                 log, use_new_terms,
                 is_stress=False,
-                prefix='modal_contribution')
+                prefix='modal_contribution',
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.composite_plate_strain:
             icase = get_composite_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map,
-                log, is_stress=False)
+                log, is_stress=False,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.rod_strain:
             icase = get_rod_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=False)
+                form_dict, header_dict, keys_map, log, is_stress=False,
+                element_rows=self.element_rows)
 
         if nastran_settings.bar_strain:
             icase = get_bar_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=False)
+                form_dict, header_dict, keys_map, log, is_stress=False,
+                element_rows=self.element_rows)
 
         if nastran_settings.beam_strain:
             icase = get_beam_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
-                form_dict, header_dict, keys_map, log, is_stress=False)
+                form_dict, header_dict, keys_map, log, is_stress=False,
+                element_rows=self.element_rows)
 
         if nastran_settings.solid_strain:
             icase = get_solid_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, log,
-                use_new_terms, is_stress=False)
+                use_new_terms, is_stress=False,
+                geometry=self.result_geometry,
+                element_rows=self.element_rows)
 
         if nastran_settings.spring_strain:
             icase = get_spring_stress_strains(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, log,
-                is_stress=False)
+                is_stress=False,
+                element_rows=self.element_rows)
+
+        if getattr(nastran_settings, 'cbush_strain', True):
+            icase = get_bush_stress_strains(
+                log, stop_on_failure,
+                cases, eids, model, times, key, icase,
+                form_dict, header_dict, keys_map, log,
+                is_stress=False,
+                element_rows=self.element_rows)
+
+        if getattr(nastran_settings, 'cshear_strain', True):
+            icase = get_shear_stress_strains(
+                log, stop_on_failure,
+                cases, eids, model, times, key, icase,
+                form_dict, header_dict, keys_map, log,
+                is_stress=False,
+                element_rows=self.element_rows)
         return icase
 
     def _fill_op2_time_centroidal_stress(self, cases: Cases, model: OP2,
@@ -1168,14 +1289,14 @@ class NastranGuiResults(NastranGuiAttributes):
 
         form0: Form = (word, None, [])
         unused_formis = form0[2]
-        subcase_id = key[2]
+        subcase_id = _get_subcase_id(key)
         header = header_dict[(key, itime)]
         formi: list[Form] = []
         form_dict[(key, itime)].append(('Absolute Max Corner ' + word, None, formi))
 
         if is_stress and itime == 0:
             if is_element_on.min() == 0:  # if all elements aren't on
-                print_empty_elements(self.model, eids, is_element_on, log)
+                print_empty_elements(self.result_geometry, eids, is_element_on, log)
                 print(f'is_element_on = {is_element_on}')
 
                 is_element_on = np.isfinite(oxx)
@@ -1321,14 +1442,26 @@ def _fill_nastran_displacements(cases: Cases, model: OP2,
                                 log: SimpleLogger,
                                 dim_max: float=1.0,
                                 prefix: str='',
-                                stop_on_failure: bool=False) -> int:
+                                coords: Optional[dict[int, Coord]]=None,
+                                stop_on_failure: bool=False,
+                                results_obj=None) -> int:
     """
     loads the nodal displacements/velocity/acceleration/eigenvector/spc/mpc forces
+
+    coords : dict[int, Coord]; default=None
+        the coordinate systems for the 'Transform' pulldown
+    results_obj : RandomObjects; default=None
+        when set, loads nodal tables from this random container (rms/no/psd/crm/ato)
     """
-    if prefix == 'acoustic':
-        results = model.op2_results.acoustic
+    # acoustic pressure is in acoustic_results.py
+    if results_obj is not None:
         displacement_like = [
-            (results.displacements, 'Acoustic Displacement', True),
+            (results_obj.displacements, 'Displacement', True),
+            (results_obj.velocities, 'Velocity', True),
+            (results_obj.accelerations, 'Acceleration', True),
+            (results_obj.spc_forces, 'SPC Forces', False),
+            (results_obj.mpc_forces, 'MPC Forces', False),
+            (results_obj.load_vectors, 'LoadVectors', False),
         ]
     elif prefix == '':
         displacement_like = [
@@ -1373,7 +1506,8 @@ def _fill_nastran_displacements(cases: Cases, model: OP2,
                     xyz_cid0,
                     nnodes, node_ids,
                     log,
-                    dim_max=dim_max)
+                    dim_max=dim_max,
+                    coords=coords)
             except ValueError:
                 if not t123_offset == 3:
                     raise
@@ -1399,7 +1533,8 @@ def _fill_nastran_ith_displacement(result, resname: str,
                                    xyz_cid0: np.ndarray,
                                    nnodes: int, node_ids: np.ndarray,
                                    log: SimpleLogger,
-                                   dim_max: float=1.0) -> int:
+                                   dim_max: float=1.0,
+                                   coords: Optional[dict[int, Coord]]=None) -> int:
     """helper for ``_fill_nastran_displacements`` to unindent the code a bit"""
     if t123_offset == 0:
         title1 = resname + ' T_XYZ'
@@ -1435,7 +1570,7 @@ def _fill_nastran_ith_displacement(result, resname: str,
             dim_max=dim_max,
             data_format='%g', nlabels=None, labelsize=None,
             ncolors=None, colormap='', set_max_min=False,
-            uname=resname)
+            uname=resname, coords=coords)
 
         for itime in range(ntimes):
             # mode = 2; freq = 75.9575 Hz
@@ -1469,7 +1604,7 @@ def _fill_nastran_ith_displacement(result, resname: str,
             dim_max=dim_max,
             data_format='%g', nlabels=None, labelsize=None,
             ncolors=None, colormap='', set_max_min=False,
-            uname=resname)
+            uname=resname, coords=coords)
         for itime in range(ntimes):
             dt = case._times[itime]
             header = _get_nastran_header(case, dt, itime)
@@ -1524,7 +1659,7 @@ def _fill_nastran_temperatures(cases: Cases, model: OP2,
                                    case.pval_step)
 
             loads = case.data[itime, :, :]
-            nxyz = safe_norm(loads[:, :3], axis=1)
+            nxyz = hypot_norm(loads[:, :3], axis=1)
             assert len(nxyz) == nnodes, 'len(nxyz)=%s nnodes=%s' % (
                 len(nxyz), nnodes)
 
@@ -1535,24 +1670,23 @@ def _fill_nastran_temperatures(cases: Cases, model: OP2,
             icase += 1
     return icase
 
-def print_empty_elements(model: BDF,
+def print_empty_elements(geometry: ResultGeometry,
                          element_ids: np.ndarray,
-                         is_element_on: bool,
-                         log: SimpleLogger):
-    """prints the first 20 elements that aren't supported as part of the stress results"""
+                         is_element_on: np.ndarray,
+                         log: SimpleLogger) -> None:
+    """
+    Prints the first 20 elements that aren't supported as part of the
+    stress results (dampers are expected to be off).
+    """
     ioff = np.where(is_element_on == 0)[0]
-    eids_off = []
-    for eid in element_ids[ioff]:
-        element = model.elements[eid]
-        if element.type not in ['CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CVISC']:
-            eids_off.append(eid)
+    eids_off = element_ids[ioff]
+    log.error(f'stress_eids_off = {eids_off}')
 
-    print('stress_eids_off = %s' % np.array(element_ids[ioff]))
-    log.error('stress_eids_off = %s' % element_ids[ioff])
-
-    for eid in eids_off[:20]:
-        element = model.elements[eid]
-        print(element.rstrip())
+    etypes_off = geometry.get_element_type(eids_off)
+    is_unexpected = ~np.isin(etypes_off, ['CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CVISC'])
+    for eid, etype in zip(eids_off[is_unexpected][:20].tolist(),
+                          etypes_off[is_unexpected][:20].tolist()):
+        print(f'{etype} eid={eid}')
     print('-----------------------------------')
 
 
@@ -1578,8 +1712,10 @@ def _get_times(model: OP2,
         #print(key, table, type(table))
 
         if key in table:
-            is_data = True
             case = table[key]
+            if not (hasattr(case, 'is_real') and hasattr(case, 'data')):
+                continue
+            is_data = True
             #print(case)
             is_real = case.is_real
 
@@ -1619,7 +1755,7 @@ def get_tnorm_abs_max(case, t123: np.ndarray,
         # 7-pre-buckling
         # 8-post-buckling
         # 9-complex eigenvalues
-        tnorm_abs_max = safe_norm(t123[itime, :, :], axis=1).max()
+        tnorm_abs_max = hypot_norm(t123[itime, :, :], axis=1).max()
     else:
         raise NotImplementedError(f'analysis_code={case.analysis_code}\ncase:\n{case}')
     return tnorm_abs_max
@@ -1801,7 +1937,8 @@ def _fill_op2_grid_point_surface_stresses(eids_all, cases, model: OP2,
                                           form_dict: FormDict,
                                           header_dict: HeaderDict,
                                           keys_map: KeysMap) -> int:
-    if key not in model.grid_point_surface_stresses:
+    surface_stresses = model.op2_results.grid_point_stress.surface
+    if key not in surface_stresses:
         return icase
 
     #grid_point_surface_stresses[(1, 1, 1, 0, 666, '', '')]
@@ -1812,7 +1949,7 @@ def _fill_op2_grid_point_surface_stresses(eids_all, cases, model: OP2,
     #    data.shape = (1, 99, 8)
     #    sort1
     #    lsdvmns = [1]
-    case = model.grid_point_surface_stresses[key]
+    case = surface_stresses[key]
 
     if case.is_complex:
         return icase
@@ -1908,10 +2045,11 @@ def _fill_op2_grid_point_stresses_volume_direct(nids: np.ndarray,
                                                 form_dict: FormDict,
                                                 header_dict: HeaderDict,
                                                 keys_map: KeysMap) -> int:
-    if key not in model.grid_point_stresses_volume_direct:
+    volume_direct = model.op2_results.grid_point_stress.volume_direct
+    if key not in volume_direct:
         return icase
 
-    case = model.grid_point_stresses_volume_direct[key]
+    case = volume_direct[key]
     if case.is_complex:
         return icase
     nnodes = len(nids)
@@ -1965,3 +2103,630 @@ def _fill_op2_grid_point_stresses_volume_direct(nids: np.ndarray,
             formi.append((header, icase, []))
             icase += 1
     return icase
+
+
+RANDOM_RESULT_TYPES = (
+    ('rms', 'RMS'),
+    ('no', 'NO'),
+    ('psd', 'PSD'),
+    ('crm', 'CRM'),
+    ('ato', 'ATO'),
+)
+
+
+def _get_op2_keys(model: OP2) -> list[Any]:
+    """
+    Gets the ordered OP2 result keys for both combine=False (7-tuple keys)
+    and combine=True (integer/mixed keys, e.g., HDF5 or Load Case Combination).
+    """
+    try:
+        keys = model.get_key_order(filter_keys=False)
+        if keys is not None:
+            return keys
+    except TypeError:
+        pass
+
+    keys_list = []
+    seen = set()
+    for table_type in model.get_table_types():
+        if not model.has_result(table_type) or table_type.startswith('responses.'):
+            continue
+        table = model.get_result(table_type)
+        if not isinstance(table, dict) or len(table) == 0:
+            continue
+        for key, case in table.items():
+            if not (hasattr(case, 'is_real') and hasattr(case, 'data')):
+                continue
+            if key not in seen:
+                seen.add(key)
+                keys_list.append(key)
+    return keys_list
+
+
+def _get_random_keys(rand_obj) -> list[Any]:
+    """Returns ordered unique keys present across all tables in a RandomObjects container."""
+    keys = []
+    seen = set()
+    for attr in rand_obj.get_table_types(include_class=False):
+        table = getattr(rand_obj, attr, None)
+        if not isinstance(table, dict) or not table:
+            continue
+        for key in table:
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+    return keys
+
+
+def _get_random_times(rand_obj, key) -> Optional[np.ndarray]:
+    """Returns the _times array for key from the first matching table in rand_obj."""
+    for attr in rand_obj.get_table_types(include_class=False):
+        table = getattr(rand_obj, attr, None)
+        if isinstance(table, dict) and key in table:
+            case = table[key]
+            if hasattr(case, '_times') and len(case._times):
+                return case._times
+            return np.zeros(case.data.shape[0], dtype='int32')
+    return None
+
+
+def _unpack_key(key) -> tuple[int, int, int, int, int, str, str]:
+    """Unpacks a 7-tuple NastranKey or an int subcase key (combine=True)."""
+    if isinstance(key, int):
+        return (key, 0, 1, 0, 0, '', '')
+    if len(key) >= 7:
+        return key[:7]
+    padded = list(key) + [0, 1, 0, 0, '', '']
+    return tuple(padded[:7])
+
+
+def _fill_op2_random_results(
+    res_helper: NastranGuiResults,
+    cases: Cases,
+    model: OP2,
+    icase: int,
+    keys_map: KeysMap,
+    log: SimpleLogger,
+    stop_on_failure: bool,
+) -> tuple[int, dict[int, list[Form]], dict[int, KeyMap]]:
+    """
+    Loads random OP2 results (RMS, NO, PSD, CRM, ATO) into GUI cases.
+
+    Returns
+    -------
+    icase : int
+        next available case id
+    random_forms_by_subcase : dict[int, list[Form]]
+        subcase_id -> list of (rand_label, None, children) form tuples
+    random_subcase_keymap : dict[int, KeyMap]
+        subcase_id -> KeyMap metadata (for subcases that only have random results)
+    """
+    random_forms_by_subcase: dict[int, list[Form]] = defaultdict(list)
+    random_subcase_keymap: dict[int, KeyMap] = {}
+
+    op2_results = getattr(model, 'op2_results', None)
+    if op2_results is None:
+        return icase, random_forms_by_subcase, random_subcase_keymap
+
+    settings: Settings = res_helper.gui.settings
+    nastran_settings: NastranSettings = settings.nastran_settings
+    dim_max = settings.dim_max
+    use_new_terms = settings.use_new_terms
+    nnodes = res_helper.nnodes
+    nids = res_helper.node_ids
+    eids = res_helper.element_ids
+    geometry = res_helper.result_geometry
+    coords = geometry.coords if geometry is not None else None
+    element_rows = res_helper.element_rows
+
+    for rand_attr, rand_label in RANDOM_RESULT_TYPES:
+        rand_obj = getattr(op2_results, rand_attr, None)
+        if rand_obj is None:
+            continue
+        rand_keys = _get_random_keys(rand_obj)
+        if not rand_keys:
+            continue
+
+        forms_for_subcase: dict[int, list[Form]] = defaultdict(list)
+        for key in rand_keys:
+            times = _get_random_times(rand_obj, key)
+            if times is None or len(times) == 0:
+                continue
+
+            subcase_id = _get_subcase_id(key)
+            r_disp_dict: FormDict = defaultdict(list)
+            r_stress_dict: FormDict = defaultdict(list)
+            r_strain_dict: FormDict = defaultdict(list)
+            r_force_dict: FormDict = defaultdict(list)
+            r_header_dict: HeaderDict = {}
+            r_keys_map: KeysMap = {}
+
+            icase_start = icase
+
+            # nodal (displacements, velocities, accelerations, spc/mpc forces, load vectors)
+            icase = _fill_nastran_displacements(
+                cases, model, key, icase,
+                r_disp_dict, r_header_dict, r_keys_map,
+                res_helper.xyz_cid0, nnodes, nids, log,
+                dim_max=dim_max, coords=coords,
+                stop_on_failure=stop_on_failure,
+                results_obj=rand_obj,
+            )
+
+            # stress
+            if nastran_settings.plate_stress:
+                icase = get_plate_stress_strains2(
+                    log, stop_on_failure,
+                    cases, nids, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, use_new_terms, is_stress=True,
+                    geometry=geometry, element_rows=element_rows,
+                    results_obj=rand_obj)
+            if nastran_settings.composite_plate_stress:
+                icase = get_composite_plate_stress_strains2(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    geometry=geometry, element_rows=element_rows,
+                    results_obj=rand_obj)
+            if nastran_settings.rod_stress:
+                icase = get_rod_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if nastran_settings.bar_stress:
+                icase = get_bar_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if nastran_settings.beam_stress:
+                icase = get_beam_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if nastran_settings.solid_stress:
+                icase = get_solid_stress_strains2(
+                    log, stop_on_failure,
+                    cases, nids, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, use_new_terms, is_stress=True,
+                    geometry=geometry, element_rows=element_rows,
+                    results_obj=rand_obj)
+            if nastran_settings.spring_stress:
+                icase = get_spring_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if getattr(nastran_settings, 'cbush_stress', True):
+                icase = get_bush_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if getattr(nastran_settings, 'cshear_stress', True):
+                icase = get_shear_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_stress_dict, r_header_dict, r_keys_map,
+                    log, is_stress=True,
+                    element_rows=element_rows, results_obj=rand_obj)
+
+            # strain
+            if nastran_settings.plate_strain:
+                icase = get_plate_stress_strains2(
+                    log, stop_on_failure,
+                    cases, nids, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, use_new_terms, is_stress=False,
+                    geometry=geometry, element_rows=element_rows,
+                    results_obj=rand_obj)
+            if nastran_settings.composite_plate_strain:
+                icase = get_composite_plate_stress_strains2(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    geometry=geometry, element_rows=element_rows,
+                    results_obj=rand_obj)
+            if nastran_settings.rod_strain:
+                icase = get_rod_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if nastran_settings.bar_strain:
+                icase = get_bar_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if nastran_settings.beam_strain:
+                icase = get_beam_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if nastran_settings.solid_strain:
+                icase = get_solid_stress_strains2(
+                    log, stop_on_failure,
+                    cases, nids, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, use_new_terms, is_stress=False,
+                    geometry=geometry, element_rows=element_rows,
+                    results_obj=rand_obj)
+            if nastran_settings.spring_strain:
+                icase = get_spring_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if getattr(nastran_settings, 'cbush_strain', True):
+                icase = get_bush_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    element_rows=element_rows, results_obj=rand_obj)
+            if getattr(nastran_settings, 'cshear_strain', True):
+                icase = get_shear_stress_strains(
+                    log, stop_on_failure,
+                    cases, eids, model, times, key, icase,
+                    r_strain_dict, r_header_dict, r_keys_map,
+                    log, is_stress=False,
+                    element_rows=element_rows, results_obj=rand_obj)
+
+            # force
+            if getattr(nastran_settings, 'rod_force', True):
+                icase = get_rod_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    element_rows=element_rows, force_obj=rand_obj)
+            if nastran_settings.bar_force:
+                icase = get_bar_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    element_rows=element_rows, force_obj=rand_obj)
+            if nastran_settings.beam_force:
+                icase = get_beam_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    element_rows=element_rows, force_obj=rand_obj)
+            if nastran_settings.plate_force:
+                icase = get_plate_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    geometry=geometry, element_rows=element_rows,
+                    force_obj=rand_obj)
+            if nastran_settings.spring_force:
+                icase = get_spring_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    element_rows=element_rows, force_obj=rand_obj)
+            if nastran_settings.cbush_force:
+                icase = get_bush_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    element_rows=element_rows, force_obj=rand_obj)
+            if getattr(nastran_settings, 'cshear_force', True):
+                icase = get_shear_force(
+                    eids, cases, model, times, key, icase,
+                    r_force_dict, r_header_dict, r_keys_map, log,
+                    element_rows=element_rows, force_obj=rand_obj)
+
+            if icase == icase_start:
+                continue
+
+            if key in r_keys_map:
+                if key not in keys_map:
+                    keys_map[key] = r_keys_map[key]
+                if subcase_id not in random_subcase_keymap:
+                    random_subcase_keymap[subcase_id] = r_keys_map[key]
+
+            itimes_present = sorted({
+                it for d in (r_disp_dict, r_stress_dict, r_strain_dict, r_force_dict)
+                for (k, it) in d if k == key
+            })
+            for itime in itimes_present:
+                form_outi: list[Form] = []
+                if r_disp_dict[(key, itime)]:
+                    form_outi += r_disp_dict[(key, itime)]
+                if r_stress_dict[(key, itime)]:
+                    form_outi.append(('Stress', None, r_stress_dict[(key, itime)]))
+                if r_strain_dict[(key, itime)]:
+                    form_outi.append(('Strain', None, r_strain_dict[(key, itime)]))
+                if r_force_dict[(key, itime)]:
+                    form_outi.append(('Force', None, r_force_dict[(key, itime)]))
+                if not form_outi:
+                    continue
+                if len(itimes_present) == 1:
+                    forms_for_subcase[subcase_id].extend(form_outi)
+                else:
+                    header = r_header_dict.get((key, itime), f'itime={itime}').strip()
+                    forms_for_subcase[subcase_id].append((header, None, form_outi))
+
+        for subcase_id, children in forms_for_subcase.items():
+            if children:
+                random_forms_by_subcase[subcase_id].append((rand_label, None, children))
+
+    return icase, random_forms_by_subcase, random_subcase_keymap
+
+
+def fill_op2_output(res_helper: NastranGuiResults,
+                    op2_filename: str,
+                    cases: Cases,
+                    model: OP2,
+                    form: list,
+                    icase: int,
+                    log: SimpleLogger) -> tuple[list, int]:
+    """
+    Common OP2 results loader shared between Nastran (NastranIO) and
+    NastranV (nastran_io3).
+    """
+    keys = _get_op2_keys(model)
+    assert keys is not None, keys
+
+    disp_dict = defaultdict(list)
+    stress_dict = defaultdict(list)
+    strain_dict = defaultdict(list)
+    force_dict = defaultdict(list)
+    strain_energy_dict = defaultdict(list)
+    gpstress_dict = defaultdict(list)
+
+    header_dict = {}
+    keys_map = {}
+    key_itimes = []
+
+    icase, form_optimization = fill_responses(cases, model, icase)
+
+    res_helper.result_geometry = ResultGeometry.from_bdf(
+        res_helper.model, node_id=res_helper.node_ids, xyz_cid0=res_helper.xyz_cid0)
+
+    other_settings = res_helper.gui.settings.other_settings
+    reference_pressure, is_rms_db = get_acoustic_reference_pressure(
+        res_helper.model, other_settings.acoustic_reference_pressure,
+        other_settings.units_model_in[-1], log)
+    panel_eids = get_panel_element_ids(res_helper.model)
+
+    stop_on_failure = res_helper.stop_on_failure
+    for key in keys:
+        unused_is_data, unused_is_static, unused_is_real, times = _get_times(model, key)
+        if times is None:
+            # SOL 111 ERP/PANCON only keys
+            times = get_acoustic_times(model, key)
+        if times is None:
+            continue
+
+        if res_helper.element_rows is None:
+            res_helper.stress[key] = StressObject(model, key, res_helper.element_ids, is_stress=True)
+            res_helper.strain[key] = StressObject(model, key, res_helper.element_ids, is_stress=False)
+
+        ncases_old = icase
+
+        icase = res_helper._fill_op2_oug_oqg(
+            cases, model, key, icase,
+            disp_dict, header_dict, keys_map,
+            log, stop_on_failure=stop_on_failure)
+
+        icase = fill_nastran_acoustic(
+            cases, model, key, icase,
+            disp_dict, header_dict, keys_map, times,
+            res_helper.node_ids, res_helper.element_ids, panel_eids,
+            reference_pressure=reference_pressure, is_rms_db=is_rms_db)
+
+        icase = res_helper._fill_grid_point_forces(
+            cases, model, key, icase,
+            disp_dict, header_dict, keys_map,
+            stop_on_failure=stop_on_failure)
+
+        # stress
+        icase = res_helper._fill_op2_centroidal_stress(
+            cases, model, times, key, icase,
+            stress_dict, header_dict, keys_map,
+            log, stop_on_failure=stop_on_failure)
+
+        # strain
+        icase = res_helper._fill_op2_centroidal_strain(
+            cases, model, times, key, icase,
+            strain_dict, header_dict, keys_map,
+            log, stop_on_failure=stop_on_failure)
+
+        # force
+        icase = res_helper._fill_op2_centroidal_force(
+            cases, model, times, key, icase,
+            force_dict, header_dict, keys_map,
+            log, stop_on_failure=stop_on_failure)
+
+        # strain energy
+        icase = res_helper._fill_op2_centroidal_strain_energy(
+            cases, model, times, key, icase,
+            strain_energy_dict, header_dict, keys_map,
+            log, stop_on_failure=stop_on_failure)
+
+        ncases = icase - ncases_old
+        if ncases:
+            for itime, unused_dt in enumerate(times):
+                new_key = (key, itime)
+                key_itimes.append(new_key)
+
+    # random results (RMS, NO, PSD, CRM, ATO)
+    icase, random_forms_by_subcase, random_subcase_keymap = _fill_op2_random_results(
+        res_helper, cases, model, icase, keys_map, log, stop_on_failure)
+
+    form_resultsi = form_optimization
+    basename = os.path.basename(str(op2_filename)).rstrip() if op2_filename else 'OP2'
+    form_results = (basename + '-Results', None, form_optimization)
+
+    if len(key_itimes) == 0 and len(random_forms_by_subcase) == 0:
+        if form_optimization:
+            form.append(form_results)
+        else:
+            log.error('No OP2 results were found')
+        return form, icase
+
+    form = build_sort1_table(
+        key_itimes, keys_map, header_dict,
+        form, form_results, form_resultsi,
+        disp_dict, stress_dict, strain_dict, force_dict,
+        strain_energy_dict, gpstress_dict,
+        log,
+        random_forms_by_subcase=random_forms_by_subcase,
+        random_subcase_keymap=random_subcase_keymap)
+    return form, icase
+
+
+def build_sort1_table(key_itimes: list[tuple[NastranKey, int]],
+                      keys_map: KeysMap,
+                      header_dict: HeaderDict,
+                      form, form_results, form_resultsi,
+                      disp_dict, stress_dict, strain_dict, force_dict,
+                      strain_energy_dict, gpstress_dict,
+                      log: SimpleLogger,
+                      random_forms_by_subcase: Optional[dict[int, list[Form]]]=None,
+                      random_subcase_keymap: Optional[dict[int, KeyMap]]=None):
+    """
+    Combines the SORT1-based OP2 results (and optional random result folders)
+    into a SORT1 table grouped by subcase.
+    """
+    is_results = False
+    attached_random_subcases: set[int] = set()
+    if random_forms_by_subcase is None:
+        random_forms_by_subcase = {}
+    if random_subcase_keymap is None:
+        random_subcase_keymap = {}
+
+    if len(key_itimes) > 0:
+        form_resultsi_subcase = []
+        key_itime0 = key_itimes[0]
+        key0 = key_itime0[0]
+        subcase_id_old, _, _, count_old, ogs_old, _, _ = _unpack_key(key0)
+
+        keys_mapi = keys_map[key0]
+        subtitle_old = keys_mapi.subtitle
+
+        subcase_id = subcase_id_old
+        counti = count_old
+        ogs = ogs_old
+        subtitle = subtitle_old
+
+        for key_itime in key_itimes:
+            key, itime = key_itime
+            subcase_id, analysis_code, sort_method, counti, ogs, se_idx, pval_step = _unpack_key(key)
+
+            mapped_key = keys_map[key]
+            subtitle = mapped_key.subtitle
+            superelement_adaptivity_index = mapped_key.superelement_adaptivity_index
+
+            if subcase_id != subcase_id_old or subtitle != subtitle_old or ogs != ogs_old:
+                if subcase_id_old in random_forms_by_subcase and subcase_id_old not in attached_random_subcases:
+                    form_resultsi_subcase.extend(random_forms_by_subcase[subcase_id_old])
+                    attached_random_subcases.add(subcase_id_old)
+                    is_results = True
+                count_str = '' if counti == 0 else ' ; opt_count=%s' % count_old
+                ogs_str = '' if ogs == 0 else '; OGS=%s' % ogs_old
+                subcase_str = 'Subcase %s; %s%s%s%s' % (
+                    subcase_id_old, subtitle_old, superelement_adaptivity_index, count_str, ogs_str)
+                res = (
+                    subcase_str.rstrip('; '),
+                    None,
+                    form_resultsi_subcase
+                )
+                form_resultsi.append(res)
+                form_resultsi_subcase = []
+                subcase_id_old = subcase_id
+                subtitle_old = subtitle
+                count_old = counti
+                ogs_old = ogs
+
+            try:
+                header = header_dict[key_itime]
+            except KeyError:  # this hits for strain energy
+                msg = 'Missing (key, itime) in header_dict\n'
+                msg += '  key=%s\n' % str(key)
+                msg += f'    subcase={subcase_id}\n'
+                msg += f'    analysis_code={analysis_code}\n'
+                msg += f'    sort_method={sort_method}\n'
+                msg += f'    count={counti}\n'
+                msg += f'    ogs={ogs}\n'
+                msg += f'    superelement_adaptivity_index={se_idx!r}\n'
+                msg += f'    pval_step={pval_step!r}\n'
+                msg += '  itime=%s\n' % itime
+                log.error(msg.rstrip() + '\n')
+                continue
+            header = header.strip()
+
+            form_outi = []
+            form_out = (header, None, form_outi)
+            disp_formi = disp_dict[key_itime]
+            stress_formi = stress_dict[key_itime]
+            strain_formi = strain_dict[key_itime]
+            force_formi = force_dict[key_itime]
+            strain_energy_formi = strain_energy_dict[key_itime]
+            gpstress_formi = gpstress_dict[key_itime]
+            if disp_formi:
+                form_outi += disp_formi
+            if stress_formi:
+                form_outi.append(('Stress', None, stress_formi))
+                is_results = True
+            if strain_formi:
+                form_outi.append(('Strain', None, strain_formi))
+                is_results = True
+            if force_formi:
+                form_outi.append(('Force', None, force_formi))
+                is_results = True
+            if strain_energy_formi:
+                is_kinetic = any(icase is None for unused_name, icase, unused_children
+                                 in strain_energy_formi)
+                energy_folder = 'Energy' if is_kinetic else 'Strain Energy'
+                form_outi.append((energy_folder, None, strain_energy_formi))
+                is_results = True
+            if gpstress_formi:
+                form_outi.append(('Grid Point Stresses', None, gpstress_formi))
+                is_results = True
+
+            if form_outi:
+                is_results = True
+                form_resultsi_subcase.append(form_out)
+
+        if subcase_id in random_forms_by_subcase and subcase_id not in attached_random_subcases:
+            form_resultsi_subcase.extend(random_forms_by_subcase[subcase_id])
+            attached_random_subcases.add(subcase_id)
+            is_results = True
+
+        if subcase_id and form_resultsi_subcase:
+            count_str = '' if counti == 0 else ' ; opt_count=%s' % count_old
+            ogs_str = '' if ogs == 0 else '; OGS=%s' % ogs_old
+            subcase_str = 'Subcase %s; %s%s%s' % (subcase_id, subtitle, count_str, ogs_str)
+            res = (
+                subcase_str.strip('; '),
+                None,
+                form_resultsi_subcase
+            )
+            form_resultsi.append(res)
+
+    # attach any random-only subcases (not already attached above)
+    for subcase_id, rand_forms in random_forms_by_subcase.items():
+        if subcase_id in attached_random_subcases or not rand_forms:
+            continue
+        km = random_subcase_keymap.get(subcase_id)
+        subtitle = km.subtitle if km is not None else ''
+        subcase_str = f'Subcase {subcase_id}; {subtitle}'.strip('; ')
+        form_resultsi.append((subcase_str, None, list(rand_forms)))
+        is_results = True
+
+    if is_results:
+        form.append(form_results)
+    return form

@@ -14,13 +14,11 @@ import numpy as np
     #vtkOrientationMarkerWidget,
     #vtkXMLUnstructuredGridWriter,
 #)
-from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkIOImage import vtkPostScriptWriter, vtkBMPWriter, vtkJPEGWriter, vtkTIFFWriter, vtkPNGWriter
 from vtkmodules.vtkFiltersHybrid import vtkRenderLargeImage
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
-from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridWriter
 
 from pyNastran.gui.vtk_common_core import VTK_FONT_FILE
 from pyNastran.gui.vtk_rendering_core import (
@@ -32,11 +30,11 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.locale import func_str
 from pyNastran.gui import font_file
 from pyNastran.gui.utils.paths import remove_invalid_filename_characters
-from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.utils.qt.dialogs import save_file_dialog
 from pyNastran.gui.utils.vtk.vtk_utils import update_axis_text_size
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
+from pyNastran.gui.headless_cases import export_cases_csv, find_cases
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.gui import MainWindow
@@ -57,40 +55,96 @@ class ToolActions:
             icases = [icases]
         return icases
 
-    def export_case_data(self, icases: Optional[list[int]]=None) -> None:
-        """exports CSVs of the requested cases"""
+    def export_case_data(self, icases: int | str | list[int | str] | None=None,
+                         csv_filename: Optional[str]=None,
+                         transform: Optional[int | str]=None,
+                         methods: Optional[list[str]]=None,
+                         layers: Optional[list[int]]=None,
+                         derivation: Optional[str]=None,
+                         nodal_combine: Optional[str]=None,
+                         include_components: bool=True) -> list[str]:
+        """
+        Exports result cases to CSV (scripting version of right click -> Export Case)
+
+        Parameters
+        ----------
+        icases : int, str, list[int or str]; default=None -> all cases
+            the cases (see ``headless_cases.find_cases``); e.g.,
+            'Displacement' is every displacement case
+        csv_filename : str; default=None
+            str  : write all the cases to one CSV (one column per case)
+            None : write one '<icase>_<title>.csv' per case
+        transform, methods, layers, derivation, nodal_combine : default=None
+            the sidebar options for every case (see
+            ``headless_cases.result_options``); e.g., transform=1,
+            methods=['Tx', 'Ty'], derivation='Value'.
+            If all are None, the shown fringe case uses its current
+            sidebar settings and the other cases use their defaults.
+        include_components : bool; default=True
+            write the selected components of vector results too
+
+        Returns
+        -------
+        csv_filenames : list[str]
+            the written files
+        """
         gui = self.gui
-        log = self.gui.log
-        icases2 = self.get_icases(icases)
+        icases_text = icases
+        if icases is None:
+            icases = list(gui.result_cases)
+        icases2 = find_cases(gui, [icases] if isinstance(icases, integer_types) else icases)
+        options = {'transform': transform, 'methods': methods, 'layers': layers,
+                   'derivation': derivation, 'nodal_combine': nodal_combine,
+                   'include_components': include_components}
 
-        csv_filename = 'None'
-        for icase in icases2:
-            (obj, (i, name)) = gui.result_cases[icase]
-            subcase_id = obj.subcase_id
-            location = obj.get_location(i, name)
+        csv_filenames = []
+        if csv_filename is not None:
+            export_cases_csv(gui, csv_filename, icases2, **options)
+            csv_filenames.append(csv_filename)
+        else:
+            for icase in icases2:
+                obj, (i, resname) = gui.result_cases[icase]
+                if obj.get_location(i, resname) not in {'node', 'centroid'}:
+                    continue  # normals, grid point forces
+                title = str(obj.get_legend_title(i, resname)).replace('\n', '_')
+                csv_filenamei = f'{icase}_{remove_invalid_filename_characters(title)}.csv'
+                export_cases_csv(gui, csv_filenamei, [icase], **options)
+                csv_filenames.append(csv_filenamei)
 
-            #method = obj.get_methods(i, name)[0]
-            fringe, vector = obj.get_fringe_vector_result(i, name)
-            case = vector if vector is not None else fringe
-            if case is None:
-                continue # normals, grid point forces
-            subtitle, label = gui.get_subtitle_label(subcase_id)
-            label2 = obj.get_annotation(i, name)
-            data_format = obj.get_data_format(i, name)
-            unused_vector_size = obj.get_vector_size(i, name)
-            title = obj.get_legend_title(i, name)
-            print(subtitle, label, label2, location, name, title)
+        kwargs = ''.join(f', {key}={value!r}' for key, value in options.items()
+                         if value is not None and key != 'include_components')
+        if not include_components:
+            kwargs += ', include_components=False'
+        gui.log_command(f'self.export_case_data(icases={icases_text!r}, '
+                        f'csv_filename={csv_filename!r}{kwargs})')
+        return csv_filenames
 
-            word, eids_nids = gui.get_mapping_for_location(location)
-            is_failed, csv_filename = _export_case(
-                title, eids_nids, case, icase,
-                word, label2, data_format, log)
-            if not is_failed:
-                print(csv_filename)
+    def on_export_case_csv(self, icase: int) -> str:
+        """
+        Right click -> Export Case: writes a case to a CSV picked in a dialog
 
-        if icases:
-            gui.log_command(f'self.export_case_data(icases={icases})\n'
-                            f'# -> {csv_filename}')
+        The shown fringe case uses the current sidebar settings
+        (coordinate system, components, derivation, ...); other cases use
+        their defaults.
+        """
+        gui = self.gui
+        obj, (i, resname) = gui.result_cases[icase]
+        title = str(obj.get_legend_title(i, resname)).replace('\n', '_')
+        default_filename = os.path.join(
+            gui.last_dir, f'{icase}_{remove_invalid_filename_characters(title)}.csv')
+        csv_filename, unused_flt = save_file_dialog(
+            gui, 'Export Case to CSV', default_filename,
+            'Comma Separated Values (*.csv);;All files (*)')
+        if not csv_filename:
+            return ''
+        gui.load_actions._set_last_dir(csv_filename)
+        try:
+            self.export_case_data(icase, csv_filename=csv_filename)
+        except ValueError as error:
+            # an unsupported case (e.g., normals); tell the user, don't crash the GUI
+            gui.log_error(str(error))
+            return ''
+        return csv_filename
 
     #---------------------------------------------------------------------------
     def create_corner_axis(self) -> None:
@@ -127,7 +181,6 @@ class ToolActions:
             a string of 'xyz', 'Rtz', 'Rtp' (xyz, cylindrical, spherical)
             that changes the axis names
 
-        .. todo::  coord_type is not supported ('xyz' ONLY)
         .. todo::  Can only set one coordinate system
 
         .. seealso::
@@ -226,10 +279,10 @@ class ToolActions:
         for itext, text in enumerate(texts):
             text_actors[itext].SetInput(text)
 
-        if ntext == 4:  # label
-            text_actors[3].VisibilityOn()
-        else:
-            text_actors[3].VisibilityOff()
+        # the label follows the other lines, so it stays off when the corner
+        # text is off (e.g., while animating)
+        is_text_visible = bool(text_actors[0].GetVisibility())
+        text_actors[3].SetVisibility(ntext == 4 and is_text_visible)
 
     def _get_corner_min_max_text(self,
                                  imin: int, min_value: float,
@@ -289,7 +342,8 @@ class ToolActions:
     #---------------------------------------------------------------------------
     def on_take_screenshot(self, fname: Optional[str]=None,
                            magnify: Optional[int]=None,
-                           show_msg: bool=True) -> None:
+                           show_msg: bool=True,
+                           jpeg_quality: Optional[int]=None) -> None:
         """
         Take a screenshot of a current view and save as a file
 
@@ -303,8 +357,12 @@ class ToolActions:
             int : resolution increase factor
         show_msg : bool; default=True
             log the command
+        jpeg_quality : int; default=None -> vtkJPEGWriter's default (95)
+            the JPEG quality in [0, 100] (only used for .jpg/.jpeg)
 
         """
+        if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
+            raise ValueError(f'jpeg_quality={jpeg_quality} is not in [0, 100]')
         fname, flt = self._get_screenshot_filename(fname)
 
         if not fname:
@@ -329,6 +387,8 @@ class ToolActions:
             fname = fname if ext == '.png' else fname + '.png'
             writer = vtkPNGWriter()
 
+        if jpeg_quality is not None and isinstance(writer, vtkJPEGWriter):
+            writer.SetQuality(jpeg_quality)
         writer.SetInputConnection(render_large.GetOutputPort())
         writer.SetFileName(fname)
         writer.Write()
@@ -342,12 +402,7 @@ class ToolActions:
     def _get_screenshot_filename(self, fname: Optional[str]) -> tuple[str, str]:
         """helper method for ``on_take_screenshot``"""
         if fname not in {None, False}:
-            unused_base, ext = os.path.splitext(os.path.basename(fname))
-            if ext.lower() in ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'ps']:
-                flt = ext.lower()
-            else:
-                flt = 'png'
-            return fname, flt
+            return fname, _screenshot_writer_name(fname, '')
 
         #filt = ''
         #default_png_filename = ''
@@ -393,7 +448,7 @@ class ToolActions:
         self.gui.load_actions._set_last_dir(fname)
         #print("fname=%r" % fname)
         #print("flt=%r" % flt)
-        return fname, flt
+        return fname, _screenshot_writer_name(fname, flt)
 
     def _screenshot_setup(self, magnify: Optional[int],
                           render_large: vtkRenderLargeImage) -> tuple[
@@ -411,11 +466,15 @@ class ToolActions:
             msg = 'magnify=%r type=%s' % (magnify, type(magnify))
             raise TypeError(msg)
         self.settings.update_corner_text_size(magnify=magnify)
+        # the legend's fixed font is in pixels, so it's scaled with the image
+        scalar_bar = self.gui.scalar_bar
+        scalar_bar.set_text_size(scalar_bar.text_size, magnify=magnify)
 
         coord_scale0 = settings.coord_scale
         coord_text_scale0 = settings.coord_text_scale
         linewidth0 = settings.coord_linewidth
         settings.scale_coord(magnify, render=False)
+        self.gui.screen_scale_magnify = float(magnify)
         settings.update_coord_text_scale(coord_text_scale0*magnify, render=False)
         #settings.scale_coord_text(magnify, render=False)
         #settings.update_coord_scale(
@@ -462,6 +521,8 @@ class ToolActions:
                              axes_actor: vtkAxesActor) -> None:
         """helper method for ``on_take_screenshot``"""
         self.settings.update_corner_text_size(magnify=1.0)
+        scalar_bar = self.gui.scalar_bar
+        scalar_bar.set_text_size(scalar_bar.text_size)
         # show corner axes
         axes_actor.SetVisibility(True)
 
@@ -477,6 +538,7 @@ class ToolActions:
             else:
                 raise NotImplementedError(geom_actor)
         self.settings.scale_coord(magnify=1.0, render=False)
+        self.gui.screen_scale_magnify = 1.0
         self.settings.update_coord_text_scale(coord_text_scale0, render=True)
         #self.settings.scale_coord_text(magnify=1.0, render=True)
         #self.settings.update_coord_scale(coord_scale=coord_scale0,
@@ -492,58 +554,63 @@ class ToolActions:
         is_failed = True
         gui = self.gui
         grid = gui.grid
-        if grid is None:
+        if grid is None or gui.infile_name is None:
+            gui.log_error('Export VTK: no model is loaded')
             return is_failed
 
         if vtk_filename in {None, False}:
             title = 'Select the VTK file name for export'
-            wildcard_delimited = 'VTK (*.vtu)'
+            wildcard_delimited = 'VTK (*.vtu);;Legacy VTK (*.vtk)'
             dirname_file = os.path.splitext(self.gui.infile_name)[0]
             default_vtk_filename = f'{dirname_file}.vtu'
             vtk_filename, wildcard = save_file_dialog(
                 gui, title,
                 default_vtk_filename, wildcard_delimited)
-            #assert wildcard == 'VTK (*.vtu; *.vtk)', wildcard 'VTK (*.vtu; *.vtk)'
             if not vtk_filename:
                 return is_failed
             self.gui.load_actions._set_last_dir(vtk_filename)
 
-        vtk_ugrid = self._get_vtk_ugrid()
+        if not str(vtk_filename).lower().endswith(('.vtu', '.vtk')):
+            vtk_filename = f'{vtk_filename}.vtu'
 
-        compression_level = 5
-        writer = vtkXMLUnstructuredGridWriter()
-        writer.SetFileName(vtk_filename)
-        writer.SetCompressorTypeToLZMA()
-        writer.SetCompressionLevel(compression_level)
-        writer.SetInputData(vtk_ugrid)
-        writer.Write()
-
+        from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid, write_vtk_ugrid
+        vtk_ugrid = get_results_ugrid(gui)
+        write_vtk_ugrid(vtk_ugrid, vtk_filename, compression_level=5)
+        gui.log_command(f'self.on_save_vtk({str(vtk_filename)!r})')
         is_failed = False
         return is_failed
 
-    def _get_vtk_ugrid(self) -> vtkUnstructuredGrid:
-        """gets the vtkUnstructuredGrid with the results loaded"""
+    def on_export_recipe(self, json_filename: Optional[str]=None) -> bool:
+        """
+        The result of "Export Headless Recipe..."
+        """
+        is_failed = True
         gui = self.gui
-        log = gui.log
-        if gui.format == 'nastran':
-            from pyNastran.converters.nastran.nastran_to_vtk import save_nastran_results, add_vtk_array
-            vtk_ugrid = gui.grid
-            save_nastran_results(gui, vtk_ugrid)
-        else:
-            used_titles: set[str] = set()
-            vtk_ugrid = vtkUnstructuredGrid()
-            point_data: vtkPointData = vtk_ugrid.GetPointData()
-            cell_data: vtkCellData = vtk_ugrid.GetCellData()
-            for case in gui.result_cases:
-                if case.is_complex:
-                    log.warning(f'skipping format={self.format!r}, case {str(case)!r} because it is complex')
-                    continue
-                if not isinstance(case, GuiResult):
-                    log.warning(f'skipping format={self.format!r}, case {str(case)!r} because it is not a GuiResult')
-                    continue
-                vtk_array = case.save_vtk_result(icase, used_titles)
-                add_vtk_array(case.location, point_data, cell_data, vtk_array)
-        return vtk_ugrid
+        if gui.grid is None or gui.infile_name is None:
+            gui.log_error('Export Headless Recipe: no model is loaded')
+            return is_failed
+
+        if json_filename in {None, False}:
+            title = 'Select the headless recipe JSON file name'
+            wildcard_delimited = 'Headless Recipe (*.json)'
+            dirname_file = os.path.splitext(self.gui.infile_name)[0]
+            default_filename = f'{dirname_file}_recipe.json'
+            json_filename, unused_wildcard = save_file_dialog(
+                gui, title,
+                default_filename, wildcard_delimited)
+            if not json_filename:
+                return is_failed
+            self.gui.load_actions._set_last_dir(json_filename)
+
+        if not str(json_filename).lower().endswith('.json'):
+            json_filename = f'{json_filename}.json'
+
+        from pyNastran.gui.headless_recipe import export_recipe
+        stem = os.path.splitext(os.path.basename(str(json_filename)))[0]
+        export_recipe(gui, json_filename, output=f'{stem}.png')
+        gui.log_command(f'self.on_export_recipe({str(json_filename)!r})')
+        is_failed = False
+        return is_failed
 
     #---------------------------------------------------------------------------
     def add_alt_geometry(self, grid: vtkUnstructuredGrid,
@@ -759,40 +826,25 @@ def _set_base_axes(axes: vtkAxesActor,
     zaxis.SetLineWidth(linewidth)
 
 
-def _export_case(name: str,
-                 eids_nids: np.ndarray,
-                 case: np.ndarray,
-                 icase: int,
-                 word: str, label2: str,
-                 data_format: str,
-                 log: SimpleLogger) -> tuple[bool, str]:
+def _screenshot_writer_name(fname: str, dialog_filter: str) -> str:
     """
-    Writes a csv of a gui result in a form that you can load back in.
+    The image writer name ('PNG', 'JPG', 'TIFF', 'BMP', 'PostScript') that
+    ``on_take_screenshot`` matches: from the file extension, else from the
+    save dialog's filter (e.g., 'JPEG Image *.jpg *.jpeg (*.jpg, *.jpeg)').
+
+    Notes
+    -----
+    The extension used to be compared without its leading dot and the
+    dialog filter text against 'JPG', so every screenshot was a PNG
+    (model.jpg was written as model.jpg.png).
     """
-    # handles 'Force\nIsElementOn', which would mess up the csv_filename
-    name = name.replace('\n', '_')
-
-    is_failed = True
-    # fixing cast int data
-    header = '%s(%%i),"%s(%s)"' % (word, label2, data_format)
-    if 'i' in data_format and isinstance(case.dtype, np.floating):
-        header = '%s(%%i),"%s"' % (word, label2)
-
-    fname = '%s_%s.csv' % (icase, remove_invalid_filename_characters(name))
-    try:
-        out_data = np.column_stack([eids_nids, case])
-    except ValueError:
-        log.error(f'nodes/elements.shape={str(eids_nids.shape)} and '
-                  f'case.shape={str(case.shape)} are not the same '
-                  f'for {fname!r}')
-        return is_failed, ''
-    try:
-        np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
-    except UnicodeEncodeError:  # pragma: no cover
-        try:
-            np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
-        except UnicodeEncodeError:  # pragma: no cover
-            header = 'word,unicode_strikes_again'
-            np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
-    is_failed = False
-    return is_failed, fname
+    ext = os.path.splitext(fname)[1].lower()
+    by_ext = {'.png': 'PNG', '.jpg': 'JPG', '.jpeg': 'JPG', '.tif': 'TIFF', '.tiff': 'TIFF',
+              '.bmp': 'BMP', '.ps': 'PostScript'}
+    if ext in by_ext:
+        return by_ext[ext]
+    for word, name in (('JPEG', 'JPG'), ('TIFF', 'TIFF'), ('BMP', 'BMP'),
+                       ('PostScript', 'PostScript')):
+        if word in dialog_filter:
+            return name
+    return 'PNG'

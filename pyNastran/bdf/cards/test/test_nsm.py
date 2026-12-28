@@ -9,6 +9,9 @@ from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties_nsm
 import pyNastran
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models'
 
@@ -212,7 +215,7 @@ class TestNsm(unittest.TestCase):
                 raise NotImplementedError(str((card_type, ids)))
         model2._type_to_id_map = type_to_id_map
 
-        model2.log = SimpleLogger(level='error')
+        model2.log = SimpleLogger(level=LOG_LEVEL)
 
         # don't crash on the null case
         for nsm_id in sorted(model2.nsms):

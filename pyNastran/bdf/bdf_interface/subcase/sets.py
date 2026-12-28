@@ -90,3 +90,51 @@ class SETMC(SET):
     type = 'SETMC'
     def __init__(self, set_id, values):
         super(SETMC, self).__init__(set_id, values)
+
+    def write(self, spaces: str='') -> str:
+        """
+        writes the entries in their original order and text, e.g.
+        SETMC 121 = ACCE/99(T3), 1200(T1), 1399(R2)
+
+        Notes
+        -----
+        The SET writer sorts and collapses integers (THRU), which scrambles
+        the RTYPE/ID(COMP) labels of a SETMC.
+        """
+        values = [str(value).strip() for value in self.value if str(value).strip()]
+        msg = f'{spaces}SETMC {self.set_id} = '
+        lines = []
+        for value in values:
+            if len(msg) + len(value) + 2 > 72 and msg.strip():
+                lines.append(msg.rstrip() + '\n')
+                msg = spaces + '        '
+            msg += value + ', '
+        lines.append(msg.rstrip(', ') + '\n')
+        return ''.join(lines)
+
+    def __repr__(self) -> str:
+        """see `write`"""
+        return self.write()
+
+    def export_to_hdf5(self, h5_file, encoding: str) -> None:
+        """
+        Exports the SETMC as its set_id and its entries as text
+
+        Notes
+        -----
+        The subcase exporter sets attrs['type'] to the params key
+        ('SETMC 99'); it is reset to 'SETMC', so OBJ_MAP finds the class
+        on load.
+        """
+        h5_file.attrs['type'] = self.type
+        h5_file.create_dataset('set_id', data=self.set_id)
+        values = [str(value).strip().encode(encoding) for value in self.value
+                  if str(value).strip()]
+        h5_file.create_dataset('value', data=values)
+
+    @classmethod
+    def load_hdf5(cls, h5_file, encoding: str) -> 'SETMC':
+        """loads a SETMC written by ``export_to_hdf5``"""
+        set_id = int(h5_file['set_id'][()])
+        values = [value.decode(encoding) for value in h5_file['value'][()]]
+        return cls(set_id, values)

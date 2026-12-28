@@ -1,4 +1,4 @@
-import h5py
+from pyNastran.utils import h5_tables
 import vtk
 from vtk.util.vtkAlgorithm import VTKPythonAlgorithmBase
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkMultiBlockDataSet
@@ -33,7 +33,7 @@ class vtkH5NastranReader(VTKPythonAlgorithmBase):
         output.SetBlock(idx, ugrid)
         ug = dsa.WrapDataObject(ugrid)
         return
-        f = h5py.File(self.__FileName, 'r')
+        f = h5_tables.File(self.__FileName, 'r')
         idx = 0
         for grp_name in f:
             ug = vtkUnstructuredGrid()

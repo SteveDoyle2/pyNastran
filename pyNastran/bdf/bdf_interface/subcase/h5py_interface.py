@@ -1,6 +1,6 @@
 from __future__ import annotations
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from typing import TYPE_CHECKING
 
 from pyNastran.utils.dict_to_h5py import _cast # , _cast_array
@@ -146,7 +146,7 @@ def _load_hdf5_object(key, keys, sub_group, encoding):
     keys2 = _cast(data_group['keys'])
 
     h5_values = data_group['values']
-    if isinstance(h5_values, h5py._hl.group.Group):
+    if isinstance(h5_values, h5_tables.Group):
         values2 = [None] * len(keys2)
         for ih5 in h5_values.keys():
             ih5_int = int(ih5)

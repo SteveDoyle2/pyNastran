@@ -422,6 +422,9 @@ NX_GEOM_TABLES: list[bytes] = [
 
     # ???
     b'GEOM1ATV', b'GEOM2ATV', b'EPTATV', b'PTMIC', b'ATVMAP',
+
+    # SOL 101 linear contact element dictionary (EMC output; read like KDICT)
+    b'KDICTC',
 ]
 
 NX_MATRIX_TABLES: list[bytes] = [
@@ -467,6 +470,16 @@ NX_MATRIX_TABLES: list[bytes] = [
     b'DSCM2',
     b'MEF1', b'MUG1B',
     b'MATK', b'MATM', b'MATV',
+
+    # SOL 101 linear contact (BCSET), written by an OUTPUT2 alter in PHASE1D
+    # at 'ADD      KSS,KSSC/KSSS' (validated NX 2412)
+    #  - KGGC:   g-set contact penalty stiffness
+    #  - ELAMDA: 3 x n_contact_elements Lagrange multipliers (row 3 = normal)
+    #  - KTT:    t-set stiffness without contact
+    #  - KELMC:  contact element stiffness matrices (EMC output; KDICTC is the dictionary)
+    # CONFOR, CONFON, PLCUR, PSC, KFSC, KSSC, KLLCOM and UGC are not in the NDDL;
+    # NX skips them in OUTPUT2 (UIM 1206), so they must be exported with OUTPUT4.
+    b'KGGC', b'ELAMDA', b'KTT', b'KELMC',
 ]
 
 NX_EXTRA_TABLES: list[bytes] = [
@@ -480,7 +493,7 @@ NX_EXTRA_TABLES: list[bytes] = [
     #--------------------------------------------------------------------------
 
     # RADx...
-    b'RADCONS', b'RADEFFM', b'RADEATC',
+    b'RADCONS', b'RADEFFM', b'RADEATC', b'RADNATC',
 
     # shock (103) stress
     b'DOES1',  # scaled response spectra
@@ -503,6 +516,7 @@ NX_EXTRA_TABLES: list[bytes] = [
     b'OSPDSI1', b'OSPDSI2', # initial separation distance
     b'OSPDS1', b'OSPDS2',   # final separation distance
     b'OBC1', b'OBC2',       # contact pressures and tractions at grid points
+    b'ODPBC1',              # SOL 402 contact (64-bit OP2 only; undocumented, skipped)
 
     # glue
     b'OBG1', # glue normal and tangential tractions at grid points in basic coordinate system
@@ -604,9 +618,9 @@ NX_RESULT_TABLES: list[bytes] = [
     #           for frequency response analysis that includes von Mises stress
     #           output in SORT1 format.
     b'OESVM1', b'OESVM1C',
-    b'OESVM2',
+    b'OESVM2', b'OESVM2C',
     b'OSTRVM1', b'OSTRVM1C',
-    b'OSTRVM2',
+    b'OSTRVM2', b'OSTRVM2C',
 
     b'OES2C', b'OSTR2C',
     b'OSTR1ELC',  # laminate ??? STRAIN, PLSTRN, THSTRN???
@@ -662,8 +676,9 @@ NX_RESULT_TABLES: list[bytes] = [
 
     b'BOPHIGF',  # Eigenvectors in the basic coordinate system for the fluid portion of the model.
 
-    # hasn't been validated
-    #b'BOPHIGS',  # Eigenvectors in the basic coordinate system for the structural portion of the model.
+    # validated on an NX 2412 SOL 103 with METHOD(STRUCTURE) + METHOD(FLUID);
+    # before it was listed, the table was read as a matrix and crashed
+    b'BOPHIGS',  # Eigenvectors in the basic coordinate system for the structural portion of the model.
 
     # Grid Point Forces - SORT1/SORT2
     b'OGPFB1', b'OGPFB2',

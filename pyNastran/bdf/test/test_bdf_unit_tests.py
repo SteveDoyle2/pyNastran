@@ -1,15 +1,16 @@
 import os
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 from io import StringIO
 import unittest
+from importlib.util import find_spec
 
 import numpy as np
 from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.utils import object_attributes, object_methods, PathLike
-#from pyNastran.bdf.cards.collpase_card import collapse_thru_by
 from pyNastran.bdf.bdf import BDF, read_bdf, CrossReferenceError
 from pyNastran.bdf.write_path import write_include, _split_path
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
@@ -18,6 +19,9 @@ from pyNastran.bdf.test.test_bdf import run_bdf, compare, run_lots_of_files, mai
 from pyNastran.bdf.mesh_utils.bdf_renumber import superelement_renumber
 
 from pyNastran.bdf.bdf import BDF
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 PKG_PATH = Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'bdf' / 'test'
@@ -58,7 +62,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_pickle_copy(self):
         """verify we get 5 include files if they are one after the other"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         #from pyNastran.bdf.bdf import read_bdf
         #from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
@@ -369,7 +373,7 @@ class TestBDFUnit(Tester):
     def test_bdf_01(self):
         """checks solid_bending.dat"""
         bdf_filename = os.path.join(MODEL_PATH, 'solid_bending', 'solid_bending.bdf')
-        log = SimpleLogger(level='error', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         self.run_bdf('', bdf_filename, log=log)
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, xref=True, log=log)
         diff_cards2 = list(set(diff_cards))
@@ -418,7 +422,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_02(self):
         """checks plate_py.dat"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'plate_py', 'plate_py.dat')
         self.run_bdf('', bdf_filename, log=log)
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, xref=True)
@@ -453,7 +457,7 @@ class TestBDFUnit(Tester):
     def test_bdf_03(self):
         """checks cbush.dat"""
         bdf_filename = os.path.join(MODEL_PATH, 'unit', 'cbush', 'cbush.dat')
-        log = SimpleLogger(level='error', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
 
         diff_cards2 = list(set(diff_cards))
@@ -475,7 +479,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_04(self):
         """checks beam_modes.dat"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'beam_modes', 'beam_modes.dat')
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
         diff_cards2 = list(set(diff_cards))
@@ -577,13 +581,7 @@ class TestBDFUnit(Tester):
             "CONROD,10,1,2,1000,\n"
             "MAT1,1000,3.0e7,,0.3\n"
         )
-        #_run(model, bdf_filename)
-        bdf_filename.seek(0)
-        with self.assertRaises(KeyError):
-            model.read_bdf(bdf_filename)
-        model.clear_attributes()
-        model.safe_cross_reference()
-        model.clear_attributes()
+        _run(model, bdf_filename)
 
         #-------------------------------------------------
         # missing material on property
@@ -799,7 +797,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_06(self):
         """checks bar3truss/vared_bar3.bdf"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'bar3truss', 'vared_bar3.bdf')
 
         dynamic_vars = {
@@ -834,7 +832,7 @@ class TestBDFUnit(Tester):
     def test_bdf_superelement_1(self):
         """checks resvec23.bdf"""
         bdf_filename = os.path.join(MODEL_PATH, 'superelements', 'resvec23.bdf')
-        log = SimpleLogger(level='error', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         (unused_fem1, unused_fem2, diff_cards) = self.run_bdf(
             '', bdf_filename, xref=True, run_extract_bodies=False,
             save_file_structure=False, log=log,
@@ -849,7 +847,7 @@ class TestBDFUnit(Tester):
     def test_bdf_superelement_2(self):
         """checks superelement.bdf"""
         bdf_filename = os.path.join(MODEL_PATH, 'superelements', 'superelement.bdf')
-        log = SimpleLogger(level='error', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         (fem1, unused_fem2, diff_cards) = self.run_bdf(
             '', bdf_filename, xref=True, run_extract_bodies=False,
             save_file_structure=True, log=log,
@@ -867,7 +865,7 @@ class TestBDFUnit(Tester):
     def test_bdf_superelement_3(self):
         """checks cqrsee101b2.bdf"""
         bdf_filename = os.path.join(MODEL_PATH, 'superelements', 'cqrsee101b2.bdf')
-        log = SimpleLogger(level='error', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         (fem1, unused_fem2, diff_cards) = self.run_bdf(
             '', bdf_filename, xref=True, run_extract_bodies=False,
             save_file_structure=True, log=log, validate_case_control=False,
@@ -882,7 +880,7 @@ class TestBDFUnit(Tester):
     def test_bdf_superelement_4(self):
         """checks see101l8.bdf"""
         bdf_filename = os.path.join(MODEL_PATH, 'superelements', 'see101l8.bdf')
-        log = SimpleLogger(level='error', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         (unused_fem1, unused_fem2, diff_cards) = self.run_bdf(
             '', bdf_filename, xref=True, run_extract_bodies=False,
             save_file_structure=True, log=log,
@@ -901,7 +899,7 @@ class TestBDFUnit(Tester):
         bdf_filename_out = model_path / 'flyswatter.re.bdf'
         #log = SimpleLogger(level='error', encoding='utf-8')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         fem1 = read_bdf(bdf_filename, validate=True, xref=True, punch=False,
                         save_file_structure=False, skip_cards=None, read_cards=None,
                         encoding=None, log=log, debug=True, mode='msc')
@@ -914,7 +912,7 @@ class TestBDFUnit(Tester):
         """checks axisymmetric model"""
         bdf_filename = MODEL_PATH / 'other' / 'd07d2.bdf'
         bdf_filename_test = MODEL_PATH / 'other' / 'd07d2.test_bdf.bdf'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         fem1 = read_bdf(bdf_filename, validate=True, xref=False, punch=False,
                         skip_cards=None, read_cards=None,
                         encoding=None, log=log, debug=False, mode='msc')
@@ -933,7 +931,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_thermal_01(self):
         """checks time_thermal_elements.bdf"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'elements', 'time_thermal_elements.bdf')
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
         diff_cards2 = list(set(diff_cards))
@@ -955,7 +953,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_transfer_function_01(self):
         """checks transfer_function/actuator_tf_modeling.bdf"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'transfer_function', 'actuator_tf_modeling.bdf')
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
         diff_cards2 = list(set(diff_cards))
@@ -976,7 +974,7 @@ class TestBDFUnit(Tester):
 
     def test_bdf_aero_01(self):
         """checks aero/aerobeam.bdf"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'aero', 'aerobeam.bdf')
         fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, log=log,
                                               skip_aero_zero_check=True)
@@ -1026,6 +1024,8 @@ class TestBDFUnit(Tester):
             assert fem.card_count['FLUTTER'] == 4, fem.card_count
             assert fem.card_count['DOPTPRM'] == 1, fem.card_count
 
+    @unittest.skipUnless(find_spec('scipy') is not None,
+                         'SPLINE1 verification requires scipy')
     def test_aero_02(self):
         """checks 0012_flutter.bdf"""
         bdf_filename = os.path.join(MODEL_PATH, 'aero', '2_mode_flutter', '0012_flutter.bdf')
@@ -1039,49 +1039,74 @@ class TestBDFUnit(Tester):
         #assert len(diff_cards2) == 0, diff_cards2
 
     def test_write_bdfs(self):
-        log = SimpleLogger(level='warning')
-        model = BDF(log=log)
+        """
+        write_bdfs on include_bug (nested INCLUDEs in folders with spaces).
+
+        Tests (exact): an explicit {original: new} map and out_dirname both
+        re-read with all 20 nodes, each node in the same relative file; nothing
+        is written into the source tree (temporary folder).
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
         base_dir = TEST_PATH / 'unit' / 'include_bug'
         bdf_filename = base_dir / 'main_input.bdf'
         assert bdf_filename.exists(), bdf_filename
-        bdf_filename = str(bdf_filename)
-        model.read_bdf(bdf_filename, save_file_structure=True)
+        model = BDF(log=log)
+        model.read_bdf(str(bdf_filename), save_file_structure=True)
         nnodes = 20
         assert len(model.nodes) == nnodes, model.nodes
 
-        out_files_map = {}
-        main_bdf_filename2 = bdf_filename[:-4] + "_NEW" + bdf_filename[-4:]
-        out_files_map[model.active_filenames[0]] = main_bdf_filename2
+        def node_files(modeli: BDF) -> dict[int, str]:
+            main_dir = os.path.dirname(os.path.abspath(modeli.active_filenames[0]))
+            return {nid: os.path.relpath(os.path.abspath(modeli.active_filenames[node.ifile]),
+                                         main_dir)
+                    for nid, node in modeli.nodes.items()}
 
-        # active_files = [
-        #     'include_bug\\main_input.bdf',
-        #     'include_bug\\Dir A\\nodeset1.bdf',
-        #     'include_bug\\dir A\\dir_A2\\nodeset1a.inc',
-        #     'include_bug\\Dir B\\nodeset2.bdf',
-        #     'include_bug\\dir B\\dir_B2\\nodeset2b.inc']
-        # include_filenames = {
-        #     0: ['include_bug\\Dir A\\nodeset1.bdf',
-        #         'include_bug\\Dir B\\nodeset2.bdf'],
-        #     1: ['include_bug\\dir A\\dir_A2\\nodeset1a.inc'],
-        #     3: ['include_bug\\dir B\\dir_B2\\nodeset2b.inc']}
+        expected = node_files(model)
+        with tempfile.TemporaryDirectory() as dirname:
+            # explicit map: same tree, '_NEW' names
+            out_files_map = {}
+            for filename in model.active_filenames:
+                rel_filename = os.path.relpath(filename, base_dir)
+                base, ext = os.path.splitext(rel_filename)
+                out_files_map[filename] = os.path.join(dirname, 'map', base + '_NEW' + ext)
+            model.write_bdfs(out_files_map)
+            model2 = read_bdf(out_files_map[model.active_filenames[0]], log=log)
+            assert len(model2.nodes) == nnodes
+            expected_new = {nid: os.path.splitext(fname)[0] + '_NEW' + os.path.splitext(fname)[1]
+                            for nid, fname in expected.items()}
+            assert node_files(model2) == expected_new, node_files(model2)
 
-        #print('active_files = ', fem.active_filenames)
-        #print('include_filenames = ', fem.include_filenames)
-        for ifile, include_filenames in model.include_filenames.items():
-            for include_filename in include_filenames:
-                base, ext = os.path.splitext(include_filename)
-                new_filename = base + "_NEW" + ext
-                out_files_map[include_filename] = new_filename
-                #print(f' - {include_filename}')
-                #print(f' > {new_filename}')
+            out_files_map3 = model.write_bdfs(out_dirname=os.path.join(dirname, 'tree'))
+            model3 = read_bdf(out_files_map3[os.path.abspath(model.active_filenames[0])], log=log)
+            assert node_files(model3) == expected, node_files(model3)
 
-        model.write_bdfs(out_files_map, relative_dirname=base_dir)
-        mdoel2 = read_bdf(main_bdf_filename2)
+    def test_write_bdfs_dynamic(self):
+        """
+        write_bdfs keeps the dynamic cards (EIGRL, TSTEP, DAMPING).
 
-        model.write_bdfs(out_files_map, relative_dirname='')
-        mdoel3 = read_bdf(main_bdf_filename2)
-        assert len(mdoel2.nodes) == nnodes
-        assert len(mdoel3.nodes) == nnodes
+        Regression: write_dynamic_file returned when the deck *had* dynamic
+        cards, so write_bdfs silently dropped them. Tests the card counts of the
+        re-read deck (exact).
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'tmp_dynamic.bdf')
+            bdf_filename_out = os.path.join(dirname, 'tmp_dynamic_new.bdf')
+            with open(bdf_filename, 'w') as bdf_file:
+                bdf_file.write(
+                    'SOL 103\nCEND\nBEGIN BULK\n'
+                    'GRID,1,,0.,0.,0.\n'
+                    'EIGRL,20,,,5\n'
+                    'TSTEP,10,5,0.1,1\n'
+                    'DAMPING,30,0.02\n'
+                    'ENDDATA\n')
+            model = BDF(log=log)
+            model.read_bdf(bdf_filename, save_file_structure=True)
+            model.write_bdfs({model.active_filenames[0]: bdf_filename_out})
+            model2 = read_bdf(bdf_filename_out, log=log)
+            assert sorted(model2.methods) == [20], model2.methods
+            assert sorted(model2.tsteps) == [10], model2.tsteps
+            assert sorted(model2.dampings) == [30], model2.dampings
 
 
 def compare_mass_cg_inertia(fem1, reference_point=None, sym_axis=None):

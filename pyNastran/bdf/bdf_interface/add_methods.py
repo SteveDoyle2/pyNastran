@@ -2,6 +2,8 @@
 from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 from pyNastran.bdf.cards.nodes import SPOINT, EPOINT
+from pyNastran.bdf.cards.params import PARAMS_ALLOWED
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import (
         BDF, Element, Property, Material, ThermalMaterial,
@@ -65,7 +67,8 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.deqatn import DEQATN
     from pyNastran.bdf.cards.dynamic import (
         DELAY, DPHASE,  # FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
-        TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC)
+        TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST, DAMPING)
     from pyNastran.bdf.cards.loads.loads import (
         LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM,
         LOADCYN, LOADCYH)
@@ -127,7 +130,7 @@ if TYPE_CHECKING:  # pragma: no cover
     )
     from pyNastran.bdf.cards.bdf_sets import (
         ASET, BSET, CSET, QSET, USET, OMIT,
-        ASET1, BSET1, CSET1, QSET1, USET1, OMIT1,
+        ASET1, BSET1, CSET1, QSET1, USET1, OMIT1, RVDOF, RVDOF1,
         SET1, SET2, SET3,
         SEBSET, SECSET, SEQSET,  # SEUSET
         SEBSET1, SECSET1, SEQSET1,  # SEUSET1
@@ -146,14 +149,19 @@ if TYPE_CHECKING:  # pragma: no cover
                                                 TABLES1, TABDMP1, TABLEST, TABLEHT, TABLEH1,
                                                 TABRND1, TABRNDG,
                                                 DTABLE)
-    from pyNastran.bdf.cards.contact import (
-        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPARA, BCTPARA, BCONP, BLSEG,
-        BFRIC, BCTPARM, BGADD, BGSET, BCBODY)
+    from pyNastran.bdf.cards.contact.msc import BCBODY
+    from pyNastran.bdf.cards.contact.contact_common import BCPARA, BCONP
+    from pyNastran.bdf.cards.contact.nx_contact import (
+        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG,
+        BFRIC, BCTPARM)
+    from pyNastran.bdf.cards.contact.nx_glue import BGPARM, BGADD, BGSET
     from pyNastran.bdf.cards.parametric.geometry import (
         PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF)
     from pyNastran.bdf.cards.elements.acoustic import (
         PACABS, CAABSF, CHACAB, CHACBR, PAABSF,
-        ACPLNW, AMLREG, ACMODL, MICPNT)
+        ACPLNW, AMLREG, ACMODL, MICPNT,
+        MATF10C, PAABSF1, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2,
+        ACMODPE, IPLANE)
     MaterialDependence = (
         MATT1 | MATT2 | MATT3 | MATT4 | MATT5 | MATT8 | MATT9 | MATT11 |
         MATS1 | MATDMG)  # MATS3, MATS8
@@ -181,6 +189,7 @@ class AddMethods:
         """adds a DMI object"""
         name = dmi.name
         assert name not in self.model.dmi, f'duplicate DMI header for {name!r}\nold:\n{self.model.dmi[name]}new:\n{dmi}'
+        dmi.use_sparray = self.model.use_sparray
         self.model.dmi[name] = dmi
         self.model._type_to_id_map[dmi.type].append(name)
 
@@ -190,6 +199,7 @@ class AddMethods:
         if name in self.model.dmig:
             self.model.log.warning(f'duplicate DMIG header for {name!r}\nold:\n{self.model.dmig[name]}new:\n{dmig}')
         # assert name not in self.model.dmig, f'duplicate DMIG header for {name!r}\nold:\n{self.model.dmig[name]}new:\n{dmig}'
+        dmig.use_sparray = self.model.use_sparray
         self.model.dmig[name] = dmig
         self.model._type_to_id_map[dmig.type].append(name)
 
@@ -199,6 +209,7 @@ class AddMethods:
         if name in self.model.dmiax:
             self.model.log.warning(f'duplicate DMIAX header for {name!r}\nold:\n{self.model.dmiax[name]}new:\n{dmiax}')
         # assert name not in self.model.dmiax, f'duplicate DMIAX header for {name!r}\nold:\n{self.model.dmiax[name]}new:\n{dmiax}'
+        dmiax.use_sparray = self.model.use_sparray
         self.model.dmiax[name] = dmiax
         self.model._type_to_id_map[dmiax.type].append(name)
 
@@ -208,6 +219,7 @@ class AddMethods:
         if name in self.model.dmij:
             self.model.log.warning(f'duplicate DMIJ header for {name!r}\nold:\n{self.model.dmij[name]}new:\n{dmij}')
         # assert name not in self.model.dmij, f'duplicate DMIJ header for {name!r}\nold:\n{self.model.dmij[name]}new:\n{dmij}'
+        dmij.use_sparray = self.model.use_sparray
         self.model.dmij[name] = dmij
         self.model._type_to_id_map[dmij.type].append(name)
 
@@ -217,6 +229,7 @@ class AddMethods:
         if name in self.model.dmiji:
             self.model.log.warning(f'duplicate DMIJI header for {name!r}\nold:\n{self.model.dmiji[name]}new:\n{dmiji}')
         # assert name not in self.model.dmiji, f'duplicate DMIJI header for {name!r}\nold:\n{self.model.dmiji[name]}new:\n{dmiji}'
+        dmiji.use_sparray = self.model.use_sparray
         self.model.dmiji[name] = dmiji
         self.model._type_to_id_map[dmiji.type].append(name)
 
@@ -226,6 +239,7 @@ class AddMethods:
         if name in self.model.dmik:
             self.model.log.warning(f'duplicate DMIK header for {name!r}\nold:\n{self.model.dmik[name]}new:\n{dmik}')
         # assert name not in self.model.dmik, f'duplicate DMIK header for {name!r}'
+        dmik.use_sparray = self.model.use_sparray
         self.model.dmik[name] = dmik
         self.model._type_to_id_map[dmik.type].append(name)
 
@@ -246,17 +260,16 @@ class AddMethods:
         """adds a PARAM object"""
         key = param.key
         model = self.model
+        if key not in PARAMS_ALLOWED:
+            model.log.warning(f'Possible invalid PARAM={key!r}\n{str(param)}')
         if key in model.params and not allow_overwrites:
             if not param == model.params[key]:
-                # if param.key in self.params:
-                #     msg = 'key=%s param=%s old_param=%s' % (key, param, self.params[key])
-                #     raise KeyError(msg)
-                model.log.warning('key=%s param=%s old_param=%s' %
-                                  (key, param, model.params[key]))
-                model.params[key] = param
+                model.log.warning('key=%s param=%s old_param=%s' % (key, param, model.params[key]))
+            else:
+                model.log.warning('equivalent PARAM card: key=%s: %s' % (key, param))
         else:
-            model.params[key] = param
             model._type_to_id_map[param.type].append(key)
+        model.params[key] = param
 
     def add_mdlprm_object(self, mdlprm: MDLPRM, allow_overwrites: bool=False) -> None:
         """adds a MDLPRM object"""
@@ -363,10 +376,13 @@ class AddMethods:
     def add_epoint_object(self, epoints: EPOINTs) -> None:
         """adds an EPOINT card"""
         comment = epoints.comment
+        ifile = getattr(epoints, 'ifile', None)  # source file (write_bdfs)
         for nid in epoints.points:
             if nid in self.model.epoints:
                 continue
             epoint = EPOINT(nid, comment=comment)
+            if ifile is not None:
+                epoint.ifile = ifile
             comment = ''
             self.model.epoints[nid] = epoint
 
@@ -578,9 +594,9 @@ class AddMethods:
         self.model._type_to_id_map[acplnw.type].append(key)
 
     def add_amlreg_object(self, amlreg: AMLREG) -> None:
-        """adds an ACPLNW object"""
+        """adds an AMLREG object"""
         key = amlreg.rid
-        assert key not in self.model.acplnw, '\namlreg=\n%s old=\n%s' % (
+        assert key not in self.model.amlreg, '\namlreg=\n%s old=\n%s' % (
             amlreg, self.model.amlreg[key])
         assert key >= 0
         self.model.amlreg[key] = amlreg
@@ -594,7 +610,54 @@ class AddMethods:
         self.model.micpnt[key] = micpnt
         self.model._type_to_id_map[micpnt.type].append(key)
 
-    def add_acoustic_property_object(self, prop: PACABS | PAABSF) -> None:
+    def add_matf10c_object(self, matf10c: MATF10C) -> None:
+        """adds a MATF10C object"""
+        key = matf10c.mid
+        assert key not in self.model.matf10c, f'\nmatf10c=\n{matf10c} old=\n{self.model.matf10c[key]}'
+        assert key > 0, key
+        self.model.matf10c[key] = matf10c
+        self.model._type_to_id_map[matf10c.type].append(key)
+
+    def add_panel_object(self, panel: PANEL) -> None:
+        """adds a PANEL object (keyed by its first name)"""
+        key = panel.names[0]
+        assert key not in self.model.panels, f'\npanel=\n{panel} old=\n{self.model.panels[key]}'
+        self.model.panels[key] = panel
+        self.model._type_to_id_map[panel.type].append(key)
+
+    def add_aload_object(self, aload: ALOAD) -> None:
+        """adds an ALOAD object"""
+        key = aload.sid
+        assert key not in self.model.aloads, f'\naload=\n{aload} old=\n{self.model.aloads[key]}'
+        assert key > 0, key
+        self.model.aloads[key] = aload
+        self.model._type_to_id_map[aload.type].append(key)
+
+    def add_acoustic_load_object(self, load: ACPRESS | ACPNVEL | ACPOLE1 | ACPOLE2) -> None:
+        """adds an ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2 object"""
+        key = load.sid
+        assert key > 0, key
+        model = self.model
+        if key in model.acoustic_loads:
+            model.acoustic_loads[key].append(load)
+        else:
+            model.acoustic_loads[key] = [load]
+            model._type_to_id_map[load.type].append(key)
+
+    def add_acmodpe_object(self, acmodpe: ACMODPE) -> None:
+        """adds an ACMODPE object (only one is allowed)"""
+        assert self.model.acmodpe is None, self.model.acmodpe
+        self.model.acmodpe = acmodpe
+
+    def add_iplane_object(self, iplane: IPLANE) -> None:
+        """adds an IPLANE object"""
+        key = iplane.iplane_id
+        assert key not in self.model.iplanes, f'\niplane=\n{iplane} old=\n{self.model.iplanes[key]}'
+        assert key > 0, key
+        self.model.iplanes[key] = iplane
+        self.model._type_to_id_map[iplane.type].append(key)
+
+    def add_acoustic_property_object(self, prop: PACABS | PAABSF | PAABSF1) -> None:
         self.add_property_object(prop)
 
     def add_property_object(self, prop: Property,
@@ -667,6 +730,12 @@ class AddMethods:
         self.model.bctparms[key] = card
         self.model._type_to_id_map[card.type].append(key)
 
+    def add_bgparam_object(self, card: BGPARM, allow_overwrites: bool=False) -> None:
+        """adds an BCTPARM object"""
+        key = card.csid
+        self.model.bgparm[key] = card
+        self.model._type_to_id_map[card.type].append(key)
+
     def add_bctset_object(self, card: BCTSET, allow_overwrites: bool=False) -> None:
         """adds an BCTSET object"""
         key = card.csid
@@ -709,6 +778,17 @@ class AddMethods:
         self.model.bsurf[key] = card
         self.model._type_to_id_map[card.type].append(key)
 
+    def add_bcprop_object(self, card: BCPROP, allow_overwrites: bool=False) -> None:
+        """adds an BCPROP object"""
+        key = card.contact_id
+        if key in self.model.bcprop and not allow_overwrites:
+            if not card == self.model.bcprop[key]:
+                raise RuntimeError(f'BCPROP={key} is a duplicate\n'
+                                   f'old:\n{self.model.bcprop[key]}'
+                                   f'new:\n{card}')
+        self.model.bcprop[key] = card
+        self.model._type_to_id_map[card.type].append(key)
+
     def add_bsurfs_object(self, card: BSURFS, allow_overwrites: bool=False) -> None:
         """adds an BSURFS object"""
         key = card.id
@@ -727,15 +807,28 @@ class AddMethods:
             model.radcavs[key] = radcav
             model._type_to_id_map[radcav.type].append(key)
 
+    def add_radlst_object(self, radlst: RADLST, allow_overwrites: bool=False) -> None:
+        """adds an RADLST object"""
+        key = radlst.icavity
+        model = self.model
+        if key in model.radlsts and not allow_overwrites:
+            if not radlst == model.radlsts[key]:
+                assert key not in model.radlsts, 'icavity=%s old RADLST=\n%snew RADLST=\n%s' % (
+                    key, model.radlsts[key], radlst)
+        else:
+            assert key > 0, 'icavity=%s radlst=%s' % (key, radlst)
+            model.radlsts[key] = radlst
+            model._type_to_id_map[radlst.type].append(key)
+
     def add_radmtx_object(self, radmtx: RADMTX, allow_overwrites: bool=False) -> None:
         """adds an RADMTX object"""
-        key = radmtx.icavity
+        key = (radmtx.icavity, radmtx.index)
         model = self.model
         if key in model.radmtx and not allow_overwrites:
             if not radmtx == model.radmtx[key]:
-                assert key not in model.radmtx, 'pid=%s old RADMTX=\n%snew RADMTX=\n%s' % (key, model.radmtx[key], radmtx)
+                assert key not in model.radmtx, 'key=%s old RADMTX=\n%snew RADMTX=\n%s' % (key, model.radmtx[key], radmtx)
         else:
-            assert key > 0, 'pid=%s radmtx=%s' % (key, radmtx)
+            assert radmtx.icavity > 0, 'icavity=%s radmtx=%s' % (radmtx.icavity, radmtx)
             model.radmtx[key] = radmtx
             model._type_to_id_map[radmtx.type].append(key)
 
@@ -801,6 +894,41 @@ class AddMethods:
         #     model.pelast[key] = prop
         #     model._type_to_id_map[prop.type].append(key)
 
+    def _add_dict_list_object(self, slot_name: str, key: int, obj) -> None:
+        """adds an object to a dict[int, list[obj]] slot"""
+        assert key > 0, f'sid={key} {obj}'
+        model = self.model
+        slot = getattr(model, slot_name)
+        if key in slot:
+            slot[key].append(obj)
+        else:
+            slot[key] = [obj]
+            model._type_to_id_map[obj.type].append(key)
+
+    def add_nolin_object(self, nolin: NOLIN1 | NOLIN2 | NOLIN3 | NOLIN4) -> None:
+        """adds a NOLIN1/NOLIN2/NOLIN3/NOLIN4 object"""
+        self._add_dict_list_object('nolins', nolin.sid, nolin)
+
+    def add_rcross_object(self, rcross: RCROSS | RCROSSC) -> None:
+        """adds an RCROSS/RCROSSC object"""
+        self._add_dict_list_object('rcrosses', rcross.sid, rcross)
+
+    def add_mfluid_object(self, mfluid: MFLUID) -> None:
+        """adds an MFLUID object"""
+        self._add_dict_list_object('mfluids', mfluid.sid, mfluid)
+
+    def add_elist_object(self, elist: ELIST, allow_overwrites: bool=False) -> None:
+        """adds an ELIST object"""
+        key = elist.lid
+        model = self.model
+        assert key > 0, f'lid={key} elist={elist}'
+        if key in model.elists and not allow_overwrites:
+            if not elist == model.elists[key]:
+                raise RuntimeError(f'ELIST.lid={key}\nold=\n{model.elists[key]}new=\n{elist}')
+        else:
+            model.elists[key] = elist
+            model._type_to_id_map[elist.type].append(key)
+
     def add_tf_object(self, tf: TF, allow_overwrites: bool=False) -> None:
         """adds an TF (transfer function) object"""
         key = tf.sid
@@ -817,13 +945,17 @@ class AddMethods:
         """adds an MAT1, MAT2, MAT8 object"""
         key = material.mid
         assert key > 0, 'mid=%s material=\n%s' % (key, material)
+
         model = self.model
-        if key in model.materials and not allow_overwrites:
-            if not material == model.materials[key]:
-                model._duplicate['materials'].append(material)
-        else:
-            model.materials[key] = material
-            model._type_to_id_map[material.type].append(key)
+        add_object_to_dict_no_dupes(model, key, 'material', material, model.materials,
+                                    model._duplicate['materials'], allow_overwrites)
+
+        # if key in model.materials and not allow_overwrites:
+        #     if not material == model.materials[key]:
+        #         model._duplicate['materials'].append(material)
+        # else:
+        #     model.materials[key] = material
+        #     model._type_to_id_map[material.type].append(key)
 
     def add_thermal_material_object(self, material: ThermalMaterial,
                                     allow_overwrites: bool=False) -> None:
@@ -935,7 +1067,11 @@ class AddMethods:
 
         tag = _get_add_tag(model, coord, model.coords[key])
         if coord == model.coords[key]:
-            model.log.warning(f'replacing equivalent coord {key}:{tag}\n{coord}')
+            if model._warn_on_equivalent_duplicate:
+                model.log.warning(f'replacing equivalent coord {key}:{tag}\n{coord}')
+            if model.save_file_structure:
+                model._duplicate_equivalents.append(
+                    ('coord', key, coord.type, model.coords[key].ifile, coord.ifile))
         elif allow_overwrites:
             model.log.warning(f'replacing coord{key}:{tag}\n{model.coords[key]}with:\n{coord}')
             model.coords[key] = coord
@@ -1576,17 +1712,30 @@ class AddMethods:
             model, key, 'nlparm', nlparm, model.nlparms,
             allow_overwrites=False)
 
-    def add_rotor_object(self, rotor: ROTORD | ROTORG) -> None:
-        """adds a ROTORD/ROTORG object"""
+    def add_rotord_object(self, rotor: ROTORD) -> None:
+        """adds a ROTORD object"""
         key = rotor.sid
-        assert key > 0, 'key=%s; rotor=%s\n' % (key, rotor)
-        if key in self.model.rotors:
-            rotor_old = self.model.rotors[key]
-            assert rotor.type == rotor_old.type
-            self.model.rotors[key].nids += rotor.nids
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        model = self.model
+        add_object_to_dict(
+            model, key, 'rotord', rotor, model.rotors,
+            allow_overwrites=False)
+
+    def add_rotorg_object(self, rotor: ROTORG) -> None:
+        """
+        adds a ROTORG object
+
+        ROTORGs with the same RSETID are merged.  ROTORG RSETIDs are a
+        separate id space from the ROTORD SIDs, so they're stored in
+        model.rotorgs.
+        """
+        key = rotor.sid
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        if key in self.model.rotorgs:
+            self.model.rotorgs[key].nids += rotor.nids
         else:
-            self.model.rotors[key] = rotor
-        self.model._type_to_id_map[rotor.type].append(key)
+            self.model.rotorgs[key] = rotor
+            self.model._type_to_id_map[rotor.type].append(key)
 
     def add_nlpci_object(self, nlpci: NLPCI) -> None:
         """adds an NLPCI object"""
@@ -1614,6 +1763,16 @@ class AddMethods:
         add_object_to_dict(
             model, key, 'tstep', tstep, model.tsteps,
             allow_overwrites=False)
+
+    def add_damping_object(self, damping: DAMPING,
+                           allow_overwrites: bool=False) -> None:
+        """adds a DAMPING object"""
+        key = damping.sid
+        model = self.model
+        assert key > 0, f'sid={key} damping=\n{damping}'
+        add_object_to_dict(
+            model, key, 'damping', damping, model.dampings,
+            allow_overwrites=allow_overwrites)
 
     def add_tstepnl_object(self, tstepnl: TSTEPNL,
                            allow_overwrites: bool=False) -> None:
@@ -1667,6 +1826,12 @@ class AddMethods:
         self.model.omits.append(set_obj)
         n = len(self.model._type_to_id_map['OMIT'])
         self.model._type_to_id_map['OMIT'].append(n)
+
+    def add_rvdof_object(self, set_obj: RVDOF | RVDOF1) -> None:
+        """adds an RVDOF/RVDOF1 object"""
+        self.model.rvdofs.append(set_obj)
+        n = len(self.model._type_to_id_map['RVDOF'])
+        self.model._type_to_id_map['RVDOF'].append(n)
 
     def add_bset_object(self, set_obj: BSET | BSET1) -> None:
         """adds an BSET/BSET1 object"""
@@ -1907,7 +2072,11 @@ def add_object_to_dict(model: BDF, key: int,
 
     tag = _get_add_tag(model, obj, obj_dict[key])
     if obj == obj_dict[key]:
-        model.log.warning(f'replacing equivalent {obj_name} {key}:{tag}\n{obj}')
+        if model._warn_on_equivalent_duplicate:
+            model.log.warning(f'replacing equivalent {obj_name} {key}:{tag}\n{obj}')
+        if model.save_file_structure:
+            model._duplicate_equivalents.append(
+                (obj_name, key, obj.type, obj_dict[key].ifile, obj.ifile))
     elif allow_overwrites:
         model.log.warning(f'replacing {obj_name} {key}:{tag}\n{obj_dict[key]}with:\n{obj}')
         obj_dict[key] = obj
@@ -1966,7 +2135,11 @@ def add_object_to_dict_no_dupes(model: BDF, key: int, obj_name: str,
 
     tag = _get_add_tag(model, obj, obj_dict[key])
     if obj == obj_dict[key]:
-        model.log.warning(f'replacing equivalent {obj_name} {key}:{tag}\n{obj}')
+        if model._warn_on_equivalent_duplicate:
+            model.log.warning(f'replacing equivalent {obj_name} {key}:{tag}\n{obj}')
+        if model.save_file_structure:
+            model._duplicate_equivalents.append(
+                (obj_name, key, obj.type, obj_dict[key].ifile, obj.ifile))
     elif allow_overwrites:
         model.log.warning(f'replacing {obj_name} {key}:{tag}\n{obj_dict[key]}\nwith:\n{obj}')
         obj_dict[key] = obj

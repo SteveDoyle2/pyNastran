@@ -570,6 +570,9 @@ class SELABEL(BaseCard):
     def repr_fields(self):
         return self.raw_fields()
 
+    def __repr__(self) -> str:
+        return self.write_card()
+
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         card = 'SELABEL %-8s%s\n' % (self.seid, self.label)
         return self.comment + card
@@ -1062,7 +1065,8 @@ class SEBULK(BaseCard):
             Partitioned superelement identification number.
         Type : str
             Superelement type.
-            {PRIMARY, REPEAT, MIRROR, COLLCTR, EXTERNAL, EXTOP2}
+            {PRIMARY, REPEAT, MIRROR, COLLCTR, EXTERNAL, EXTOP2, EXTOP4,
+             FRFOP2, EXTSAM}
         rseid : int; default=0
             Identification number of the reference superelement,
             used if TYPE = 'REPEAT' and 'MIRROR'.
@@ -1075,8 +1079,8 @@ class SEBULK(BaseCard):
             Coincident location check option for manual connection option.
             {YES, NO}
         unitno : int / None
-            FORTRAN unit number for the OUTPUT2 file (applicable and
-            meaningful only when TYPE='EXTOP2').
+            FORTRAN unit number for the OUTPUT2 or OP4 file (applicable and
+            meaningful only when TYPE='EXTOP2', 'EXTOP4' or 'FRFOP2').
 
         """
         BaseCard.__init__(self)
@@ -1104,7 +1108,7 @@ class SEBULK(BaseCard):
                       loc=loc, unitno=unitno, comment=comment)
 
     def validate(self):
-        assert self.superelement_type in ['PRIMARY', 'REPEAT', 'MIRROR', 'COLLCTR', 'EXTERNAL', 'EXTOP2', 'FRFOP2', 'MANUAL'], f'superelement_type={self.superelement_type}\n{self}'
+        assert self.superelement_type in ['PRIMARY', 'REPEAT', 'MIRROR', 'COLLCTR', 'EXTERNAL', 'EXTOP2', 'EXTOP4', 'FRFOP2', 'EXTSAM', 'MANUAL'], f'superelement_type={self.superelement_type}\n{self}'
         assert self.loc in ['YES', 'NO'], self.loc
         assert self.method in ['AUTO', 'MANUAL'], self.method
 

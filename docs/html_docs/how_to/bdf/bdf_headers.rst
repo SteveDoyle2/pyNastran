@@ -38,7 +38,8 @@ overwrites the flag specified in the BDF() tag (or more likely adds it because i
 Encoding
 ---------
 
-Encoding is an flag that's useful for decoding difficult characters.  latin1, cp1252, and utf8 are very common encodings.
+Encoding is a flag that is useful for specifying the character encoding explicitly (e.g. ``latin1``, ``cp1252``, or ``utf-8``).
+While pyNastran now automatically falls back to ``latin1``/``cp1252`` if UTF-8 decoding fails, you can pin the encoding in the file header:
 ```
 $ pyNastran: encoding=cp1252
 ```

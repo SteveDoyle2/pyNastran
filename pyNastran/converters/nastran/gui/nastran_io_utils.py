@@ -68,6 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.gui_objects.settings import Settings, NastranSettings
     from pyNastran.gui.main_window import MainWindow
+    from pyNastran.bdf.cards.elements.acoustic import CAABSF
 
 
 SIDE_MAP = {
@@ -87,8 +88,30 @@ NO_THETA = [
     'CBAR', 'CBEAM', 'CBEAM3', 'CBEND',
     'CBUSH', 'CBUSH1D', 'CBUSH2D', 'CVISC',
     'CONROD', 'CROD', 'CTUBE', 'PLOTEL',
-    'CHBDYP', 'GENEL', 'CGAP',
+    'CHBDYP', 'GENEL', 'CGAP', 'CAABSF',
 ]
+
+
+def _insert_caabsf_cell(grid: vtkUnstructuredGrid, element: CAABSF,
+                        nid_map: dict[int, int]) -> list[int]:
+    """
+    Adds a CAABSF acoustic absorber to the grid
+
+    Returns the node ids (1-4) of the element
+
+    Notes
+    -----
+    A CAABSF is a point (1 grid), line (2), triangle (3) or quad (4)
+    face; blank grids are None (or 0 before cross-referencing).
+    """
+    node_ids = [nid for nid in element.node_ids if nid not in (None, 0)]
+    cell_class = {1: vtkVertex, 2: vtkLine, 3: vtkTriangle, 4: vtkQuad}[len(node_ids)]
+    elem = cell_class()
+    point_ids = elem.GetPointIds()
+    for inode, nid in enumerate(node_ids):
+        point_ids.SetId(inode, nid_map[nid])
+    grid.InsertNextCell(elem.GetCellType(), point_ids)
+    return node_ids
 
 
 def map_elements1_quality_helper(self,
@@ -763,33 +786,24 @@ def map_elements1_quality_helper(self,
 
         elif etype == 'CBEND':
             pid = element.Pid()
+            try:
+                areai = element.pid_ref.Area()
+            except AttributeError:
+                areai = -1.
             node_ids = element.node_ids
+            _set_nid_to_pid_map(nid_to_pid_map, pid, node_ids)
 
             # 2 points
             n1, n2 = np.searchsorted(nids, element.nodes)
             xyz1 = xyz_cid0[n1, :]
             xyz2 = xyz_cid0[n2, :]
-            # min_edge_lengthi = norm(element.nodes_ref[0].get_position() -
-            #                         element.nodes_ref[1].get_position())
-
-            g0 = element.g0  # vector
-            if not isinstance(g0, integer_types):
-                log.warning('removing\n%s' % (element))
-                log.warning('removing CBEND/g0 eid=%s; %s' % (eid, element.type))
-                del self.eid_map[eid]
-                continue
-                # msg = 'CBEND: g0 must be an integer; g0=%s x=%s\n%s' % (
-                #     g0, element.x, element)
-                # raise NotImplementedError(msg)
-
-            _set_nid_to_pid_map(nid_to_pid_map, pid, node_ids)
+            min_edge_lengthi = norm(xyz2 - xyz1)
             eid_to_nid_map[eid] = node_ids
-            # only supports g0 as an integer
-            elem = vtkQuadraticEdge()
+
+            elem = vtkLine()
             point_ids = elem.GetPointIds()
             point_ids.SetId(0, nid_map[node_ids[0]])
             point_ids.SetId(1, nid_map[node_ids[1]])
-            point_ids.SetId(2, nid_map[g0])
             grid.InsertNextCell(elem.GetCellType(), point_ids)
 
         elif etype == 'CHBDYG':
@@ -947,6 +961,11 @@ def map_elements1_quality_helper(self,
                 raise NotImplementedError(msg)
             grid.InsertNextCell(elem.GetCellType(), point_ids)
 
+        elif etype == 'CAABSF':
+            pid = element.Pid()
+            node_ids = _insert_caabsf_cell(grid, element, nid_map)
+            _set_nid_to_pid_map_or_blank(nid_to_pid_map, pid, node_ids)
+            eid_to_nid_map[eid] = node_ids
         elif etype == 'GENEL':
             genel_nids = []
             if len(element.ul_nodes):
@@ -1788,6 +1807,11 @@ def map_elements1_no_quality_helper(self,
                 #msg += 'side_nodes = %s\n' % side_nodes
                 raise NotImplementedError(msg)
             grid.InsertNextCell(elem.GetCellType(), point_ids)
+        elif etype == 'CAABSF':
+            pid = element.Pid()
+            node_ids = _insert_caabsf_cell(grid, element, nid_map)
+            _set_nid_to_pid_map_or_blank(nid_to_pid_map, pid, node_ids)
+            eid_to_nid_map[eid] = node_ids
         elif etype == 'GENEL':
             node_ids = element.node_ids
             pid = 0
@@ -1795,6 +1819,7 @@ def map_elements1_no_quality_helper(self,
             point_ids = elem.GetPointIds()
             point_ids.SetId(0, nid_map[node_ids[0]])
             point_ids.SetId(1, nid_map[node_ids[1]])
+            grid.InsertNextCell(elem.GetCellType(), point_ids)
         # elif isinstance(element, CHEXA1):
         #     node_ids = element.node_ids
         #     pid = 0
@@ -2353,6 +2378,8 @@ def create_ugrid_from_elements(gui: MainWindow,
             point_ids.SetId(0, nid_map[node_ids[0]])
             point_ids.SetId(1, nid_map[node_ids[1]])
             grid.InsertNextCell(elem.GetCellType(), point_ids)
+        elif etype == 'CAABSF':
+            _insert_caabsf_cell(grid, element, nid_map)
         else:
             log.warning('removing\n%s' % (element))
             log.warning(f'removing eid={eid}; {element.type}')
@@ -2552,7 +2579,10 @@ def get_results_to_exclude(nastran_settings: NastranSettings,
     #---------------------------------------------------------------------------
 
     if not nastran_settings.strain_energy:
+        # the kinetic energies are shown with the strain energy
         exclude_results.add('strain_energy*')
+        exclude_results.add('kinetic_energy*')
+        exclude_results.add('unit_kinetic_energy*')
     if not nastran_settings.grid_point_force:
         exclude_results.add('grid_point_forces')
 
@@ -2692,13 +2722,8 @@ def build_normals_quality(settings: Settings,
             out = build_offset_normals_dims(model, eid_map, nelements,
                                                 xyz_cid0=xyz_cid0, nid_map=nid_map)
             normals, offset, xoffset, yoffset, zoffset, element_dim, nnodes_array = out
-        except KeyError as error:
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            print(repr(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-            log.error(repr(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-            log.error('\n' + ''.join(traceback.format_stack()))
-            #traceback.print_exc(file=self.log_error)
-            log.error(str(error))
+        except KeyError:
+            log.error(f'failed to build element normals/offsets:\n{traceback.format_exc()}')
             make_offset_normals_dim = False
 
     # if not a flat plate
@@ -2734,8 +2759,8 @@ def build_normals_quality(settings: Settings,
                 location='centroid', scalar=normals[:, 2], data_format='%.2f')
             nxyz_res = NormalResult(0, 'Normals', 'Normals',
                                     nlabels=2, labelsize=5, ncolors=2,
-                                    colormap=colormap, data_format='%.1f',
-                                    uname='NormalResult')
+                                    data_format='%.1f',
+                                    uname='NormalResult', normals=normals)
 
         if is_element_quality:
             area_res = GuiResult(0, header='Area', title='Area',
@@ -3037,7 +3062,7 @@ def get_caero_control_surface_grid(grid: vtkUnstructuredGrid,
 
 def get_model_unvectorized(log: SimpleLogger,
                            bdf_filename: str | BDF,
-                           xref_loads: bool=True, is_h5py: bool=True):
+                           xref_loads: bool=True, is_tables: bool=True):
     """Loads the BDF/OP2 geometry"""
     ext = '.bdf'
     if isinstance(bdf_filename, str):
@@ -3045,6 +3070,10 @@ def get_model_unvectorized(log: SimpleLogger,
     elif isinstance(bdf_filename, BDF):
         model = bdf_filename
         xref_nodes = True
+        if _is_cross_referenced(model):
+            return model, xref_nodes
+        # a model built in memory (add_grid, add_cquad4, ...) isn't cross-referenced
+        _safe_cross_reference(model, xref_loads)
         return model, xref_nodes
 
     punch = None
@@ -3062,7 +3091,7 @@ def get_model_unvectorized(log: SimpleLogger,
         model.clear_results()
         model.IS_TESTING = False
         model.read_op2(op2_filename=bdf_filename)
-    elif ext == '.h5' and is_h5py:
+    elif ext == '.h5' and is_tables:
         model = BDF(log=log, debug=True)
         model.load_hdf5_filename(bdf_filename)
         model.validate()
@@ -3087,10 +3116,31 @@ def get_model_unvectorized(log: SimpleLogger,
     #xref_aero = len(model.caeros) > 0
 
     xref_nodes = True
-    #model.cross_reference()
+    _safe_cross_reference(model, xref_loads)
+    return model, xref_nodes
+
+
+def _is_cross_referenced(model: BDF) -> bool:
+    """
+    Is the model cross-referenced?
+
+    Notes
+    -----
+    ``model._xref`` is only set by ``read_bdf``, so a model cross-referenced
+    by hand is detected from its first element.
+    """
+    if model._xref:
+        return True
+    for elem in model.elements.values():
+        return getattr(elem, 'nodes_ref', None) is not None
+    return False
+
+
+def _safe_cross_reference(model: BDF, xref_loads: bool) -> None:
+    """cross-references what the GUI needs (bad cards are skipped)"""
     model.safe_cross_reference(
         xref=True,
-        xref_nodes=xref_nodes,
+        xref_nodes=True,
         xref_elements=True,
         xref_nodes_with_elements=False,
         xref_properties=True,
@@ -3103,4 +3153,3 @@ def get_model_unvectorized(log: SimpleLogger,
         xref_sets=False,
         create_superelement_geometry=True,
     )
-    return model, xref_nodes

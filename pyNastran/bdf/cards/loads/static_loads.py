@@ -204,8 +204,9 @@ class LOAD(LoadCombination):
                 if debug:
                     msg = 'Couldnt find load_id=%i, which is required by %s=%s' % (
                         load_id, self.type, self.sid)
-                    print(msg)
-                continue
+                    model.log.warning(msg)
+                # keep the slot so the scale factors stay with their loads
+                load_id2 = []
             load_ids2.append(load_id2)
         self.load_ids_ref = load_ids2
 
@@ -471,10 +472,9 @@ class GRAV(BaseCard):
         """
         sid = data[0]
         cid = data[1]
-        unused_a = data[2]
+        scale = data[2]
         N = np.array(data[3:6])
         mb = data[6]
-        scale = 1.
         assert len(data) == 7
         return GRAV(sid, scale, N, cid=cid, mb=mb, comment=comment)
 
@@ -508,10 +508,14 @@ class GRAV(BaseCard):
         return coord_id(self.cid_ref, self.cid)
 
     def GravityVector(self) -> np.ndarray:
-        """returns the gravity vector in absolute coordinates"""
+        """
+        Returns the acceleration vector ``A * N`` in the basic frame.
+
+        Per QRG GRAV remark 1, ``|a| = A * |N|`` (N is not normalized).
+        Previously the CID=0 branch returned N without the A scale.
+        """
         if self.Cid() == 0:
-            return self.N
-        ## TODO: shouldn't be scaled by the ???
+            return self.scale * self.N
         p = self.cid_ref.transform_vector_to_global(self.N)
         return self.scale * p
 
@@ -643,10 +647,11 @@ class ACCEL(BaseCard):
         j = 0
         nfields = len(card)
         while i < nfields:
-            #raise NotImplementedError('ACCEL-line 2')
+            if card.field(i) is None and (i + 1 >= nfields or card.field(i + 1) is None):
+                i += 2
+                continue
             loc = double(card, i, 'loc%d' % j)
-            val = double(card, i, 'loc%d' % j)
-            #print('i=%s j=%s len=%s loc=%s val=%s' % (i, j, len(card), loc, val))
+            val = double(card, i + 1, 'val%d' % j)
             locs.append(loc)
             vals.append(val)
             j += 1
@@ -2061,7 +2066,7 @@ class PLOAD1(Load):
             the default for x2 is x1
         p1 / p2 : float / float
             the magnitude of the load at x1 and x2
-            the default for p2 is p1
+            the default for p2 is p1 (a blank P2 field on a deck is 0.0)
         comment : str; default=''
             a comment for the card
 
@@ -2113,7 +2118,9 @@ class PLOAD1(Load):
         x1 = double(card, 5, 'x1')
         p1 = double(card, 6, 'p1')
         x2 = double_or_blank(card, 7, 'x2', x1)
-        p2 = double_or_blank(card, 8, 'p2', p1)
+        # Nastran (verified on NX: models/unit/pload4/pload1.bdf) treats a
+        # blank P2 as 0.0, not P1; this differs from the PLOAD1(...) default
+        p2 = double_or_blank(card, 8, 'p2', 0.0)
         assert len(card) <= 9, f'len(PLOAD1 card) = {len(card):d}\ncard={card}'
         return PLOAD1(sid, eid, load_type, scale, x1, p1, x2, p2, comment=comment)
 

@@ -135,6 +135,7 @@ class OP2Common(Op2Codes, F06Writer):
         #: FEMAP is picky when loading results from versions that didn't have them,
         #: so we now store the version to help write op2s better
         self._nastran_revision = None
+        self._op2_subcase_cache: set = set()
 
         # sets the element mapper
         #self.get_element_type(33)
@@ -152,6 +153,13 @@ class OP2Common(Op2Codes, F06Writer):
                 self.subcase = self.case_control_deck.create_new_subcase(self.isubcase)
             else:
                 self.subcase = self.case_control_deck.subcases[self.isubcase]
+                key = (id(self.case_control_deck), self.isubcase, word,
+                       self.table_name, self.table_code, self.format_code,
+                       self.sort_code, self.device_code, self.data_code.get('s_code'),
+                       self.thermal, self.title, self.subtitle, self.label)
+                if key in self._op2_subcase_cache:
+                    return
+                self._op2_subcase_cache.add(key)
 
             # TODO: LOAD, RANDOM
             self.subcase.add_op2_data(self.data_code, word, self.log)
@@ -317,7 +325,8 @@ class OP2Common(Op2Codes, F06Writer):
         self.result_type = result_type
 
     def _set_times_dtype(self) -> None:
-        self.data_code['_times_dtype'] = 'float32'
+        # times/freqs/... follow the file precision (float64 in a 64-bit OP2)
+        self.data_code['_times_dtype'] = 'float32' if self.size == 4 else 'float64'
         ## if self.analysis_code == 1:   # statics / displacement / heat flux
         ##     pass # static doesn't have a type
         ## elif self.analysis_code == 2:  # real eigenvalues
@@ -702,7 +711,10 @@ class OP2Common(Op2Codes, F06Writer):
                 #raise NotImplementedError(msg)
 
         if keys not in mapper:
-            log.warning(f'skipping {self.table_name} keys={str(keys)}')
+            msg = f'skipping {self.table_name} keys={str(keys)}'
+            if getattr(self, 'stop_on_unparsed_geom_card', False):
+                raise NotImplementedError(msg)
+            log.warning(msg)
             return n
         try:
             name, func = mapper[keys]
@@ -1048,8 +1060,8 @@ class OP2Common(Op2Codes, F06Writer):
             n = nnodes * ntotal
             itotal2 = obj.itotal + nnodes
             #print('ndata=%s n=%s nnodes=%s' % (ndata, n, nnodes))
-            ints = np.frombuffer(data, dtype=self.idtype).reshape(nnodes, 8)
-            floats = np.frombuffer(data, dtype=self.fdtype).reshape(nnodes, 8)
+            ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8)
             obj._times[obj.itime] = dt
             #self.node_gridtype[self.itotal, :] = [node_id, grid_type]
             #self.data[self.itime, self.itotal, :] = [v1, v2, v3, v4, v5, v6]
@@ -1109,13 +1121,13 @@ class OP2Common(Op2Codes, F06Writer):
             itotal2 = itotal + nnodes
 
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=self.idtype).reshape(nnodes, 8)
+                ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
                 nids = ints[:, 0] // 10
                 assert nids.min() > 0, nids.min()
                 obj.node_gridtype[itotal:itotal2, 0] = nids
                 obj.node_gridtype[itotal:itotal2, 1] = ints[:, 1].copy()
 
-            floats = np.frombuffer(data, dtype=self.fdtype).reshape(nnodes, 8)
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8)
             obj.data[obj.itime, obj.itotal:itotal2, 0] = floats[:, 2].copy()
             assert np.abs(floats[:, 3:]).max() == 0, '%s is not a scalar result...' % obj.__class__.__name__
             obj._times[itime] = dt
@@ -1156,14 +1168,14 @@ class OP2Common(Op2Codes, F06Writer):
             itotal = obj.itotal
             itotal2 = itotal + nnodes
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=self.idtype).reshape(nnodes, 8)
+                ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
                 #nids = ints[:, 0] // 10
                 nids = np.ones(nnodes, dtype='int32') * eid
                 assert nids.min() > 0, nids.min()
                 obj.node_gridtype[itotal:itotal2, 0] = nids
                 obj.node_gridtype[itotal:itotal2, 1] = ints[:, 1].copy()
 
-            floats = np.frombuffer(data, dtype=self.fdtype).reshape(nnodes, 8).copy()
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8).copy()
             obj._times[itime] = floats[:, 0]
             obj.data[obj.itime, itotal:itotal2, :] = floats[:, 2]
             assert np.abs(floats[:, 3:]).max() == 0, '%s is not a scalar result...' % obj.__class__.__name__
@@ -1173,16 +1185,17 @@ class OP2Common(Op2Codes, F06Writer):
             assert nnodes > 0
 
             flag = 'freq/dt/mode'
-            s = Struct(self._endian + self._analysis_code_fmt + b'i6f')
+            ntotal = 32 * self.factor
+            s = Struct(self._endian + mapfmt(self._analysis_code_fmt + b'i6f', self.size))
             assert eid > 0, self.code_information()
             for unused_inode in range(nnodes):
-                edata = data[n:n+32]
+                edata = data[n:n+ntotal]
                 out = s.unpack(edata)
                 (dt, grid_type, tx) = out[:3]
                 if self.is_debug_file:
                     self.binary_debug.write('  %s=%i; %s\n' % (flag, dt, str(out)))
                 obj.add_sort2(dt, eid, grid_type, tx)
-                n += 32
+                n += ntotal
         return n
 
     def _read_real_table_static(self, data, is_vectorized, nnodes,
@@ -1317,7 +1330,9 @@ class OP2Common(Op2Codes, F06Writer):
             else:
                 assert analysis_code_fmt == b'f'
                 times = floats[:, 0]
-            obj._times = times
+            itotal = obj.itotal
+            itotal2 = itotal + len(times)
+            obj._times[itotal:itotal2] = times
 
     def _read_complex_table_sort1_mag(self, data, is_vectorized, nnodes, result_name, flag):
         if self.is_debug_file:
@@ -1584,15 +1599,18 @@ class OP2Common(Op2Codes, F06Writer):
                         msg += '%s\n' % str(self.obj)
                         msg += '\nIf this is not correct, check if the data code was applied on the object'
                         raise MultipleSolutionNotImplementedError(msg)
-                try:
-                    data_codei = copy.deepcopy(self.data_code)
-                except Exception:
-                    print("self.data_code =", self.data_code)
-                    raise
-                assert 'table_name' in data_codei
-                assert data_codei['table_name'] is not None, data_codei
-                self.obj.update_data_code(data_codei)
-                assert self.obj.table_name is not None, self.data_code
+                if (not self.obj.data_code or
+                        self.data_code['nonlinear_factor'] != self.obj.data_code['nonlinear_factor']):
+                    data_codei = self.data_code.copy()
+                    for _k in ('data_names', 'stress_bits', 'thermal_bits'):
+                        if _k in data_codei and isinstance(data_codei[_k], list):
+                            data_codei[_k] = data_codei[_k].copy()
+                    if 'sort_bits' in data_codei:
+                        data_codei['sort_bits'] = copy.copy(data_codei['sort_bits'])
+                    assert 'table_name' in data_codei
+                    assert data_codei['table_name'] is not None, data_codei
+                    self.obj.update_data_code(data_codei)
+                    assert self.obj.table_name is not None, self.data_code
             else:
                 #if 'element_name' in self.data_code:
                     #print('code not in object', self.data_code['element_name'])
@@ -1671,6 +1689,7 @@ class OP2Common(Op2Codes, F06Writer):
                 self.table_name, self.table_code, msg, self.code_information())
             raise NotImplementedError(msg)
 
+        # raise NotImplementedError(self.code_information())
         if self.warn_on_op2_missed_table:
             if msg != self._last_comment:
                 #print(self.code_information())
@@ -2323,7 +2342,7 @@ class OP2Common(Op2Codes, F06Writer):
             #self.fdtype8 = np.dtype(self._uendian + 'f4')
             #self.idtype8 = np.dtype(self._uendian + 'i4')
 
-            self.log.warning('64-bit precision is poorly supported')
+            # self.log.warning('64-bit precision is poorly supported')
             #raise NotImplementedError('64-bit precision is not supported')
             self.struct_q = Struct(self._endian + b'q')
             self.struct_16s = Struct(self._endian + b'16s')

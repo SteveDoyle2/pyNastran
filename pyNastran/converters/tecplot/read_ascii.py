@@ -1,3 +1,4 @@
+import re
 from typing import Optional, Any, cast
 import numpy as np
 from cpylog import SimpleLogger
@@ -72,6 +73,17 @@ def read_header_lines(lines: list[str], iline: int, line: str,
 
         uline = line.upper()
         uline2 = uline.replace(' ', '')
+        if uline2 == 'TEXT':
+            # TEXT annotation record; skip it until the next record
+            # TODO: support GEOMETRY records (they have numeric data lines)
+            active_key = 'TEXT'
+            line = lines[iline].strip()
+            iline += 1
+            continue
+        elif active_key == 'TEXT' and not uline2.startswith(('ZONE', 'VARIABLES', 'TITLE=')):
+            line = lines[iline].strip()
+            iline += 1
+            continue
         if 'TITLE=' in uline2:
             title_line += line
             vars_found.append('TITLE')
@@ -96,7 +108,9 @@ def read_header_lines(lines: list[str], iline: int, line: str,
                 active_key = 'ZONE'
 
         #print(active_key, line)
-        if active_key in ['ZONE', 'VARIABLES']:
+        if active_key == 'ZONE':
+            header_lines.append(_add_missing_zone_separators(line.strip()))
+        elif active_key == 'VARIABLES':
             header_lines.append(line.strip())
         #if len(vars_found) == 5:
             #break
@@ -113,6 +127,19 @@ def read_header_lines(lines: list[str], iline: int, line: str,
     #print("variables_line = %r" % variables_line)
 
     return iline, title_line, header_lines, line
+
+def _add_missing_zone_separators(line: str) -> str:
+    """
+    Adds a comma between a value and the next keyword when the separator
+    is missing (outside of quotes).
+
+    'Zone I=    17, J=    17K=     1, F=POINT'
+    -> 'Zone I=    17, J=    17, K=     1, F=POINT'
+    """
+    words = line.split('"')
+    for i in range(0, len(words), 2):
+        words[i] = re.sub(r'(\d)([A-Za-z]+\s*=)', r'\1, \2', words[i])
+    return '"'.join(words)
 
 def header_lines_to_header_dict_alt(title_line: str, header_lines: list[str],
                                     variables: list[str], log: SimpleLogger):
@@ -303,7 +330,8 @@ def header_lines_to_header_dict(title_line: str, header_lines: list[str],
                 # the key is not "ZONE T" or "ZONE E"
                 # ZONE is a flag, T is title, E is number of elements
                 ukey = ukey[5:].strip()
-                headers_dict['NAME'] = ''.join(sline[1:]).strip('\"\\')
+                if ukey == 'T':
+                    headers_dict['NAME'] = ''.join(sline[1:]).strip('\"\\')
 
             value = [val.strip() for val in sline[1:]]
             if len(value) == 1:
@@ -344,7 +372,7 @@ def header_lines_to_header_dict(title_line: str, header_lines: list[str],
                 #   'DT', 'SOLUTIONTIME', 'STRANDID', # tecplot 360 specific things not supported
                 allowed_keys = ['VARIABLES', 'T', 'ZONETYPE', 'DATAPACKING', # 'TITLE',
                                 'N', 'E', 'F', 'DT', 'SOLUTIONTIME', 'STRANDID',
-                                'I', 'J', 'K',]
+                                'I', 'J', 'K', 'VARLOCATION']
                 assert ukey in allowed_keys, 'ukey=%r; allowed=[%s]' % (ukey, ', '.join(allowed_keys))
             parse = False
     log.debug(f'headers_dict = {headers_dict}')
@@ -364,9 +392,16 @@ def split_headers(headers_in: str, log: SimpleLogger) -> list[str]:
     ichar = 0
     nchars = len(headers_in)
     word = ''
+    paren_depth = 0
     while ichar < nchars:
         char = headers_in[ichar]
-        if char == ',':
+        if char in '()':
+            # VARLOCATION=([1, 2]=NODAL,[3]=CELLCENTERED) has commas
+            # that don't separate headers
+            paren_depth += 1 if char == '(' else -1
+            word += char
+            ichar += 1
+        elif char == ',' and paren_depth == 0:
             #print(f'adding word = {word!r}')
             headers.append(word.strip())
             word = ''
@@ -621,7 +656,16 @@ def read_zonetype(log: SimpleLogger,
         raise NotImplementedError(zone_type)
 
     sline = split_line(line.strip())
-    if zone_type in ('FEBRICK', 'FETETRAHEDRON'):
+    if is_unstructured and 'VARLOCATION' in headers_dict:
+        if data_packing != 'BLOCK':
+            # Tecplot only allows CELLCENTERED variables with BLOCK
+            raise NotImplementedError(f'VARLOCATION requires DATAPACKING=BLOCK; '
+                                      f'data_packing={data_packing!r}')
+        is_cell_centered = parse_varlocation(headers_dict['VARLOCATION'], nresults)
+        iline, line, sline, xyz_results, element_data = read_fe_block_varlocation(
+            lines, iline, sline, is_cell_centered, nnodesi, nelementsi)
+        zone.element_data = element_data
+    elif zone_type in ('FEBRICK', 'FETETRAHEDRON'):
         if data_packing == 'POINT':
             for inode in range(nnodesi):
                 if inode == 0:
@@ -646,8 +690,13 @@ def read_zonetype(log: SimpleLogger,
         else:
             raise NotImplementedError(data_packing)
     elif zone_type in ('FEPOINT', 'FEQUADRILATERAL', 'FETRIANGLE'):
-        iline, line, sline = _read_zonetype_fe(
-            iline, line, lines, nnodesi, xyz_results)
+        if data_packing == 'BLOCK':
+            iline, line, sline = read_zone_block(
+                lines, iline, xyz_results, nresults, zone_type,
+                sline, nnodesi, log)
+        else:
+            iline, line, sline = _read_zonetype_fe(
+                iline, line, lines, nnodesi, xyz_results)
 
     elif zone_type == 'POINT':
         nvars = len(zone.variables)
@@ -825,6 +874,101 @@ def read_zone_block(lines: list[str], iline: int,
     # setup
     #iline, line, sline = get_next_sline(lines, iline)
     return iline, line, sline
+
+def parse_varlocation(varlocation: str, nvars: int) -> np.ndarray:
+    """
+    Parses a VARLOCATION value into a cell-centered flag per variable.
+
+    Parameters
+    ----------
+    varlocation : str
+        the value of the VARLOCATION header
+        (e.g., '([1, 2, 3]=NODAL,[4-6]=CELLCENTERED)')
+    nvars : int
+        the number of variables
+
+    Returns
+    -------
+    is_cell_centered : (nvars,) bool np.ndarray
+        True if the variable is CELLCENTERED; False if NODAL
+
+    Notes
+    -----
+    Variable ids are 1-based and may be ranges (e.g., 3-7).
+    Variables that aren't listed are NODAL (the Tecplot default).
+    """
+    is_cell_centered = np.zeros(nvars, dtype='bool')
+    matches = re.findall(r'\[([^\]]*)\]\s*=\s*(\w+)', varlocation)
+    if len(matches) == 0:
+        raise ValueError(f'cannot parse VARLOCATION={varlocation!r}')
+    for ids_str, location in matches:
+        location = location.upper()
+        if location not in {'NODAL', 'CELLCENTERED'}:
+            raise ValueError(f'location={location!r} must be NODAL or CELLCENTERED; '
+                             f'VARLOCATION={varlocation!r}')
+        for word in ids_str.replace(',', ' ').split():
+            if '-' in word:
+                id1, id2 = word.split('-')
+                ivars = range(int(id1), int(id2) + 1)
+            else:
+                ivars = [int(word)]
+            for ivar in ivars:
+                if not 1 <= ivar <= nvars:
+                    raise ValueError(f'variable {ivar} is out of range [1, {nvars}]; '
+                                     f'VARLOCATION={varlocation!r}')
+                is_cell_centered[ivar - 1] = (location == 'CELLCENTERED')
+    return is_cell_centered
+
+
+def read_fe_block_varlocation(lines: list[str], iline: int, sline: list[str],
+                              is_cell_centered: np.ndarray,
+                              nnodes: int, nelements: int,
+                              ) -> tuple[int, Optional[str], Optional[list[str]],
+                                         np.ndarray, np.ndarray]:
+    """
+    Reads an unstructured BLOCK zone with NODAL and CELLCENTERED variables.
+
+    Each NODAL variable has nnodes values and each CELLCENTERED variable has
+    nelements values, written in variable order.
+
+    Returns
+    -------
+    iline, line, sline : the first line of element connectivity
+    nodal_data : (nnodes, nnodal) float np.ndarray
+    element_data : (nelements, ncell) float np.ndarray
+
+    Notes
+    -----
+    The Zone stores nodal data in zone_data and cell-centered data in
+    element_data, so the CELLCENTERED variables must come after the NODAL
+    variables (this is what Zone.write_unstructured_zone writes).
+    """
+    nvars = len(is_cell_centered)
+    ncell = int(is_cell_centered.sum())
+    nnodal = nvars - ncell
+    # TODO: support CELLCENTERED variables before NODAL variables
+    #       (requires reordering zone.variables)
+    if not np.all(is_cell_centered[nnodal:]):
+        raise NotImplementedError(f'CELLCENTERED variables must come after the NODAL '
+                                  f'variables; is_cell_centered={is_cell_centered.tolist()}')
+
+    nvalues = nnodal * nnodes + ncell * nelements
+    values: list[str] = []
+    line = None
+    while len(values) < nvalues:
+        if sline is None:
+            raise RuntimeError(f'unexpected end of file; read {len(values)} of {nvalues} values')
+        values.extend(sline)
+        iline, line, sline = get_next_sline(lines, iline)
+    if len(values) != nvalues:
+        raise RuntimeError(f'expected {nvalues} values; found {len(values)} '
+                           '(the element connectivity must start on a new line)')
+
+    data = np.array(values, dtype='float64')
+    nodal_data = data[:nnodal * nnodes].reshape(nnodal, nnodes).T
+    element_data = data[nnodal * nnodes:].reshape(ncell, nelements).T
+    return iline, line, sline, nodal_data, element_data
+
 
 def read_unstructured_elements(lines: list[str], iline: int, sline: list[str],
                                elements: np.ndarray,

@@ -12,7 +12,7 @@ from pyNastran.bdf.cards.elements.solid import (
 )
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.mass_properties import (
-    mass_properties, mass_properties_nsm)  #mass_properties_breakdown
+    mass_properties, mass_properties_nsm, mass_properties_breakdown)
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
 
 
@@ -551,7 +551,7 @@ class TestSolids(unittest.TestCase):
         sum_loads(21, [0., 5., 0.])
         sum_loads(22, [-5., 0., -5.])
         sum_loads(23, [0., -5., -5.])
-        sum_loads(24, [-5., 0., 0.])
+        sum_loads(24, [5., 0., 0.])  # face 40-10-50 is on x=0; outward -x, so pressure pushes +x
 
         with self.assertRaises(RuntimeError):
             sum_loads(31, [0., 5., 0.])
@@ -657,6 +657,83 @@ class TestSolids(unittest.TestCase):
         elem = model.elements[eid]
         assert elem.Mass() > 0, elem.Mass()
         save_load_deck(model)
+
+    def test_solid_volume_skewed(self):
+        """
+        The volume of a skewed solid is the area of the base times the height,
+        not times the slanted distance between the centroids of the faces.
+        """
+        base = [[0., 0., 0.], [3., 0., 0.], [3., 2., 0.], [0., 2., 0.]]
+        top = [[x + 4., y + 1., 5.] for x, y, unused_z in base]
+        volume = 3. * 2. * 5.
+
+        # the frustum has a 1.5 x 1. top
+        frustum = [[x / 2. + 4., y / 2. + 1., 5.] for x, y, unused_z in base]
+        volume_frustum = 5. / 3. * (6. + 1.5 + (6. * 1.5) ** 0.5)
+        volume_wedge_frustum = volume_frustum / 2.
+
+        elements = [
+            ('CHEXA', base + top, 20, volume),
+            ('CPENTA', base[:3] + top[:3], 15, volume / 2.),
+            ('CPYRAM', base + top[:1], 13, volume / 3.),
+            ('CHEXA', base + frustum, 20, volume_frustum),
+            ('CPENTA', base[:3] + frustum[:3], 15, volume_wedge_frustum),
+        ]
+        rho = 0.1
+        for etype, xyz, nnodes_quadratic, volume_expected in elements:
+            for is_quadratic in (False, True):
+                model = BDF(debug=None)
+                model.add_mat1(1, 3.0e7, None, 0.3, rho=rho)
+                model.add_psolid(1, 1)
+                for nid, xyzi in enumerate(xyz, start=1):
+                    model.add_grid(nid, xyzi)
+                nids = list(range(1, len(xyz) + 1))
+                if is_quadratic:
+                    nids += [None] * (nnodes_quadratic - len(nids))
+                add_element = getattr(model, 'add_' + etype.lower())
+                elem = add_element(1, 1, nids)
+                model.cross_reference()
+
+                msg = f'{etype} is_quadratic={is_quadratic}'
+                mass_expected = rho * volume_expected
+                assert np.allclose(elem.Volume(), volume_expected), msg
+                assert np.allclose(elem.centroid_mass()[1], mass_expected), msg
+                for func in (mass_properties, mass_properties_nsm, mass_properties_breakdown):
+                    mass = func(model)[0]
+                    assert np.allclose(mass, mass_expected), f'{msg} {func.__name__}'
+
+    def test_solid_volume_warped(self):
+        """compares the volume of solids with warped faces to 2x2x2 Gauss integration"""
+        xyz = np.array([
+            [0., 0., 0.], [2., 0.1, 0.3], [2.2, 1.7, -0.2], [-0.3, 1.5, 0.1],
+            [0.2, -0.2, 1.1], [1.9, 0.2, 0.8], [2.4, 1.8, 1.3], [0.1, 1.4, 0.9],
+        ])
+        signs = np.array([
+            [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+            [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1],
+        ])
+        # the CPENTA and CPYRAM are collapsed hexas
+        for etype, inodes, ihexa in [
+                ('CHEXA', [0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7]),
+                ('CPENTA', [0, 1, 2, 4, 5, 6], [0, 1, 2, 2, 4, 5, 6, 6]),
+                ('CPYRAM', [0, 1, 2, 3, 4], [0, 1, 2, 3, 4, 4, 4, 4])]:
+            volume_expected = 0.
+            for point in signs / 3. ** 0.5:
+                terms = 1. + signs * point
+                dshape = signs / 8. * np.column_stack([
+                    terms[:, 1] * terms[:, 2],
+                    terms[:, 0] * terms[:, 2],
+                    terms[:, 0] * terms[:, 1]])
+                volume_expected += np.linalg.det(dshape.T @ xyz[ihexa])
+
+            model = BDF(debug=None)
+            model.add_mat1(1, 3.0e7, None, 0.3)
+            model.add_psolid(1, 1)
+            for inode in inodes:
+                model.add_grid(inode + 1, xyz[inode])
+            elem = getattr(model, 'add_' + etype.lower())(1, 1, [i + 1 for i in inodes])
+            model.cross_reference()
+            assert np.allclose(elem.Volume(), volume_expected), etype
 
     def check_solid(self, model, eid, etype, pid, ptype, mid, mtype, nsm, rho, volume):
         """checks that various solid methods work"""

@@ -38,7 +38,7 @@ from pyNastran.bdf.bdf_interface.subcase.cards import (
     #A2GG, B2PP, K2PP, M2PP,      # complex
     #K42GG, # real
     MATRIX_MAP,
-    EXTSEOUT, WEIGHTCHECK, GROUNDCHECK,
+    EXTSEOUT, FLSTCNT, WEIGHTCHECK, GROUNDCHECK,
     MODCON, SET, SETMC,  # AXISYMMETRIC,
     #INT_CARD_DICT, INT_CARD_NAMES,
     #INTSTR_CARD_DICT, INTSTR_CARD_NAMES,
@@ -786,14 +786,20 @@ def verify_card(key: int, value: Any, options: Any, line: str) -> None:
         assert value2 > 0, 'line=%r is invalid; value=%r must be greater than 0.' % (line, value2)
 
 
+
+def _first_equals_in_parens(line: str) -> bool:
+    """True for ``NAME(KEY=VALUE,...)=VALUE`` (the first '=' is inside the parentheses)."""
+    iparen = line.find('(')
+    return 0 <= iparen < line.find('=') < line.find(')')
+
 def verify_card2(key, value, options, line):
     """Make sure there are no obvious errors"""
     # this is purposely made overly strict to catch all the cases
     int_cards = [
-        'SPC', 'MPC', 'TRIM', 'FMETHOD', 'METHOD', 'LOAD',
+        'SPC', 'MPC', 'TRIM', 'FMETHOD', 'METHOD', 'METHOD(FLUID)', 'LOAD',
         'SUPORT', 'SUPORT1', 'TEMPERATURE(INITIAL)', 'TEMPERATURE(LOAD)',
         'DLOAD', 'MFLUID', 'CLOAD', 'NLPARM', 'CMETHOD',
-        'FREQUENCY', 'TSTEP', 'TSTEPNL', 'SDAMPING', 'DESOBJ',
+        'FREQUENCY', 'TSTEP', 'TSTEPNL', 'SDAMPING', 'SDAMPING(FLUID)', 'DAMPING', 'DAMPING(FLUID)', 'DESOBJ',
         'TEMPERATURE(INIT)', 'RANDOM', 'DESSUB', 'ADAPT', 'MAXLINES',
         'TFL', 'DESGLB', 'SMETHOD', 'DYNRED', 'GUST', 'TEMPERATURE(MATE)',
         'OTIME', 'NONLINEAR', 'AUXM', 'IC', 'BC', 'OUTRCV', 'DIVERG',
@@ -833,7 +839,7 @@ def verify_card2(key, value, options, line):
         'B2GG', 'B2PP', 'AESYMXZ', 'TEMP', 'DSAPRT', 'MEFFMASS',
         'MAXMIN', 'RESVEC', 'MODESELECT', 'RIGID', 'TCURVE',
         'SUPER', 'MAXI DEFO', 'P2G',
-        'EXTSEOUT', 'FLSTCNT PREFDB', 'AESYMXY',
+        'EXTSEOUT', 'AESYMXY',
         'DSYM',
     ]
     all_none_cards = [
@@ -1082,17 +1088,13 @@ def parse_entry(lines: list[str],
         value = obj.value
         param_type = 'SET-type'
     elif line_upper.startswith('SETMC ') and equals_count == 1:
+        # SETMC entries are response labels (ACCE/99(T3)), not integers, so
+        # keep the object (SETMC.write) instead of the numeric SET-type path
         obj = SETMC.add_from_case_control(line_upper, lines, i)
-        #if 0:
-            #key = obj.key
-            #options = None
-            #value = obj
-            #param_type = 'OBJ-type'
-        #else:
-        key: str = value.key
-        options: list[int] = obj.set_id
-        value: int = obj.value
-        param_type = 'SET-type'
+        key: str = obj.key
+        options = None
+        value = obj
+        param_type = 'OBJ-type'
 
     #elif line_upper.startswith(CHECK_CARD_NAMES) and self.use_card_dict:
         #if '(' in line:
@@ -1171,6 +1173,16 @@ def parse_entry(lines: list[str],
         obj = EXTSEOUT.add_from_case_control(line_upper.strip())
         value = obj
         key = obj.type
+    elif line_upper.startswith('FLSTCNT'):
+        # FLSTCNT ACOUT=RMS, PREFDB=2.0E-5 (space/comma separated; may be
+        # continued); used to fall into the raw catch-all (key='') and
+        # overwrite other lines (e.g., SOL)
+        options = None
+        param_type = 'OBJ-type'
+        obj = FLSTCNT.add_from_case_control(' '.join(linei.strip() for linei in lines))
+        value = obj
+        key = obj.type
+        i = len(lines) - 1
     elif line_upper.startswith('WEIGHTCHECK'):
         options = None
         param_type = 'OBJ-type'
@@ -1261,6 +1273,16 @@ def parse_entry(lines: list[str],
         else:
             raise NotImplementedError('key=%r value=%r line=%r' % (key, value, line))
 
+    elif (equals_count == 1 and _first_equals_in_parens(line)
+          and line.rstrip().endswith(')')):
+        # ACPOWER(GROUP=5) / INPOWER(FACES=6,PRINT): the only '=' is inside the
+        # parentheses and there is no '= value' (YES is the NX default); stored
+        # like the no-'=' form ACPOWER(PRINT).  Used to be split into
+        # key='ACPOWER(GROUP' and written back as 'ACPOWER(GROUP) = 5)'
+        key = line_upper.strip()
+        value = line.strip()
+        options = None
+        param_type = 'KEY-type'
     elif equals_count == 1:  # STRESS
         if '=' in line:
             (key, value) = line_upper.strip().split('=')
@@ -1292,7 +1314,10 @@ def parse_entry(lines: list[str],
         key = update_param_name(key)
         verify_card(key, value, options, line)
         assert key.upper() == key, key
-    elif equals_count > 2 and '(' in line and 'FLSPOUT' not in line:
+    elif ((equals_count > 2 or (equals_count == 2 and _first_equals_in_parens(line))) and
+          '(' in line and 'FLSPOUT' not in line):
+        # ACPOWER(AMLREG=ALL,PRINT)=YES / TRPOWER(GROUP=5)=ALL have 2 '='
+        # and used to fall into the raw catch-all (key='')
         #GROUNDCHECK(PRINT,SET=(G,N,N+AUTOSPC,F,A),DATAREC=NO)=YES
         #print('****', lines)
         assert len(lines) == 1, lines

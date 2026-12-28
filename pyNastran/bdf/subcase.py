@@ -16,10 +16,10 @@ from pyNastran.bdf.bdf_interface.subcase.utils import (
 INT_CARDS = (
     # these are cards that look like:
     #    LOAD = 6
-    'SPC', 'MPC', 'TRIM', 'FMETHOD', 'METHOD', 'LOAD',
+    'SPC', 'MPC', 'TRIM', 'FMETHOD', 'METHOD', 'METHOD(FLUID)', 'LOAD',
     'SUPORT', 'SUPORT1', 'TEMPERATURE(INITIAL)', 'TEMPERATURE(LOAD)',
     'DLOAD', 'MFLUID', 'CLOAD', 'NLPARM', 'CMETHOD',
-    'FREQUENCY', 'TSTEP', 'TSTEPNL', 'SDAMPING', 'DESOBJ',
+    'FREQUENCY', 'TSTEP', 'TSTEPNL', 'SDAMPING', 'SDAMPING(FLUID)', 'DAMPING', 'DAMPING(FLUID)', 'DESOBJ',
     'TEMPERATURE(INIT)', 'RANDOM', 'DESSUB', 'ADAPT', 'MAXLINES',
     'TFL', 'DESGLB', 'SMETHOD', 'DYNRED', 'GUST', 'TEMPERATURE(MATE)',
     'OTIME', 'NONLINEAR', 'AUXM', 'IC', 'BC', 'OUTRCV', 'DIVERG',
@@ -261,7 +261,7 @@ class Subcase:
         elif table_name in ['RAREATC', 'RARCONS']:
             self.add('SPCFORCES', 'ALL', options, 'STRESS-type')
 
-        elif table_name in ['OPHIG', 'BOPHIG', 'BOPHIGF']:
+        elif table_name in ['OPHIG', 'BOPHIG', 'BOPHIGF', 'BOPHIGS']:
             if table_code == 7:
                 self.add('ANALYSIS', 'HEAT', [], 'KEY-type')
             else:
@@ -291,12 +291,12 @@ class Subcase:
             else:
                 self._write_op2_error_msg(log, msg, data_code)
 
-        elif table_name in ['OQG1', 'OQG2', 'OQGV1']:
+        elif table_name in ['OQG1', 'OQG2', 'OQGV1', 'OQP1']:  # OQP1: response spectrum SPCF
             if table_code == 3:
                 self.add('SPCFORCES', 'ALL', options, 'STRESS-type')
             else:
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OEF1X', 'OEF1', 'DOEF1', 'RAFCONS', 'RAFEATC']:
+        elif table_name in ['OEF1X', 'OEF1XMC', 'OEF1', 'DOEF1', 'RAFCONS', 'RAFEATC']:
             if table_code in [4]:
                 self.add('FORCE', 'ALL', options, 'STRESS-type')
             else:
@@ -376,14 +376,14 @@ class Subcase:
                 self.add('MPCFORCES', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OGPFB1', 'RAGCONS', 'RAGEATC']:
+        elif table_name in ['OGPFB1', 'OGPFB2', 'RAGCONS', 'RAGEATC']:
             if table_code == 19:
                 self.add('GPFORCE', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
 
         # stress
-        elif table_name in ['OES1', 'OES1X', 'OES1X1', 'OES1C', 'OESCP',
+        elif table_name in ['OES1', 'OES1X', 'OES1XMC', 'OES1X1', 'OES1C', 'OESCP',
                             'OESNL2', 'OESNLXD', 'OESNLXR', 'OESNLBR', 'OESTRCP',
                             'OESVM1', 'OESVM1C', 'OESNL1X',
                             'OESNLXR2', 'RASCONS', 'RASEATC', 'OESNLBR2', 'OES1A']:
@@ -393,7 +393,7 @@ class Subcase:
                 self.add('STRESS', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OES2', 'OES2C', 'OESVM2', ]:
+        elif table_name in ['OES2', 'OES2C', 'OESVM2', 'OESVM2C']:
             options.append('SORT2')
             if table_code == 5:
                 self.add('STRESS', 'ALL', options, 'STRESS-type')
@@ -430,13 +430,13 @@ class Subcase:
                 self._write_op2_error_msg(log, msg, data_code)
 
         # strain
-        elif table_name in ['OSTR1X', 'OSTR1C', 'OSTR1', 'RAECONS', 'RAEEATC']:
+        elif table_name in ['OSTR1X', 'OSTR1XMC', 'OSTR1C', 'OSTR1', 'RAECONS', 'RAEEATC']:
             assert data_code['is_strain_flag'] is True, data_code
             if table_code == 5:
                 self.add('STRAIN', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OSTRVM1', 'OSTRVM1C', 'OSTRVM2']:
+        elif table_name in ['OSTRVM1', 'OSTRVM1C', 'OSTRVM2', 'OSTRVM2C']:
             #assert data_code['is_stress_flag'] == True, data_code
             if table_code == 5:
                 self.add('STRAIN', 'ALL', options, 'STRESS-type')
@@ -619,7 +619,10 @@ class Subcase:
         value, options = self.get_parameter(param_name, msg=msg, obj=obj)
         if not isinstance(value, integer_types):
             raise TypeError(f'{param_name!r}={value!r} and is not an integer')
-        if len(options):
+        # METHOD(STRUCTURE) = METHOD (NX QRG METHOD remark 3); same for SDAMPING
+        is_structure = (param_name.upper() in FLUID_KEYS and
+                        [str(option).strip().upper() for option in options] == ['STRUCTURE'])
+        if len(options) and not is_structure:
             raise TypeError(f'{param_name!r}={value!r}; options={options} should be empty; use get_parameter({param_name!r})')
         # if param_name in INT_CARDS:
         #     raise RuntimeError(f'{param_name} is not an integer parameter')
@@ -700,7 +703,8 @@ class Subcase:
         value, options, param_type = self.params[param_name]
         #print('param_name=%r value=%s options=%s param_type=%r' % (
             #param_name, value, options, param_type))
-        if param_type == 'OBJ-type' and not obj:
+        if param_type == 'OBJ-type' and not obj and hasattr(value, 'value'):
+            # keyword cards (e.g., FLSTCNT) have no single value; return the object
             return value.value, options
         return value, options
 
@@ -723,7 +727,8 @@ class Subcase:
             raise TypeError(msg)
 
     def remove_parameter(self, key: str) -> None:
-        if self.has_parameter(key):
+        # has_parameter returns a list ([False] is truthy), so test the dict directly
+        if key in self.params:
             del self.params[key]
         # TODO: warning?
 
@@ -828,7 +833,7 @@ class Subcase:
         >>> subcase._add_data(key, value, options, param_type)
 
         """
-        key = update_param_name(key)
+        key, options = _split_fluid_key(key, options)
         if key == 'ANALYSIS':
             value = _update_analysis_value(value)
 
@@ -1008,11 +1013,15 @@ class Subcase:
         elif param_type == 'KEY-type':
             #print (KEY-TYPE:  %r" % value)
             assert value is not None, param
-            if ',' in value:
+            if ',' in value and len(spaces + value) >= 72:
+                # only wrap when it doesn't fit: INPOWER(FACES=6,PRINT) stays on one line
                 sline = value.split(',')
                 two_spaces = ',\n' + 2 * spaces
                 msgi = spaces + two_spaces.join(sline) + '\n'
-                assert len(msgi) < 68, f'len(msg)={len(msgi)}; msg=\n{msgi}'
+                # wrapped at the commas (case control continuation): each line must fit,
+                # not the whole entry (e.g. MEFFMASS(PLOT,GRID=0,PARTFAC,MEFFM,SUMMARY) = YES)
+                longest = max(len(line) for line in msgi.splitlines())
+                assert longest < 72, f'len(line)={longest}; msg=\n{msgi}'
                 msg += msgi
             else:
                 msgi = spaces + f'{value}\n'
@@ -1192,9 +1201,10 @@ class Subcase:
                         msg = f'error caclulating key; sline={sline}'
                         raise RuntimeError(msg)
 
-                # store the integer ID and the SET-type list
-                set_dict[set_id] = entry
-                set_keys.append(set_id)
+                # store the integer ID and the SET-type list; the key is
+                # part of it, so SET 121 and SETMC 121 don't overwrite each other
+                set_dict[(set_id, key)] = entry
+                set_keys.append((set_id, key))
             else:
                 # only store the entries before the SET cards
                 list_before.append(entry)
@@ -1271,6 +1281,35 @@ def _simplify_set(key: str, value: Any, options: list[Any],
     return key, values2, options, param_type
 
 
+FLUID_KEYS = ('METHOD', 'SDAMPING', 'DAMPING')
+
+
+def _split_fluid_key(key: str, options: list[Any] | None) -> tuple[str, list[Any] | None]:
+    """
+    Standardizes the name (``update_param_name``) and gives the fluid
+    variant of METHOD / SDAMPING its own key.
+
+    METHOD(STRUCTURE) and METHOD(FLUID) (likewise SDAMPING and DAMPING) are separate
+    NX/MSC case control commands that may both be in one subcase
+    (vibro-acoustics). Stored under one key, the second replaced the first,
+    so the fluid one is stored as 'METHOD(FLUID)' / 'SDAMPING(FLUID)' (no
+    options, like 'TEMPERATURE(INITIAL)'), and 'METHOD' keeps the structural
+    method (METHOD = METHOD(STRUCTURE)).
+
+    >>> _split_fluid_key('METH', ['FLUID'])
+    ('METHOD(FLUID)', [])
+    >>> _split_fluid_key('METHOD(FLUID)', [])
+    ('METHOD(FLUID)', [])
+    >>> _split_fluid_key('METHOD', ['STRUCTURE'])
+    ('METHOD', ['STRUCTURE'])
+    """
+    key = update_param_name(key)
+    if (key in FLUID_KEYS and options and len(options) == 1 and
+            str(options[0]).strip().upper() == 'FLUID'):
+        return f'{key}(FLUID)', []
+    return key, options
+
+
 def update_param_name(param_name: str) -> str:
     """
     Takes an abbreviated name and expands it so the user can type DISP or
@@ -1284,6 +1323,10 @@ def update_param_name(param_name: str) -> str:
     .. todo:: not a complete list
     """
     param_name = param_name.strip().upper()
+    if param_name.endswith('(FLUID)'):  # METHOD(FLUID) / SDAMPING(FLUID) have their own key
+        base = update_param_name(param_name[:-len('(FLUID)')])
+        if base in FLUID_KEYS:
+            return f'{base}(FLUID)'
     if param_name.startswith('ACCE'):
         param_name = 'ACCELERATION'
     elif param_name.startswith('DESO'):

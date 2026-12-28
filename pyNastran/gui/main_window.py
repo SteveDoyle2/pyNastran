@@ -5,12 +5,14 @@
 # standard library
 import sys
 import os.path
+import json
 import importlib
+import importlib.metadata
 #import traceback
 import webbrowser
 #webbrowser.open("http://xkcd.com/353/")
 import urllib
-from typing import Optional
+from typing import Optional, Any
 
 from pyNastran import DEV
 from pyNastran.gui.qt_version import qt_version
@@ -37,11 +39,23 @@ from pyNastran import is_pynastrangui_exe
 from pyNastran.gui import SCRIPT_PATH, ICON_PATH
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike2
 from pyNastran.gui.utils.version import check_for_newer_version
-from pyNastran.gui.plugins import plugin_name_to_path
-from pyNastran.gui.formats import NastranIO
+from pyNastran.gui.plugins import (
+    plugin_name_to_path, get_plugin_entry_points,
+    PLUGIN_ENTRY_POINT_GROUP, PLUGIN_BUNDLE_ENTRY_POINT_GROUP)
+from pyNastran.gui.formats import (
+    FormatClassMap, is_format_enabled_by_default, reset_missing_formats)
+from pyNastran.gui.user_formats import (
+    USER_FORMATS_FILENAME, read_user_formats, load_user_format_classes,
+    load_plugin_class)
+from pyNastran.gui.user_tools import (
+    USER_TOOLS_FILENAME, read_user_tools, write_user_tools, load_user_tool_classes)
 from pyNastran.gui.gui_common import GuiCommon
+from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.gui.menus.download import DownloadWindow
 from pyNastran.gui.menus.about.about import AboutWindow
+from pyNastran.gui.menus.user_formats.user_formats import UserFormatsWindow
+from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
+from pyNastran.gui.menus.loaded_plugins import LoadedPluginsWindow
 #try:
     #import pyNastran2
     #ISPY2 = True
@@ -70,6 +84,85 @@ def get_stylesheet():
         #}
         #stylesheet = mapper[qt_version]()
     return stylesheet
+
+
+def get_plugin_states_filename(settings_filename: Optional[str]) -> str:
+    """
+    Gets the persistent plugin states file next to the GUI settings file
+
+    Parameters
+    ----------
+    settings_filename : str; default=None -> ~/pyNastranGUI.json
+        the GUI settings json
+
+    Returns
+    -------
+    plugin_states_filename : str
+        <settings base>_plugins.json (e.g., ~/pyNastranGUI_plugins.json)
+    """
+    if settings_filename is None:
+        settings_filename = os.path.join(os.path.expanduser('~'), 'pyNastranGUI.json')
+    return os.path.splitext(str(settings_filename))[0] + '_plugins.json'
+
+
+def get_disabled_plugins_filename(settings_filename: Optional[str]) -> str:
+    """
+    Gets the turned-off plugins file next to the GUI settings file
+
+    Parameters
+    ----------
+    settings_filename : str; default=None -> ~/pyNastranGUI.json
+        the GUI settings json
+
+    Returns
+    -------
+    disabled_plugins_filename : str
+        <settings base>_disabled_plugins.json
+        (e.g., ~/pyNastranGUI_disabled_plugins.json)
+    """
+    if settings_filename is None:
+        settings_filename = os.path.join(os.path.expanduser('~'), 'pyNastranGUI.json')
+    return os.path.splitext(str(settings_filename))[0] + '_disabled_plugins.json'
+
+
+def read_disabled_plugins(filename: str, log: Optional[SimpleLogger]=None) -> set[str]:
+    """
+    Reads the names of the turned-off plugins
+
+    Parameters
+    ----------
+    filename : str
+        the json file (a list of plugin names)
+    log : SimpleLogger; default=None
+        logs a bad file; None -> silently ignored
+
+    Returns
+    -------
+    disabled_plugins : set[str]
+        the plugin names; {} for a missing/bad file
+    """
+    if not os.path.exists(filename):
+        return set()
+    try:
+        with open(filename, 'r', encoding='utf-8') as json_file:
+            names = json.load(json_file)
+    except (OSError, ValueError) as error:
+        # a bad file must not keep the GUI from opening
+        if log is not None:
+            log.error(f'failed to read the turned-off plugins {filename}; {error}')
+        return set()
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        if log is not None:
+            log.error(f'{filename}: expected a list of plugin names; ignoring it')
+        return set()
+    return set(names)
+
+
+def write_disabled_plugins(filename: str, disabled_plugins: set[str]) -> None:
+    """writes the names of the turned-off plugins (sorted json list)"""
+    with open(filename, 'w', encoding='utf-8') as json_file:
+        json.dump(sorted(disabled_plugins), json_file, indent=4)
+        json_file.write('\n')
 
 
 class MainWindow(GuiCommon, NastranIO):
@@ -117,13 +210,13 @@ class MainWindow(GuiCommon, NastranIO):
 
         # these are in alphabetical order except for Nastran
         # this includes the bedge, surf, ugrid line (listed as AFLR in the gui)
+        # DEV_FORMATS are included, but disabled by default if not DEV
+        # (see the Preferences "Formats" tab)
         fmt_order = [
             # no results unless specified
             'nastran', 'nastran_aero', # results
+            'nastranv', # ['h5nastran', 'nastran2']
         ]
-        if DEV:
-            # fmt_order += ['h5nastran', 'nastran2']
-            fmt_order.append('nastran3')
 
         fmt_order += [
             'abaqus',
@@ -142,9 +235,8 @@ class MainWindow(GuiCommon, NastranIO):
             'avl', # no results
             'vtk',
         ]
-        if DEV:
-            # no results
-            fmt_order.extend(['avus', 'degen_geom', 'obj', 'vrml'])
+        # no results
+        fmt_order.extend(['avus', 'degen_geom', 'obj', 'vrml'])
         #GuiCommon2.__init__(self, fmt_order, html_logging, inputs, parent)
         kwds['inputs'] = inputs
         kwds['fmt_order'] = fmt_order
@@ -158,7 +250,35 @@ class MainWindow(GuiCommon, NastranIO):
         else:  # pragma: no cover
             raise NotImplementedError('qt_version=%r is not supported' % qt_version)
 
-        self.build_fmts(fmt_order, stop_on_failure=False)
+        # the built-in formats; user formats are added on top of these
+        self.base_fmt_order = list(fmt_order)
+        self.user_formats_filename = inputs.get('user_formats_filename', USER_FORMATS_FILENAME)
+        self.user_tools_filename = inputs.get('user_tools_filename', USER_TOOLS_FILENAME)
+        # the plugins from ~/pynastrangui_tools.json (reloadable)
+        self.user_tool_names: list[str] = []
+        # always at the bottom of the Tools menu
+        self.tools_menu_footer: list[str] = ['loaded_plugins', 'user_tools', 'reload_tools']
+        # where each loaded plugin came from (Tools > Loaded Plugins...):
+        # name -> (source, origin); source is 'pyNastran', 'package' (entry
+        # point), or 'user tool'; origin is the file/entry point/json path
+        self.plugin_sources: dict[str, tuple[str, str]] = {}
+        # the plugins that didn't load: (name, source, origin, reason)
+        self.plugin_load_errors: list[tuple[str, str, str, str]] = []
+        # the saved data of the persistent plugins (Module.persistent), next
+        # to the settings file: ~/pyNastranGUI.json -> ~/pyNastranGUI_plugins.json
+        self.plugin_states_filename: str = get_plugin_states_filename(self.settings_filename)
+        # the plugins turned off in Tools > Loaded Plugins... (not loaded on
+        # start): ~/pyNastranGUI.json -> ~/pyNastranGUI_disabled_plugins.json
+        self.disabled_plugins_filename: str = inputs.get(
+            'disabled_plugins_filename', get_disabled_plugins_filename(self.settings_filename))
+        self.disabled_plugins: set[str] = set()
+        # the turned-off plugins (and the user tools with "enabled": false in
+        # the json): name -> (source, origin), like plugin_sources
+        self.disabled_plugin_sources: dict[str, tuple[str, str]] = {}
+        # how to load a turned-off plugin when it's turned back on:
+        # pyNastran plugin -> (file, class); package plugin -> entry point
+        self.builtin_plugin_files: dict[str, tuple[str, str]] = {}
+        self.plugin_entry_points: dict[str, importlib.metadata.EntryPoint] = {}
 
         self.logo = os.path.join(ICON_PATH, 'logo.png')
         self.set_script_path(SCRIPT_PATH)
@@ -169,32 +289,50 @@ class MainWindow(GuiCommon, NastranIO):
             is_gui = inputs['is_gui']
             assert isinstance(is_gui, bool), is_gui
         self.start_logging()
-        self._load_plugins()
-        self.setup_gui(is_gui)
-        self.setup_controls()
-        self.setup_post(inputs)
+        if self.html_logging:
+            self._startup_log_messages = []
+        try:
+            # needs the log, so it's after start_logging; setup_gui builds the
+            # formats after loading the enabled formats (so disabled formats aren't imported)
+            self.load_user_formats(self.user_formats_filename, update_formats=False)
+            self.disabled_plugins = read_disabled_plugins(self.disabled_plugins_filename, log=self.log)
+            self._load_plugins(plugin_name_to_path)
+            self._load_entry_point_plugins()
+            self._load_user_tool_modules()
+            self.setup_gui(is_gui)
+            self._add_plugin_menus()
+            self.setup_controls()
+            self.setup_post(inputs)
+            # the plugins are made before setup_gui loads the saved settings
+            self.update_plugin_preferences()
+            self.restore_plugin_states()
 
-        if 0:  # pragma: no cover
-            print(f'is_pynastrangui_exe = {is_pynastrangui_exe}')
-            if is_pynastrangui_exe:
-                print(f'os.environ = {os.environ}')
-                print('_PYIBoot_SPLASH', '_PYIBoot_SPLASH' in os.environ)
-                if '_PYIBoot_SPLASH' in os.environ:
-                    is_pysplash = importlib.util.find_spec("pyi_splash")
-                    print(f'is_pysplash', is_pysplash)
+            if 0:  # pragma: no cover
+                print(f'is_pynastrangui_exe = {is_pynastrangui_exe}')
+                if is_pynastrangui_exe:
+                    print(f'os.environ = {os.environ}')
+                    print('_PYIBoot_SPLASH', '_PYIBoot_SPLASH' in os.environ)
+                    if '_PYIBoot_SPLASH' in os.environ:
+                        is_pysplash = importlib.util.find_spec("pyi_splash")
+                        print(f'is_pysplash', is_pysplash)
 
-        if is_pynastrangui_exe: # and '_PYIBoot_SPLASH' in os.environ and importlib.util.find_spec("pyi_splash"):
-            import pyi_splash   # pip install py-splash
-            # Update the text on the splash screen
-            pyi_splash.update_text("PyInstaller is a great software!")
-            #pyi_splash.update_text("Second time's a charm!")
+            if is_pynastrangui_exe: # and '_PYIBoot_SPLASH' in os.environ and importlib.util.find_spec("pyi_splash"):
+                import pyi_splash   # pip install py-splash
+                # Update the text on the splash screen
+                pyi_splash.update_text("PyInstaller is a great software!")
+                #pyi_splash.update_text("Second time's a charm!")
 
-            # Close the splash screen. It does not matter when the call
-            # to this function is made, the splash screen remains open until
-            # this function is called or the Python program is terminated.
-            pyi_splash.close()
+                # Close the splash screen. It does not matter when the call
+                # to this function is made, the splash screen remains open until
+                # this function is called or the Python program is terminated.
+                pyi_splash.close()
 
-        self._check_for_latest_version()
+            self._check_for_latest_version()
+        except Exception:
+            self.dump_startup_log()
+            raise
+        finally:
+            self._startup_log_messages = None
 
     #def changeEvent(self, event):
         # trying to fix the maximize bug by updating the window...doesn't work
@@ -278,29 +416,550 @@ class MainWindow(GuiCommon, NastranIO):
         for module_name, plugin_file, class_name in plugin_name_to_path:  # list
             if module_name in self.modules:
                 raise RuntimeError('module_name=%r is already defined' % module_name)
-
-            if not os.path.exists(plugin_file):
-                # auto_wireframe is a test module and is not intended to
-                # actually load unless you're testing
-                #print('Failed to load plugin %r because %s doesnt exist' % (
-                    #module_name, plugin_file))
-
-                if module_name != 'auto_wireframe':
-                    self.log_warning('Failed to load plugin %r because %s doesnt exist' % (
-                        module_name, plugin_file))
+            self.builtin_plugin_files[module_name] = (plugin_file, class_name)
+            if module_name in self.disabled_plugins:
+                self.disabled_plugin_sources[module_name] = ('pyNastran', os.path.abspath(plugin_file))
                 continue
+            self._load_builtin_plugin(module_name, plugin_file, class_name)
 
-            my_class = load_plugin_class(module_name, plugin_file, class_name, self.log)
-            if my_class is None:
+    def _load_builtin_plugin(self, module_name: str, plugin_file: str, class_name: str) -> bool:
+        """loads one pyNastran plugin (see ``_load_plugins``); True if it loaded"""
+        if not os.path.exists(plugin_file):
+            # auto_wireframe is a test module and is not intended to
+            # actually load unless you're testing
+            #print('Failed to load plugin %r because %s doesnt exist' % (
+                #module_name, plugin_file))
+
+            if module_name != 'auto_wireframe':
+                self.log_warning('Failed to load plugin %r because %s doesnt exist' % (
+                    module_name, plugin_file))
+                self.plugin_load_errors.append(
+                    (module_name, 'pyNastran', plugin_file, 'file not found'))
+            return False
+
+        my_class = load_plugin_class(module_name, plugin_file, class_name, self.log)
+        if my_class is None:
+            self.plugin_load_errors.append(
+                (module_name, 'pyNastran', plugin_file, f'could not load class {class_name}'))
+            return False
+        class_obj = my_class(self)
+        self.modules[module_name] = class_obj
+        self.plugin_sources[module_name] = ('pyNastran', os.path.abspath(plugin_file))
+        return True
+
+    def _load_entry_point_plugins(self, group: str=PLUGIN_ENTRY_POINT_GROUP,
+                                  bundle_group: Optional[str]=PLUGIN_BUNDLE_ENTRY_POINT_GROUP,
+                                  ) -> list[str]:
+        """
+        Loads the plugins other packages register as Python entry points, so
+        they show up in a plain ``pyNastranGUI``.
+
+        In the plugin package's ``pyproject.toml``::
+
+            [project.entry-points."pynastran.gui.plugins"]
+            my_plugin = "my_package.my_module:MyPlugin"
+
+        or, for a package with several plugins, one bundle that lists them
+        (see :func:`pyNastran.gui.plugins.get_plugin_entry_points`)::
+
+            [project.entry-points."pynastran.gui.plugin_bundles"]
+            my_package = "my_package.gui_plugins:get_plugins"
+
+        ``MyPlugin`` is a :class:`pyNastran.gui.plugins.module.Module`
+        (``MyPlugin(gui)``); its ``get_tools_checkables`` tools go in the
+        Tools menu.
+
+        Returns
+        -------
+        names : list[str]
+            the plugins that loaded
+
+        Notes
+        -----
+        The entry points are read from the installed package metadata, so an
+        editable install has to be reinstalled (``pip install -e .``) after
+        a ``group`` entry point is added.  A bundle's plugins are read at
+        startup, so adding one to the bundle doesn't need a reinstall.
+        """
+        names = []
+        entry_points, bundle_errors = get_plugin_entry_points(group, bundle_group, log=self.log)
+        self.plugin_load_errors.extend(bundle_errors)
+        for entry_point in entry_points:
+            name = entry_point.name
+            if name in self.modules:
+                self.log_warning(f'plugin {name!r} is already loaded; skipping {entry_point.value}')
+                self.plugin_load_errors.append(
+                    (name, 'package', entry_point.value, 'name already loaded'))
                 continue
-            class_obj = my_class(self)
-            self.modules[module_name] = class_obj
+            self.plugin_entry_points[name] = entry_point
+            if name in self.disabled_plugins:
+                self.disabled_plugin_sources[name] = ('package', entry_point.value)
+                continue
+            if self._load_entry_point_plugin(name, entry_point):
+                names.append(name)
+        return names
 
-            # tools/checkables
-            tools, checkables = class_obj.get_tools_checkables()
-            self.tools += tools
-            for key, is_active in checkables.items():
-                self.checkables[key] = is_active
+    def _load_entry_point_plugin(self, name: str,
+                                 entry_point: importlib.metadata.EntryPoint) -> bool:
+        """loads one package plugin (see ``_load_entry_point_plugins``); True if it loaded"""
+        try:
+            my_class = entry_point.load()
+            self.modules[name] = my_class(self)
+        except Exception as error:
+            # a broken plugin (bad import, missing dependency, ...) must not
+            # stop the GUI from starting
+            self.log_error(f'failed to load plugin {name!r} ({entry_point.value}): {error}')
+            self.plugin_load_errors.append(
+                (name, 'package', entry_point.value, f'{type(error).__name__}: {error}'))
+            return False
+        self.plugin_sources[name] = ('package', entry_point.value)
+        return True
+
+    def _load_user_tool_modules(self) -> list[str]:
+        """
+        Creates the plugins in ``self.user_tools_filename``
+        (``~/pynastrangui_tools.json``); the menus are built separately.
+
+        Returns
+        -------
+        names : list[str]
+            the user tools that loaded
+
+        Notes
+        -----
+        A user tool with the same name as an already loaded plugin
+        (e.g., an entry point) is skipped.  Disabled tools ("enabled": false
+        in the json or turned off in Loaded Plugins...) aren't loaded; they're
+        put in ``disabled_plugin_sources``.
+        """
+        user_tools = read_user_tools(self.user_tools_filename, log=self.log)
+        for name, value in user_tools.items():
+            if not value.get('enabled', True):
+                # "enabled": false in the json (User Tools...)
+                self.disabled_plugin_sources[name] = ('user tool', value['path'])
+        enabled_tools = {name: value for name, value in user_tools.items()
+                         if name not in self.disabled_plugins}
+        for name in user_tools.keys() - enabled_tools.keys():
+            self.disabled_plugin_sources[name] = ('user tool', user_tools[name]['path'])
+        class_map = load_user_tool_classes(enabled_tools, self.log)
+        names = []
+        for name, my_class in class_map.items():
+            # a directory's tools are named <name>/<stem>.<class>
+            source = user_tools[name]['path'] if name in user_tools else my_class.__module__
+            if name in self.disabled_plugins:
+                # one tool of a directory
+                self.disabled_plugin_sources[name] = ('user tool', source)
+                continue
+            if name in self.modules:
+                self.log_warning(f'plugin {name!r} is already loaded; skipping user tool {source}')
+                self.plugin_load_errors.append(
+                    (name, 'user tool', source, 'name already loaded'))
+                continue
+            try:
+                self.modules[name] = my_class(self)
+            except Exception as error:
+                # a broken user tool must not stop the GUI from starting
+                self.log_error(f'failed to create user tool {name!r} ({source}): {error}')
+                self.plugin_load_errors.append(
+                    (name, 'user tool', source, f'{type(error).__name__}: {error}'))
+                continue
+            self.plugin_sources[name] = ('user tool', source)
+            names.append(name)
+        self.user_tool_names = names
+        return names
+
+    def _add_plugin_menus(self) -> None:
+        """
+        Builds the Tools menu (after the menus exist): the built-in format
+        tools (e.g., Shear, Moment, Torque for nastran/nastranv), one group
+        per plugin, then "Loaded Plugins...", "User Tools...", and "Reload Tools".
+        """
+        if not hasattr(self, 'menu_tools'):
+            return
+        manage_tools = [
+            ('loaded_plugins', 'Loaded Plugins...', '', None,
+             'Lists the loaded plugins: source, tools, script methods (copyable text)',
+             self.on_show_loaded_plugins, True),
+            ('user_tools', 'User Tools...', '', None,
+             f'Define user tools ({self.user_tools_filename})',
+             self.on_set_user_tools, True),
+            ('reload_tools', 'Reload Tools', '', None,
+             'Re-reads the user tools and rebuilds the Tools menu',
+             self.reload_tools, True),
+        ]
+        manage_tools = [tool for tool in manage_tools if tool[0] not in self.actions]
+        self._prepare_actions_helper('', manage_tools, self.actions)
+        if hasattr(self, 'create_nastran_tools_menu'):
+            self.create_nastran_tools_menu(self)
+        for module_name in self.modules:
+            self._add_plugin_actions(module_name)
+        self.update_tools_menu()
+
+    def _add_plugin_actions(self, module_name: str) -> list[str]:
+        """adds a plugin's tools to the Tools menu or their own menus (group=module_name)"""
+        if module_name in self.tools_menu_groups:
+            return self.tools_menu_groups[module_name]
+        module = self.modules[module_name]
+        try:
+            tools, checkables = module.get_tools_checkables()
+            formats = module.get_tool_formats()
+            menus = module.get_tool_menus() if hasattr(module, 'get_tool_menus') else {}
+        except Exception as error:
+            # a broken plugin shouldn't take down the gui
+            self.log_error(f'plugin {module_name!r}: get_tools_checkables() failed; {error}')
+            return []
+        default_formats = tuple(getattr(module, 'formats', ()))
+        return self.add_tools_menu_group(
+            module_name, tools, formats=formats, default_formats=default_formats,
+            checkables=checkables, menus=menus)
+
+    def _unload_user_tools(self) -> None:
+        """removes the user tools (plugins + actions) so they can be reloaded"""
+        for name in self.user_tool_names:
+            self.remove_tools_menu_group(name)
+            self.modules.pop(name, None)
+            self.plugin_sources.pop(name, None)
+        self.user_tool_names = []
+        # the user tools are re-read; the other errors stay
+        self.plugin_load_errors = [error for error in self.plugin_load_errors
+                                   if error[1] != 'user tool']
+        self.disabled_plugin_sources = {name: source for name, source in self.disabled_plugin_sources.items()
+                                        if source[0] != 'user tool'}
+
+    def load_user_tools(self, user_tools_filename: Optional[str]=None) -> list[str]:
+        """
+        (Re)loads the user-defined tools (``~/pynastrangui_tools.json``)
+        and rebuilds the Tools menu.
+
+        Parameters
+        ----------
+        user_tools_filename : str; default=None -> self.user_tools_filename
+            the json file
+
+        Returns
+        -------
+        user_tool_names : list[str]
+            the user tools that loaded
+
+        Notes
+        -----
+        ``*.py`` tools are re-executed, so edits are picked up without a
+        restart; dotted-module tools are only imported once.
+        Entry-point plugins are not reloaded.
+        """
+        if user_tools_filename is not None:
+            self.user_tools_filename = user_tools_filename
+        self._unload_user_tools()
+        names = self._load_user_tool_modules()
+        if hasattr(self, 'menu_tools'):
+            for name in names:
+                self._add_plugin_actions(name)
+            self.update_tools_menu()
+        if names:
+            self.log_info(f'loaded user tools {names} from {self.user_tools_filename}')
+        self.update_plugin_preferences(names)
+        self.restore_plugin_states(names)
+        return names
+
+    def get_plugin_preferences(self) -> dict[str, Any]:
+        """
+        Gets every GUI preference for the plugins (``Module.preferences``)
+
+        Returns
+        -------
+        preferences : dict[str, Any]
+            the Preferences menu values (``Settings.add_settings_to_dict``;
+            e.g., 'font_size', 'colormap', 'legend_text_size') and
+            'formats' (``get_format_preferences``)
+
+        Notes
+        -----
+        Plugins are made before the saved settings are loaded, so this is
+        the defaults then; ``update_plugin_preferences`` sends the loaded
+        values after startup.
+        """
+        preferences: dict[str, Any] = {}
+        settings = getattr(self, 'settings', None)
+        if settings is not None:
+            settings.add_settings_to_dict(preferences)
+        if 'formats' not in preferences and hasattr(self, 'all_fmt_order'):
+            preferences['formats'] = self.get_format_preferences()
+        return preferences
+
+    def update_plugin_preferences(self, names: Optional[list[str]]=None) -> None:
+        """
+        Sends every preference to the plugins' ``get_on_update()`` callbacks
+
+        Parameters
+        ----------
+        names : list[str]; default=None -> all plugins
+            the plugins to update
+
+        Notes
+        -----
+        Called on startup, after a font size change, after the Preferences
+        menu is applied, and after Reload Tools.  A plugin that doesn't
+        return a callable or whose callback raises is logged and skipped.
+        """
+        if names is None:
+            names = list(self.modules)
+        if not names:
+            return
+        preferences = self.get_plugin_preferences()
+        for name in names:
+            module = self.modules.get(name)
+            get_on_update = getattr(module, 'get_on_update', None)
+            if get_on_update is None:
+                self.log_error(f'plugin {name!r} is missing get_on_update(); '
+                               'subclass pyNastran.gui.plugins.module.Module')
+                continue
+            try:
+                on_update = get_on_update()
+                if not callable(on_update):
+                    self.log_error(f'plugin {name!r}: get_on_update() must return a '
+                                   f'callable; got {on_update!r}')
+                    continue
+                # each plugin gets its own copy, so it can't change the others'
+                on_update(dict(preferences))
+            except Exception as error:
+                # a broken plugin shouldn't take down the gui
+                self.log_error(f'plugin {name!r}: on_update failed; {error}')
+
+    def reload_tools(self) -> list[str]:
+        """reloads the user tools (Tools > Reload Tools)"""
+        return self.load_user_tools()
+
+    def is_plugin_enabled(self, name: str) -> bool:
+        """is the plugin turned on (loaded, or turned on but failed to load)?"""
+        return name not in self.disabled_plugin_sources
+
+    def set_plugin_enabled(self, name: str, enabled: bool) -> bool:
+        """
+        Turns a plugin on/off now and on the next start
+        (Tools > Loaded Plugins... checkbox)
+
+        Parameters
+        ----------
+        name : str
+            the plugin (a key of ``modules``, ``disabled_plugin_sources``, or
+            ``plugin_load_errors``)
+        enabled : bool
+            True: load it (its menus, preferences, and saved state too);
+            False: close and unload it
+
+        Returns
+        -------
+        is_loaded : bool
+            is the plugin loaded now
+
+        Notes
+        -----
+        The turned-off names are saved to ``disabled_plugins_filename``.
+        Turning on a user tool with "enabled": false in the json sets it to
+        true there and reloads the user tools.  A persistent plugin's state
+        is saved before it's unloaded.
+        """
+        if enabled:
+            self.disabled_plugins.discard(name)
+        else:
+            self.disabled_plugins.add(name)
+        try:
+            write_disabled_plugins(self.disabled_plugins_filename, self.disabled_plugins)
+        except OSError as error:
+            # it's still turned on/off for this session
+            self.log_error(f'failed to write the turned-off plugins {self.disabled_plugins_filename}; {error}')
+        if enabled:
+            return self._enable_plugin(name)
+        self._disable_plugin(name)
+        return False
+
+    def _disable_plugin(self, name: str) -> None:
+        """closes and unloads a plugin; it goes in ``disabled_plugin_sources``"""
+        if name in self.disabled_plugin_sources:
+            return
+        module = self.modules.get(name)
+        if module is None:
+            # it failed to load; now it's off instead of an error
+            errors = [error for error in self.plugin_load_errors if error[0] == name]
+            if errors:
+                self.disabled_plugin_sources[name] = (errors[0][1], errors[0][2])
+                self.plugin_load_errors = [error for error in self.plugin_load_errors
+                                           if error[0] != name]
+            return
+        if getattr(module, 'persistent', False):
+            self.save_plugin_states()
+        on_close = getattr(module, 'on_close', None)
+        if on_close is not None:
+            try:
+                on_close()
+            except Exception as error:
+                # a broken plugin must not stop it from being turned off
+                self.log_error(f'plugin {name!r} failed to close: {error}')
+        self.remove_tools_menu_group(name)
+        del self.modules[name]
+        self.disabled_plugin_sources[name] = self.plugin_sources.pop(name, ('unknown', ''))
+        if name in self.user_tool_names:
+            self.user_tool_names.remove(name)
+        self.log_info(f'turned off plugin {name!r}')
+
+    def _enable_plugin(self, name: str) -> bool:
+        """loads a turned-off plugin (menus, preferences, saved state); True if it loaded"""
+        if name in self.modules:
+            return True
+        source = self.disabled_plugin_sources.get(name, ('', ''))[0]
+        if not source:
+            # a failed plugin: try it again
+            errors = [error for error in self.plugin_load_errors if error[0] == name]
+            source = errors[0][1] if errors else ''
+        self.plugin_load_errors = [error for error in self.plugin_load_errors if error[0] != name]
+        if source == 'user tool':
+            user_tools = read_user_tools(self.user_tools_filename, log=self.log)
+            if name in user_tools and not user_tools[name].get('enabled', True):
+                user_tools[name]['enabled'] = True
+                write_user_tools(user_tools, self.user_tools_filename)
+            # also adds the menus, preferences, and saved state
+            self.load_user_tools()
+            return name in self.modules
+
+        self.disabled_plugin_sources.pop(name, None)
+        if source == 'pyNastran' and name in self.builtin_plugin_files:
+            plugin_file, class_name = self.builtin_plugin_files[name]
+            is_loaded = self._load_builtin_plugin(name, plugin_file, class_name)
+        elif source == 'package' and name in self.plugin_entry_points:
+            is_loaded = self._load_entry_point_plugin(name, self.plugin_entry_points[name])
+        else:
+            self.log_error(f'plugin {name!r} is unknown; it can\'t be loaded')
+            return False
+        if not is_loaded:
+            return False
+        if hasattr(self, 'menu_tools'):
+            self._add_plugin_actions(name)
+            self.update_tools_menu()
+        self.update_plugin_preferences([name])
+        self.restore_plugin_states([name])
+        self.log_info(f'turned on plugin {name!r}')
+        return True
+
+    def on_show_loaded_plugins(self) -> LoadedPluginsWindow:
+        """
+        shows the plugins: a table (on/off checkbox, name, path) and the
+        read-only details (Tools > Loaded Plugins...)
+        """
+        window = LoadedPluginsWindow(self, font_size=self.settings.font_size, win_parent=self)
+        window.show()
+        return window
+
+    def on_set_user_tools(self) -> None:
+        """opens the user-defined tools menu (Tools > User Tools...)"""
+        data = {
+            'font_size': self.settings.font_size,
+            'filename': self.user_tools_filename,
+            'user_tools': read_user_tools(self.user_tools_filename, log=self.log),
+        }
+        window = UserToolsWindow(data, win_parent=self)
+        window.show()
+
+    def load_user_formats(self, user_formats_filename: Optional[str]=None,
+                          update_formats: bool=True) -> list[str]:
+        """
+        Adds the user-defined formats (``~/pynastrangui_formats.json``) to
+        the built-in formats and rebuilds the supported formats.
+
+        Parameters
+        ----------
+        user_formats_filename : str; default=None -> self.user_formats_filename
+            the json file
+        update_formats : bool; default=True
+            rebuild the supported formats; False at startup, where the
+            enabled formats (Preferences) aren't loaded yet
+
+        Returns
+        -------
+        user_format_names : list[str]
+            the user formats that loaded
+
+        Notes
+        -----
+        A user format with the same name as a built-in format
+        (e.g., cart3d) overwrites the built-in format.
+
+        """
+        if user_formats_filename is None:
+            user_formats_filename = self.user_formats_filename
+        self.user_formats_filename = user_formats_filename
+        user_formats = read_user_formats(user_formats_filename, log=self.log)
+        user_class_map = load_user_format_classes(user_formats, self.log)
+
+        # don't modify the module-level CLASS_MAP; reloading starts from the built-ins
+        # the built-in classes are only imported when used (e.g., enabled)
+        self.format_class_map = FormatClassMap(user_class_map)
+
+        all_fmt_order = list(self.base_fmt_order)
+        for name in user_class_map:
+            if name not in all_fmt_order:
+                all_fmt_order.append(name)
+        self.all_fmt_order = all_fmt_order
+        if update_formats:
+            self.update_formats()
+
+        user_format_names = list(user_class_map)
+        if user_format_names:
+            self.log_info(f'loaded user formats {user_format_names} from {user_formats_filename}')
+        return user_format_names
+
+    def is_format_enabled(self, fmt: str) -> bool:
+        """
+        Is the format enabled (Preferences "Formats" tab)?
+
+        nastran is always enabled (MainWindow is a NastranIO).
+        DEV formats default to the DEV flag; others default to enabled.
+        """
+        if fmt == 'nastran':
+            return True
+        return self.settings.format_enabled.get(fmt, is_format_enabled_by_default(fmt))
+
+    def get_format_preferences(self) -> list[tuple[str, bool, bool]]:
+        """gets [(fmt, is_enabled, is_enabled_by_default), ...] for the preferences menu"""
+        return [(fmt, self.is_format_enabled(fmt), is_format_enabled_by_default(fmt))
+                for fmt in self.all_fmt_order]
+
+    def update_formats(self) -> None:
+        """rebuilds the supported formats from the enabled formats"""
+        self.fmt_order = [fmt for fmt in self.all_fmt_order
+                          if self.is_format_enabled(fmt)]
+        self.build_fmts(self.fmt_order, stop_on_failure=False)
+
+    def reload_formats(self) -> list[tuple[str, bool, bool]]:
+        """
+        Rebuilds the format class map (Preferences "Reload Formats").
+
+        Re-reads the user formats json, retries the built-in formats with
+        a missing dependency, and rebuilds the supported formats.
+
+        Returns
+        -------
+        format_preferences : list[tuple[str, bool, bool]]
+            [(fmt, is_enabled, is_enabled_by_default), ...] for the preferences menu
+
+        Notes
+        -----
+        A successfully imported module isn't re-imported, so edits to a
+        converter's source still require a restart.
+        """
+        reset_missing_formats()
+        self.load_user_formats(self.user_formats_filename, update_formats=True)
+        self.log_info(f'reloaded formats; supported_formats={self.supported_formats}')
+        return self.get_format_preferences()
+
+    def on_set_user_formats(self) -> None:
+        """opens the user-defined formats menu"""
+        data = {
+            'font_size': self.settings.font_size,
+            'filename': self.user_formats_filename,
+            'user_formats': read_user_formats(self.user_formats_filename, log=self.log),
+        }
+        window = UserFormatsWindow(data, win_parent=self)
+        window.show()
 
     def _check_for_latest_version(self, check: bool=True) -> bool:
         """
@@ -405,18 +1064,128 @@ class MainWindow(GuiCommon, NastranIO):
 
     def _save_settings(self):
         """writes the json file"""
-        qsettings = QSettingsLike2()
+        qsettings = QSettingsLike2(self.settings_filename)
         qsettings.clear()
         self.settings.save(qsettings)
         if hasattr(qsettings, 'save_json'):
             qsettings.save_json()
+
+    def _read_plugin_states(self) -> dict[str, dict[str, Any]]:
+        """the saved plugin states ({} for a missing/bad file)"""
+        filename = self.plugin_states_filename
+        if not os.path.exists(filename):
+            return {}
+        try:
+            with open(filename, 'r', encoding='utf-8') as json_file:
+                states = json.load(json_file)
+        except (OSError, ValueError) as error:
+            # a bad file must not keep the GUI from opening
+            self.log_error(f'failed to read the plugin states {filename}; {error}')
+            return {}
+        if not isinstance(states, dict):
+            self.log_error(f'{filename}: expected a {{plugin: state}} dict; ignoring it')
+            return {}
+        return states
+
+    def restore_plugin_states(self, names: Optional[list[str]]=None) -> list[str]:
+        """
+        Sends the saved data to the persistent plugins' ``set_state``
+
+        Parameters
+        ----------
+        names : list[str]; default=None -> all plugins
+            the plugins to restore (e.g., the ones just loaded)
+
+        Returns
+        -------
+        restored : list[str]
+            the persistent plugins that were sent a state ({} if none was
+            saved)
+        """
+        if names is None:
+            names = list(self.modules)
+        states = self._read_plugin_states()
+        restored = []
+        for name in names:
+            module = self.modules.get(name)
+            if not getattr(module, 'persistent', False):
+                continue
+            state = states.get(name, {})
+            try:
+                module.set_state(state if isinstance(state, dict) else {})
+            except Exception as error:
+                # a broken plugin must not keep the GUI from opening
+                self.log_error(f'plugin {name!r}: set_state failed; {error}')
+                continue
+            restored.append(name)
+        return restored
+
+    def save_plugin_states(self) -> bool:
+        """
+        Writes the persistent plugins' ``get_state`` to
+        ``plugin_states_filename``
+
+        Returns
+        -------
+        is_saved : bool
+            False if there are no persistent plugins (nothing is written) or
+            the file couldn't be written
+
+        Notes
+        -----
+        The states of plugins that aren't loaded now (e.g., a user tool that
+        was turned off) are kept.  A plugin whose state isn't
+        JSON-serializable is skipped (its old state is kept) and logged.
+        """
+        names = [name for name, module in self.modules.items()
+                 if getattr(module, 'persistent', False)]
+        if not names:
+            return False
+        states = self._read_plugin_states()
+        for name in names:
+            try:
+                state = self.modules[name].get_state()
+                json.dumps(state)
+            except Exception as error:
+                # a broken plugin/state must not stop the others from saving
+                self.log_error(f'plugin {name!r}: get_state failed or not json; {error}')
+                continue
+            states[name] = state
+        try:
+            with open(self.plugin_states_filename, 'w', encoding='utf-8') as json_file:
+                json.dump(states, json_file, indent=4)
+        except OSError as error:
+            self.log_error(f'failed to write the plugin states {self.plugin_states_filename}; {error}')
+            return False
+        return True
+
+    def _close_plugins(self) -> None:
+        """
+        Saves the persistent plugins' states, then calls every plugin's
+        ``on_close``, so plugin windows close with the main window (a
+        parentless plugin window otherwise keeps the application running)
+        """
+        self.save_plugin_states()
+        for name, module in self.modules.items():
+            on_close = getattr(module, 'on_close', None)  # not every plugin is a Module
+            if on_close is None:
+                continue
+            try:
+                on_close()
+            except Exception as error:
+                # a broken plugin must not stop the GUI from closing
+                self.log_error(f'plugin {name!r} failed to close: {error}')
 
     def closeEvent(self, *args):
         """
         Handling saving state before application when application is
         being closed.
         """
+        self._close_plugins()
         self._save_settings()
+        if not self.quit_on_close:
+            # embedded in another tool's QApplication; just close this window
+            return
         q_app = QApplication.instance()
         if q_app is None:
             sys.exit()
@@ -458,39 +1227,3 @@ def load_module_compat(loader, spec):
 #         return
 #     return my_class
 
-def load_plugin_class(module_name: str, plugin_file: str, class_name: str,
-                      log: SimpleLogger) -> type:
-    """Dynamically loads a Python file and returns a specific class from it.
-
-    Compatible with Python 3.5-3.15+ (avoids deprecated load_module).
-    """
-    # 1. Generate the module metadata (spec)
-    spec = importlib.util.spec_from_file_location(module_name, plugin_file)
-    if spec is None or spec.loader is None:
-        log.warning(f"Could not load spec for {plugin_file}")
-        return None
-
-    # 2. Create the empty module object
-    module = importlib.util.module_from_spec(spec)
-
-    # 3. Register it in sys.modules so internal imports work correctly
-    sys.modules[module_name] = module
-
-    try:
-        # 4. Execute the file contents to populate the module
-        spec.loader.exec_module(module)
-    except Exception as error:
-        # Clean up sys.modules if the plugin has a syntax/runtime error on load
-        sys.modules.pop(module_name, None)
-        log.warning(f"Could not load module for {plugin_file}")
-        log.warning(str(error))
-        return None
-
-    # 5. Extract and return the requested class
-    try:
-        my_class = getattr(module, class_name)
-    except AttributeError as error:
-        log.warning(f"Class '{class_name}' not found in {plugin_file}")
-        log.warning(str(error))
-        return None
-    return my_class

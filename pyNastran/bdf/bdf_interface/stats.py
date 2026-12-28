@@ -26,17 +26,19 @@ def get_stats_groups():
 
         # dynamic cards
         'dareas', 'delays', 'dphases', 'nlparms', 'nlpcis',
-        'tsteps', 'tstepnls',
-        'rotors',
+        'tsteps', 'tstepnls', 'dampings',
+        'rotors', 'rotorgs',
 
         # direct matrix input - DMIG - dict
         'dmi', 'dmig', 'dmij', 'dmiji', 'dmik', 'dmiax',
         'dequations',
         'transfer_functions',
+        'nolins', 'rcrosses', 'mfluids', 'elists',
         'tics',
 
         # frequencies - dict[list[FREQ]]
         'frequencies', 'acplnw', 'amlreg', 'micpnt',
+        'matf10c', 'panels', 'aloads', 'acoustic_loads', 'iplanes',
 
         # optimization - dict
         'dconadds', 'dconstrs', 'desvars', 'topvar', 'ddvals', 'dlinks', 'dresps',
@@ -65,9 +67,11 @@ def get_stats_groups():
         'convection_properties',
 
         # contact
-        'bsurf', 'bsurfs', 'blseg', 'bfric',
-        'bconp', 'bcrparas', 'bctadds', 'bctparas', 'bctsets',
-        'bgadds', 'bgsets', 'bctparms',
+        'bsurf', 'bsurfs', 'bcprop',
+        'blseg', 'bfric',
+        'bconp', 'bcrparas',
+        'bctadds', 'bctparas', 'bctparms', 'bctsets',
+        'bgadds', 'bgsets', 'bgparm',
         'bcbodys', 'bcparas',
 
         # sets
@@ -81,7 +85,7 @@ def get_stats_groups():
         'se_sets', 'se_usets', 'release',
 
         # ???
-        'dscreen', 'dti', 'nxstrats', 'radcavs', 'radmtx',
+        'dscreen', 'dti', 'nxstrats', 'radcavs', 'radlsts', 'radmtx',
         'tempds', 'spcoffs',
         'mpcs',
 
@@ -99,13 +103,13 @@ def get_stats_groups():
         'mdlprm',
 
         # not handled
-        'acmodl',
+        'acmodl', 'acmodpe',
         'baror', 'beamor', 'doptprm', 'dtable',
         'zona', 'zaero', 'writer',
     ]
 
     list_attrs = [
-        'asets', 'bsets', 'csets', 'omits', 'qsets',
+        'asets', 'bsets', 'csets', 'omits', 'qsets', 'rvdofs',
         'aeforce', 'aepress', 'aedw',
         'se_bsets', 'se_csets', 'se_qsets',
         'suport', 'se_suport',

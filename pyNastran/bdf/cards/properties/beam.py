@@ -23,7 +23,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.cards.properties.bars import (
     IntegratedLineProperty, LineProperty, _bar_areaL,
     get_beam_sections, split_arbitrary_thickness_section, write_arbitrary_beam_section,
-    plot_arbitrary_section, A_I1_I2_I12)
+    plot_arbitrary_section, A_I1_I2_I12, section_torsion_constant, section_shear_center)
 
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.bdf_interface.assign_type import (
@@ -582,9 +582,9 @@ class PBEAM(IntegratedLineProperty):
             f2 = [None]
             so = ['NO']
             if field9 not in ['YES', 'YESA', 'NO']:
-                msg = ('field9=%r on the PBEAM pid=%s must be [YES, YESA, NO] '
-                       'because C/D/E/F at A is not specified' % field9)
-                raise ValueError(field9)
+                msg = (f'field9={field9!r} on the PBEAM pid={pid} must be [YES, YESA, NO] '
+                       'because C/D/E/F at A is not specified')
+                raise ValueError(msg)
         xxb = [0.]
 
         irow = 0
@@ -868,9 +868,9 @@ class PBEAM(IntegratedLineProperty):
             f2 = [None]
             so = ['NO']
             if field9 not in ['YES', 'YESA', 'NO']:
-                msg = ('field9=%r on the PBEAM pid=%s must be [YES, YESA, NO] '
-                       'because C/D/E/F at A is not specified' % field9)
-                raise ValueError(field9)
+                msg = (f'field9={field9!r} on the PBEAM pid={pid} must be [YES, YESA, NO] '
+                       'because C/D/E/F at A is not specified')
+                raise ValueError(msg)
         xxb = [0.]
 
         irow = 0
@@ -2046,14 +2046,38 @@ class PBEAML(IntegratedLineProperty):
         else:
             assert self.mid_ref.type in ['MAT1']
 
-    def J(self):
-        #j = []
-        #for unused_dims in self.dim:
-            # calculate J for the station
-        #Js = self._J()
-        #j = integrate_positive_unit_line(self.xxb, Js)
-        j = None
-        return j
+    def J(self) -> float:
+        """
+        Length-averaged Saint-Venant torsion constant.
+
+        Notes
+        -----
+        J is evaluated at each station (section_torsion_constant) and
+        integrated assuming linear variation between stations, as NX does for
+        PBEAM properties (Element Library: "Linear between points").
+
+        This is the average J, not the torsional stiffness of a tapered
+        element: NX 2412 integrates the flexibility int(dx / J(x)) with
+        3-point Gauss quadrature on the linear J (matches NX to 3e-8 on
+        tapered TUBE/BOX/BAR); the exact integral is 0.3-2.6% stiffer than
+        NX there, and interpolating the dimensions instead of J is 12-29% off.
+        """
+        js = [section_torsion_constant(self.beam_type, dim) for dim in self.dim]
+        return integrate_positive_unit_line(self.xxb, js)
+
+    def shear_center(self, method: str='nx') -> np.ndarray:
+        """
+        (y, z) of the shear center relative to the centroid at each station
+        (see section_shear_center)
+
+        Returns
+        -------
+        yz_shear_center : (nstation, 2) float ndarray
+            NX's PBEAM N1/N2 (centroid relative to the CBEAM axis, which is on
+            the shear center) at each station is the negative of this
+        """
+        return np.array([section_shear_center(self.beam_type, dim, method=method)
+                         for dim in self.dim])
 
     def I11(self):
         i1_list = []
@@ -2080,8 +2104,15 @@ class PBEAML(IntegratedLineProperty):
         return i2
 
     def I12(self):
-        #i12 = integrate_unit_line(self.xxb,self.i12)
-        i12 = None
+        i12_list = []
+        for dim in self.dim:
+            i12 = A_I1_I2_I12(self, self.beam_type, dim)[3]
+            i12_list.append(i12)
+        try:
+            i12 = integrate_unit_line(self.xxb, i12_list)
+        except:
+            print(i12_list)
+            raise
         return i12
 
     def raw_fields(self):
@@ -2150,10 +2181,11 @@ def pbeaml_op2_data_to_init(data, valid_types: dict[str, int]):
             continue
         isections.append(i)
 
+        # NX writes SO=1.0 for a default (YES) station (models/aero/aerobeam.op2)
         so_float = section[0]
-        if so_float == 0.:
+        if so_float == 1.:
             so_string = 'YES'
-        elif so_float == 1.:
+        elif so_float == 0.:
             so_string = 'NO'
         else:
             msg = 'so_float=%r; expected 0.0 or 1.0; data=%s' % (so_float, data)

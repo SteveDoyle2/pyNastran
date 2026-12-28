@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import Callable, Any # , TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import get_tree, passer
 from .h5_elements_0d import (
     read_cbush, read_cbush1d, read_cbush2d,
@@ -18,17 +18,17 @@ from .h5_elements_2d import (read_cshear, read_ctria3, read_cquad4,
 #if TYPE_CHECKING:  # pragma: no cover
 from pyNastran.bdf.bdf import BDF
 
-GeomCallable = Callable[[h5py._hl.dataset.Dataset, BDF],  # inputs
+GeomCallable = Callable[[h5_tables.Dataset, BDF],  # inputs
                         None]  # output
 
 
-def read_rbe2(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_rbe2(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     gm_group = group.get('GM')
     rb_group = group.get('RB')
 
     assert gm_group is not None, gm_group
     assert rb_group is not None, rb_group
-    assert isinstance(group, h5py._hl.group.Group)
+    assert isinstance(group, h5_tables.Group)
     #names = group.dtype.names
 
     EID = rb_group['EID']
@@ -46,7 +46,7 @@ def read_rbe2(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
         rbe2 = geom_model.add_rbe2(eid, gn, cm, Gmi, alpha=alpha, comment='')
         rbe2.validate()
 
-def read_plotel(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_plotel(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'G', 'DOMAIN_ID')
     EID = group['EID']
     NIDS = group['G']
@@ -60,7 +60,7 @@ SolidElementCallable = Callable[
     [int, int, list[int], str],
     Any,
 ]
-def _read_solid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF,
+def _read_solid(name: str, group: h5_tables.Dataset, geom_model: BDF,
                 nnodes: int, add_card: SolidElementCallable) -> None:
     assert len(group.dtype.names) == 4, group.dtype.names
     geom_model.card_count[name] = len(group['EID'])
@@ -83,23 +83,23 @@ def _read_solid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF,
         obj = geom_model.add_ctetra(eid, pid, nids2, comment='')
         obj.validate()
 
-def read_ctetra(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_ctetra(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     nnodes = 4
     _read_solid(name, group, geom_model,
                 nnodes, geom_model.add_ctetra)
 
-def read_cpenta(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cpenta(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     nnodes = 6
     _read_solid(name, group, geom_model,
                 nnodes, geom_model.add_cpenta)
 
-def read_chexa(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_chexa(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     nnodes = 8
     _read_solid(name, group, geom_model,
                 nnodes, geom_model.add_chexa)
 
 #------------------------------------------------------------
-def read_caero1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_caero1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     if geom_model.flags['aero'] is False:
         return
     #('EID', 'PID', 'CP', 'NSPAN', 'NCHORD', 'LSPAN', 'LCHORD', 'IGID', 'X1', 'Y1', 'Z1', 'X12', 'X4', 'Y4', 'Z4', 'X43', 'DOMAIN_ID')

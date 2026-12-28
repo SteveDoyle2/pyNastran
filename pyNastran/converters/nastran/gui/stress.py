@@ -5,10 +5,10 @@ import traceback
 from copy import deepcopy
 from functools import wraps
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 import numpy as np
 
-from pyNastran.femutils.utils import unique2d # pivot_table,
+from pyNastran.femutils.utils import unique2d, get_rows, ElementRowMap # pivot_table,
 
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.op2.op2_interface.op2_classes import (
@@ -24,11 +24,10 @@ from pyNastran.converters.nastran.gui.result_objects.layered_table_results impor
     LayeredTableResults)
 
 from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
-    PlateStrainStressResults2, get_real_plate_cases, plate_cases_to_iresult, _get_plates)
+    PlateStrainStressResults2, plate_cases_to_iresult, _get_plates)
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
-    SolidStrainStressResults2, get_real_solid_cases, solid_cases_to_iresult,
-    # _get_solids,
-)
+    SolidStrainStressResults2, solid_cases_to_iresult)
+from pyNastran.op2.tools.nodal_averaging import get_plate_cases, get_solid_cases
 from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
     CompositeStrainStressResults2, get_composite_methods, _composite_method_map)
 from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMap, KeyMap
@@ -36,6 +35,7 @@ from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMa
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.op2.op2 import OP2
+    from pyNastran.op2.tools.result_transforms import ResultGeometry
     from pyNastran.op2.result_objects.stress_object import CompositeDict
 
 
@@ -64,6 +64,69 @@ def nocrash_log(func):
         return icase
     return wrapper
 
+def _get_subcase_id(key: NastranKey | int) -> int:
+    return key if isinstance(key, int) else key[0]
+
+
+def _match_element_ids(eids: np.ndarray,
+                       eidsi: np.ndarray,
+                       element_rows: Optional[ElementRowMap]=None,
+                       ) -> tuple[np.ndarray, np.ndarray]:
+    """Returns (gui_rows, case_indices) for elements present in both eids and eidsi."""
+    common_eids, _, j = np.intersect1d(eids, eidsi, return_indices=True)
+    if len(common_eids) == 0:
+        return np.empty(0, dtype='int32'), np.empty(0, dtype='int32')
+    i = get_rows(eids, common_eids, element_rows)
+    return i, j
+
+
+def _reduce_station_data(data: np.ndarray,
+                         station_eids: np.ndarray,
+                         headers: Optional[list[str]]=None) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Reduces (ntimes, nstations, nresults) station data to
+    (ntimes, nelements, nresults).
+
+    For real arrays, 'smax'/'emax' columns take the max across stations and
+    'smin'/'emin' columns take the min across stations; all other columns
+    (and complex arrays) pick the station with the largest |value| per element
+    (preserving sign or complex value).
+    """
+    ueids, inv = np.unique(station_eids, return_inverse=True)
+    ntimes, nstations, nresults = data.shape
+    nelements = len(ueids)
+    if nstations == nelements:
+        return ueids, data[:, np.argsort(station_eids), :]
+    out = np.empty((ntimes, nelements, nresults), dtype=data.dtype)
+    is_real = not np.iscomplexobj(data)
+    max_cols = set()
+    min_cols = set()
+    if is_real and headers is not None:
+        for icol, h in enumerate(headers):
+            if h in ('smax', 'emax'):
+                max_cols.add(icol)
+            elif h in ('smin', 'emin'):
+                min_cols.add(icol)
+    abs_data = np.abs(data)
+    order = np.argsort(inv, kind='mergesort')
+    inv_sorted = inv[order]
+    splits = np.flatnonzero(np.r_[True, inv_sorted[1:] != inv_sorted[:-1]])
+    ends = np.r_[splits[1:], len(inv_sorted)]
+    for ielem, (s0, s1) in enumerate(zip(splits, ends)):
+        idx = order[s0:s1]
+        if len(idx) == 1:
+            out[:, ielem, :] = data[:, idx[0], :]
+        else:
+            best = np.argmax(abs_data[:, idx, :], axis=1)  # (ntimes, nresults)
+            out[:, ielem, :] = np.take_along_axis(
+                data[:, idx, :], best[:, np.newaxis, :], axis=1)[:, 0, :]
+            for icol in max_cols:
+                out[:, ielem, icol] = np.max(data[:, idx, icol], axis=1)
+            for icol in min_cols:
+                out[:, ielem, icol] = np.min(data[:, idx, icol], axis=1)
+    return ueids, out
+
+
 @nocrash_log
 def get_rod_stress_strains(cases: CasesDict,
                            eids: np.ndarray,
@@ -74,19 +137,21 @@ def get_rod_stress_strains(cases: CasesDict,
                            form_dict, header_dict,
                            keys_map: KeysMap,
                            log: SimpleLogger,
-                           is_stress: bool) -> int:
+                           is_stress: bool,
+                           element_rows: Optional[ElementRowMap]=None,
+                           results_obj=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
-    subcase_id = key[0]
+    subcase_id = _get_subcase_id(key)
     if is_stress:
-        stress = model.op2_results.stress
+        stress = model.op2_results.stress if results_obj is None else results_obj
         rods = [
             stress.crod_stress, stress.conrod_stress, stress.ctube_stress,
         ]
         word = 'Stress'
     else:
-        strain = model.op2_results.strain
+        strain = model.op2_results.strain if results_obj is None else results_obj
         rods = [
             strain.crod_strain, strain.conrod_strain, strain.ctube_strain,
         ]
@@ -95,33 +160,19 @@ def get_rod_stress_strains(cases: CasesDict,
     #titles = []
     rod_cases = []
     rod_ieids = []
+    rod_js = []
     for result in rods:
         if key not in result:
             continue
         case = result[key]
 
         eidsi = case.element
-        i = np.searchsorted(eids, eidsi)
-        if len(i) != len(np.unique(i)):
-            #print(case.element_node)
-            #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
-            #print('iplate = %s' % i)
-            #print('  eids = %s' % eids)
-            #print('  eidsiA = %s' % case.element_node[:, 0])
-            #print('  eidsiB = %s' % eidsi)
-            msg = 'i%s (rod)=%s is not unique' % (case.element_name, str(i))
-            #msg = 'iplate=%s is not unique' % str(i)
-            log.warning(msg)
+        i, j = _match_element_ids(eids, eidsi, element_rows)
+        if len(i) == 0:
             continue
-        if i.max() == len(eids):
-            log.error('skipping because lookup is out of range...')
-            continue
-        #print('i =', i, i.max())
-        #print('eids =', eids, len(eids))
-        #print('eidsi =', eidsi, eids)
-        #print(f'------------adding i={i} for {case.element_name}-----------')
         rod_cases.append(case)
         rod_ieids.append(i)
+        rod_js.append(j)
     if not rod_ieids:
         return icase
 
@@ -156,23 +207,14 @@ def get_rod_stress_strains(cases: CasesDict,
             #'von_mises' : 'ϵ von Mises',
         }
         data_format = '%.3e'
-    methods = [method_map[headeri] for headeri in case_headers]
-    #if 'Mises' in methods:
-        #methods.append('Max shear')
-    #else:
-        #methods.append(f'{sigma} von Mises')
-
-    #if case.is_von_mises:
-        #vm_word = 'vonMises'
-    #else:
-        #vm_word = 'maxShear'
+    methods = [method_map.get(headeri, headeri) for headeri in case_headers]
 
     scalars_array = []
-    for case in rod_cases:
+    for case, j in zip(rod_cases, rod_js):
         keys_map[key] = KeyMap(case.subtitle, case.label,
                                case.superelement_adaptivity_index,
                                case.pval_step)
-        scalars = case.data
+        scalars = case.data[:, j, :]
         scalars_array.append(scalars)
 
     if len(scalars_array) == 0:
@@ -183,7 +225,7 @@ def get_rod_stress_strains(cases: CasesDict,
     res = SimpleTableResults(
         subcase_id, headers, rod_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Rod ' + word)
+        colormap='', uname='Rod ' + word)
 
     icase = add_simple_methods_to_form(icase, cases, key, subcase_id, word, res, case,
                                        form_dict, header_dict, methods,
@@ -200,14 +242,16 @@ def get_bar_stress_strains(cases: CasesDict,
                            form_dict, header_dict,
                            keys_map: KeysMap,
                            log: SimpleLogger,
-                           is_stress: bool) -> int:
+                           is_stress: bool,
+                           element_rows: Optional[ElementRowMap]=None,
+                           results_obj=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
     #print("***stress eids=", eids)
-    subcase_id = key[0]
+    subcase_id = _get_subcase_id(key)
     if is_stress:
-        stress = model.op2_results.stress
+        stress = model.op2_results.stress if results_obj is None else results_obj
         result = stress.cbar_stress
         word = 'Stress'
         method_map = {
@@ -221,6 +265,11 @@ def get_bar_stress_strains(cases: CasesDict,
              's3b' : 'Stress 3B',
              's4b' : 'Stress 4B',
 
+             's1c' : 'Stress 1C',
+             's1d' : 'Stress 1D',
+             's2c' : 'Stress 2C',
+             's2d' : 'Stress 2D',
+
             'axial' : 'Stress XX',
             'MS_tension' : 'MS_tension',
             'MS_compression' : 'MS_compression',
@@ -228,11 +277,17 @@ def get_bar_stress_strains(cases: CasesDict,
             'smina' : 'Min Principal A',
             'smaxb' : 'Max Principal B',
             'sminb' : 'Min Principal B',
+            'smax' : 'Max Principal',
+            'smin' : 'Min Principal',
+            's1' : 'Stress 1',
+            's2' : 'Stress 2',
+            's3' : 'Stress 3',
+            's4' : 'Stress 4',
             #'von_mises' : 'σ von Mises',
         }
         data_format = '%.3f'
     else:
-        strain = model.op2_results.strain
+        strain = model.op2_results.strain if results_obj is None else results_obj
         result = strain.cbar_strain
         word = 'Strain'
         method_map = {
@@ -258,128 +313,70 @@ def get_bar_stress_strains(cases: CasesDict,
            'emina' : 'Min Principal A',
            'emaxb' : 'Max Principal B',
            'eminb' : 'Min Principal B',
+           'emax' : 'Max Principal',
+           'emin' : 'Min Principal',
+           'e1' : 'Strain 1',
+           'e2' : 'Strain 2',
+           'e3' : 'Strain 3',
+           'e4' : 'Strain 4',
             #'emax' : 'ϵmax',
             #'emin' : 'ϵmin',
             #'von_mises' : 'ϵ von Mises',
         }
         data_format = '%.3e'
 
-    #titles = []
-    bar_cases = []
-    bar_ieids = []
     if key not in result:
         return icase
     case = result[key]
-    if case.is_complex:
-        log.warning(f'skipping {case.class_name}')
-        return icase
+    case_headers = list(case.get_headers())
 
     eidsi = case.element
-    common_eids = np.intersect1d(eids, eidsi)
-    if len(common_eids) == 0:
+    data = case.data
+    # CBAR-100 station output has repeated element ids and a 'sd'/'station' column
+    if case_headers and case_headers[0] in ('sd', 'station'):
+        case_headers = case_headers[1:]
+        data = data[:, :, 1:]
+    if len(eidsi) != len(np.unique(eidsi)):
+        eidsi, data = _reduce_station_data(data, eidsi)
+
+    i, j = _match_element_ids(eids, eidsi, element_rows)
+    if len(i) == 0:
         return icase
 
-    i = np.searchsorted(eids, common_eids)
-    j = np.searchsorted(eidsi, common_eids)
-    if 0:
-        if len(i) != len(np.unique(i)):
-            #print(case.element_node)
-            #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
-            #print('iplate = %s' % i)
-            #print('  eids = %s' % eids)
-            #print('  eidsiA = %s' % case.element_node[:, 0])
-            #print('  eidsiB = %s' % eidsi)
-            msg = 'i%s (bar)=%s is not unique' % (case.element_name, str(i))
-            #msg = 'iplate=%s is not unique' % str(i)
-            log.warning(msg)
-            return icase
-        if i.max() == len(eids):
-            log.error('skipping because lookup is out of range...')
-            return icase
-    #print('i =', i, i.max())
-    #print('eids =', eids, len(eids))
-    #print('eidsi =', eidsi, eids)
-    #print(f'------------adding i={i} for {case.element_name}-----------')
-    bar_cases.append(case)
-    bar_ieids.append(i)
-
-    if not bar_ieids:
-        return icase
-
-    bar_ieids = np.hstack(bar_ieids)
+    bar_ieids = i
     ieid_max = len(eids)
-    #print('ieid_max =', ieid_max)
+    methods = [method_map.get(headeri, headeri) for headeri in case_headers]
 
-    case: RealBarStressArray = bar_cases[0]
-    #assert isinstance(case, (ComplexBarStressArray, RealBarStressArray)), case
-    case_headers = case.get_headers()
-    #print(case_headers)
-
-    # real
-    #complex:
-    # [s1a, s1b, s1c, s1d, axial,
-    #  s2a, s2b, s2c, s2d, ]
-    methods = [method_map[headeri] for headeri in case_headers]
-    #if 'Mises' in methods:
-        #methods.append('Max shear')
-    #else:
-        #methods.append(f'{sigma} von Mises')
-
-    #if case.is_von_mises:
-        #vm_word = 'vonMises'
-    #else:
-        #vm_word = 'maxShear'
-
-    #headersi = case.get_headers()
-    #print('headersi =', headersi)
-
-    scalars_array = []
-    for case in bar_cases:
-        #ntimes, nelements, nresults = case.data.shape
-        #self.data[self.itime, self.itotal, :] = [fd, oxx, oyy,
-        #                                         txy, angle,
-        #                                         majorP, minorP, ovm]
-        keys_map[key] = KeyMap(case.subtitle, case.label,
-                               case.superelement_adaptivity_index,
-                               case.pval_step)
-
-        #nnodes_per_element = case.nnodes
-        #nelements_nnodes = nnodes_nlayers // 2
-        #nelements = nelements_nnodes // nnodes_per_element
-        #nlayers = 2
-        scalars = case.data[:, j, :]
-        scalars_array.append(scalars)
-
-    if len(scalars_array) == 0:
-        return icase
-
-    scalars_array = concatenate_scalars(scalars_array)
+    keys_map[key] = KeyMap(case.subtitle, case.label,
+                           case.superelement_adaptivity_index,
+                           case.pval_step)
+    scalars_array = data[:, j, :]
 
     exclude_tension_margin = False
     exclude_compression_margin = False
-    if 'MS_tension' in methods:
+    if 'MS_tension' in methods and 'MS_compression' in methods:
         # real
         itension = methods.index('MS_tension')
         icompression = methods.index('MS_compression')
         exclude_tension_margin = np.allclose(np.abs(scalars_array[:, :, itension]).max(), 0.0)
         exclude_compression_margin = np.allclose(np.abs(scalars_array[:, :, icompression]).max(), 0.0)
         iresults = list(range(len(methods)))
-        if exclude_compression_margin:
-            methods.pop(icompression)
-            iresults.pop(icompression)
-        if exclude_tension_margin:
-            methods.pop(itension)
-            iresults.pop(itension)
+        for idx in sorted(
+            ([icompression] if exclude_compression_margin else []) +
+            ([itension] if exclude_tension_margin else []),
+            reverse=True,
+        ):
+            methods.pop(idx)
+            iresults.pop(idx)
 
-    if exclude_compression_margin or exclude_compression_margin:
+    if exclude_tension_margin or exclude_compression_margin:
         scalars_array = scalars_array[:, :, iresults]
 
-    #titles = []  # legend title
     headers = [] # sidebar word
     res = SimpleTableResults(
         subcase_id, headers, bar_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Bar ' + word)
+        colormap='', uname='Bar ' + word)
 
     icase = add_simple_methods_to_form(
         icase, cases, key, subcase_id, word, res, case,
@@ -397,84 +394,34 @@ def get_beam_stress_strains(cases: CasesDict,
                             form_dict, header_dict,
                             keys_map: KeysMap,
                             log: SimpleLogger,
-                            is_stress: bool) -> int:
+                            is_stress: bool,
+                            element_rows: Optional[ElementRowMap]=None,
+                            results_obj=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
+    Reduces multi-station CBEAM stress/strain to one centroidal value per element
+    by picking the station with the largest |value| (preserving sign/complex value).
     """
-    #print("***stress eids=", eids)
-    subcase_id = key[0]
+    subcase_id = _get_subcase_id(key)
     if is_stress:
-        stress = model.op2_results.stress
+        stress = model.op2_results.stress if results_obj is None else results_obj
         beams = [stress.cbeam_stress]
         word = 'Stress'
-    else:
-        strain = model.op2_results.strain
-        beams = [strain.cbeam_strain]
-        word = 'Strain'
-
-    #titles = []
-    beam_cases = []
-    beam_ieids = []
-    for result in beams:
-        if key not in result:
-            continue
-        case = result[key]
-
-        eidsi = np.unique(case.element_node[:, 0])
-        print(eidsi)
-        i = np.searchsorted(eids, eidsi)
-        if len(i) != len(np.unique(i)):
-            #print(case.element_node)
-            #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
-            #print('iplate = %s' % i)
-            #print('  eids = %s' % eids)
-            #print('  eidsiA = %s' % case.element_node[:, 0])
-            #print('  eidsiB = %s' % eidsi)
-            msg = 'i%s (beam)=%s is not unique' % (case.element_name, str(i))
-            #msg = 'iplate=%s is not unique' % str(i)
-            log.warning(msg)
-            continue
-        if i.max() == len(eids):
-            log.error('skipping because lookup is out of range...')
-            continue
-
-        i2 = np.hstack([i, i + 1]).T.flatten()
-        #print('i =', i)
-        #print('i2 =', i2)
-        #aa
-        #print('i =', i, i.max())
-        #print('eids =', eids, len(eids))
-        #print('eidsi =', eidsi, eids)
-        #print(f'------------adding i={i} for {case.element_name}-----------')
-        beam_cases.append(case)
-        beam_ieids.append(i2)
-    if not beam_ieids:
-        return icase
-
-    beam_ieids = np.hstack(beam_ieids)
-    #inid_max = len(nids)
-    ieid_max = len(eids)
-    #print('ieid_max =', ieid_max)
-
-    case = beam_cases[0]
-    case_headers = case.get_headers()
-    #print(case_headers)
-    if is_stress:
-        #sigma = 'σ'
         method_map = {
             'sxc' : 'Stress C',
             'sxd' : 'Stress D',
             'sxe' : 'Stress E',
             'sxf' : 'Stress F',
-            #'torsion' : 'τxy',
             'MS_tension' : 'MS_tension',
             'MS_compression' : 'MS_compression',
             'smax' : 'Max Principal',
             'smin' : 'Min Principal',
-            #'von_mises' : 'von Mises',
         }
+        data_format = '%.3f'
     else:
-        #sigma = 'ϵ'
+        strain = model.op2_results.strain if results_obj is None else results_obj
+        beams = [strain.cbeam_strain]
+        word = 'Strain'
         method_map = {
             'sxc' : 'Strain C',
             'sxd' : 'Strain D',
@@ -485,78 +432,54 @@ def get_beam_stress_strains(cases: CasesDict,
             'exd' : 'Strain D',
             'exe' : 'Strain E',
             'exf' : 'Strain F',
-            #'torsion' : 'τxy',
             'MS_tension' : 'MS_tension',
             'MS_compression' : 'MS_compression',
             'smax' : 'Max Principal',
             'smin' : 'Min Principal',
-            #'von_mises' : 'ϵ von Mises',
+            'emax' : 'Max Principal',
+            'emin' : 'Min Principal',
         }
-    methods = [method_map[headeri] for headeri in case_headers]
-    return icase
-    #if 'Mises' in methods:
-        #methods.append('Max shear')
-    #else:
-        #methods.append(f'{sigma} von Mises')
+        data_format = '%.3e'
 
-    #if case.is_von_mises:
-        #vm_word = 'vonMises'
-    #else:
-        #vm_word = 'maxShear'
-
-    #headersi = case.get_headers()
-    #print('headersi =', headersi)
-
-    scalars_list: list[np.ndarray]= []
-    for case in beam_cases:
-        if case.is_complex:
-            log.warning(f'skipping complex Beam {word}')
+    beam_cases = []
+    beam_ieids = []
+    scalars_list: list[np.ndarray] = []
+    for result in beams:
+        if key not in result:
             continue
-
-        #ntimes, nelements, nresults = case.data.shape
-        #self.data[self.itime, self.itotal, :] = [fd, oxx, oyy,
-        #                                         txy, angle,
-        #                                         majorP, minorP, ovm]
-
+        case = result[key]
+        station_eids = case.element_node[:, 0]
+        ueids, reduced = _reduce_station_data(
+            case.data, station_eids, headers=list(case.get_headers()))
+        i, j = _match_element_ids(eids, ueids, element_rows)
+        if len(i) == 0:
+            continue
         keys_map[key] = KeyMap(case.subtitle, case.label,
                                case.superelement_adaptivity_index,
                                case.pval_step)
-
-        #nnodes_per_element = case.nnodes
-        #nelements_nnodes = nnodes_nlayers // 2
-        #nelements = nelements_nnodes // nnodes_per_element
-        #nlayers = 2
-        scalars = case.data
-        scalars_list.append(scalars)
-
-    if len(scalars_list) == 0:
+        beam_cases.append(case)
+        beam_ieids.append(i)
+        scalars_list.append(reduced[:, j, :])
+    if not beam_ieids:
         return icase
 
+    beam_ieids = np.hstack(beam_ieids)
+    ieid_max = len(eids)
+    case = beam_cases[0]
+    case_headers = case.get_headers()
+    methods = [method_map.get(headeri, headeri) for headeri in case_headers]
     scalars_array = concatenate_scalars(scalars_list)
 
-    #titles = []  # legend title
     headers = [] # sidebar word
     res = SimpleTableResults(
         subcase_id, headers, beam_ieids, ieid_max, scalars_array, methods,
-        data_formats=None,
-        colormap='jet', location='node', uname='Beam ' + word)
+        data_format=data_format,
+        colormap='', location='centroid', uname='Beam ' + word)
 
-    times = case._times
-    for itime, dt in enumerate(times):
-        #dt = case._times[itime]
-        header = _get_nastran_header(case, dt, itime)
-        header_dict[(key, itime)] = header
-
-        formi = []
-        form = form_dict[(key, itime)]
-        form.append(('Beam ' + word, None, formi))
-        # formi = form[0][2]
-
-        for imethod, method in enumerate(methods):
-            #cases[icase] = (res, (subcase_id, header))
-            cases[icase] = (res, (subcase_id, (itime, imethod, header)))
-            formi.append((method, icase, []))
-            icase += 1
+    icase = add_simple_methods_to_form(
+        icase, cases, key, subcase_id, word, res, case,
+        form_dict, header_dict, methods,
+        name='Beam')
     return icase
 
 @nocrash_log
@@ -571,7 +494,8 @@ def get_plate_stress_strains(cases: CasesDict,
                              log: SimpleLogger,
                              use_old_sidebar_objects: bool,
                              is_stress: bool,
-                             prefix: str='') -> int:
+                             prefix: str='',
+                             element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     Gets the max/min stress for each layer.
@@ -646,7 +570,7 @@ def get_plate_stress_strains(cases: CasesDict,
         nlayers_per_element = nnodes_per_element * 2
         eidsi = case.element_node[::nlayers_per_element, 0]  # ::2 is for layer skipping
         #print(case.element_name, eidsi)
-        i = np.searchsorted(eids, eidsi)
+        i = get_rows(eids, eidsi, element_rows)
         if len(i) != len(np.unique(i)):
             #print(case.element_node)
             #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
@@ -751,7 +675,7 @@ def get_plate_stress_strains(cases: CasesDict,
     res = LayeredTableResults(
         subcase_id, headers, plates_ieids, ieid_max, scalars_array, methods,
         data_formats=None,
-        colormap='jet', uname='Plate ' + word)
+        colormap='', uname='Plate ' + word)
 
     if 'fiber_curvature' in case_headers:
         layer_names = {
@@ -798,6 +722,148 @@ def get_plate_stress_strains(cases: CasesDict,
     res.form_names = np.array(form_names)
     return icase
 
+def _add_layered_plate_stress_strains(cases: CasesDict,
+                                      eids: np.ndarray,
+                                      model: OP2,
+                                      key: NastranKey,
+                                      icase: int,
+                                      form_dict, header_dict,
+                                      keys_map: KeysMap,
+                                      log: SimpleLogger,
+                                      is_stress: bool,
+                                      prefix: str='',
+                                      element_rows: Optional[ElementRowMap]=None,
+                                      results_obj=None) -> int:
+    """
+    Loads complex or random plate stress/strain (e.g., ComplexPlateStressArray,
+    RandomPlateStressArray, RandomPlateVMStressArray, RandomPlateStrainArray)
+    as centroidal Upper/Lower LayeredTableResults.
+    """
+    subcase_id = _get_subcase_id(key)
+    if results_obj is not None:
+        results = results_obj
+        preword = ''
+    elif prefix == 'modal_contribution':
+        results = model.op2_results.modal_contribution
+        preword = 'Modal Contribution '
+    elif prefix == '':
+        results = model.op2_results.stress if is_stress else model.op2_results.strain
+        preword = ''
+    else:  # pragma: no cover
+        raise NotImplementedError(prefix)
+
+    word = preword + ('Stress' if is_stress else 'Strain')
+    suffix = 'stress' if is_stress else 'strain'
+    plate_names = ['ctria3', 'cquad4', 'ctria6', 'cquad8', 'ctriar', 'cquadr']
+
+    plate_cases = []
+    plate_ieids = []
+    scalars_list = []
+    for pname in plate_names:
+        result_dict = getattr(results, f'{pname}_{suffix}', None)
+        if not result_dict or key not in result_dict:
+            continue
+        case = result_dict[key]
+        # when called as fallback for standard results, only handle complex/random
+        # (real standard 8-column plates are handled by PlateStrainStressResults2)
+        if results_obj is None and case.is_real and case.data.shape[2] == 8:
+            continue
+        en = case.element_node
+        icentroid = np.where(en[:, 1] == 0)[0]
+        if len(icentroid) == 0 or len(icentroid) % 2 != 0:
+            continue
+        eidsi = en[icentroid[::2], 0]
+        i, j = _match_element_ids(eids, eidsi, element_rows)
+        if len(i) == 0:
+            continue
+        ntimes, unused_nrows, nresults = case.data.shape
+        # centroid has 2 rows per element: [upper, lower]
+        centroid_data = case.data[:, icentroid, :].reshape(ntimes, len(eidsi), 2, nresults)
+        keys_map[key] = KeyMap(case.subtitle, case.label,
+                               case.superelement_adaptivity_index,
+                               case.pval_step)
+        plate_cases.append(case)
+        plate_ieids.append(i)
+        scalars_list.append(centroid_data[:, j, :, :])
+
+    if not plate_ieids:
+        return icase
+
+    plate_ieids = np.hstack(plate_ieids)
+    ieid_max = len(eids)
+    case = plate_cases[0]
+    case_headers = case.get_headers()
+    if is_stress:
+        method_map = {
+            'fiber_curvature' : 'FiberCurvature',
+            'fiber_distance' : 'FiberDistance',
+            'oxx' : 'Normal XX',
+            'oyy' : 'Normal YY',
+            'txy' : 'Shear XY',
+            'angle' : 'Theta',
+            'omax' : 'Max Principal',
+            'omin' : 'Min Principal',
+            'ovm' : 'von Mises',
+            'von_mises' : 'von Mises',
+            'max_shear' : 'Max Shear',
+        }
+        data_format = '%.3f'
+    else:
+        method_map = {
+            'fiber_curvature' : 'FiberCurvature',
+            'fiber_distance' : 'FiberDistance',
+            'exx' : 'Normal XX',
+            'eyy' : 'Normal YY',
+            'exy' : 'Shear XY',
+            'angle' : 'Theta',
+            'emax' : 'Max Principal',
+            'emin' : 'Min Principal',
+            'evm' : 'von Mises',
+            'ovm' : 'von Mises',
+            'von_mises' : 'von Mises',
+            'max_shear' : 'Max Shear',
+        }
+        data_format = '%.3e'
+    methods = [method_map.get(headeri, headeri) for headeri in case_headers]
+    # ensure all cases have the same number of result columns before concatenating
+    nresults0 = scalars_list[0].shape[-1]
+    if any(arr.shape[-1] != nresults0 for arr in scalars_list):
+        log.warning(f'skipping mixed-column Plate {word} cases')
+        return icase
+    scalars_array = concatenate_scalars(scalars_list)
+
+    headers = []
+    res = LayeredTableResults(
+        subcase_id, headers, plate_ieids, ieid_max, scalars_array, methods,
+        data_formats=[data_format],
+        colormap='', uname='Plate ' + word)
+
+    if 'fiber_curvature' in case_headers:
+        layer_names = {0: 'Layer 1 (Mean)', 1: 'Layer 2 (Slope)'}
+    else:
+        layer_names = {0: 'Layer 1 (Upper)', 1: 'Layer 2 (Lower)'}
+
+    times = case._times
+    for itime, dt in enumerate(times):
+        header = _get_nastran_header(case, dt, itime)
+        header_dict[(key, itime)] = header
+
+        formi = []
+        form = form_dict[(key, itime)]
+        form.append(('Plate ' + word, None, formi))
+        form_dict[(key, itime)] = form
+
+        for ilayer in range(2):
+            layer = layer_names[ilayer]
+            form_layeri = []
+            formi.append((layer, None, form_layeri))
+            for imethod, method in enumerate(methods):
+                cases[icase] = (res, (subcase_id, (itime, ilayer, imethod, header)))
+                form_layeri.append((f'{method} ({layer})', icase, []))
+                icase += 1
+    return icase
+
+
 @nocrash_log
 def get_plate_stress_strains2(cases: CasesDict,
                               node_id: np.ndarray,
@@ -808,11 +874,13 @@ def get_plate_stress_strains2(cases: CasesDict,
                               icase: int,
                               form_dict, header_dict,
                               keys_map: KeysMap,
-                              eid_to_nid_map: dict[int, list[int]],
                               log: SimpleLogger,
                               use_new_terms: bool,
                               is_stress: bool,
-                              prefix: str='') -> int:
+                              prefix: str='',
+                              geometry: Optional[ResultGeometry]=None,
+                              element_rows: Optional[ElementRowMap]=None,
+                              results_obj=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     Gets the max/min stress for each layer.
@@ -822,20 +890,32 @@ def get_plate_stress_strains2(cases: CasesDict,
         (isubcase, analysis_code, sort_method, count, ogs,
          superelement_adaptivity_index, pval_step)
     """
-    plate_cases, subcase_id = get_real_plate_cases(
-        element_id, model, key, is_stress, prefix,
-        require_results=False)
+    if results_obj is not None:
+        return _add_layered_plate_stress_strains(
+            cases, element_id, model, key, icase,
+            form_dict, header_dict, keys_map, log,
+            is_stress=is_stress, prefix=prefix,
+            element_rows=element_rows, results_obj=results_obj)
+
+    plate_cases = get_plate_cases(model, key, is_stress, prefix=prefix,
+                                  element_id=element_id)
+    subcase_id = _get_subcase_id(key)
 
     if len(plate_cases) == 0:
-        return icase
+        return _add_layered_plate_stress_strains(
+            cases, element_id, model, key, icase,
+            form_dict, header_dict, keys_map, log,
+            is_stress=is_stress, prefix=prefix,
+            element_rows=element_rows)
 
     plate_case = plate_cases[0]
     iresult_to_title_annotation_map, is_fiber_distance, word, max_sheari = plate_cases_to_iresult(
         plate_cases, is_stress)
 
     if not use_new_terms:
+        # Abs Principal (the signed larger |major|/|minor|; the critical
+        # principal value) is always shown
         del iresult_to_title_annotation_map[max_sheari]
-        del iresult_to_title_annotation_map['abs_principal']
 
     title = f'Plate {word}'
     keys_map[key] = KeyMap(plate_case.subtitle, plate_case.label,
@@ -850,8 +930,8 @@ def get_plate_stress_strains2(cases: CasesDict,
         nlabels=None, labelsize=None, ncolors=None, colormap='',
         set_max_min=False,
         is_fiber_distance=is_fiber_distance,
-        eid_to_nid_map=eid_to_nid_map,
-        uname='PlateStressStrainResults2')
+        uname='PlateStressStrainResults2',
+        geometry=geometry, element_rows=element_rows)
 
     times = plate_case._times
     for itime, dt in enumerate(times):
@@ -874,9 +954,10 @@ def get_plate_stress_strains2(cases: CasesDict,
 
 def _stack_composite_results(model: OP2, log: SimpleLogger,
                              is_stress: bool,
-                             key: tuple):
+                             key: tuple | int,
+                             results_obj=None):
     if is_stress:
-        stress = model.op2_results.stress
+        stress = model.op2_results.stress if results_obj is None else results_obj
         case_map = {
             # element_name
             'CTRIA3': stress.ctria3_composite_stress,
@@ -887,7 +968,7 @@ def _stack_composite_results(model: OP2, log: SimpleLogger,
             'CQUADR': stress.cquadr_composite_stress,
         }
     else:
-        strain = model.op2_results.strain
+        strain = model.op2_results.strain if results_obj is None else results_obj
         case_map = {
             # element_name
             'CTRIA3': strain.ctria3_composite_strain,
@@ -912,11 +993,19 @@ def _stack_composite_results(model: OP2, log: SimpleLogger,
             if case.table_name_str in {'OESCP', 'OESTRCP'}:
                 log.warning(f'skipping strength ratio {case.table_name_str}')
                 continue
+            if case.is_complex or case.data.shape[2] < 9:
+                continue
 
-            if use_new_composite_method and case_key[0] != key[0]:
+            if isinstance(key, int) or isinstance(case_key, int):
+                if case_key != key:
+                    continue
+            elif use_new_composite_method and (case_key[0] != key[0] or case_key[5:] != key[5:]):
                 # (subcase_id, static/mode/transient, 1/2, 0, 0, '', '');
                 #(1, 2, 1, 0, 0, '', '');
                 #(1, 2, 2, 0, 0, '', '')
+                # the superelement_adaptivity_index/pval_step must match too;
+                # otherwise a SOL 144 hinge moment key (1, 1, 1, 0, 0, '', 'TFLAP')
+                # gets subcase 1's composite results a second time
                 log.warning(f'***case_key={case_key}; key={key}')
                 continue
             key_cases[key].append(case)
@@ -1035,10 +1124,13 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
                                         form_dict, header_dict,
                                         keys_map: KeysMap,
                                         log: SimpleLogger,
-                                        is_stress: bool=True) -> int:
+                                        is_stress: bool=True,
+                                        geometry: Optional[ResultGeometry]=None,
+                                        element_rows: Optional[ElementRowMap]=None,
+                                        results_obj=None) -> int:
     case_map, keys_map2, cases2 = _stack_composite_results(
-        model, log, is_stress, key=key)
-    subcase_id = key[0]
+        model, log, is_stress, key=key, results_obj=results_obj)
+    subcase_id = _get_subcase_id(key)
 
     if not cases2:
         return icase
@@ -1060,7 +1152,8 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
         data_format='%g',
         is_variable_data_format=False,
         nlabels=None, labelsize=None, ncolors=None, colormap='',
-        set_max_min=False, uname=titleii) # 'CompositeStressResults2')
+        set_max_min=False, uname=titleii,  # 'CompositeStressResults2'
+        geometry=geometry, element_rows=element_rows)
 
     #form_layers = {'temp': [],}
     form_names = []
@@ -1077,8 +1170,12 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
         form.append((f'Composite Plate {word}', None, formi))
         form_dict[(key, itime)] = form
 
-        for imethod, method in enumerate(methods): # o11, o22, o12, maxprincipal, ...
-            cases[icase] = (res, (subcase_id, (itime, imethod, header)))
+        # o11, o22, o12, maxprincipal, ...; the iresult is the data column
+        iresult_methods = list(enumerate(methods))
+        # the signed larger |major|/|minor| (the critical principal value)
+        iresult_methods.append(('abs_principal', method_map['abs_principal']))
+        for iresult, method in iresult_methods:
+            cases[icase] = (res, (subcase_id, (itime, iresult, header)))
             formi.append((f'{method}', icase, []))
             form_name2 = f'Composite Plate {word}: {method}'
             form_names.append(form_name2)
@@ -1097,7 +1194,8 @@ def get_composite_plate_stress_strains(cases: CasesDict,
                                        composite_data_dict: CompositeDict,
                                        log: SimpleLogger,
                                        use_old_sidebar_objects: bool,
-                                       is_stress: bool=True) -> int:
+                                       is_stress: bool=True,
+                                       element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     Gets the stress/strain for each layer.
@@ -1128,7 +1226,7 @@ def get_composite_plate_stress_strains(cases: CasesDict,
             raise
 
         #print(element_type, ueids)
-        i = np.searchsorted(eids, ueids)
+        i = get_rows(eids, ueids, element_rows)
         if len(i) != len(np.unique(i)):
             log.error(f' duplicate eids for composite {element_type}...'
                       f'i={i} eids={eids} ueids={ueids}')
@@ -1186,7 +1284,7 @@ def get_composite_plate_stress_strains(cases: CasesDict,
         subcase_id, headers, composite_plates_ieids,
         ieid_max, scalars_array, methods,
         data_formats=None,
-        colormap='jet', uname=uname)
+        colormap='', uname=uname)
     form_names = res.form_names
 
     #times = case._times
@@ -1228,6 +1326,122 @@ def get_composite_plate_stress_strains(cases: CasesDict,
     #assert len(cases) == icase
     return icase
 
+def _add_simple_solid_stress_strains(cases: CasesDict,
+                                     eids: np.ndarray,
+                                     model: OP2,
+                                     key: NastranKey,
+                                     icase: int,
+                                     form_dict, header_dict,
+                                     keys_map: KeysMap,
+                                     log: SimpleLogger,
+                                     is_stress: bool,
+                                     prefix: str='',
+                                     element_rows: Optional[ElementRowMap]=None,
+                                     results_obj=None) -> int:
+    """
+    Loads complex or random solid stress/strain (ComplexSolidStressArray,
+    RandomSolidStressArray, RandomSolidVMStressArray, and strain equivalents)
+    at the element centroid as SimpleTableResults.
+    """
+    subcase_id = _get_subcase_id(key)
+    if results_obj is not None:
+        results = results_obj
+    elif prefix == 'modal_contribution':
+        results = model.op2_results.modal_contribution
+    elif prefix == '':
+        results = model.op2_results.stress if is_stress else model.op2_results.strain
+    else:  # pragma: no cover
+        raise NotImplementedError(prefix)
+
+    word = 'Stress' if is_stress else 'Strain'
+    suffix = 'stress' if is_stress else 'strain'
+    solid_names = ['ctetra', 'cpenta', 'chexa', 'cpyram']
+
+    solid_cases = []
+    solid_ieids = []
+    scalars_list = []
+    for sname in solid_names:
+        result_dict = getattr(results, f'{sname}_{suffix}', None)
+        if not result_dict or key not in result_dict:
+            continue
+        case = result_dict[key]
+        if results_obj is None and case.is_real and case.data.shape[2] >= 10:
+            continue
+        en = case.element_node
+        icentroid = np.where(en[:, 1] == 0)[0]
+        if len(icentroid) == 0:
+            continue
+        eidsi = en[icentroid, 0]
+        i, j = _match_element_ids(eids, eidsi, element_rows)
+        if len(i) == 0:
+            continue
+        keys_map[key] = KeyMap(case.subtitle, case.label,
+                               case.superelement_adaptivity_index,
+                               case.pval_step)
+        solid_cases.append(case)
+        solid_ieids.append(i)
+        scalars_list.append(case.data[:, icentroid[j], :])
+
+    if not solid_ieids:
+        return icase
+
+    solid_ieids = np.hstack(solid_ieids)
+    ieid_max = len(eids)
+    case = solid_cases[0]
+    case_headers = case.get_headers()
+    if is_stress:
+        method_map = {
+            'oxx': 'Normal XX',
+            'oyy': 'Normal YY',
+            'ozz': 'Normal ZZ',
+            'txy': 'Shear XY',
+            'tyz': 'Shear YZ',
+            'txz': 'Shear XZ',
+            'omax': 'Max Principal',
+            'omid': 'Mid Principal',
+            'omin': 'Min Principal',
+            'ovm': 'von Mises',
+            'von_mises': 'von Mises',
+            'max_shear': 'Max Shear',
+        }
+        data_format = '%.3f'
+    else:
+        method_map = {
+            'exx': 'Normal XX',
+            'eyy': 'Normal YY',
+            'ezz': 'Normal ZZ',
+            'exy': 'Shear XY',
+            'eyz': 'Shear YZ',
+            'exz': 'Shear XZ',
+            'emax': 'Max Principal',
+            'emid': 'Mid Principal',
+            'emin': 'Min Principal',
+            'evm': 'von Mises',
+            'ovm': 'von Mises',
+            'von_mises': 'von Mises',
+            'max_shear': 'Max Shear',
+        }
+        data_format = '%.3e'
+    methods = [method_map.get(headeri, headeri) for headeri in case_headers]
+    nresults0 = scalars_list[0].shape[-1]
+    if any(arr.shape[-1] != nresults0 for arr in scalars_list):
+        log.warning(f'skipping mixed-column Solid {word} cases')
+        return icase
+    scalars_array = concatenate_scalars(scalars_list)
+
+    headers = []
+    res = SimpleTableResults(
+        subcase_id, headers, solid_ieids, ieid_max, scalars_array, methods,
+        data_format=data_format,
+        colormap='', uname='Solid ' + word)
+
+    icase = add_simple_methods_to_form(
+        icase, cases, key, subcase_id, word, res, case,
+        form_dict, header_dict, methods,
+        name='Solid')
+    return icase
+
+
 @nocrash_log
 def get_solid_stress_strains2(cases: CasesDict,
                               node_id: np.ndarray,
@@ -1241,7 +1455,10 @@ def get_solid_stress_strains2(cases: CasesDict,
                               log: SimpleLogger,
                               use_new_terms: bool,
                               is_stress: bool,
-                              prefix: str='') -> int:
+                              prefix: str='',
+                              geometry: Optional[ResultGeometry]=None,
+                              element_rows: Optional[ElementRowMap]=None,
+                              results_obj=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     Gets the max/min stress for each layer.
@@ -1252,13 +1469,23 @@ def get_solid_stress_strains2(cases: CasesDict,
          superelement_adaptivity_index, pval_step)
 
     """
-    solid_cases, subcase_id = get_real_solid_cases(
-        element_id, model,
-        key, is_stress, prefix,
-        require_results=False)
+    if results_obj is not None:
+        return _add_simple_solid_stress_strains(
+            cases, element_id, model, key, icase,
+            form_dict, header_dict, keys_map, log,
+            is_stress=is_stress, prefix=prefix,
+            element_rows=element_rows, results_obj=results_obj)
+
+    solid_cases = get_solid_cases(model, key, is_stress, prefix=prefix,
+                                  element_id=element_id)
+    subcase_id = _get_subcase_id(key)
 
     if len(solid_cases) == 0:
-        return icase
+        return _add_simple_solid_stress_strains(
+            cases, element_id, model, key, icase,
+            form_dict, header_dict, keys_map, log,
+            is_stress=is_stress, prefix=prefix,
+            element_rows=element_rows)
 
     solid_case = solid_cases[0]
     iresult_to_title_annotation_map, word, max_sheari = solid_cases_to_iresult(
@@ -1280,7 +1507,8 @@ def get_solid_stress_strains2(cases: CasesDict,
         data_format='%g', is_variable_data_format=False,
         nlabels=None, labelsize=None, ncolors=None, colormap='',
         set_max_min=False,
-        uname='SolidStressStrainResults2')
+        uname='SolidStressStrainResults2',
+        geometry=geometry, element_rows=element_rows)
 
     times = solid_case._times
     for itime, dt in enumerate(times):
@@ -1480,7 +1708,7 @@ def get_solid_stress_strains2(cases: CasesDict,
 #     res = SimpleTableResults(
 #         subcase_id, headers, solid_ieids, ieid_max, scalars_array, methods,
 #         data_format=data_format,
-#         colormap='jet', uname=uname)
+#         colormap='', uname=uname)
 #     icase = add_simple_methods_to_form(icase, cases, key, subcase_id, word, res, case,
 #                                        form_dict, header_dict, methods,
 #                                        name='Solid')
@@ -1496,19 +1724,21 @@ def get_spring_stress_strains(cases: CasesDict,
                               form_dict, header_dict,
                               keys_map: KeysMap,
                               log: SimpleLogger,
-                              is_stress: bool) -> int:
+                              is_stress: bool,
+                              element_rows: Optional[ElementRowMap]=None,
+                              results_obj=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
-    subcase_id = key[0]
+    subcase_id = _get_subcase_id(key)
     if is_stress:
-        stress = model.op2_results.stress
+        stress = model.op2_results.stress if results_obj is None else results_obj
         springs = [
             stress.celas1_stress, stress.celas2_stress,
             stress.celas3_stress, stress.celas4_stress]
         word = 'Stress'
     else:
-        strain = model.op2_results.strain
+        strain = model.op2_results.strain if results_obj is None else results_obj
         springs = [
             strain.celas1_strain, strain.celas2_strain,
             strain.celas3_strain, strain.celas4_strain]
@@ -1516,30 +1746,19 @@ def get_spring_stress_strains(cases: CasesDict,
 
     spring_cases = []
     spring_ieids = []
+    spring_js = []
     for result in springs:
         if key not in result:
             continue
         case = result[key]
 
         eidsi = case.element
-
-        i = np.searchsorted(eids, eidsi)
-        if len(i) != len(np.unique(i)):
-            #print(case.element_node)
-            #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
-            #print('iplate = %s' % i)
-            #print('  eids = %s' % eids)
-            #print('  eidsiA = %s' % case.element_node[:, 0])
-            #print('  eidsiB = %s' % eidsi)
-            msg = 'i%s (spring)=%s is not unique' % (case.element_name, str(i))
-            #msg = 'iplate=%s is not unique' % str(i)
-            model.log.warning(msg)
-            continue
-        if i.max() == len(eids):
-            model.log.error('skipping because lookup is out of range...')
+        i, j = _match_element_ids(eids, eidsi, element_rows)
+        if len(i) == 0:
             continue
         spring_cases.append(case)
         spring_ieids.append(i)
+        spring_js.append(j)
     if not spring_ieids:
         return icase
 
@@ -1558,17 +1777,14 @@ def get_spring_stress_strains(cases: CasesDict,
             'spring_strain' : 'Strain XX',
         }
         data_format = '%.3e'
-    methods = [method_map[headeri] for headeri in case_headers]
-
-    #headersi = case.get_headers()
-    #print('headersi =', headersi)
+    methods = [method_map.get(headeri, headeri) for headeri in case_headers]
 
     scalars_array = []
-    for case in spring_cases:
+    for case, j in zip(spring_cases, spring_js):
         keys_map[key] = KeyMap(case.subtitle, case.label,
                                case.superelement_adaptivity_index,
                                case.pval_step)
-        scalars = case.data
+        scalars = case.data[:, j, :]
         scalars_array.append(scalars)
 
     if len(scalars_array) == 0:
@@ -1580,12 +1796,113 @@ def get_spring_stress_strains(cases: CasesDict,
     res = SimpleTableResults(
         subcase_id, headers, spring_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Spring ' + word)
+        colormap='', uname='Spring ' + word)
 
     icase = add_simple_methods_to_form(icase, cases, key, subcase_id, word, res, case,
                                        form_dict, header_dict, methods,
                                        name='Spring')
     return icase
+
+
+@nocrash_log
+def get_bush_stress_strains(cases: CasesDict,
+                            eids: np.ndarray,
+                            model: OP2,
+                            times: np.ndarray,
+                            key: NastranKey,
+                            icase: int,
+                            form_dict, header_dict,
+                            keys_map: KeysMap,
+                            log: SimpleLogger,
+                            is_stress: bool,
+                            element_rows: Optional[ElementRowMap]=None,
+                            results_obj=None) -> int:
+    """Loads CBUSH stress/strain (real, complex, or random) into SimpleTableResults."""
+    subcase_id = _get_subcase_id(key)
+    if is_stress:
+        results = model.op2_results.stress if results_obj is None else results_obj
+        result = getattr(results, 'cbush_stress', {})
+        word = 'Stress'
+        data_format = '%.3f'
+    else:
+        results = model.op2_results.strain if results_obj is None else results_obj
+        result = getattr(results, 'cbush_strain', {})
+        word = 'Strain'
+        data_format = '%.3e'
+
+    if key not in result:
+        return icase
+    case = result[key]
+    i, j = _match_element_ids(eids, case.element, element_rows)
+    if len(i) == 0:
+        return icase
+
+    keys_map[key] = KeyMap(case.subtitle, case.label,
+                           case.superelement_adaptivity_index,
+                           case.pval_step)
+    method_map = {
+        'tx': 'Tx', 'ty': 'Ty', 'tz': 'Tz',
+        'rx': 'Rx', 'ry': 'Ry', 'rz': 'Rz',
+    }
+    methods = [method_map.get(h, h) for h in case.get_headers()]
+    scalars_array = case.data[:, j, :]
+    res = SimpleTableResults(
+        subcase_id, [], i, len(eids), scalars_array, methods,
+        data_format=data_format, colormap='', uname='Bush ' + word)
+    return add_simple_methods_to_form(
+        icase, cases, key, subcase_id, word, res, case,
+        form_dict, header_dict, methods, name='Bush')
+
+
+@nocrash_log
+def get_shear_stress_strains(cases: CasesDict,
+                             eids: np.ndarray,
+                             model: OP2,
+                             times: np.ndarray,
+                             key: NastranKey,
+                             icase: int,
+                             form_dict, header_dict,
+                             keys_map: KeysMap,
+                             log: SimpleLogger,
+                             is_stress: bool,
+                             element_rows: Optional[ElementRowMap]=None,
+                             results_obj=None) -> int:
+    """Loads CSHEAR stress/strain (real, complex, or random) into SimpleTableResults."""
+    subcase_id = _get_subcase_id(key)
+    if is_stress:
+        results = model.op2_results.stress if results_obj is None else results_obj
+        result = getattr(results, 'cshear_stress', {})
+        word = 'Stress'
+        data_format = '%.3f'
+    else:
+        results = model.op2_results.strain if results_obj is None else results_obj
+        result = getattr(results, 'cshear_strain', {})
+        word = 'Strain'
+        data_format = '%.3e'
+
+    if key not in result:
+        return icase
+    case = result[key]
+    i, j = _match_element_ids(eids, case.element, element_rows)
+    if len(i) == 0:
+        return icase
+
+    keys_map[key] = KeyMap(case.subtitle, case.label,
+                           case.superelement_adaptivity_index,
+                           case.pval_step)
+    method_map = {
+        'max_shear': 'Max Shear',
+        'avg_shear': 'Avg Shear',
+        'margin': 'Margin',
+    }
+    methods = [method_map.get(h, h) for h in case.get_headers()]
+    scalars_array = case.data[:, j, :]
+    res = SimpleTableResults(
+        subcase_id, [], i, len(eids), scalars_array, methods,
+        data_format=data_format, colormap='', uname='Shear ' + word)
+    return add_simple_methods_to_form(
+        icase, cases, key, subcase_id, word, res, case,
+        form_dict, header_dict, methods, name='Shear')
 
 def add_simple_methods_to_form(icase: int,
                                cases: CasesDict,

@@ -1,4 +1,7 @@
 import os
+import sys
+import argparse
+from typing import Optional
 
 #from ??? import write_include
 
@@ -44,28 +47,26 @@ def write_rpy_file(fname_model, jobname, fname_user_subroutine=None, include=Non
                   'sys.exit()\n'])
     return lines
 
-def cmd_line():
-    from docopt import docopt
-    msg = 'Usage:\n'
-    msg += 'spawn_abaqus MODEL_INP JOBNAME [--rpy RPY_FILENAME] [--user USER]\n'
-    #msg += 'spawn_abaqus MODEL_INP JOBNAME [--rpy RPY_FILENAME] [--user USER] [--include INC]...\n'
-    msg += '\n'
-    msg += 'Positonal Arguments:\n'
-    msg += '  MODEL_INP  the abaqus.inp file\n'
-    msg += '  JOBNAME    the job name\n'
-    msg += '\n'
-    msg += 'Options:\n'
-    msg += '  --user USER         defines a user subroutine\n'
-    msg += '  --rpy RPY_FILENAME  defines the rpy file to write\n'
-    from pyNastran import version
-    data = docopt(msg, version=version)
-    model = data['MODEL_INP']
-    jobname = data['JOBNAME']
-    user = data['--user']
-    rpy_filename = data['--rpy']
+def cmd_line(argv: Optional[list[str]]=None) -> None:
+    """Interface for spawn_abaqus"""
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
+    from pyNastran import __version__
+    parser = argparse.ArgumentParser(prog='spawn_abaqus',
+                                     description='Writes an Abaqus rpy file to run a job')
+    parser.add_argument('MODEL_INP', help='the abaqus.inp file')
+    parser.add_argument('JOBNAME', help='the job name')
+    parser.add_argument('--rpy', dest='rpy_filename', default=None,
+                        help='defines the rpy file to write (default=JOBNAME.rpy)')
+    parser.add_argument('--user', default=None, help='defines a user subroutine')
+    parser.add_argument('-v', '--version', action='version', version=str(__version__))
+    args = parser.parse_args(argv[1:])
+
+    rpy_filename = args.rpy_filename
     if rpy_filename is None:
-        rpy_filename = jobname + '.rpy'
-    lines = write_rpy_file(model, jobname, fname_user_subroutine=None, include=None)
+        rpy_filename = args.JOBNAME + '.rpy'
+    lines = write_rpy_file(args.MODEL_INP, args.JOBNAME,
+                           fname_user_subroutine=args.user, include=None)
     with open(rpy_filename, 'w') as rpy:
         rpy.writelines(lines)
     print('rpy_filename =', rpy_filename)

@@ -8,13 +8,17 @@ from pyNastran.bdf.cards.test.test_shells import (
     make_dvprel_optimization, make_dvcrel_optimization,
     #make_dvmrel_optimization,
 )
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestDampers(unittest.TestCase):
     def test_damper_01(self):
         """tests PDAMP"""
         lines = ['pdamp, 201, 1.e+5']
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         card = model._process_card(lines)
         card = BDFCard(card)
@@ -35,7 +39,7 @@ class TestDampers(unittest.TestCase):
 
     def test_cdamp1_01(self):
         """tests a CDAMP1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = ['CDAMP1, 2001, 20, 1001, 1']
         card = model._process_card(lines)
@@ -57,7 +61,7 @@ class TestDampers(unittest.TestCase):
 
     def test_damper_02(self):
         """tests CDAMP1, CDAMP2, PDAMP, PDAMPT, GRID"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 2
@@ -98,7 +102,7 @@ class TestDampers(unittest.TestCase):
 
     def test_damper_03(self):
         """tests the CDAMP4, PDAMP, CDAMP4, SPOINT"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 3
         pid = 2
@@ -254,7 +258,7 @@ class TestDampers(unittest.TestCase):
 
     def test_pbusht(self):
         """tests CBUSH, PBUSH, PBUSHT"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, mode='msc')
         model.add_grid(10, [0., 0., 0.])
         model.add_grid(11, [0., 0., 0.])
@@ -289,14 +293,21 @@ class TestDampers(unittest.TestCase):
                                    comment='pbusht')
         pbushtk = model.add_pbusht(pid+1, k_tables=k_tables, comment='pbusht')
         pbushtb = model.add_pbusht(pid+2, b_tables=b_tables, comment='pbusht')
+        # NX: nonlinear force-deflection (KN) + damping force-velocity (BW)
+        pbushtbw = model.add_pbusht(pid+3, kn_tables=[3, 0, 3], bw_tables=[4],
+                                    comment='pbusht kn/bw')
         pbushta.raw_fields()
         pbushtk.raw_fields()
         pbushtb.raw_fields()
+        assert pbushtbw.raw_fields() == ['PBUSHT', pid+3, 'KN', 3, 0, 3, None, None, None, None,
+                                         'BW', 4, None, None, None, None, None]
         model.validate()
         model._verify_bdf()
         model.cross_reference()
         model._verify_bdf()
-        save_load_deck(model, xref='standard', punch=True)
+        model2 = save_load_deck(model, xref='standard', punch=True)
+        assert model2.pbusht[pid+3].bw_tables == [4, None, None, None, None, None]
+        assert model2.pbusht[pid+3].kn_tables == [3, 0, 3, None, None, None]
 
     def test_pbusht_optistruct(self):
         """tests CBUSH, PBUSH, PBUSHT"""
@@ -342,7 +353,7 @@ class TestDampers(unittest.TestCase):
 
     def test_pdamp(self):
         """PDAMP"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid1 = 10
         eid2 = 20

@@ -1,3 +1,4 @@
+import copy
 import numpy as np
 from numpy import zeros
 
@@ -5,8 +6,11 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, StrainObject, OES_Object)
+    StressObject, StrainObject, OES_Object,
+    slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_float_13e, write_float_10e, _eigenvalue_header
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, plate_fiber_values, write_random_rows)
 
 BASIC_TABLES = {
     'OESATO1', 'OESCRM1', 'OESPSD1', 'OESRMS1', 'OESNO1',
@@ -17,7 +21,7 @@ BASIC_TABLES = {
 VM_TABLES = {'OESXRMS1', 'OESXNO1'}
 
 
-class RandomPlateVMArray(OES_Object):
+class RandomPlateVMArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)   ## why???
         self.element_node = None
@@ -33,6 +37,18 @@ class RandomPlateVMArray(OES_Object):
             #pass
         #else:
             #raise NotImplementedError('SORT2')
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_node[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_node = obj.element_node[irow, :]
+        obj.fiber_distance = obj.fiber_distance[irow]
+        obj.data = obj.data[:, irow, :]
+        obj.nelements = neid2
+        return obj
 
     @property
     def is_real(self) -> bool:
@@ -152,11 +168,11 @@ class RandomPlateVMArray(OES_Object):
                 #self.ntimes, self.nelements, self.nelements * 2, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy, ovm]
         #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
-        self.data = np.zeros((ntimes, nlayers, 4), 'float32')
+        self.data = np.zeros((ntimes, nlayers, 4), ('float64' if self.size == 8 else 'float32'))
 
     def build_dataframe(self) -> None:
         """creates a pandas dataframe"""
@@ -173,22 +189,10 @@ class RandomPlateVMArray(OES_Object):
         #self.data_frame.index.names = ['ElementID', 'Item']
         #return
 
-        names = ['ElementID', 'NodeID']
-        #ipos = np.where(self.element_node[:, 0] > 0)
-        ipos = None
-        element_node = [
-            self.element_node[ipos, 0],
-            self.element_node[ipos, 1],
-        ]
-        print(self.data.shape)
-        print(self.data)
-        print(element_node)
-
+        # index: ElementID, NodeID, Item (as RandomPlateStressArray)
         data_frame = build_pandas_transient_element_node(
             self, column_values, column_names,
-            headers, element_node, self.data[:, ipos, :], from_tuples=False, from_array=True,
-            names=names,
-        )
+            headers, self.element_node, self.data)
         # print(data_frame)
         self.data_frame = data_frame
 
@@ -453,6 +457,14 @@ class RandomPlateVMArray(OES_Object):
                 f06_file.write('   %-10s         %13s     %-10s      %-10s         %-10s         %s\n\n' % (
                     '', sfd, soxx, soyy, stxy, sovm))
             ilayer0 = not ilayer0
+
+    def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
+        """writes an OP2 (centroidal CQUAD4 / CTRIA3: [eid_device, fd1, c1..., fd2, c2...])"""
+        eids, values = plate_fiber_values(self, size)
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
 
 def _get_plate_msg(self, is_mag_phase=True, is_sort1=True, has_von_mises: bool=False):

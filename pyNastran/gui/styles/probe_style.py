@@ -24,7 +24,7 @@ class ProbeResultStyle(vtkInteractorStyleTrackballCamera):
         pixel_x, pixel_y = gui.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, gui.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.parent.get_picked_cell_id(picker)
         if cell_id < 0:
             return
 
@@ -45,7 +45,7 @@ class ProbeResultStyle(vtkInteractorStyleTrackballCamera):
 
 
             world_position = picker.GetPickPosition()
-            cell_id = picker.GetCellId()
+            cell_id = self.parent.get_picked_cell_id(picker)
             #ds = picker.GetDataSet()
             #select_point = picker.GetSelectionPoint()
             gui.log_command("self.annotate_cell_picker()")
@@ -58,7 +58,7 @@ class ProbeResultStyle(vtkInteractorStyleTrackballCamera):
             #print('pick_state =', gui.pick_state)
 
         icase = gui.icase
-        key = gui.case_keys[icase]
+        key = icase
         location = gui.get_case_location(key)
 
         if location == 'centroid':

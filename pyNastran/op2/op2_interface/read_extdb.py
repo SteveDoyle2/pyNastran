@@ -7,15 +7,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.op2.errors import FortranMarkerError
-
 from pyNastran.op2.op2_interface.utils import (
     mapfmt, reshape_bytes_block,)
 
-from .extdb import read_extdb_extdb, read_extdb_geomx, read_extdb_phip
-
+from pyNastran.op2.op2_interface.extdb import (
+    read_extdb_dmig, read_extdb_geomx, read_extdb_phip)
 from pyNastran.op2.op2_interface.read_matrix import (
-    read_matrix_mat)
+    read_matrix, read_matrix_mat)
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.op2.op2_interface.op2_reader import OP2Reader
@@ -266,339 +264,231 @@ def read_mef1(op2_reader: OP2Reader) -> None:
 
 def read_extdb(op2_reader: OP2Reader) -> None:
     r"""
-    fails if a streaming block:
-     - nx_spike\extse04c_0.op2
+    Reads an EXTDB table from an ``EXTSEOUT(...,DMIGOP2=unit)`` OP2
 
+    The XSOP2DIR directory (see ``OP2Reader.read_xsop2dir``) names each
+    EXTDB table.  There are 4 kinds of EXTDB table:
+
+    ===========  ==========================  =============================
+    kind         examples                    stored in
+    ===========  ==========================  =============================
+    geometry     GEOM1EX, GEOM2EX, GEOM4EX   the BDF cards (read_op2_geom)
+    DMIG         MATK, MATM, MATV            op2.matrices (DMIG labels)
+    OTM table    TUG1, TES1, TEF1            op2.dti (same as the .pch DTI)
+    OTM matrix   MUG1, MES1, MEF1            op2.matrices (standard matrix)
+    ===========  ==========================  =============================
+
+    Notes
+    -----
+    Validated against EXTSEOUT MATOP4/DMIGPCH runs of the same model
+    (NX 2019 32-bit and NX 2412 64-bit OP2s).
+
+    Datablocks that may be written (MSC Superelements User's Guide,
+    "OUTPUT2 Files"):
+
+    ========  ========  ===========
     DB NAME   op2 Name  Description
-    =======   ========  ===========
-    XSOP2DIR  XSOP2DIR  Table of contents of the op2 file.
+    ========  ========  ===========
+    XSOP2DIR  XSOP2DIR  Table of contents of the op2 file (always first)
     GEOM1X    GEOM1X    GRID point geometry.
     GEOM2X    GEOM2X    SPOINTs.
     GEOM4X    GEOM4X    ASET/ASET1 and QSET/QSET1 entries.
     EXTDB     MATK      Boundary stiffness.
     EXTDB     MATM      Boundary mass.
+    EXTDB     MATB      Boundary viscous damping.
+    EXTDB     MATK4     Boundary structural damping.
     EXTDB     MATP      Boundary loads.
     EXTDB     MATV      Boundary fluid-structure partitioning vector.
+    EXTDB     MATGP     Aerodynamic transformation matrix for loads.
+    EXTDB     MATGD     Aerodynamic transformation matrix for displacements.
+    EXTDB     MATRGA    Unit transformation from boundary to interior DOF.
+    EXTDB     MATVAFS   Fluid-structure partitioning vector.
+    EXTDB     MATA      Partitioned acoustic coupling.
+    EXTDB     MATRV     Residual vector partitioning vector.
+    EXTDB     MATPC     Access points.
+    EXTDB     MATKSM    Aerodynamic generalized stiffness.
+    EXTDB     MATMSM    Aerodynamic generalized mass.
+    EXTDB     LAMAAVP   Eigenvalue table for AVL POST.
+    EXTDB     MATAPH    Eigenvectors for AVL POST.
+    EXTDB     MATAEK    Diagonal matrix of eigenvalues for AVL POST.
+    EXTDB     MATAM0    Generalized mass for AVL POST.
+    EXTDB     MATAKA    Boundary stiffness in basic (Adams POST).
+    EXTDB     MATPH2    Eigenvectors in basic (Adams POST).
+    EXTDB     MATAMA    Boundary mass in basic, WTMASS removed (Adams POST).
     EXTDB     TUG1      Displacement OTM table.
     EXTDB     MUG1      Displacement OTM matrix.
+    EXTDB     MUG1O     Displacement OTM for loaded interior DOF.
+    EXTDB     MUG1B     Displacement OTM matrix in basic.
+    EXTDB     MUG1OB    Displacement OTM in basic for loaded interior DOF.
+    EXTDB     TQG1      SPCFORCE OTM table.
+    EXTDB     MKQG1     SPCFORCE stiffness contribution OTM.
+    EXTDB     MBQG1     SPCFORCE viscous damping contribution OTM.
+    EXTDB     MMQG1     SPCFORCE mass contribution OTM.
+    EXTDB     MK4QG1    SPCFORCE structural damping contribution OTM.
+    EXTDB     MKQG1O    SPCFORCE stiffness OTM for loaded interior DOF.
+    EXTDB     TELAF1    Elastic element force OTM table.
+    EXTDB     MELAF1    Elastic element force OTM matrix.
     EXTDB     TES1      Stress OTM table.
     EXTDB     MES1      Stress OTM matrix.
+    EXTDB     MES1O     Stress OTM matrix for loaded interior DOF.
     EXTDB     TEF1      Force OTM table.
     EXTDB     MEF1      Force OTM matrix.
-    EXTDB     MUG1B     Displacement OTM matrix in basic coordinates system.
+    EXTDB     MEF1O     Force OTM matrix for loaded interior DOF.
+    EXTDB     TEE1      Strain OTM table.
+    EXTDB     MEE1      Strain OTM matrix.
+    EXTDB     MEE1O     Strain OTM matrix for loaded interior DOF.
+    EXTDB     TQMG1     MPCFORCE OTM table.
+    EXTDB     MKQMG1    MPCFORCE stiffness contribution OTM.
+    EXTDB     MBQMG1    MPCFORCE viscous damping contribution OTM.
+    EXTDB     MMQMG1    MPCFORCE mass contribution OTM.
+    EXTDB     MK4QMG1   MPCFORCE structural damping contribution OTM.
+    EXTDB     MKQMG1O   MPCFORCE stiffness OTM for loaded interior DOF.
+    ========  ========  ===========
 
     https://help.hexagonmi.com/bundle/MSC_Nastran_2022.2/page/Nastran_Combined_Book/Superelements_User_s_Guide/superOTM/TOC.OUTPUT2.Files.xhtml
-
-    DB_name   op2_name  Description
-    XSOP2DIR  XSOP2DIR  Table of contents of the op2 file (always the first datablock to appear).
-    GEOM1X    GEOM1X    GRID point geometry.
-    GEOM2X    GEOM2X    SPOINTs.
-    GEOM4X    GEOM4X    ASET/ASET1 and QSET/QSET1 entries.
-
-    For AVL EXB output
-    EXTDB  LAMAAVP  Eigenvalue table for AVL POST.
-    EXTDB  MATAPH   Eigenvectors for AVL POST.
-    EXTDB  MATAEK   Diagonal matrix of eigenvalues for AVL POST.
-    EXTDB  MATAM0   Generalized mass for AVL POST.
-
-    For Adams MNF output
-    EXTDB  MATAKA   Boundary stiffness matrix in basic coordinates (Adams POST).
-    EXTDB  MATPH2   Eigenvectors in basic coordinates (Adams POST).
-    EXTDB  MATAMA   Boundary mass matrix in basic coordinates with WTMASS removed (Adams POST).
-    EXTDB  MATK     Boundary stiffness.
-    EXTDB  MATM     Boundary mass.
-    EXTDB  MATB     Boundary viscous damping.
-    EXTDB  MATK4    Boundary structural damping.
-    EXTDB  MATP     Boundary loads.
-    EXTDB  MATV     Boundary fluid-structure partitioning vector.
-    EXTDB  MATGP    Aerodynamic transformation matrix for loads.
-    EXTDB  MATGD    Aerodynamic transformation matrix for displacements.
-    EXTDB  MATRGA   Unit transformation from boundary to interior DOF.
-    EXTDB  MATVAFS  Fluid-structure partitioning vector.
-    EXTDB  MATA     Partitioned acoustic coupling.
-    EXTDB  MATRV    Residual vector partitioning vector.
-    EXTDB  MATPC    Access points.
-    EXTDB  MATKSM   Aerodynamic generalized stiffness.
-    EXTDB  MATMSM   Aerodynamic generalized mass.
-
-    For rotors
-    NAMELIST  NAMELIST  List of rotors.
-    MTRXNAME  MTRXNAME  Rotor matrices defined in NAMELIST.
-
-    #-----------------
-    DB_name  op2_name  Description
-    EXTDB  TUG1     Displacement OTM table.
-    EXTDB  MUG1     Displacement OTM matrix.
-    EXTDB  MUG1O    Displacement OTM for loaded interior DOF.
-    EXTDB  TQG1     SPCFORCE OTM table.
-    EXTDB  MKQG1    SPCFORCE stiffness contribution OTM.
-    EXTDB  MBQG1    SPCFORCE viscous damping contribution OTM.
-    EXTDB  MMQG1    SPCFORCE mass contribution OTM.
-    EXTDB  MK4QG1   SPCFORCE structural damping contribution OTM.
-    EXTDB  MKQG1O   SPCFORCE stiffness contribution OTM for loaded interior DOF.
-    EXTDB  TELAF1   Elastic element force OTM table.
-    EXTDB  MELAF1   Elastic element force OTM matrix.
-    EXTDB  TES1     Stress OTM table.
-    EXTDB  MES1     Stress OTM matrix.
-    EXTDB  MES1O    Stress OTM matrix for loaded interior DOF.
-    EXTDB  TEF1     Force OTM table.
-    EXTDB  MEF1     Force OTM matrix.
-    EXTDB  MEF1O    Force OTM matrix for loaded interior DOF.
-    EXTDB  MUG1B    Displacement OTM matrix in basic coordinates system.
-    EXTDB  MUG1OB   Displacement OTM matrix in basic coordinates system for loaded interior DOF.
-    EXTDB  TEE1     Strain OTM table.
-    EXTDB  MEE1     Strain OTM matrix.
-    EXTDB  MEE1O    Strain OTM matrix for loaded interior DOF.
-    EXTDB  TQMG1    MPCFORCE OTM table.
-    EXTDB  MKQMG1   MPCFORCE stiffness contribution OTM.
-    EXTDB  MBQMG1   MPCFORCE viscous damping contribution OTM.
-    EXTDB  MMQMG1   MPCFORCE mass contribution OTM.
-    EXTDB  MK4QMG1  MPCFORCE structural damping contribution OTM.
-    EXTDB  MKQMG1O  MPCFORCE stiffness contribution OTM for loaded interior DOF.
-
-    Some matrices are also named with pseudo-degree-of-freedom set names.
-    W – The set omitted after auto-omit (a-set combines x-set and w-set)
-    X – The set retained after auto-omit (complement of w-set)
-    J – Superelement interior degrees-of-freedom; for example, KJJ and PJ
-    H – Modal degrees-of-freedom; for example, PHDH, MHH, PHF and UHF
     """
+    op2: OP2 = op2_reader.op2
+    xsop2dir_name = _get_xsop2dir_name(op2_reader)
+
+    istart = op2.f.tell()
+    op2.table_name = op2_reader._read_table_name(rewind=False)
+    op2_reader.read_markers([-1])
+    trailer = np.frombuffer(op2_reader._read_record(), dtype=op2.idtype8)
+    if _is_standard_matrix(trailer):
+        # MUG1/MES1/MEF1: a "standard" column matrix named EXTDB
+        op2_reader._goto(istart)
+        read_matrix(op2_reader, b'EXTDB', matrix_name=xsop2dir_name)
+        return
+
+    op2_reader.read_3_markers([-2, 1, 0])
+    if op2.read_mode == 1:
+        _skip_extdb_records(op2_reader)
+        return
+    _read_extdb_records(op2_reader, xsop2dir_name, trailer)
+
+
+def _get_xsop2dir_name(op2_reader: OP2Reader) -> str:
+    """the name of the current EXTDB table from the XSOP2DIR directory"""
+    op2: OP2 = op2_reader.op2
+    # table_count is incremented before the table is read, so it's 1-based
+    iextdb = op2.table_count[b'EXTDB'] - 1
+    names = getattr(op2_reader, 'xsop2dir_names', [])
+    if iextdb < len(names):
+        return names[iextdb]
+    op2.log.warning(f'EXTDB table {iextdb} is not in XSOP2DIR={names}')
+    return f'EXTDB{iextdb}'
+
+
+def _is_standard_matrix(trailer: np.ndarray) -> bool:
+    """
+    A standard matrix trailer is (101, ncols, nrows, form, tout, ...).
+
+    The other EXTDB headers have nrows=0 (geometry/DMIG) or form=32767
+    (the TUG1/TES1 OTM tables)::
+
+      GEOM1EX (101, 1, 0, 8, 0, 0, 0)
+      MATK    (101, 32768, 0, 0, 0, 0, 0)
+      TUG1    (101, 1038, 28, 32767, 0, 7, 0)
+      MUG1    (101, 28, 1038, 2, 1, 991, 5460)
+    """
+    unused_matrix_num, ncols, nrows, form, tout = trailer[:5]
+    return bool(ncols > 0 and nrows > 0 and
+                form in {1, 2, 3, 4, 5, 6, 8, 9} and tout in {1, 2, 3, 4})
+
+
+def _skip_extdb_records(op2_reader: OP2Reader) -> None:
+    """skips records -2, -3, ... of a non-matrix EXTDB table"""
+    op2_reader._skip_record()
+    marker = -3
+    while 1:
+        op2_reader.read_3_markers([marker, 1, 0])
+        nfields = op2_reader.get_marker1(rewind=True)
+        if nfields == 0:
+            break
+        op2_reader._skip_record()
+        marker -= 1
+    op2_reader.read_markers([0])
+
+
+def _read_extdb_records(op2_reader: OP2Reader, xsop2dir_name: str,
+                        trailer: np.ndarray) -> None:
+    """
+    Reads records -2, -3, ... of a geometry, DMIG or OTM-table EXTDB table
+
+    Record -2 is the subtable name:
+     - GEOM1/GEOM2/IGEOM2X/GEOM4: the records are GEOMx records
+     - EXTDB: one DMIG record (MATK/MATM/MATV)
+     - (PHIP|TES|TEF|TEE|TQP, ncode, 'REAL', 1): the OTM row tables
+    The last record is (65535, 65535, 65535).
+    """
+    op2: OP2 = op2_reader.op2
+    log: SimpleLogger = op2.log
     endian = op2_reader._endian
     size = op2_reader.size
 
-    # gotta read the tables at the beginning because we need to flag the tables?
-    read_mode = 1
+    data, ndata = op2_reader._read_record_ndata()
+    nfields = ndata // size
+    assert ndata % size == 0, ndata
+    name = ''
+    name1 = ''
+    if nfields in {2, 4}:
+        # GEOM1, EXTDB, ...; MUG1-style (name, 170, 170) isn't used here
+        name_bytes = data[:8 * op2_reader.factor]
+        if size == 8:
+            name_bytes = reshape_bytes_block(name_bytes)
+        name = name_bytes.decode('latin1').strip()
+    elif nfields == 7:
+        # (PHIP, 7, REAL, 1)
+        if size == 4:
+            name1_bytes, int1, dtype_bytes, int2 = Struct(endian + b'8s i 12s i').unpack(data)
+        else:
+            name1_bytes, int1, dtype_bytes, int2 = Struct(endian + b'16s q 24s q').unpack(data)
+            name1_bytes = reshape_bytes_block(name1_bytes)
+            dtype_bytes = reshape_bytes_block(dtype_bytes)
+        name1 = name1_bytes.decode('latin1').strip()
+        dtype_str = dtype_bytes.decode('latin1').strip()
 
-    #otm_tables   = ['TUG1',          'TEF1', 'TES1']
-    #otm_matrices = ['MUG1', 'MUG1B', 'MEF1', 'MES1']
-    # C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\extse04c_cnv1_0.op2
-    op2: OP2 = op2_reader.op2
-    log: SimpleLogger = op2.log
-    op2.table_name = op2_reader._read_table_name(rewind=False)
-    #op2_reader.log.debug('table_name = %r' % op2.table_name)
-    if op2.is_debug_file:
-        op2.binary_debug.write('_read_geom_table - %s\n' % op2.table_name)
-    op2_reader.read_markers([-1])
-    if op2.is_debug_file:
-        op2.binary_debug.write('---markers = [-1]---\n')
+        # DTI     TUG1    0       1038    28      32767   0       7       0
+        #         PHIP            7                       REAL           1ENDREC
+        # blank DTI fields are read from the .pch as 32767, so match that
+        unused_matrix_num, *words = trailer.tolist()
+        if op2.make_geom:  # DTIs are BDF cards; read_op2 can't store them
+            op2.add_dti(xsop2dir_name, {
+                0: words + [name1, 32767, int1, 32767, 32767, dtype_str, int2, 'ENDREC'],
+            })
+    else:
+        raise RuntimeError(f'EXTDB {xsop2dir_name}: unexpected record -2; ndata={ndata}')
+    log.debug(f'EXTDB {xsop2dir_name}: name={name!r} name1={name1!r}')
 
-    #(101, 1, 0, 8, 0, 0, 0)
-    data = op2_reader._read_record()
-
-    markers = op2_reader.get_nmarkers(1, rewind=True)
-    if op2.is_debug_file:
-        op2.binary_debug.write('---marker0 = %s---\n' % markers)
-
-    op2_reader.read_3_markers([-2, 1, 0])
-    marker = -3
-    if op2.read_mode == read_mode or op2.make_geom is False:
-        if op2.read_mode == read_mode and op2.make_geom is False:
-            log.warning('reading the EXTRN tables requires the read_op2_geom')
-        data = op2_reader._skip_record()
-        while 1:
-            #print('====================')
-            #print(f'***reading {marker}')
-            try:
-                op2_reader.read_markers([marker, 1])
-            except FortranMarkerError:
-                #op2.show_ndata(100)
-                raise
-            nfields = op2_reader.get_marker1(rewind=True)
-            if nfields == 0:
-                break
-            data, ndata = op2_reader._read_record_ndata()
-        return
-
+    geom_maps = {}
+    if op2.make_geom:
+        geom_maps = {
+            'GEOM1': op2.reader_geom1.geom1_map,
+            'GEOM2': op2.reader_geom2.geom2_map,
+            'IGEOM2X': op2.reader_geom2.geom2_map,
+            'GEOM4': op2.reader_geom4.geom4_map,
+        }
+    end_records = {(65535, 65535, 65535), (65535, 65535, 25535)}
     struct_3i = Struct(mapfmt(endian + b'3i', size))
 
-    # drop XSOP2DIR and PVT0
-    iextdb = op2.table_count[b'EXTDB'] + 0
-
-    log.debug('-'*80)
-    xsop2dir_name = op2_reader.xsop2dir_names[iextdb]
-    if op2.read_mode == 2:
-        data, ndata = op2_reader._read_record_ndata()
-        #op2.show_data(data, types='ifsqd', endian=None, force=False)
-
-        name = ''
-        name1 = ''
-        dtype_str = ''
-        nfields = ndata // size
-        assert ndata % size == 0
-
-        assert size in {4, 8}, size
-        if nfields == 2:
-            if size == 4:
-                name_bytes, = Struct(endian + b'8s').unpack(data)
-                name = name_bytes.decode('latin1').rstrip()
-            else:
-                name_bytes, = Struct(endian + b'16s').unpack(data)
-                name = reshape_bytes_block(name_bytes).decode('latin1').strip()
-            log.info(f'{marker} A: name={name!r} -> {xsop2dir_name!r}')
-            assert name in {'GEOM1', 'GEOM2', 'IGEOM2X', 'GEOM4', 'EXTDB'}, name
-        elif nfields == 4:
-            if size == 4:
-                name_bytes, int1, int2 = Struct(endian + b'8s 2i').unpack(data)
-                name = name_bytes.decode('latin1').rstrip()
-            else:
-                name_bytes, int1, int2 = Struct(endian + b'16s 2q').unpack(data)
-                name = reshape_bytes_block(name_bytes).decode('latin1').strip()
-            log.info(f'{marker}: B: name={name!r} -> {xsop2dir_name!r} int1={int1} int2={int2}')
-        elif nfields == 7:
-            # (PHIP, 7, REAL, 1)
-            if size == 4:
-                name1_bytes, int1, dtype_bytes, int2 = Struct(endian + b'8s i 12s i').unpack(data)
-                name1 = name1_bytes.decode('latin1').rstrip()
-                dtype_str = dtype_bytes.decode('latin1').strip()
-            else:
-                #op2_reader.show_data(data, types='ifsdq')
-                name1_bytes, int1, dtype_bytes, int2 = Struct(endian + b'16s q 24s q').unpack(data)
-                name1 = reshape_bytes_block(name1_bytes).decode('latin1').strip()
-                dtype_str = reshape_bytes_block(dtype_bytes).decode('latin1').strip()
-
-            #DTI         TUG1       0
-            #            PHIP       ?       7    ?          ?    REAL       1  ENDREC
-            #DTI         TUG1       0     696     606   32767       0       7       0
-            #            PHIP   32767       7   32767   32767    REAL       1  ENDREC
-            dti = op2.add_dti(
-                xsop2dir_name,
-                {0: ['?', '?', 32767, 0, int1, 0,
-                     name1, 32767, int1, 32767, 32767, dtype_str, int2, 'ENDREC',]})
-            #print(dti)
-            # m.add_dmi(name, form, tin, tout, nrows, ncols, GCj, GCi, Real, Complex=None, comment='')
-            #print(name1, int1, name2, int2, 28)
-
-            log.info(f'{marker}: C DTI: name1={name1!r} -> {xsop2dir_name!r} int1={int1} dtype_str={dtype_str!r} int2={int2}')
-
-    #op2_reader.show(200)
-
-    ints_ = []
-    doubles_ = []
+    marker = -3
     while 1:
-        #print('====================')
-        #print(f'***reading {marker}')
-        try:
-            op2_reader.read_markers([marker, 1])
-        except FortranMarkerError:
-            #op2.show_ndata(100)
-            raise
-
-        nfields1 = op2_reader.get_marker1(rewind=True)
-        if nfields1 == 0:
-            nfields1 = op2_reader.get_marker1(rewind=False)
-        elif nfields1 == 1:
-            #data, ndata = op2_reader._read_record_ndata()
-            nfields1 = op2_reader.read_markers([1])
-
-            nfields_test = op2_reader.get_marker1(rewind=True)
-
-            #out=(1, 1.0) nblock=16
-            #out=(2, 1.0) nblock=16
-            #...
-            #out=(606, 1.0) nblock=16
-            itest = 0
-            while nfields_test > 0:  # nfields_test == 1
-                nfields = op2_reader.get_marker1(rewind=False)
-                block = op2_reader._read_block()
-                nblock = len(block)
-                ndouble = (nblock - 4) // 8
-                fmt = mapfmt(endian + b'i%dd' % ndouble, size)
-                out = Struct(fmt).unpack(block)
-                #print(f'out={out}')
-                nfields_test = op2_reader.get_marker1(rewind=True)
-                ints_.append(out[0])
-                doubles_.append(out[1])
-                itest += 1
-            #log.debug(f'itest={itest}')
-
-            #print('-------')
-            #print(f'end of marker={marker}')
-            marker -= 1
-            #marker = op2_reader.get_marker1(rewind=True)
-            continue
-        else:
-            raise RuntimeError('EXTDB error')
-
-        #if op2.read_mode == 2:
-        if len(ints_):
-            ints = np.array(ints_, dtype='int32')
-            doubles = np.array(doubles_, dtype='float64')
-            print(len(ints), ints, doubles)
-            #del ints_, doubles_
-
-
-        #op2.show_ndata(100)
+        op2_reader.read_3_markers([marker, 1, 0])
         nfields = op2_reader.get_marker1(rewind=True)
-        #print('nfields =', nfields)
         if nfields == 0:
-            #if op2.read_mode == 2:
-                #op2_reader.log.warning('breaking...')
-            #op2_reader.show(200)
-            #log.debug(f'ints={ints_} doubles={doubles_}')
             break
-        #log.debug(f'ints={ints_} doubles={doubles_}')
-        # ----------------------------------------------------------------------
-
         data, ndata = op2_reader._read_record_ndata()
-        if op2.read_mode == 2:
-            #if name not in ['GEOM1', 'GEOM2', 'GEOM2X', 'IGEOM2X', 'GEOM4', 'EXTDB']:
-                #if ndata != 12:
-                    #op2_reader.log.warning(f'--B; ndata={ndata}--')
-
-            if len(name):
-                log.info(f'name = {name!r} size={size}')
-            nfields = ndata // size
-            assert ndata % size == 0
-
-            if size == 4:
-                numpy_idtype = 'int32'
-                struct_idtype = 'i'
-            else:
-                numpy_idtype = 'int64'
-                struct_idtype = 'q'
-
-            if nfields == 3:
-                intsi = struct_3i.unpack(data)
-                if intsi == (65535, 65535, 65535):
-                    name = ''
-                    int1 = 65535
-                    int2 = 65535
-                elif intsi == (65535, 65535, 25535):
-                    name = ''
-                    int1 = 65535
-                    int2 = 25535
-                else:
-                    if size == 4:
-                        op2_reader.show_data(data, types='ifs', endian=None, force=False)
-                        name, int1, int2 = Struct(endian + b'4s 2i').unpack(data)
-                        raise RuntimeError(name, int1, int2)
-                    else:
-                        ints = Struct(endian + b'3q').unpack(data)
-                        assert ints == (65535, 65535, 65535), ints
-            elif name == 'GEOM1':
-                read_extdb_geomx(op2_reader, data, endian, op2.reader_geom1.geom1_map)
-            elif name in ['GEOM2', 'GEOM2X', 'IGEOM2X']:
-                read_extdb_geomx(op2_reader, data, endian, op2.reader_geom2.geom2_map)
-            elif name == 'GEOM4':
-                read_extdb_geomx(op2_reader, data, endian, op2.reader_geom4.geom4_map)
-            elif name == 'EXTDB':
-                read_extdb_extdb(op2_reader, xsop2dir_name, data, endian, numpy_idtype)
-            elif name1 == 'PHIP':
-                read_extdb_phip(op2_reader, xsop2dir_name, name1, marker, data, endian, struct_idtype, op2.idtype8)
-            elif name1 == 'TES':
-                read_extdb_phip(op2_reader, xsop2dir_name, name1, marker, data, endian, struct_idtype, op2.idtype8)
-            elif name1 == 'TEF':
-                read_extdb_phip(op2_reader, xsop2dir_name, name1, marker, data, endian, struct_idtype, op2.idtype8)
-            elif name1 == 'TQP':
-                read_extdb_phip(op2_reader, xsop2dir_name, name1, marker, data, endian, struct_idtype, op2.idtype8)
-            else:
-                #op2_reader.show_data(data, types='sqd')
-                log.warning(f'EXTDB; name={name!r} name1={name1!r} ndata={ndata}')
-                raise RuntimeError(f'EXTDB; name={name!r} name1={name1!r} ndata={ndata}')
+        if ndata == 3 * size and struct_3i.unpack(data) in end_records:
+            pass
+        elif name in {'GEOM1', 'GEOM2', 'IGEOM2X', 'GEOM4'}:
+            if op2.make_geom:
+                read_extdb_geomx(op2_reader, data, endian, geom_maps[name])
+        elif name == 'EXTDB':
+            read_extdb_dmig(op2_reader, xsop2dir_name, data)
+        elif name1 in {'PHIP', 'TES', 'TEF', 'TEE', 'TQP', 'TQMP'}:
+            read_extdb_phip(op2_reader, xsop2dir_name, marker, data)
+        else:
+            log.warning(f'EXTDB {xsop2dir_name}: skipping record {marker}; '
+                        f'name={name!r} name1={name1!r} ndata={ndata}')
         marker -= 1
-        #print('--------------------')
-    unused_marker_end = op2_reader.get_marker1(rewind=False)
-    #aa
-    #if op2.read_mode == 2:
-        #op2_reader.log.warning('returning...')
-    log.debug('-'*80)
-    return
+    op2_reader.read_markers([0])

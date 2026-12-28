@@ -28,8 +28,18 @@ SingleCombination = tuple[int, str, np.ndarray]
 
 
 def load_combinations(combination_filenames: list[PathLike],
-                      delimiter: str=',') -> list[tuple[np.ndarray, list[SingleCombination]]]:
+                      delimiter: str=',',
+                      log: Optional[SimpleLogger]=None,
+                      ) -> list[tuple[np.ndarray, list[SingleCombination]]]:
     """
+    Parameters
+    ----------
+    combination_filenames : list[PathLike]
+        the combination files
+    delimiter : str; default=','
+        the delimiter used to separate subcases
+    log : Optional[SimpleLogger]; default=None -> warning level
+        parsing details are logged at the debug level
 
     Combination File
     ----------------
@@ -50,14 +60,16 @@ def load_combinations(combination_filenames: list[PathLike],
     all_combinations = []
     for combination_filename in combination_filenames:
         subcases_input, combinations = _load_combination(
-            combination_filename, delimiter=delimiter)
+            combination_filename, delimiter=delimiter, log=log)
         all_combinations.append((subcases_input, combinations))
     assert len(all_combinations)
     return all_combinations
 
 
 def _load_combination(combination_filename: PathLike,
-                      delimiter: str=',') -> tuple[list[int], list[SingleCombination]]:
+                      delimiter: str=',',
+                      log: Optional[SimpleLogger]=None,
+                      ) -> tuple[list[int], list[SingleCombination]]:
     """
     Parameters
     ----------
@@ -65,6 +77,8 @@ def _load_combination(combination_filename: PathLike,
         the path to the combination file
     delimiter : str; default=','
         the delimiter used to separate subcases
+    log : Optional[SimpleLogger]; default=None -> warning level
+        parsing details are logged at the debug level
 
     Returns
     -------
@@ -81,7 +95,7 @@ def _load_combination(combination_filename: PathLike,
     """
     lines = _get_combination_lines(combination_filename, delimiter)
 
-    log = SimpleLogger(level='debug')
+    log = log if log is not None else SimpleLogger(level='warning')
     log.debug(f'lines[0] = {lines[0]!r}')
     subcases_sline = lines[0].split(delimiter)
     log.debug(f'subcases_sline = {subcases_sline!r}')
@@ -253,7 +267,7 @@ def run_load_case_combinations(op2_filename: PathLike | OP2,
     """
     _check_op2_file(op2_filename)
     combination_filenames, all_combinations = setup_combinations_single(
-        combination_filenames)
+        combination_filenames, log=log)
     op2_filenames_new = [os.path.splitext(filename)[0] + '.op2'
                          for filename in combination_filenames]
     print(f'op2_filenames_new = {op2_filenames_new}')
@@ -355,11 +369,12 @@ def get_subcase_ids(model: OP2) -> list[int]:
     return subcase_ids
 
 def setup_combinations_single(combination_filenames: list[PathLike] | PathLike,
+                              log: Optional[SimpleLogger]=None,
                               ) -> tuple[list[PathLike], list]:
     if not isinstance(combination_filenames, (list, tuple)):
         combination_filenames = [combination_filenames]
 
-    all_combinations = load_combinations(combination_filenames)
+    all_combinations = load_combinations(combination_filenames, log=log)
     return combination_filenames, all_combinations
 
 
@@ -520,7 +535,7 @@ def multi_combine(models: dict[int, OP2],
     if ncombinations == 0:
         ncombinations = len(combinations)
 
-    log = SimpleLogger(level='debug')
+    log = log_op2
     out_model = OP2(log=log_op2, mode=mode)
     if revision:
         out_model.set_revision_from_model(model0, revision)
@@ -565,6 +580,12 @@ def multi_combine(models: dict[int, OP2],
             # pick a displacement case and 0 it out
             # we only 0 out linear combinable data
             # so not fiber_distance
+            if subcase0 not in slot:
+                msg = f'cannot find base result_type={table_type!r} subcase={subcase0} imodel={imodel0}'
+                log.error(msg)
+                if stop_on_failure:
+                    raise RuntimeError(msg)
+                continue
             case0 = slot[subcase0]
             case_new = copy.deepcopy(case0)
             case_new.subtitle = subtitle
@@ -572,6 +593,9 @@ def multi_combine(models: dict[int, OP2],
             # case.data *= 0
             case_new.linear_combination(0.0, update=False)
 
+            tables = []
+            table_factors = []
+            is_missing = False
             for ires, (imodel, subcases_in, factors_in) in enumerate(imodel_subcases_factors):
                 assert len(subcases_in) == len(factors_in), f'subcases_in={subcases_in} factors_in={factors_in}'
                 subcases, factors = get_local_factors(
@@ -581,29 +605,39 @@ def multi_combine(models: dict[int, OP2],
                     log.debug(f'skipping ires={ires} subtitle={subtitle!r} imodel={imodel} subcases={subcases_in} factors={factors_in} '
                               'because there are no factors not equal to 0')
                     continue
-                subcase0 = subcases[0]
-
+                # don't reuse subcase0; it's model0's base subcase for the next table
                 model = models[imodel]
                 slot = model.get_result(table_type)
                 if len(slot) == 0:
-                    raise RuntimeError(f'missing {table_type!r} for op2={model.op2_filename} (subcases={subcases_in})')
-                    # continue
+                    msg = f'missing {table_type!r} for op2={model.op2_filename} (subcases={subcases_in})'
+                    if stop_on_failure:
+                        raise RuntimeError(msg)
+                    # a partial sum would be wrong, so the table is skipped
+                    log.error(msg)
+                    is_missing = True
+                    break
 
                 # add data
                 for subcase, factor in zip(subcases, factors):
                     try:
-                        casei = res_type[subcase]
+                        casei = slot[subcase]
                     except KeyError:
-                        msg = f'cannot find base result_type={table_type!r} subcase={subcase0}'
+                        msg = f'cannot find base result_type={table_type!r} subcase={subcase} imodel={imodel}'
                         log.error(msg)
                         if stop_on_failure:
                             raise RuntimeError(msg)
-                        continue
-                    case_new.linear_combination(factor, casei.data, update=False)
-                    #casei = caseii * factor
-                    #case.data = casei.data
+                        is_missing = True
+                        break
+                    tables.append(casei)
+                    table_factors.append(factor)
+                if is_missing:
+                    break
                 ires0 += 1
 
+            if is_missing:
+                # a partial sum would be wrong, so the table is skipped
+                continue
+            _combine_tables(case_new, tables, table_factors)
             if hasattr(case_new, 'update_data_components'):
                 case_new.update_data_components()
             else:
@@ -702,27 +736,22 @@ def combine(model: OP2,
             assert len(subcases) == len(factors)
 
             case_new.linear_combination(0.0, update=False)
-            try:
-                for subcase, factor in zip(subcases, factors):
-                    # assert isinstance(factor, integer_float_types), f'bad factor type (expected float); subcase={subcase} factor={factor}'
-                    try:
-                        casei = res_type[subcase]
-                    except KeyError:
-                        msg = f'cannot find result_type={table_type!r} subcase={subcase}'
-                        log.error(msg)
-                        if stop_on_failure:
-                            raise RuntimeError(msg)
-                        continue
-
-                    assert case_new.data.shape == casei.data.shape, f'bad shapes; case_new.data.shape={case_new.data.shape}; casei.data.shape={casei.data.shape}'
-                    case_new.linear_combination(factor, casei.data, update=False)
-            except AssertionError as error:
-                # ('bad shapes; case_new.data.shape=(1, 124011, 6); casei.data.shape=(1, 124130, 6)',)
-                # bad shapes; case_new.data.shape
-                if case_new.class_name == 'RealGridPointForcesArray' and 'bad shapes; case_new.data.shape' in error.args[0]:
-                    log.error('skipping grid point forces')
+            tables = []
+            table_factors = []
+            for subcase, factor in zip(subcases, factors):
+                # assert isinstance(factor, integer_float_types), f'bad factor type (expected float); subcase={subcase} factor={factor}'
+                try:
+                    casei = res_type[subcase]
+                except KeyError:
+                    msg = f'cannot find result_type={table_type!r} subcase={subcase}'
+                    log.error(msg)
+                    if stop_on_failure:
+                        raise RuntimeError(msg)
                     continue
-                raise
+                tables.append(casei)
+                table_factors.append(factor)
+
+            _combine_tables(case_new, tables, table_factors)
             if hasattr(case_new, 'update_data_components'):
                 case_new.update_data_components()
             else:
@@ -735,6 +764,22 @@ def combine(model: OP2,
         model2.log.info(f'writing {os.path.abspath(op2_filename_new)}')
         model2.write_op2(op2_filename_new)
     return model2
+
+
+def _combine_tables(case_new, tables: list, table_factors: list[float]) -> None:
+    """
+    case_new = sum(factor * table)
+
+    Results whose rows can differ by subcase (grid point forces; strain/kinetic
+    energy with an ESE threshold) or that aren't linear in the load (energy)
+    define linear_combination_from_tables, which aligns the rows.
+    """
+    if hasattr(case_new, 'linear_combination_from_tables'):
+        case_new.linear_combination_from_tables(tables, table_factors, update=False)
+        return
+    for casei, factor in zip(tables, table_factors):
+        assert case_new.data.shape == casei.data.shape, f'bad shapes; case_new.data.shape={case_new.data.shape}; casei.data.shape={casei.data.shape}'
+        case_new.linear_combination(factor, casei.data, update=False)
 
 
 def _results(model: OP2) -> list[dict]:

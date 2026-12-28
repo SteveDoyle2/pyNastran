@@ -35,6 +35,7 @@ from pyNastran.op2.tables.contact.ougstrs import OUGSTRS
 from pyNastran.op2.tables.lama_eigenvalues.lama import LAMA
 from pyNastran.op2.tables.onmd import ONMD
 from pyNastran.op2.tables.opr import OPR
+from pyNastran.op2.tables.acoustic.oac import OAC
 from pyNastran.op2.tables.ogpwg import OGPWG
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
@@ -57,6 +58,7 @@ class Op2Tables:
 
         # OUG - displacement, velocity, acceleration, eigenvector, temperature
         self.reader_oug = OUG(op2)
+        self.reader_oac = OAC(op2)  # acoustic (Siemens)
         self.reader_otemp = OTEMP(op2)  # Siemens
         self.reader_ougpk = OUGPK(op2)  # STK
 

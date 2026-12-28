@@ -1,13 +1,16 @@
-import inspect
+import copy
 from struct import Struct, pack
 
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, StrainObject, OES_Object)
+    StressObject, StrainObject, OES_Object,
+    slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_imag_floats_13e
 from pyNastran.op2.writer.utils import op2_stringify
 
@@ -29,6 +32,18 @@ class ComplexBeamArray(OES_Object):
             #pass
         #else:
             #raise NotImplementedError('SORT2')
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_node[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_node = obj.element_node[irow, :]
+        obj.sd = obj.sd[irow]
+        obj.data = obj.data[:, irow, :]
+        obj.nelements = neid2
+        return obj
 
     def h5_table_dict(self) -> dict:
         from tables import Int64Col, Float64Col
@@ -246,14 +261,17 @@ class ComplexBeamArray(OES_Object):
             ntimes = self.ntimes
             ntotal = self.ntotal
         else:
-            ntimes = self.ntotal
-            ntotal = self.ntimes
-            #print(f'complex beam: ntimes={ntimes} ntotal={ntotal}')
+            ntimes = self.ntotal // 11
+            nelements = self.ntimes
+            ntotal = nelements * 11
+            self.ntimes = ntimes
+            self.nelements = nelements
+            self.ntotal = ntotal
 
         # ntotal is nelements
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element_node = np.zeros((ntotal, 2), idtype)
-        self.sd = np.zeros(ntotal, 'float32')
+        self.sd = np.zeros(ntotal, ('float64' if self.size == 8 else 'float32'))
 
         # the number is messed up because of the offset for the element's properties
         #if self.nelements * nnodes != self.ntotal:
@@ -280,7 +298,7 @@ class ComplexBeamArray(OES_Object):
 
         # returns unique sorted set
         inonzero = np.union1d(ielem_sdzero, isd_nonzero)
-        self.nelements = len(inonzero)
+        self.nelements = len(ueids)  # unique elements, not stations
         self.element_node = self.element_node[inonzero, :]
         self.sd = self.sd[inonzero]
         self.data = self.data[:, inonzero, :]
@@ -388,7 +406,7 @@ class ComplexBeamArray(OES_Object):
         nelements = self.nelements
         ntimes = self.ntimes
         #ntotal = self.ntotal
-        nelements2 = self.element_node.shape[0]
+        nelements2 = len(np.unique(self.element_node[:, 0]))
         assert nelements == nelements2, f'nelements={nelements} nelements2={nelements2}'
         msg = []
 
@@ -526,14 +544,13 @@ class ComplexBeamArray(OES_Object):
         return page_num
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         eids = self.element_node[:, 0]
@@ -559,8 +576,8 @@ class ComplexBeamArray(OES_Object):
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'2i 9f')
-            struct2 = Struct(endian + b'i 9f')
+            struct1 = struct_size(endian + b'2i 9f', size)
+            struct2 = struct_size(endian + b'i 9f', size)
         else:
             raise NotImplementedError('SORT2')
 
@@ -603,7 +620,7 @@ class ComplexBeamArray(OES_Object):
         i_sd_zero_all[i_sd_zero] = 1
 
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -612,7 +629,10 @@ class ComplexBeamArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -681,7 +701,7 @@ class ComplexBeamArray(OES_Object):
             assert ntotal == nwide, 'ntotal=%s nwide=%s' % (ntotal, nwide)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

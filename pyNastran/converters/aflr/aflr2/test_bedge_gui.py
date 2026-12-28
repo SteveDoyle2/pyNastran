@@ -10,6 +10,9 @@ from pyNastran.converters.aflr.aflr2.aflr2 import read_bedge
 from pyNastran.converters.aflr.aflr2.bedge_io import BEdge_IO
 from pyNastran.gui.testing_methods import FakeGUIMethods
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -30,7 +33,7 @@ class TestBEdgeGUI(unittest.TestCase):
         bedge_filename = os.path.join(MODEL_PATH, 'm3.bedge')
 
         test = BEdge_GUI()
-        test.log = SimpleLogger(level='warning', encoding='utf-8')
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.on_load_geometry(bedge_filename, geometry_format='bedge', stop_on_failure=True)
         #test.load_bedge_geometry(bedge_filename)
 

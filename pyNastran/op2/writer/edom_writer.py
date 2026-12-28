@@ -1,13 +1,14 @@
 """writes the MPT/MPTS table"""
 from __future__ import annotations
 from collections import defaultdict
-from struct import pack, Struct
+from struct import pack
 from typing import Any, TYPE_CHECKING
 
 from pyNastran.op2.tables.geom.edom import (
     DSCREEN_RTYPE_TO_INT, DRESP_FLAG_TO_RESP_MSC, DRESP_FLAG_TO_RESP_NX)
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 from .geom1_writer import write_geom_header, close_geom_table
-from .geom4_writer import write_header_nvalues # write_header,
+from .geom4_writer import write_header_nvalues
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.optimization import DVPREL2, DVMREL2, DTABLE
@@ -21,7 +22,8 @@ DRESP_NX_TO_FLAG = {value: key for key, value in DRESP_FLAG_TO_RESP_NX.items()}
 
 def write_edom(op2_file, op2_ascii, model: BDF | OP2Geom,
                endian: bytes=b'<',
-               nastran_format: str='nx') -> None:
+               nastran_format: str='nx',
+               size: int=4) -> None:
     """writes the EDOM table"""
     if not hasattr(model, 'loads'):  # OP2
         return
@@ -35,10 +37,6 @@ def write_edom(op2_file, op2_ascii, model: BDF | OP2Geom,
 
     cards_to_skip = [
         #'DVCREL2',  # disabled b/c no reader
-        'DOPTPRM',
-        'DCONADD',
-
-        'DLINK',
     ]
     out = defaultdict(list)
 
@@ -62,6 +60,10 @@ def write_edom(op2_file, op2_ascii, model: BDF | OP2Geom,
         out[dvcrel.type].append(dvcrel_id)
     for dlink_id, dlink in sorted(model.dlinks.items()):
         out[dlink.type].append(dlink_id)
+    for dvtrel_id, dvtrel in sorted(model.dvtrels.items()):
+        out[dvtrel.type].append(dvtrel_id)
+    for dmncon_id, dmncon in sorted(model.dmncon.items()):
+        out[dmncon.type].append(dmncon_id)
     for dvgrid_id, dvgrids in sorted(model.dvgrids.items()):
         for dvgrid in dvgrids:
             out[dvgrid.type].append(dvgrid_id)
@@ -78,7 +80,7 @@ def write_edom(op2_file, op2_ascii, model: BDF | OP2Geom,
     if len(out) == 0:
         return
 
-    write_geom_header(b'EDOM', op2_file, op2_ascii, endian=endian)
+    write_geom_header(b'EDOM', op2_file, op2_ascii, endian=endian, size=size)
     itable = -3
 
     for name, ids in sorted(out.items()):
@@ -98,25 +100,25 @@ def write_edom(op2_file, op2_ascii, model: BDF | OP2Geom,
             raise NotImplementedError(name)
 
         nbytes = func(model, name, ids, ncards, op2_file, op2_ascii, endian,
-                      nastran_format=nastran_format)
+                      size=size, nastran_format=nastran_format)
         op2_file.write(pack('i', nbytes))
         itable -= 1
         data = [
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     #-------------------------------------
 
 def write_dscreen(model: BDF | OP2Geom, name: str,
                   dscreens: list[Any], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  size: int=4, nastran_format: str='nx') -> int:
     """
     DSCREEN(4206, 42, 363)
     Design constraint screening data.
@@ -129,10 +131,10 @@ def write_dscreen(model: BDF | OP2Geom, name: str,
     data = (5, -0.70, 10)
     """
     key = (4206, 42, 363)
-    structi = Struct(endian + b'ifi')
+    structi = struct_size(endian + b'ifi', size)
 
     nvalues = 3 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     for dscreen in dscreens:
         rtype_int = DSCREEN_RTYPE_TO_INT[dscreen.rtype]
@@ -145,7 +147,7 @@ def write_dscreen(model: BDF | OP2Geom, name: str,
 def write_dresp1(model: BDF | OP2Geom, name: str,
                  dresp1_ids: list[int], ncards: int,
                  op2_file, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 size: int=4, nastran_format: str='nx') -> int:
     key = (3806, 38, 359)
     log = model.log
     debug = False
@@ -154,11 +156,11 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
     #nvalues = 8 * ncards
 
     nbytes = 0
-    struct0 = Struct(endian + b'i8si')
+    struct0 = struct_size(endian + b'i8si', size)
 
     nvalues = 0
     data_bytes = []
-    struct6i = Struct(endian + b'6i')
+    struct6i = struct_size(endian + b'6i', size)
     for dresp_id in dresp1_ids:
         #1 ID           I Unique entry identifier
         #2 LABEL(2) CHAR4 User-defined label
@@ -258,7 +260,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
             data = (0, 0, region, atta, attb, *atti, -1)
 
             fmt = endian + b'6i ' + f'{natti}i'.encode('ascii')
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
             nvaluesi = 10 + natti  # 4 + local = 4 + 6 + nattai
 
         elif response_type in {'STRESS', 'STRAIN', 'CSTRESS', 'CSTRAIN', 'CFAILURE', 'FORCE'}:
@@ -273,7 +275,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
 
             fmt = endian + b'8s 3i ' + f'{natti+1}i'.encode('ascii')
             data = (property_type_bytes, region, atta, attb, *atti, -1)
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
             nvaluesi = 10 + natti
         elif response_type == 'FREQ':
             #   5 UNDEF(2) None
@@ -309,7 +311,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
                 data = (0, 0, region, atta, -1, *atti, -1)
             else:  # pragma: no cover
                 raise NotImplementedError(dresp.get_stats())
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
             nvaluesi = 10 + natti
 
         elif response_type in {'FRSTRE', 'FRFORC'}:
@@ -330,7 +332,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
             if isinstance(attb, float_types):
                 fmt = endian + b'8s 2i f ' + f'{natti}i i'.encode('ascii')
                 data = (property_type_bytes, region, atta, attb, *atti, -1)
-                structi = Struct(fmt)
+                structi = struct_size(fmt, size)
                 nvaluesi = 10 + natti
             else:  # pragma: no cover
                 raise NotImplementedError(dresp.get_stats())
@@ -360,7 +362,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
             else:  # pragma: no cover
                 raise NotImplementedError(dresp.get_stats())
             nvaluesi = 10 + natti
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
 
         elif response_type in {'PSDDISP', 'PSDVELO', 'PSDACCL'}:
             #FLAG = 29 PSDDISP
@@ -389,7 +391,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
                 data = (0, 0, region, atta, -1, *atti, -1)
             else:  # pragma: no cover
                 raise NotImplementedError(dresp.get_stats())
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
             nvaluesi = 10 + natti
 
         elif response_type == 'ERP':
@@ -405,17 +407,31 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
             if isinstance(attb, float_types):
                 fmt = endian + b'4i f ' + f'{natti+1}i'.encode('ascii')
                 data = (0, 0, region, atta, attb, *atti, -1)
-                structi = Struct(fmt)
+                structi = struct_size(fmt, size)
             elif attb is None:
                 fmt = endian + b'4i i ' + f'{natti+1}i'.encode('ascii')
                 data = (0, 0, region, atta, -1, *atti, -1)
-                structi = Struct(fmt)
+                structi = struct_size(fmt, size)
             else:  # pragma: no cover
                 raise NotImplementedError(dresp.get_stats())
             nvaluesi = 10 + natti
 
         #elif response_type in {'FORCE', }:
             #continue
+        elif response_type == 'STABDER':
+            # RTYPE=83 Static aeroelastic stability derivative
+            # 5 UNDEF(2)   None
+            # 7 REGION     I Region identifier for constraint screening
+            # 8 ATTA       I Response attribute
+            # 9 ATTB       I Response attribute
+            # 10 ATTi      I Response component IDs
+            assert property_type is None, property_type
+            attb_i = 0 if attb is None else attb
+            fmt = endian + b'8s 3i ' + f'{natti+1}i'.encode('ascii')
+            data = (b'        ', region, atta, attb_i, *atti, -1)
+            structi = struct_size(fmt, size)
+            nvaluesi = 10 + natti
+
         elif response_type == 'FLUTTER':
             # RTYPE=84 Aeroelastic flutter damping
             # 5 METHOD CHAR4 Analysis type: PK or PKNL
@@ -437,7 +453,7 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
 
             fmt = endian + b'8s 2i f ' + f'{natti+1}i'.encode('ascii')
             data = (property_type_bytes, region, atta, attb, *atti, -1)
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
             nvaluesi = 10 + natti
 
         else:  # pragma: no cover
@@ -460,20 +476,20 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
         data_bytes.append(msg1)
         if debug:
             data_bytesi = b''.join(data_bytes)
-            assert len(data_bytesi) == nvalues * 4, f'ndata_bytesi={len(data_bytesi)}; nvalues*4={nvalues*4}'
+            assert len(data_bytesi) == nvalues * size, f'ndata_bytesi={len(data_bytesi)}; nvalues*size={nvalues*size}'
 
 
     data_bytesi = b''.join(data_bytes)
-    assert len(data_bytesi) == nvalues * 4
+    assert len(data_bytesi) == nvalues * size
     if nvalues:
-        nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+        nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
         op2_file.write(data_bytesi)
     return nbytes
 
 def write_desvar(model: BDF | OP2Geom, name: str,
                  desvar_ids: list[int], ncards: int,
                  op2_file, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 size: int=4, nastran_format: str='nx') -> int:
     """
     (3106, 31, 352)
     NX 2019.2
@@ -491,10 +507,10 @@ def write_desvar(model: BDF | OP2Geom, name: str,
 
     """
     key = (3106, 31, 352)
-    structi = Struct(endian + b'i8s ffff i')
+    structi = struct_size(endian + b'i8s ffff i', size)
 
     nvalues = 8 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     for desvar_id in desvar_ids:
         desvar = model.desvars[desvar_id]
@@ -520,7 +536,7 @@ def write_desvar(model: BDF | OP2Geom, name: str,
 def write_dconstr(model: BDF | OP2Geom, name: str,
                   dconstrs: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  size: int=4, nastran_format: str='nx') -> int:
     """
     Record – DCONSTR(4106,41,362)
     Design constraints.
@@ -544,10 +560,10 @@ def write_dconstr(model: BDF | OP2Geom, name: str,
 
     """
     key = (4106, 41, 362)
-    structi = Struct(endian + b'ii 4f ii')
+    structi = struct_size(endian + b'ii 4f ii', size)
 
     nvalues = 8 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     for dconstr in dconstrs:
         if isinstance(dconstr.uid, integer_types):
@@ -574,7 +590,7 @@ def write_dconstr(model: BDF | OP2Geom, name: str,
 def write_dvprel2(model: BDF | OP2Geom, name: str,
                   dvprel_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx'):
+                  size: int=4, nastran_format: str='nx'):
     """
     Record – DVPREL2(3406,34,355)
     Design variable to property relation based on a user-supplied equation.
@@ -608,7 +624,7 @@ def write_dvprel2(model: BDF | OP2Geom, name: str,
                                                        2000, L1, -2000)
     """
     key = (3406, 34, 355)
-    structi = Struct(endian + b'ii 4f ii')
+    structi = struct_size(endian + b'ii 4f ii', size)
 
     ndata = 9 * ncards
     nvalues = 11 * ncards
@@ -621,7 +637,7 @@ def write_dvprel2(model: BDF | OP2Geom, name: str,
             nvalues += 2 * len(dvprel.labels) + 2
             ndata += len(dvprel.labels) + 2
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     data_all = []
     for dvprel_id in dvprel_ids:
@@ -647,7 +663,7 @@ def write_dvprel2(model: BDF | OP2Geom, name: str,
         fmt += _write_dvxrel2_flag(dvprel, data)
 
         assert None not in data, data
-        structi = Struct(endian + fmt)
+        structi = struct_size(endian + fmt, size)
         op2_ascii.write(f'  DVPREL2 data={data}\n')
         op2_file.write(structi.pack(*data))
         data_all += data
@@ -658,7 +674,7 @@ def write_dvprel2(model: BDF | OP2Geom, name: str,
 def write_dvprel1(model: BDF | OP2Geom, name: str,
                   dvprel_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx'):
+                  size: int=4, nastran_format: str='nx'):
     """
     Word Name Type Description
     1 ID          I Unique identification number
@@ -692,7 +708,7 @@ def write_dvprel1(model: BDF | OP2Geom, name: str,
     nvalues = 11 * ncards + ncoeffs * 2 # nbytes(data)
     ndata = 9 * ncards + ncoeffs * 2  # len(data)
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
     #dvprel_id = ints[i0]
     #type_bytes = data[n+size:n+3*size]
     #property_name_bytes = data[n+8*size:n+10*size]
@@ -743,7 +759,7 @@ def write_dvprel1(model: BDF | OP2Geom, name: str,
         data.append(-1)
 
         assert None not in data, data
-        structi = Struct(endian + fmt)
+        structi = struct_size(endian + fmt, size)
         op2_ascii.write(f'  DVPREL1 data={data}\n')
         op2_file.write(structi.pack(*data))
         data_all += data
@@ -756,7 +772,7 @@ def write_dvprel1(model: BDF | OP2Geom, name: str,
 def write_dvcrel1(model: BDF | OP2Geom, name: str,
                   dvcrel_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx'):
+                  size: int=4, nastran_format: str='nx'):
     """
     Record – DVCREL1(6100,61,429)
     Design variable to connectivity property relation.
@@ -785,7 +801,7 @@ def write_dvcrel1(model: BDF | OP2Geom, name: str,
     nvalues = 11 * ncards + ncoeffs * 2 # nbytes(data)
     ndata = 9 * ncards + ncoeffs * 2  # len(data)
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     data_all = []
     for dvmrel_id in dvcrel_ids:
@@ -813,7 +829,7 @@ def write_dvcrel1(model: BDF | OP2Geom, name: str,
         data.append(-1)
 
         assert None not in data, data
-        structi = Struct(endian + fmt)
+        structi = struct_size(endian + fmt, size)
         op2_ascii.write(f'  DVCREL1 data={data}\n')
         op2_file.write(structi.pack(*data))
         data_all += data
@@ -824,7 +840,7 @@ def write_dvcrel1(model: BDF | OP2Geom, name: str,
 def write_dvmrel1(model: BDF | OP2Geom, name: str,
                   dvmrel_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx'):
+                  size: int=4, nastran_format: str='nx'):
     """
     Word Name Type Description
     1 ID          I Unique identification number
@@ -858,7 +874,7 @@ def write_dvmrel1(model: BDF | OP2Geom, name: str,
     nvalues = 11 * ncards + ncoeffs * 2 # nbytes(data)
     ndata = 9 * ncards + ncoeffs * 2  # len(data)
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     data_all = []
     for dvmrel_id in dvmrel_ids:
@@ -886,7 +902,7 @@ def write_dvmrel1(model: BDF | OP2Geom, name: str,
         data.append(-1)
 
         assert None not in data, data
-        structi = Struct(endian + fmt)
+        structi = struct_size(endian + fmt, size)
         op2_ascii.write(f'  DVMREL1 data={data}\n')
         op2_file.write(structi.pack(*data))
         data_all += data
@@ -952,7 +968,7 @@ def _get_dvmrel_coeffs(dvmrel) -> tuple[float, float]:
 def write_dvmrel2(model: BDF | OP2Geom, name: str,
                   dvmrel_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx'):
+                  size: int=4, nastran_format: str='nx'):
     """
     Record – DVMREL2(6400,64,432)
     Design variable to material relation based on a user-supplied equation.
@@ -976,7 +992,7 @@ def write_dvmrel2(model: BDF | OP2Geom, name: str,
 
     """
     key = (6400, 64, 432)
-    structi = Struct(endian + b'ii 4f ii')
+    structi = struct_size(endian + b'ii 4f ii', size)
 
     ndata = 9 * ncards
     nvalues = 11 * ncards
@@ -989,7 +1005,7 @@ def write_dvmrel2(model: BDF | OP2Geom, name: str,
             nvalues += 2 * len(dvmrel.labels) + 2
             ndata += len(dvmrel.labels) + 2
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     data_all = []
     for dvmrel_id in dvmrel_ids:
@@ -1014,7 +1030,7 @@ def write_dvmrel2(model: BDF | OP2Geom, name: str,
         fmt += _write_dvxrel2_flag(dvmrel, data)
 
         assert None not in data, data
-        structi = Struct(endian + fmt)
+        structi = struct_size(endian + fmt, size)
         op2_ascii.write(f'  DVMREL2 data={data}\n')
         op2_file.write(structi.pack(*data))
         data_all += data
@@ -1025,9 +1041,9 @@ def write_dvmrel2(model: BDF | OP2Geom, name: str,
 def write_dvcrel2(model: BDF | OP2Geom, name: str,
                   dvcrel_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx'):
+                  size: int=4, nastran_format: str='nx'):
     key = (6200, 62, 430)
-    structi = Struct(endian + b'ii 4f ii')
+    structi = struct_size(endian + b'ii 4f ii', size)
 
     ndata = 9 * ncards
     nvalues = 11 * ncards
@@ -1040,7 +1056,7 @@ def write_dvcrel2(model: BDF | OP2Geom, name: str,
             nvalues += 2 * len(dvcrel.labels) + 2
             ndata += len(dvcrel.labels) + 2
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     data_all = []
     for dvcrel_id in dvcrel_ids:
@@ -1065,7 +1081,7 @@ def write_dvcrel2(model: BDF | OP2Geom, name: str,
         fmt += _write_dvxrel2_flag(dvcrel, data)
 
         assert None not in data, data
-        structi = Struct(endian + fmt)
+        structi = struct_size(endian + fmt, size)
         op2_ascii.write(f'  DVCREL2 data={data}\n')
         op2_file.write(structi.pack(*data))
         data_all += data
@@ -1097,7 +1113,7 @@ def _write_dvxrel2_flag(dvxrel2: DVPREL2 | DVMREL2,
 def write_dtable(model: BDF | OP2Geom, name: str,
                  dtables: list[DTABLE], ncards: int,
                  op2_file, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 size: int=4, nastran_format: str='nx') -> int:
     """
     Record – DTABLE(3706,37,358)
     Table constants.
@@ -1115,11 +1131,11 @@ def write_dtable(model: BDF | OP2Geom, name: str,
     dtable = model.dtable
     nkeys = len(dtable.default_values)
     fmt = endian + b'8s f'*nkeys + b'i'
-    structi = Struct(fmt)
+    structi = struct_size(fmt, size)
 
     key = (3706, 37, 358)
     nvalues = 3 * nkeys + 1
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     data = []
     for key, value in dtable.default_values.items():
@@ -1139,7 +1155,7 @@ def write_dtable(model: BDF | OP2Geom, name: str,
 def write_dvgrid(model: BDF | OP2Geom, name: str,
                  dvgrid_ids: list[int], ncards: int,
                  op2_file, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 size: int=4, nastran_format: str='nx') -> int:
     """
     (4406, 44, 372)
     NX 2019.2
@@ -1156,14 +1172,14 @@ def write_dvgrid(model: BDF | OP2Geom, name: str,
 
     """
     key = (4406, 44, 372)
-    structi = Struct(endian + b'3i 4f')
+    structi = struct_size(endian + b'3i 4f', size)
 
     ncards = 0
     for dvgrid_id in dvgrid_ids:
         dvgrids = model.dvgrids[dvgrid_id]
         ncards += len(dvgrids)
     nvalues = 7 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     for dvgrid_id in dvgrid_ids:
         dvgrids = model.dvgrids[dvgrid_id]
@@ -1182,6 +1198,227 @@ def write_dvgrid(model: BDF | OP2Geom, name: str,
             op2_file.write(structi.pack(*data))
     return nbytes
 
+def write_dconadd(model: BDF | OP2Geom, name: str,
+                  dconadds: list[Any], ncards: int,
+                  op2_file, op2_ascii, endian: bytes,
+                  size: int=4, nastran_format: str='nx') -> int:
+    """
+    DCONADD(5106,51,471)
+
+    1 DCID I Design constraint set identification number
+    2 DC   I DCONSTR entry identification number
+    Word 2 repeats until -1 occurs
+
+    Notes
+    -----
+    DCONADDs are stored in model.dconstrs (model.dconadds is unused).
+    """
+    key = (5106, 51, 471)
+    data = []
+    for dconadd in dconadds:
+        datai = [dconadd.oid, *dconadd.dconstr_ids, -1]
+        op2_ascii.write(f'  DCONADD data={datai}\n')
+        data.extend(datai)
+    nbytes = write_header_nvalues(name, len(data), key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(endian + b'%ii' % len(data), size).pack(*data))
+    return nbytes
+
+def write_dlink(model: BDF | OP2Geom, name: str,
+                dlink_ids: list[int], ncards: int,
+                op2_file, op2_ascii, endian: bytes,
+                size: int=4, nastran_format: str='nx') -> int:
+    """
+    DLINK(3206,32,353)
+
+    1 ID     I Unique identification number
+    2 DVID   I Dependent design variable identification number
+    3 C0    RS Constant term
+    4 CMULT RS Constant multiplier
+    5 INDV   I Independent design variable identification number
+    6 C     RS Coefficient i corresponding to INDV
+    Words 5 through 6 repeat until -1 occurs
+    """
+    key = (3206, 32, 353)
+    fmt = endian
+    data = []
+    for dlink_id in dlink_ids:
+        dlink = model.dlinks[dlink_id]
+        nindependent = len(dlink.independent_desvars)
+        fmt += b'2i 2f' + b'if' * nindependent + b'i'
+        datai = [dlink.oid, dlink.dependent_desvar, dlink.c0, dlink.cmult]
+        for desvar_id, coeff in zip(dlink.independent_desvars, dlink.coeffs):
+            datai.extend([desvar_id, coeff])
+        datai.append(-1)
+        op2_ascii.write(f'  DLINK data={datai}\n')
+        data.extend(datai)
+    structi = struct_size(fmt, size)
+    nbytes = write_header_nvalues(name, structi.size // size, key, op2_file, op2_ascii, size=size)
+    op2_file.write(structi.pack(*data))
+    return nbytes
+
+DMNCON_TYPE_TO_FLAG = {
+    'SYMP': 1, 'SYMC': 2, 'EXTC': 3, 'CDID': 4,
+    'MAXS': 5, 'MINS': 6, 'ADDM': 7, 'CHBC': 8,
+}
+
+def write_dmncon(model: BDF | OP2Geom, name: str,
+                 dmncon_ids: list[int], ncards: int,
+                 op2_file, op2_ascii, endian: bytes,
+                 size: int=4, nastran_format: str='nx') -> int:
+    """
+    Record – DMNCON(6903,69,637)
+    NX
+
+    1 ID      I Unique entry identifier
+    2 GID     I GROUP identification number
+    3 IOPTION I Number of element layers or the CYCLIC_SYMMETRY REPREF
+    4 FLAG    I Constraint type
+    FLAG = 1 SYMP: X, Y, Z, N1, N2, N3, UNDEF(5)
+    FLAG = 2 SYMC: X, Y, Z, N1, N2, N3, M1, M2, M3, NSECT, UNDEF(5)
+    FLAG = 3 EXTC: N1, N2, N3, UNDEF(5)
+    FLAG = 4 CDID: X, Y, Z, N1, N2, N3, D11, D12, D13, D21, D22, D23, UNDEF(5)
+    FLAG = 5 MAXS: MSIZE, UNDEF(5)
+    FLAG = 6 MINS: MSIZE, UNDEF(5)
+    FLAG = 7 ADDM: ANGLE, MIND, X, Y, Z, N1, N2, N3, UNDEF(5)
+    FLAG = 8 CHBC: OFF-FLAG, UNDEF(5)
+
+    Notes
+    -----
+    pyNastran's DMNCON doesn't store GID/IOPTION, so they're written as 0.
+    """
+    key = (6903, 69, 637)
+    fmt = endian
+    data = []
+    for dmncon_id in dmncon_ids:
+        dmncon = model.dmncon[dmncon_id]
+        constraint_type = dmncon.constraint_type
+        flag = DMNCON_TYPE_TO_FLAG[constraint_type]
+        fmt += b'4i'
+        datai = [dmncon.constraint_id, 0, 0, flag]
+        if constraint_type == 'SYMP':
+            fmt += b'6f 5i'
+            datai.extend([*dmncon.xyz, *dmncon.normal])
+        elif constraint_type == 'SYMC':
+            fmt += b'9f 6i'
+            datai.extend([*dmncon.xyz, *dmncon.normal, *dmncon.m, dmncon.nsections])
+        elif constraint_type == 'EXTC':
+            fmt += b'3f 5i'
+            datai.extend(list(dmncon.normal))
+        elif constraint_type == 'CDID':
+            fmt += b'12f 5i'
+            # D21-D23 (2nd mold removal direction) may be blank
+            d = list(dmncon.d) + [0.0] * (6 - len(dmncon.d))
+            datai.extend([*dmncon.xyz, *dmncon.normal, *d])
+        elif constraint_type in {'MAXS', 'MINS'}:
+            fmt += b'f 5i'
+            datai.append(dmncon.size)
+        elif constraint_type == 'ADDM':
+            fmt += b'8f 5i'
+            datai.extend([dmncon.angle, dmncon.mind, *dmncon.xyz, *dmncon.normal])
+        elif constraint_type == 'CHBC':
+            fmt += b'f 5i'
+            datai.append(dmncon.off_flag)
+        else:  # pragma: no cover
+            raise NotImplementedError(f'DMNCON constraint_type={constraint_type!r}')
+        datai.extend([0] * 5)
+        op2_ascii.write(f'  DMNCON data={datai}\n')
+        data.extend(datai)
+    structi = struct_size(fmt, size)
+    nbytes = write_header_nvalues(name, structi.size // size, key, op2_file, op2_ascii, size=size)
+    op2_file.write(structi.pack(*data))
+    return nbytes
+
+# order of the 46-word NX DOPTPRM record
+DOPTPRM_KEYS = [
+    'APRCOD', 'IPRINT', 'DESMAX', 'METHOD',
+    'DELP', 'DPMIN', 'PTOL', 'CONV1', 'CONV2', 'GMAX', 'DELX', 'DXMIN',
+    'DELB', 'GSCAL', 'CONVDV', 'CONVPR',
+    'P1', 'P2',
+    'CT', 'CTMIN', 'DABOBJ', 'DELOBJ', 'DOBJ1', 'DOBJ2', 'DX1', 'DX2',
+    'ISCAL', 'ITMAX', 'ITRMOP', 'IWRITE', 'IGMAX', 'JTMAX', 'ITRMST',
+    'JPRINT', 'IPRNT1', 'IPRNT2', 'JWRITE',
+    'STPSCL', 'FSDMAX', 'FSDALP', 'DISCOD', 'DISBEG', 'PLVIOL', 'P2RSET',
+    'EDVOUT', 'MXCRTRSP',
+]
+
+def write_doptprm(model: BDF | OP2Geom, name: str,
+                  doptprms: list[Any], ncards: int,
+                  op2_file, op2_ascii, endian: bytes,
+                  size: int=4, nastran_format: str='nx') -> int:
+    """
+    Record – DOPTPRM(4306,43,364)
+    Design optimization parameters (46-word NX layout).
+
+    1 APRCOD   I    2 IPRINT   I    3 DESMAX   I    4 METHOD   I
+    5-16  DELP, DPMIN, PTOL, CONV1, CONV2, GMAX, DELX, DXMIN, DELB, GSCAL,
+          CONVDV, CONVPR (RS)
+    17 P1 I         18 P2 I
+    19-26 CT, CTMIN, DABOBJ, DELOBJ, DOBJ1, DOBJ2, DX1, DX2 (RS)
+    27-37 ISCAL, ITMAX, ITRMOP, IWRITE, IGMAX, JTMAX, ITRMST, JPRINT,
+          IPRNT1, IPRNT2, JWRITE (I)
+    38 STPSCL RS    39 FSDMAX I     40 FSDALP RS
+    41-44 DISCOD, DISBEG, PLVIOL, P2RSET (I)
+    45 EDVOUT RS    46 MXCRTRSP I
+
+    Notes
+    -----
+    Unset parameters are written with the DOPTPRM.defaults value. DABOBJ,
+    DOBJ2 and DX2 have no fixed default (they're computed from the model), so
+    unset values are written as 0.0 and come back as explicit 0.0 parameters. Parameters
+    that aren't in the record (e.g., AUTOSE, DPMAX, the P2C* flags) aren't
+    written (a warning is logged).
+    """
+    assert ncards == 1, ncards
+    key = (4306, 43, 364)
+    doptprm = doptprms[0]
+    defaults = doptprm.defaults
+    unwritten = sorted(set(doptprm.params) - set(DOPTPRM_KEYS))
+    if unwritten:
+        model.log.warning(f'DOPTPRM: {unwritten} are not written to the OP2')
+
+    data = []
+    for keyi in DOPTPRM_KEYS:
+        value = doptprm.params.get(keyi, defaults.get(keyi))
+        if value is None:
+            value = 0.0
+        data.append(value)
+    structi = struct_size(endian + b'4i 12f 2i 8f 11i f i f 4i f i', size)
+    nbytes = write_header_nvalues(name, 46, key, op2_file, op2_ascii, size=size)
+    op2_ascii.write(f'  DOPTPRM data={data}\n')
+    op2_file.write(structi.pack(*data))
+    return nbytes
+
+def write_dvtrel1(model: BDF | OP2Geom, name: str,
+                  dvtrel_ids: list[int], ncards: int,
+                  op2_file, op2_ascii, endian: bytes,
+                  size: int=4, nastran_format: str='nx') -> int:
+    """
+    Record – DVTREL1(6803,68,636)
+    NX
+
+    1 ID       I     Identification number
+    2 LABEL(2) CHAR4 Label
+    4 GID      I     Referenced GROUP bulk entry identification number
+    5 STATE    I     0=ACTIVE, 1=FROZEN
+    6 DSVFLG   I     Flag normally added by way of the punch file bulk output
+    7 UNDEF(3) None
+    10 DVID    I     Blank or id for the 1st auto-generated DESVAR entry
+    11 COEF   RS     Coefficient in P=COEF*DV (currently inactive)
+    12 UNDEF(6) None
+    """
+    key = (6803, 68, 636)
+    structi = struct_size(endian + b'i 8s 7i f 6i', size)
+    nbytes = write_header_nvalues(name, 17 * ncards, key, op2_file, op2_ascii, size=size)
+    for dvtrel_id in dvtrel_ids:
+        dvtrel = model.dvtrels[dvtrel_id]
+        state = 0 if dvtrel.state == 'ACTIVE' else 1
+        data = [dvtrel.dvtrel_id, b'%-8s' % dvtrel.label.encode('latin1'),
+                dvtrel.group_id, state, dvtrel.dsv_flag or 0, 0, 0, 0,
+                dvtrel.dvid1 or 0, 0.0, 0, 0, 0, 0, 0, 0]
+        op2_ascii.write(f'  DVTREL1 data={data}\n')
+        op2_file.write(structi.pack(*data))
+    return nbytes
+
 EDOM_MAP = {
     'DVPREL1': write_dvprel1,
     'DVMREL1': write_dvmrel1,
@@ -1192,12 +1429,13 @@ EDOM_MAP = {
     'DVMREL2': write_dvmrel2,
 
     'DESVAR': write_desvar,
-    # 'DOPTPRM': _write_doptprm,
+    'DOPTPRM': write_doptprm,
     'DTABLE': write_dtable,
     'DCONSTR': write_dconstr,
-    # 'DCONADD': _write_dconadd,
-
-    # 'DLINK': write_dlink,
+    'DCONADD': write_dconadd,
+    'DLINK': write_dlink,
+    'DMNCON': write_dmncon,
+    'DVTREL1': write_dvtrel1,
     'DVGRID': write_dvgrid,
     'DSCREEN': write_dscreen,
     'DRESP1': write_dresp1,

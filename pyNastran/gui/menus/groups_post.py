@@ -107,7 +107,7 @@ class GroupsPostView(QDialog):
             if iname == self.imain:
                 name_text.setFont(bold)
                 self.shown_set.add(iname)
-                check.setCheckState(2)
+                check.setCheckState(QtCore.Qt.Checked)
                 name_text.setBackground(QtGui.QColor(*self.light_grey))
             elif iname in self.shown_set:
                 name_text.setBackground(QtGui.QColor(*self.light_grey))
@@ -228,7 +228,7 @@ class GroupsPostView(QDialog):
             if is_checked:
                 self.table.hideRow(irow)
                 self.deleted_groups.add(irow)
-                check.setCheckState(0)
+                check.setCheckState(QtCore.Qt.Unchecked)
 
         if self.imain > 0 and self.shown_set == set([0]):
             bold = QtGui.QFont()

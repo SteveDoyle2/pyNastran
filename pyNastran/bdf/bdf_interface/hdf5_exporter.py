@@ -23,6 +23,7 @@ dict_int_list_obj_attrs: list[str] = [
     'nsms', 'nsmadds',
     'frequencies',
     'bcs', 'transfer_functions',
+    'nolins', 'rcrosses', 'mfluids',
     'dvgrids',
 
     # parametric
@@ -63,8 +64,8 @@ dict_int_obj_attrs: list[str] = [
 
     # contact
     'bconp', 'bcrparas', 'bctadds',
-    'bctparas', 'bctsets', 'blseg', 'bsurf', 'bsurfs',
-    'bgadds', 'bgsets', 'bctparms',
+    'bctparas', 'bctsets', 'blseg', 'bsurf', 'bsurfs', 'bcprop',
+    'bgadds', 'bgsets', 'bctparms', 'bgparm',
     'bfric', 'bcbodys',
 
     # other
@@ -81,15 +82,16 @@ dict_int_obj_attrs: list[str] = [
     'nxstrats',
     'pbusht', 'pdampt', 'pelast', 'phbdys', 'points',
     'properties_mass',
-    'radcavs', 'radmtx', 'random_tables',
-    'rotors',
+    'radcavs', 'radlsts', 'radmtx', 'random_tables',
+    'rotors', 'rotorgs',
     'sets',
     'spcoffs',
     'spoints',
     'suport1',
     'tables_d', 'tables_m', 'tables_sdamping', 'tempds',
     'tics',
-    'tstepnls', 'tsteps',
+    'elists',
+    'tstepnls', 'tsteps', 'dampings',
     'view3ds', 'views',
 
     # superelements
@@ -113,7 +115,7 @@ scalar_obj_keys: list[str] = [
     'aero', 'aeros',
     #'axic', 'axif',  # removed
     'cyax', 'baror', 'beamor',
-    'acmodl', 'modtrak',
+    'acmodl', 'acmodpe', 'modtrak',
     'doptprm',
     'dtable', 'grdset', 'radset', 'seqgp',
     'case_control_deck',
@@ -128,7 +130,9 @@ scalar_keys: list[str] = [
     'bdf_filename',
     '_auto_reject', '_encoding', '_iparse_errors', '_is_cards_dict',
     '_is_dynamic_syntax', '_is_long_ids', '_ixref_errors', '_nastran_format', '_nparse_errors',
-    '_nxref_errors', '_sol', '_stop_on_duplicate_error', '_stop_on_parsing_error',
+    '_nxref_errors', '_sol', '_stop_on_duplicate_error',
+    '_stop_on_parsing_error', '_warn_on_equivalent_duplicate',
+    '_warn_on_reject_cards',
     #'_stop_on_xref_error',
     '_xref', 'active_filename',
     'dumplines', 'echo', 'force_echo_off', 'include_dir',
@@ -168,7 +172,7 @@ LIST_KEYS = [
 
 LIST_OBJ_KEYS: list[str] = [  ## TODO: not done
     # TODO: required
-    'asets', 'bsets', 'csets', 'omits', 'qsets',
+    'asets', 'bsets', 'csets', 'omits', 'qsets', 'rvdofs',
     'mkaeros',
     'monitor_points',
     'suport',
@@ -183,7 +187,7 @@ def export_bdf_to_hdf5_file(hdf5_file, model: BDF, exporter=None):
     Parameters
     ----------
     hdf5_file : H5File()
-        an h5py object
+        an h5_tables.File/Group object
     exporter : HDF5Exporter; default=None
         unused
 
@@ -191,6 +195,9 @@ def export_bdf_to_hdf5_file(hdf5_file, model: BDF, exporter=None):
     unused_attrs = object_attributes(model, mode='both', keys_to_skip=None,
                                      filter_properties=True)
     encoding = model.get_encoding()
+    # tags the file for pyNastranGUI's .h5 format detection (vs. MSC h5/fluent);
+    # an attribute, so the loaders that walk the root keys don't see it
+    hdf5_file.attrs['format'] = 'pynastran'
 
     if 'GRID' in model.card_count:
         model.log.debug('exporting nodes')

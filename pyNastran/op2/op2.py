@@ -34,6 +34,7 @@ from pyNastran import IS_CI
 from pyNastran.utils import (
     object_attributes, object_methods, ipython_info, PathLike)
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.utils.scipy_sparse_utils import USE_SPARRAY_DEFAULT
 
 from pyNastran.f06.errors import FatalError
 from pyNastran.op2.errors import (SortCodeError, DeviceCodeError,
@@ -43,17 +44,21 @@ from pyNastran.op2.writer.op2_writer import OP2Writer
 #from pyNastran.op2.op2_interface.op2_f06_common import Op2F06Attributes
 from pyNastran.op2.op2_interface.types import NastranKey
 from pyNastran.op2.op2_interface.op2_scalar import OP2_Scalar
+from pyNastran.op2.op2_interface.op2_directory import (
+    OP2Directory, OP2DataBlock, get_op2_directory,
+)
 from pyNastran.op2.op2_interface.transforms import (
     transform_displacement_to_global, transform_gpforce_to_globali,
     transform_displacement_global_to_local)
 from pyNastran.utils import check_path
 if TYPE_CHECKING:  # pragma: no cover
-    from h5py import File as H5File
+    from pyNastran.utils.h5_tables import File as H5File
     from cpylog import SimpleLogger
     from pyNastran.op2.op2_geom import OP2Geom
 
 
 class OP2(OP2_Scalar, OP2Writer):
+    stop_on_op2_missed_table = False
     _properties = ['is_real', 'is_complex', 'is_random',
                    '_sort_method', 'is_sort1', 'is_sort2',
                    'matrix_tables', 'table_name_str']
@@ -63,7 +68,8 @@ class OP2(OP2_Scalar, OP2Writer):
                  log: Any=None,
                  debug_file: Optional[PathLike]=None,
                  mode: Optional[str]=None,
-                 revision: str='') -> None:
+                 revision: str='',
+                 use_sparray: Optional[bool]=None) -> None:
         """
         Initializes the OP2 object
 
@@ -103,7 +109,11 @@ class OP2(OP2_Scalar, OP2Writer):
 
         # stop takes priority; previously controlled by is_release
         # a missed table refers to the not_implemented_error_or_skip method
-        self.stop_on_op2_missed_table = False
+        self.stop_on_op2_missed_table = type(self).stop_on_op2_missed_table
+
+        # raise NotImplementedError on unparsed geometry cards (unknown keys in
+        # _read_geom_4 or cards mapped to _read_fake / _read_fake_nx)
+        self.stop_on_unparsed_geom_card = False
 
         # you can pass a few more tests if you add the OP2 table name (i.e., OUGV1)
         # to the result key, but rarely do you want to do it
@@ -111,6 +121,12 @@ class OP2(OP2_Scalar, OP2Writer):
 
         # flag that you can disable
         self.read_matpool = True
+
+        # sparse matrix format: False -> scipy.sparse.*_matrix, True -> scipy.sparse.*_array
+        # automatically switches to sparray on scipy >= 2.2
+        self.use_sparray: bool = (
+            USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
+        )
 
         self.encoding = None
         self.mode = mode
@@ -635,6 +651,9 @@ class OP2(OP2_Scalar, OP2Writer):
         #load_as_h5 : default=False
             #loads the op2 as an h5 file to save memory
             #stores the result.element/data attributes in h5 format
+        #load_as_h5_filename : default=None -> <op2 base>.h5
+            #where the load_as_h5 scratch file goes (set as an attribute,
+            #like load_as_h5); the file is overwritten
         build_dataframe : bool; default=False
             builds a pandas DataFrame for op2 objects
             None: True if in iPython, False otherwise
@@ -653,7 +672,10 @@ class OP2(OP2_Scalar, OP2Writer):
                 build_dataframe = True
 
         if encoding is None:
-            encoding = sys.getdefaultencoding()
+            # worked on Python < 3.13
+            # encoding = sys.getdefaultencoding()
+            import locale
+            encoding = locale.getpreferredencoding(False)
         self.encoding = encoding
 
         self.skip_undefined_matrices = skip_undefined_matrices
@@ -862,12 +884,12 @@ class OP2(OP2_Scalar, OP2Writer):
         """
         check_path(hdf5_filename, 'hdf5_filename')
         from pyNastran.op2.op2_interface.hdf5_interface import load_op2_from_hdf5_file
-        import h5py
+        from pyNastran.utils import h5_tables
         self.op2_filename = hdf5_filename
 
         self.log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
         debug = False
-        with h5py.File(hdf5_filename, 'r') as h5_file:
+        with h5_tables.File(hdf5_filename, 'r') as h5_file:
             load_op2_from_hdf5_file(self, h5_file, self.log, debug=debug)
         self.combine_results(combine=combine)
 
@@ -876,7 +898,7 @@ class OP2(OP2_Scalar, OP2Writer):
                 combine: bool=True) -> None:
         """doesn't support geometry - need a new h5 reader that goes to the OG-BDF class"""
         assert nastran_format == 'msc', 'this function is currently intended only for msc'
-        from pyNastran.dev.op2_vectorized3.op2_interface.h5_pytables.h5_results import read_h5_result
+        from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_result
         read_h5_result(self, h5_filename, root_path='/')
 
     def load_hdf5_file(self, h5_file: H5File, combine: bool=True) -> None:
@@ -886,7 +908,7 @@ class OP2(OP2_Scalar, OP2Writer):
         Parameters
         ----------
         h5_file : H5File()
-            an h5py file object
+            an h5_tables.File object
         combine : bool; default=True
             runs the combine routine
 
@@ -916,7 +938,7 @@ class OP2(OP2_Scalar, OP2Writer):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 
@@ -966,6 +988,9 @@ class OP2(OP2_Scalar, OP2Writer):
             'bgpdt', 'gpdt', 'eqexin', 'grid_point_weight', 'psds',
             'monitor1', 'monitor3',
             'cstm', 'trmbu', 'trmbd',
+            # keyed by control surface name (key[-1]=cs_name); including it
+            # adds a 2nd key per subcase, which blocks combining everything
+            'trim.hinge_moment_derivatives',
         )
 
         # set subcase_key
@@ -1112,8 +1137,7 @@ class OP2(OP2_Scalar, OP2Writer):
         not_results = (
             'eigenvalues', 'eigenvalues_fluid', 'params', 'gpdt', 'bgpdt',
             'eqexin', 'desvars', 'grid_point_weight', 'psds', 'monitor1', 'monitor3',
-            'cstm',
-            #'trmbu', 'trmbd',
+            'cstm', 'trmbu', 'trmbd',
         )
         for result_type in result_types:
             if result_type in not_results or result_type.startswith('responses.'):
@@ -1125,10 +1149,8 @@ class OP2(OP2_Scalar, OP2Writer):
                 self.log.error(f'result_type = {result_type}')
                 raise
 
-            try:
-                case_keys = sorted(case_keys)  # TODO: causes DeprecationWarning
-            except TypeError:
-                self.log.error(f'result.keys() = {case_keys}')
+            # keys mix int subcases (static) and tuples (e.g. STATSUB preload + SOL 112)
+            case_keys = sorted(case_keys, key=lambda key: key if isinstance(key, tuple) else (key,))
 
             if len(result) == 0:
                 continue
@@ -1291,7 +1313,7 @@ class OP2(OP2_Scalar, OP2Writer):
         pval_steps = set()
 
         used_keys = set([])
-        print(f'keys_order = {keys}')
+        #print(f'keys_order = {keys}')
         for key in keys:
             try:
                 len(key)  # vg_vf_response uses a single integer
@@ -1662,16 +1684,16 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     exclude_results / include_results : list[str] / str; default=None
         a list of result types to exclude/include
         one of these must be None
-        build_dataframe : bool; default=False
-            builds a pandas DataFrame for op2 objects
-            None: True if in iPython, False otherwise
-    skip_undefined_matrices : bool; default=False
-         True : prevents matrix reading crashes
-        debug : bool/None; default=True
-            used to set the logger if no logger is passed in
-                True:  logs debug/info/warning/error messages
-                False: logs info/warning/error messages
-                None:  logs warning/error messages
+    build_dataframe : bool; default=False
+        builds a pandas DataFrame for op2 objects
+        None: True if in iPython, False otherwise
+    skip_undefined_matrices : bool; default=True
+        True : prevents matrix reading crashes
+    debug : bool/None; default=True
+        used to set the logger if no logger is passed in
+            True:  logs debug/info/warning/error messages
+            False: logs info/warning/error messages
+            None:  logs warning/error messages
     log : Log()
         a logging object to write debug messages to
         (.. seealso:: import logging)
@@ -1694,6 +1716,8 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     """
     if op2_filename:
         check_path(op2_filename, name='op2_filename')
+    assert isinstance(load_geometry, bool), load_geometry
+    assert isinstance(skip_undefined_matrices, bool), skip_undefined_matrices
 
     if load_geometry:
         from pyNastran.op2.op2_geom import read_op2_geom
@@ -1802,6 +1826,7 @@ def _check_result_slice(result, log: SimpleLogger,
         'node_gridtype', 'node_element',
     ]
     skip_classes = [
+        'dict',
         'CampbellData',
         'FlutterResponse',
         'GridPointWeight',
@@ -1812,6 +1837,7 @@ def _check_result_slice(result, log: SimpleLogger,
         'HingeMomentDerivatives',
         'ControlSurfacePositionHingeMoment',
         'AeroPressure', 'AeroForce',
+        'AcousticResultArray', 'ContributionArray',  # frequency x id, not node/element
     ]
     skip_words = ['eigenvalues', #'mass', 'cddata_list',
     ]
@@ -1824,9 +1850,20 @@ def _check_result_slice(result, log: SimpleLogger,
         if obj.nelements != nelements:
             log.warning(f'{class_name} lost/gained elements old={nelements} -> new={obj.nelements}')
     elif hasattr(result, 'slice_by_node_id'):
-        ids = result.node_gridtype[:, 0]
-        obj = result.slice_by_node_id(ids)
-        assert len(result.node_gridtype) == len(ids), result
+        if hasattr(result, 'node') and not hasattr(result, 'node_gridtype'):
+            # grid point stresses (OGS); node is (ntotal, )
+            ids = np.unique(result.node)
+            obj = result.slice_by_node_id(ids)
+            assert obj.data.shape == result.data.shape, (obj.data.shape, result.data.shape)
+        elif hasattr(result, 'node_gridtype'):
+            ids = result.node_gridtype[:, 0]
+            obj = result.slice_by_node_id(ids)
+            assert len(result.node_gridtype) == len(ids), result
+        else:
+            # grid point forces; node_element is (ntimes, ntotal, 2) or (ntotal, 2)
+            ids = np.unique(result.node_element[..., 0])
+            obj = result.slice_by_node_id(ids)
+            assert obj.data.shape == result.data.shape, (obj.data.shape, result.data.shape)
     elif any([hasattr(result, word) for word in skip_words]):
         return
     elif class_name in skip_classes:
@@ -1842,15 +1879,22 @@ def _check_result_slice(result, log: SimpleLogger,
 
 def _get_eids(result) -> np.ndarray:
     # TODO: what result has element=None?
-    if hasattr(result, 'element_node'):
+    if getattr(result, 'element_node', None) is not None:
         eids = np.unique(result.element_node[:, 0])
     elif hasattr(result, 'element_layer'):
+        # complex composites have element_node=None
         eids = np.unique(result.element_layer[:, 0])
 
     elif hasattr(result, 'element') and result.element is None:
         # TODO: RealPlateBilinearForceArray
         raise NotImplementedError(result.get_stats())
 
+    elif hasattr(result, '_element_masks'):
+        # real strain/kinetic energy; element is (ntimes, ntotal) and the
+        # ids can vary by time, so use all times (not just itime=0) and
+        # drop the total (eid=100000000) and padding
+        element, is_element, unused_is_total = result._element_masks()
+        eids = np.unique(element[is_element])
     elif hasattr(result, 'element') and result.element is not None:
         eids = result.element
         if eids.ndim == 2:
@@ -1858,9 +1902,11 @@ def _get_eids(result) -> np.ndarray:
             eids0 = eids[0, :]
             #print(f'eids(itime=0) = {eids0}')
             if isinstance(eids0[0], integer_types):
-                itotal = np.where(eids0 == 100000000)[0][0]
-                eids = eids0[:itotal] # drop the last id
-                assert 100000000 not in eids, (itotal, eids0, eids)
+                # real strain energy ends with a total (eid=100000000);
+                # complex strain energy doesn't
+                itotals = np.where(eids0 == 100000000)[0]
+                eids = eids0[:itotals[0]] if len(itotals) else eids0  # drop the total
+                assert 100000000 not in eids, (itotals, eids0, eids)
             else:
                 # string; buggy
                 itotal = np.where(eids0 == '')[0][0]

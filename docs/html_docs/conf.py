@@ -52,7 +52,6 @@ MOCK_MODULES = [
     'matplotlib',
     'wx',
     #'vtk', 'PyQt4', 'PySide',
-    'docopt',
     #'numpydoc',
     #'openmdao',
     #'openmdao.main.api',
@@ -95,11 +94,7 @@ MOCK_MODULES += ['qtpy', 'qtpy.QtWidgets', 'qtpy.QtCore', 'qtpy.Qsci', 'qtpy.com
 # conda install mock
 load_mock = True
 if load_mock:
-    from six import PY2
-    if PY2:
-        from mock import MagicMock
-    else:
-        from unittest.mock import MagicMock
+    from unittest.mock import MagicMock
 
     class Mock(MagicMock):
         @classmethod

@@ -1,15 +1,18 @@
-import inspect
+import copy
 from struct import Struct, pack
 import warnings
 
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types, zip_strict
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, oes_complex_data_code, get_scode,
-    set_freq_case, set_complex_modes_case)
+    set_freq_case, set_complex_modes_case,
+    slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, write_float_13e
 from pyNastran.op2.op2_interface.write_utils import set_table3_field, view_dtype, view_idtype_as_fdtype
 
@@ -48,6 +51,23 @@ class ComplexPlateArray(OES_Object):
             #pass
         #else:
             #raise NotImplementedError('SORT2')
+
+    def finalize(self):
+        """nelements is the number of unique elements"""
+        OES_Object.finalize(self)
+        self.nelements = len(np.unique(self.element_node[:, 0]))
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        element = self.element_node[:, 0]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        irow = np.where(np.isin(element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element_node = obj.element_node[irow, :]
+        obj.fiber_distance = obj.fiber_distance[irow]
+        obj.data = obj.data[:, irow, :]
+        obj.nelements = neid2
+        return obj
 
     def get_neid(self) -> int:
         nnode = self.nnodes_per_element
@@ -235,7 +255,7 @@ class ComplexPlateArray(OES_Object):
                 #self.nelements * nnodes, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, dtype='float32')
+        self.fiber_distance = np.zeros(nlayers, dtype=('float64' if self.size == 8 else 'float32'))
 
         nelement_nodes = nlayers
         # [oxx, oyy, txy]
@@ -494,14 +514,13 @@ class ComplexPlateArray(OES_Object):
             ilayer0 = not ilayer0
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>') -> int:
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4) -> int:
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         nnodes = self.nnodes_per_element
@@ -543,9 +562,9 @@ class ComplexPlateArray(OES_Object):
         op2_ascii.write('  #elementi = [eid_device, node, fds, oxx, oyy, txy...\n')
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'i 4s i 7f')
-            struct2 = Struct(endian + b'i 7f')
-            struct3 = Struct(endian + b'7f')
+            struct1 = struct_size(endian + b'i 4s i 7f', size)
+            struct2 = struct_size(endian + b'i 7f', size)
+            struct3 = struct_size(endian + b'7f', size)
         else:
             raise NotImplementedError('SORT2')
 
@@ -554,11 +573,11 @@ class ComplexPlateArray(OES_Object):
             #num_wide = 17
             itable = self._write_op2_ctria3(
                 op2_file, op2_ascii, new_result, itable,
-                ntotal, eids_device)
+                ntotal, eids_device, size=size)
             return itable
 
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -567,7 +586,10 @@ class ComplexPlateArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -653,18 +675,18 @@ class ComplexPlateArray(OES_Object):
 
             assert nwide == ntotal, f'nwide={nwide} ntotal={ntotal}'
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
 
     def _write_op2_ctria3(self, op2_file, op2_ascii, new_result, itable,
-                          ntotal, eids_device) -> int:
-        struct1 = Struct(b'i 7f')
-        struct2 = Struct(b'7f')
+                          ntotal, eids_device, size: int=4) -> int:
+        struct1 = struct_size(b'<i 7f', size)
+        struct2 = struct_size(b'<7f', size)
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
             # record 4
             itable -= 1
             header = [4, itable, 4,
@@ -672,7 +694,10 @@ class ComplexPlateArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -710,7 +735,7 @@ class ComplexPlateArray(OES_Object):
                 nwide += len(data)
             assert nwide == ntotal, f"numwide={self.num_wide} ndatai={ndatai} nwide={nwide} ntotal={ntotal} headers={self.get_headers()}"
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -744,10 +769,11 @@ class ComplexPlateArray(OES_Object):
             'CTRIAR' : 62,
             'CQUADR' : 77,
             'CQUAD8' : 77,
+            'CQUAD4-144' : 77,
 
             # not checked...
             'CTRIA3' : 15,  # 17 if has VM
-            #'CQUAD4' : 15,  # CQUAD4-33: 17 if has VM
+            'CQUAD4' : 15,  # CQUAD4-33: 17 if has VM
 
             #'CQUAD4_BILINEAR' : 62,
         }
@@ -763,6 +789,7 @@ class ComplexPlateArray(OES_Object):
         ELEMENT_NAME_TO_ELEMENT_TYPE = {
             'CTRIA3' : 74,
             'CQUAD4' : 33,
+            'CQUAD4-144' : 144,
 
             'CQUADR' : 82,
             'CQUAD8' : 64,

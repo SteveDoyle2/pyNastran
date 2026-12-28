@@ -5,7 +5,10 @@ import sys
 from pathlib import Path
 from copy import deepcopy
 import getpass
+import tempfile
+import types
 from collections import defaultdict
+from typing import Any
 import unittest
 
 import numpy as np
@@ -19,6 +22,7 @@ except ModuleNotFoundError:  # pyparsing is missing
     IS_MATPLOTLIB = False
 
 import vtkmodules
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtk import vtkRenderLargeImage, vtkAxesActor, vtkOrientationMarkerWidget
 
 from cpylog import SimpleLogger
@@ -28,20 +32,32 @@ from pyNastran.utils import PathLike
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.bdf.cards.test.test_zaero import get_zaero_model
+from pyNastran.bdf.mesh_utils.test.test_sum_loads import get_pressure_faces_model
 from pyNastran.bdf.errors import DuplicateIDsError
 
 from pyNastran.gui import (
     USE_NEW_TERMS_ as USE_NEW_TERMS)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 USE_OLD_TERMS = not USE_NEW_TERMS
 from pyNastran.gui.testing_methods import FakeGUIMethods
+from pyNastran.gui.gui_common import GuiCommon
 
 from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk, save_nastran_results
+from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk
+from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid
 from pyNastran.converters.nastran.gui.stress import get_composite_sort
+from pyNastran.converters.nastran.gui.beams3d import BEAM_SETUP_MAP
+from pyNastran.converters.nastran.gui.acoustic_results import get_acoustic_reference_pressure
+from pyNastran.converters.nastran.gui.geometry_groups import NASTRAN_GROUP_RULES
+from pyNastran.gui.menus.edit_geometry_properties.group_names import group_of
+from pyNastran.bdf.case_control_deck import CaseControlDeck
 
 from pyNastran.gui.qt_files.gui_attributes import IS_CUTTING_PLANE
 
+from pyNastran.gui.gui_objects.face_result import FaceResult
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, GridPointForceResult
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
@@ -50,13 +66,66 @@ from pyNastran.gui.gui_objects.displacements import (
 from pyNastran.gui.gui_objects.force_results import ForceResults2
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 
-from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults
+from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
+    SimpleTableResults, PlateForceTableResults)
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
 from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults2
 from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults2
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
 
 RED_FLOAT = (1., 0., 0.)
+
+
+def _check_coord_transforms(bdf_filename: str, op2_filename: str) -> tuple[int, int]:
+    """helper for test_solid_shell_bar_coord_transforms"""
+    test = NastranGUI()
+    test.load_nastran_geometry(bdf_filename)
+    test.load_nastran_results(op2_filename)
+    coord_names = [f'Coord {cid}' for cid in sorted(test.model.coords) if cid != 0]
+    ntransformed = 0
+    ncomposite = 0
+    ninvariant = 0
+    for res, (itime, res_name) in test.result_cases.values():
+        unused_is_coord, transforms = res.has_coord_transform(itime, res_name)
+        if isinstance(res, (DisplacementResults2, ForceResults2)):
+            assert transforms == ['Global'] + coord_names, transforms
+            res.set_sidebar_args(itime, res_name, transform='Global')
+            fringe0, vector0 = res.get_fringe_vector_result(itime, res_name)
+            for transform in transforms[1:]:
+                res.set_sidebar_args(itime, res_name, transform=transform)
+                fringe, vector = res.get_fringe_vector_result(itime, res_name)
+                assert np.allclose(fringe, fringe0, rtol=1e-5, equal_nan=True)
+                assert np.allclose(vector, vector0, rtol=1e-5, equal_nan=True)
+                res.get_annotation(itime, res_name)
+                ntransformed += 1
+            res.set_sidebar_args(itime, res_name, transform='Material')
+            assert res.transform == 'Global', res.transform
+        elif isinstance(res, (PlateStrainStressResults2, SolidStrainStressResults2,
+                              PlateForceTableResults, CompositeStrainStressResults2)):
+            ncomposite += isinstance(res, CompositeStrainStressResults2)
+            if isinstance(res, (PlateStrainStressResults2, PlateForceTableResults)):
+                native = 'Element'
+                expected = ['Element', 'Material', 'Global'] + coord_names
+            elif isinstance(res, SolidStrainStressResults2):
+                native = 'Material'
+                expected = ['Material', 'Element', 'Global'] + coord_names
+            else:
+                native = 'Ply'
+                expected = ['Ply', 'Material', 'Element', 'Global'] + coord_names
+            if transforms == [native]:
+                # principal/von Mises/max shear are invariant
+                ninvariant += 1
+                assert not isinstance(res, PlateForceTableResults)
+                continue
+            assert transforms == expected, (type(res).__name__, transforms, expected)
+            for transform in transforms:
+                res.set_sidebar_args(itime, res_name, transform=transform)
+                fringe = res.get_fringe_result(itime, res_name)
+                assert np.isfinite(fringe).any()
+                res.get_annotation(itime, res_name)
+                ntransformed += 1
+    assert ninvariant > 0
+    return ntransformed, ncomposite
 
 
 class NastranGUI(NastranIO, FakeGUIMethods):
@@ -89,8 +158,7 @@ class NastranGUI(NastranIO, FakeGUIMethods):
         self.stop_on_failure = True
         super().load_nastran_results(op2_filename)
         self.validate_result_object_methods()
-        vtk_ugrid = self.grid
-        save_nastran_results(self.gui, vtk_ugrid)
+        get_results_ugrid(self.gui)
 
     def write_result_cases(self):  # pramga: no cover
         case_id0 = 0
@@ -515,20 +583,208 @@ class TestNastranGUI(unittest.TestCase):
 
     def test_solid_shell_bar_obj(self):
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
-        obj_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.obj')
         model = BDF()
         model.read_bdf(bdf_filename)
-        model.save(obj_filename, unxref=True)
 
-        test = NastranGUI()
-        test.load_nastran_geometry(obj_filename)
+        # written to a temp dir: a shared .obj next to the .bdf is
+        # deleted/rewritten by other tests (test order dependence)
+        with tempfile.TemporaryDirectory() as dirname:
+            obj_filename = os.path.join(dirname, 'tmp_static_solid_shell_bar.obj')
+            model.save(obj_filename, unxref=True)
+
+            test = NastranGUI()
+            test.load_nastran_geometry(obj_filename)
         if USE_OLD_TERMS:
             assert len(test.result_cases) == 56, len(test.result_cases)
         else:
             assert len(test.result_cases) == 56, len(test.result_cases)
 
+    def test_solid_shell_bar_coord_transforms(self):
+        """
+        Cycles every 'Transform' option of every result.
+
+        Tests:
+         - nodal vectors: ['Global', 'Coord ...'], magnitude is invariant
+           (rtol=1e-5) and the deflection vector stays in the basic frame
+         - plates/solids/plate forces/composites: ['Material', 'Global', 'Coord ...'];
+           the fringe and annotation work for every transform
+         - principal/von Mises/max shear are invariant: ['Material'] only
+         - an unavailable transform name falls back to the first option
+        """
+        for folder, base in [('sol_101_elements', 'static_solid_shell_bar'),
+                             ('elements', 'static_elements')]:
+            bdf_filename = os.path.join(MODEL_PATH, folder, f'{base}.bdf')
+            op2_filename = os.path.join(MODEL_PATH, folder, f'{base}.op2')
+            ntransformed, ncomposite = _check_coord_transforms(bdf_filename, op2_filename)
+            assert ntransformed > 0, base
+        assert ncomposite > 0
+
+    def test_normal_arrows(self) -> None:
+        """
+        The 'Normal' case draws an arrow at each shell centroid.
+
+        Tests (mixed solid/shell/bar model):
+         - one arrow per shell (solids/bars have NaN normals -> no arrow)
+         - arrow directions equal the NormalX/Y/Z normals (atol=1e-6)
+         - arrow length is dim_mean, the mean edge length (exact)
+         - arrows are removed on a case change and on clear results
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        icase = [key for key, (obj, unused_name) in test.result_cases.items()
+                 if isinstance(obj, NormalResult)][0]
+        normals = test.result_cases[icase][0].normals
+        ishell = np.isfinite(normals).all(axis=1)
+        assert 0 < ishell.sum() < len(normals), ishell
+
+        test.cycle_results(icase)
+        glyphs = test.normal_arrow_actor.GetMapper().GetInputConnection(0, 0).GetProducer()
+        arrows = glyphs.GetInput()
+        assert arrows.GetNumberOfPoints() == ishell.sum()
+        vectors = vtk_to_numpy(arrows.GetPointData().GetVectors())
+        assert np.allclose(vectors, normals[ishell], atol=1e-6)
+        # mean element edge length; the force arrows are 2.5x this
+        assert glyphs.GetScaleFactor() == test.dim_mean
+        assert np.isclose(test.glyph_scale_factor, 2.5 * test.dim_mean)
+
+        test.cycle_results(icase - 1)
+        assert test.normal_arrow_actor is None
+        test.cycle_results(icase)
+        assert test.normal_arrow_actor is not None
+        test.on_clear_results()
+        assert test.normal_arrow_actor is None
+
+    def test_pressure_faces(self) -> None:
+        """
+        The 'Pressure' case draws the loaded faces (Fringe) and an arrow on
+        each face (Vector).
+
+        Tests (CHEXA/CTETRA/CPENTA/CQUAD4 PLOAD4 model):
+         - the case is a FaceResult; Fringe and Vector are enabled and checked
+         - one polygon per loaded face colored by the face pressure (exact)
+         - the drawn model fringe is all NaN (the elements aren't colored);
+           get_fringe_result is the element pressure (last face wins)
+         - min/max are the face pressures (exact)
+         - one arrow per face; the largest is dim_mean long (rtol=1e-6) and
+           points into a solid face
+         - unchecking Fringe gives arrows only; unchecking Vector gives faces only
+         - the faces/arrows are removed on a case change and on clear results
+        """
+        model = get_pressure_faces_model()
+        model.sol = 101
+        model.case_control_deck = CaseControlDeck(['SUBCASE 1', '  LOAD = 10'])
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'tmp_pressure_faces.bdf')
+            model.write_bdf(bdf_filename)
+            test = NastranGUI()
+            test.load_nastran_geometry(bdf_filename)
+
+        icase = [key for key, (obj, unused_name) in test.result_cases.items()
+                 if isinstance(obj, FaceResult)][0]
+        obj, (i, name) = test.result_cases[icase]
+        checks = obj.has_output_checks(i, name)
+        assert checks == (True, True, False, False, True, True), checks
+        pressures = np.array([5., 2., 3., 4., 6., 7.])
+        assert np.allclose(obj.face_value, pressures)
+        assert obj.get_min_max(i, name) == (2., 7.)
+
+        test.cycle_results(icase)
+        # the model is drawn in the NaN color; probing gives the element pressure
+        assert np.isnan(vtk_to_numpy(test.grid.GetCellData().GetScalars())).all()
+        element_pressure = obj.get_fringe_result(i, name)
+        assert np.array_equal(element_pressure, [2., 3., 6., 7.]), element_pressure
+        faces = test.face_fringe_actor.GetMapper().GetInput()
+        assert faces.GetNumberOfCells() == 6
+        assert np.array_equal(vtk_to_numpy(faces.GetCellData().GetScalars()), pressures)
+
+        glyphs = test.face_vector_actor.GetMapper().GetInputConnection(0, 0).GetProducer()
+        arrows = glyphs.GetInput()
+        assert arrows.GetNumberOfPoints() == 6
+        vectors = vtk_to_numpy(arrows.GetPointData().GetVectors())
+        lengths = np.linalg.norm(vectors, axis=1)
+        assert np.isclose(lengths.max(), test.dim_mean, rtol=1e-6)
+        # hexa top (p=5): points down, into the hexa
+        assert vectors[0, 2] < 0. and np.allclose(vectors[0, :2], 0.)
+
+        test._set_case(None, icase, explicit=True, skip_click_check=True,
+                       sidebar_kwargs={'is_checked_fringe': False, 'is_checked_vector': True})
+        assert test.face_fringe_actor is None
+        assert test.face_vector_actor is not None
+        test._set_case(None, icase, explicit=True, skip_click_check=True,
+                       sidebar_kwargs={'is_checked_fringe': True, 'is_checked_vector': False})
+        assert test.face_fringe_actor is not None
+        assert test.face_vector_actor is None
+
+        test.cycle_results(icase - 1)
+        assert test.face_fringe_actor is None
+        assert test.face_vector_actor is None
+        test.cycle_results(icase)
+        assert test.face_fringe_actor is not None
+        test.on_clear_results()
+        assert test.face_fringe_actor is None
+        assert test.face_vector_actor is None
+
+    def test_create_user_coord(self):
+        """
+        Creates coordinate systems in the GUI for the result 'Transform' pulldown.
+
+        Tests:
+         - a user coord (points or nodes) shows up as 'Coord N' for the
+           existing nodal and element results
+         - a user coord equal to the basic frame gives the 'Global' result
+           (rtol=1e-6; 'Global' may be the as-read float32 data)
+         - invalid input (duplicate cid, colinear points, missing node,
+           bad text) is an error message, not an exception
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        test.load_nastran_results(op2_filename)
+
+        coord = test.add_user_coord(100, 'R', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        assert coord.rid == 0 and 100 in test.model.coords
+        nid1, nid2, nid3 = test.node_ids[:3]
+        error = test._create_coord_from_text(101, 'C', 'Nodes', 0, [str(nid1), str(nid2), str(nid3)])
+        assert error is None, error
+        assert np.allclose(test.model.coords[101].origin, test.xyz_cid0[0])
+
+        errors = [
+            test._create_coord_from_text(100, 'R', 'Points', 0, ['0 0 0', '0 0 1', '1 0 0']),
+            test._create_coord_from_text(102, 'R', 'Points', 0, ['0 0 0', '0 0 1', '0 0 2']),
+            test._create_coord_from_text(102, 'R', 'Nodes', 0, ['1', '2', '-5']),
+            test._create_coord_from_text(102, 'R', 'Points', 0, ['0 0', '0 0 1', '1 0 0']),
+        ]
+        for error in errors:
+            assert isinstance(error, str) and error, errors
+        assert 102 not in test.model.coords
+
+        nchecked = 0
+        for res, (itime, res_name) in test.result_cases.values():
+            unused_is_coord, transforms = res.has_coord_transform(itime, res_name)
+            if 'Global' not in transforms:
+                continue
+            assert 'Coord 100' in transforms and 'Coord 101' in transforms, transforms
+            if isinstance(res, (DisplacementResults2, ForceResults2)):
+                res.set_sidebar_args(itime, res_name, transform='Global')
+                fringe0, vector0 = res.get_fringe_vector_result(itime, res_name)
+                res.set_sidebar_args(itime, res_name, transform='Coord 100')
+                fringe, vector = res.get_fringe_vector_result(itime, res_name)
+                assert np.allclose(vector, vector0, rtol=1e-6, equal_nan=True)
+            else:
+                res.set_sidebar_args(itime, res_name, transform='Global')
+                fringe0 = res.get_fringe_result(itime, res_name)
+                res.set_sidebar_args(itime, res_name, transform='Coord 100')
+                fringe = res.get_fringe_result(itime, res_name)
+            atol = 1e-6 * np.nanmax(np.abs(fringe0), initial=0.)
+            assert np.allclose(fringe, fringe0, rtol=1e-6, atol=atol, equal_nan=True)
+            nchecked += 1
+        assert nchecked > 0
+
     @unittest.skipIf(IS_MATPLOTLIB is False, 'No matplotlib')
     def test_solid_shell_bar_01(self):
+
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
 
@@ -541,7 +797,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 190, len(test.result_cases)
+            assert len(test.result_cases) == 219, len(test.result_cases)  # +beam/rod stress/strain/force
             #assert len(test.result_cases) == 206, len(test.result_cases)  # new? faked
         else:
             assert USE_OLD_TERMS
@@ -647,7 +903,7 @@ class TestNastranGUI(unittest.TestCase):
         #test.write_result_cases()
 
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 430, len(test.result_cases)
+            assert len(test.result_cases) == 517, len(test.result_cases)  # +beam/rod stress/strain/force
         else:
             assert USE_OLD_TERMS
             # assert len(test.result_cases) == 694, len(test.result_cases)
@@ -717,8 +973,7 @@ class TestNastranGUI(unittest.TestCase):
             eids, icase_result, icase_to_apply, stop_on_failure=True, )
 
         #eids = [1, 2]
-        with self.assertRaises(NotImplementedError):
-            test.mark_actions.highlight_elements(eids, model_name='main')
+        test.mark_actions.highlight_elements(eids, model_name='main')
 
         nids = [1, 2]
         icase = 1
@@ -751,7 +1006,7 @@ class TestNastranGUI(unittest.TestCase):
         # map strain energy
         keys = list(test.result_cases.keys())
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 430, len(test.result_cases)
+            assert len(test.result_cases) == 517, len(test.result_cases)  # +beam/rod stress/strain/force
             #assert len(test.result_cases) == 478, len(test.result_cases)  # new?; faked
         else:
             assert USE_OLD_TERMS
@@ -763,7 +1018,9 @@ class TestNastranGUI(unittest.TestCase):
         test.icase_fringe = icase
         str(obj)
 
-        title = obj.get_legend_title(itime, name)
+        # on_rcycle_results (no active case -> last case) + on_update_legend
+        # above renamed this case's legend to 'Title'; check the default
+        title = obj.get_default_legend_title(itime, name)
         assert title == 'Strain Energy Density', str(obj)
         is_passed = test.map_element_centroid_to_node_fringe_result(update_limits=True, show_msg=False)
         assert is_passed == True, 'map_element_centroid_to_node_fringe_result failed'
@@ -839,7 +1096,7 @@ class TestNastranGUI(unittest.TestCase):
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
             # we lost 3 cases for SPCD
-            assert len(test.result_cases) == 640, len(test.result_cases)
+            assert len(test.result_cases) == 781, len(test.result_cases)  # +beam/rod stress/strain/force
             #assert len(test.result_cases) == 684, len(test.result_cases)  # new terms?
         else:
             assert len(test.result_cases) == 640, len(test.result_cases)
@@ -918,6 +1175,95 @@ class TestNastranGUI(unittest.TestCase):
 
         # missing nodes
         test.on_load_custom_results(out_filename=deflection_filename2, restype='Deflection')
+
+    def test_animation_hidden_legend(self) -> None:
+        """
+        A hidden legend must stay hidden while animating (#598).
+
+        Tests:
+         - fringe-only, disp-only, and fringe+disp animation steps
+         - legend hidden -> scalar_bar.is_shown and the vtk actor stay off
+         - legend shown -> stays on (no regression)
+        Tolerances: exact (boolean visibility)
+        """
+        dirname = MODEL_PATH / 'solid_bending'
+        test = NastranGUI()
+        test.load_nastran_geometry(dirname / 'solid_bending.bdf')
+        test.load_nastran_results(dirname / 'solid_bending.op2')
+
+        # animation_update lives on GuiCommon (QMainWindow), not the fake GUI
+        test.animation_update = types.MethodType(GuiCommon.animation_update, test)
+        test.animation_update_fringe = types.MethodType(
+            GuiCommon.animation_update_fringe, test)
+
+        icase_disp = 10   # Displacement T_XYZ
+        icase_fringe = 23  # vonMises
+        test.cycle_results_explicit(icase_fringe, explicit=True)
+        actor = test.scalar_bar.scalar_bar
+        for is_shown in [False, True]:
+            if is_shown:
+                test.show_legend()
+            else:
+                test.hide_legend()
+            assert test.scalar_bar.is_shown is is_shown
+            #                (fringe0,      disp0,      fringe,       disp)
+            steps = [
+                (None,         None,       icase_fringe, None),
+                (None,         None,       icase_fringe, icase_disp),
+                (icase_fringe, None,       icase_fringe, icase_disp),
+                (None,         icase_disp, 14,           icase_disp),
+            ]
+            for icase_fringe0, icase_disp0, icase_fringei, icase_dispi in steps:
+                is_valid = test.animation_update(
+                    icase_fringe0, icase_disp0, None,
+                    icase_fringei, icase_dispi, None,
+                    scale=1.0, phase=0.0,
+                    animate_fringe=True, unused_animate_vector=False,
+                    normalized_fringe_scale=None,
+                    min_value=None, max_value=None)
+                assert is_valid
+                assert test.scalar_bar.is_shown is is_shown, (is_shown, icase_fringei, icase_dispi)
+                assert bool(actor.GetVisibility()) is is_shown, (is_shown, icase_fringei, icase_dispi)
+
+    def test_animation_keeps_sidebar_args(self) -> None:
+        """
+        Making a gif must keep the sidebar options the user picked (#810).
+
+        Tests:
+         - displacement result set to a single component (not Magnitude)
+           and a non-default derivation
+         - make_gif_helper (no file written) for fringe=disp and
+           fringe=vonMises
+         - component_indices/min_max_method/transform are unchanged after
+        Tolerances: exact
+        """
+        dirname = MODEL_PATH / 'solid_bending'
+        test = NastranGUI()
+        test.load_nastran_geometry(dirname / 'solid_bending.bdf')
+        test.load_nastran_results(dirname / 'solid_bending.op2')
+
+        # animation methods live on GuiCommon (QMainWindow), not the fake GUI
+        for name in ['animation_update', 'animation_update_fringe', 'make_gif_helper']:
+            setattr(test, name, types.MethodType(getattr(GuiCommon, name), test))
+
+        icase_disp = 10   # Displacement T_XYZ
+        obj, (itime, res_name) = test.result_cases[icase_disp]
+        assert isinstance(obj, DisplacementResults2), obj
+        derivations = obj.has_derivation_transform(itime, res_name)[1]['derivation']
+        min_max_method = derivations[-1]
+        obj.set_sidebar_args(itime, res_name, methods_keys=[1],
+                             min_max_method=min_max_method)
+        expected = (obj.component_indices, obj.min_max_method, obj.transform)
+        assert expected[1] != derivations[0], derivations
+
+        scales = np.linspace(-1., 1., num=5)
+        for icase_fringe in [icase_disp, 23]:
+            is_failed = test.make_gif_helper(
+                None, icase_fringe, icase_disp, None, scales,
+                animate_fringe=True, analysis_time=1.0, fps=5)
+            assert not is_failed
+            actual = (obj.component_indices, obj.min_max_method, obj.transform)
+            assert actual == expected, (icase_fringe, actual, expected)
 
     def test_solid_bending_missing_eids(self):
         """
@@ -1006,9 +1352,9 @@ class TestNastranGUI(unittest.TestCase):
         #assert nresults == 231, nresults  # 238-7
         #test.write_result_cases()
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 238, len(test.result_cases)
+            assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
         else:
-            assert len(test.result_cases) == 238, len(test.result_cases)
+            assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_beam_modes_01_missing_eids(self):
@@ -1030,7 +1376,7 @@ class TestNastranGUI(unittest.TestCase):
         assert len(test.result_cases) == 7, len(test.result_cases)
         test.load_nastran_results(op2_filename)
         #test.write_result_cases()
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     def test_beam_modes_02(self):
         """CBAR/CBEAM - PARAM,POST,-2"""
@@ -1038,6 +1384,7 @@ class TestNastranGUI(unittest.TestCase):
         op2_filename = os.path.join(MODEL_PATH, 'beam_modes', 'beam_modes_m2.op2')
 
         test = NastranGUI()
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_filename)
         test.load_nastran_results(op2_filename)
 
@@ -1050,7 +1397,7 @@ class TestNastranGUI(unittest.TestCase):
             nbar_force=nmodes,
             nbeam_force=nmodes)  # beam force is dropped
         #assert nresults == 231, nresults  # 238-7
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     def test_beam_modes_03(self):
         dirname = os.path.join(MODEL_PATH, 'beam_modes')
@@ -1075,7 +1422,7 @@ class TestNastranGUI(unittest.TestCase):
             nbar_force=nmodes,
             nbeam_force=nmodes)  # beam force is dropped
         #assert nresults == 231, nresults  # 238-7
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     def test_beam_modes_04(self):
         dirname = os.path.join(MODEL_PATH, 'beam_modes')
@@ -1095,12 +1442,12 @@ class TestNastranGUI(unittest.TestCase):
             nbar_force=nmodes,
             nbeam_force=nmodes)  # beam force is dropped
         #assert nresults == 231, nresults  # 238-7
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
         test.load_nastran_geometry(bdf_filename)
         assert len(test.result_cases) == 7, len(test.result_cases)
         test.load_nastran_results(op2_filename)
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
         test.load_nastran_geometry(bdf_filename)
         assert len(test.result_cases) == 7, len(test.result_cases)
@@ -1141,6 +1488,8 @@ class TestNastranGUI(unittest.TestCase):
     def test_bwb_gui(self):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
+        if os.path.exists(op2_filename):
+            return
         test = NastranGUI()
 
         model = read_bdf(bdf_filename, debug=None)
@@ -1154,6 +1503,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_geometry(model)
         assert len(test.result_cases) == 95, len(test.result_cases)
+        check_all_spline_boxes(test, model)
         if os.path.exists(op2_filename) and 0:  # pragma: no cover
             nresults = get_nreal_nresults(
                 test,
@@ -1178,6 +1528,64 @@ class TestNastranGUI(unittest.TestCase):
         test.group_actions.create_groups_by_property_id()
         test.group_actions.create_groups_by_visible_result(nlimit=50)
         test.toggle_conms()
+
+    def test_auto_groups_wingbox(self):
+        """
+        Tests the groups created when a Femap deck is loaded (BDF loader);
+        see ``check_wingbox_groups``.  Also: loading again doesn't duplicate
+        them and the menu action still works.
+        """
+        test = NastranGUI()
+        test.load_nastran_geometry(WINGBOX_BDF_FILENAME)
+        model = check_wingbox_groups(test.groups)
+
+        ngroups = len(test.groups)
+        test.load_nastran_geometry(WINGBOX_BDF_FILENAME)
+        assert len(test.groups) == ngroups, (len(test.groups), ngroups)
+        assert test.create_groups_by_model_group() == len(model.model_groups)
+        test.post_group_by_name('PID 2 PSHELL: skin')
+
+        # loading a different file through the menu path wipes the old
+        # model's groups (their ids aren't in the new model) and the
+        # active group, even if the new load fails before the Nastran
+        # group builder runs (the old model is already reset by then)
+        bdf_filename = MODEL_PATH / 'wingbox' / 'tmp_missing.bdf'
+        test.on_load_geometry(bdf_filename, geometry_format='nastran')
+        assert test.groups == {}, list(test.groups)
+        assert test.group_active == 'main', test.group_active
+
+        # a good load rebuilds 'main' for the new model
+        bdf_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.bdf'
+        test.on_load_geometry(bdf_filename, geometry_format='nastran', stop_on_failure=True)
+        assert 'PID 2 PSHELL: skin' not in test.groups, list(test.groups)
+        assert np.array_equal(test.groups['main'].element_ids, test.element_ids)
+
+    def test_auto_groups_conrod_ungrouped(self):
+        """
+        Tests the automatic groups of static_elements (BDF loader; exact ids)
+
+         - a CONROD (no property) is in its material's group, from the
+           element's MID
+         - the elements with no property/material ('Ungrouped Elements')
+           are exactly the CELASx/CDAMPx with no property card
+        """
+        bdf_filename = MODEL_PATH / 'elements' / 'static_elements.bdf'
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        model = read_bdf(bdf_filename, debug=None)
+
+        for eid, elem in model.elements.items():
+            if elem.type != 'CONROD':
+                continue
+            names = [name for name in test.groups if name.startswith(f'MID {elem.Mid()} ')]
+            assert len(names) == 1, names
+            assert eid in test.groups[names[0]].element_ids, (eid, names[0])
+
+        expected = sorted(eid for eid, elem in model.elements.items()
+                          if elem.type in {'CELAS2', 'CELAS4', 'CDAMP2', 'CDAMP4'})
+        assert len(expected) > 0
+        ungrouped = test.groups['Ungrouped Elements'].element_ids
+        assert np.array_equal(ungrouped, expected), (ungrouped, expected)
 
     def test_femap_rougv1_01(self):
         """tests the exhaust manifold and it's funny eigenvectors"""
@@ -1210,7 +1618,7 @@ class TestNastranGUI(unittest.TestCase):
         #print(test.result_cases[160])
         #assert_result_cases(test, ncases=236)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 220, len(test.result_cases)  # old terms
+            assert len(test.result_cases) == 222, len(test.result_cases)  # old terms
         else:
             assert len(test.result_cases) == 224, len(test.result_cases)  # new terms
         #print(test.result_cases)
@@ -1227,6 +1635,212 @@ class TestNastranGUI(unittest.TestCase):
 
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'acssn108presvar.bdf'
         test.load_nastran_geometry(bdf_filename)
+
+    def test_nx_acoustic(self):
+        """
+        NX acoustic models (models/nx/acoustic): geometry + OP2 results
+
+        Tests (exact counts; values rtol=1e-5 vs the OP2, float32 data):
+         - geometry loads (MAT10/PFLUID fluid, CAABSF, ACMODL, AML/IPLANE)
+         - every element is drawn (CAABSF absorbers included)
+         - number of geometry and total result cases
+         - the acoustic result titles of each model; complex results have
+           Real/Imaginary/Magnitude/Phase
+         - outputs108 (first frequency): pressure real/imag/magnitude/phase
+           (phase atol=1e-3 deg), SPL (dB) with pref = 2e-5 Pa (atol=1e-4
+           dB), velocity magnitude and ERP match the OP2
+         - random111: RMS pressure matches the OP2
+
+        Notes
+        -----
+        Acoustic power, incident/transmitted power, transmission loss,
+        power PSD and fluid modal contributions aren't plotted (one value
+        per frequency).
+        """
+        acoustic_path = MODEL_PATH / 'nx' / 'acoustic'
+
+        def cplx(name: str) -> set[str]:
+            return {f'{name} {word}' for word in ('Real', 'Imaginary', 'Magnitude', 'Phase')}
+
+        pressure = cplx('Pressure') | {'SPL (dB)'}
+        vectors = set()
+        for word in ('Velocity', 'Intensity'):
+            vectors |= {f'Acoustic {word} Magnitude'}
+            for comp in 'XYZ':
+                vectors |= cplx(f'Acoustic {word} {comp}')
+        erp = {'ERP', 'ERP Density', 'Panel ERP', 'Panel ERP Fraction'}
+
+        def contributions(dof: int, grid: bool) -> set[str]:
+            out = cplx(f'Panel Contribution {dof} (abs)') | cplx(f'Panel Contribution {dof} (norm)')
+            if grid:
+                out |= cplx(f'Grid Contribution {dof} (abs)') | cplx(f'Grid Contribution {dof} (norm)')
+            return out
+
+        # base name: (ngeometry_cases, ntotal_cases, acoustic titles)
+        expected = {
+            'acoustic_box_aml_femao108': (9, 195, pressure | vectors),
+            'acoustic_box_aml_iplane108': (9, 195, pressure | vectors),
+            'acoustic_capsule_femao108': (33, 188, pressure | vectors),
+            'acoustic_capsule_modes': (33, 49, set()),
+            'acoustic_capsule_outputs108': (
+                33, 493, pressure | vectors | erp | contributions(350, True)),
+            'acoustic_capsule_random111': (
+                33, 96, erp | contributions(350, False) |
+                {'RMS Pressure', 'RMS SPL (dB)', 'NO Pressure'}),
+            'acoustic_duct_loads108': (
+                33, 497, pressure | vectors | erp | contributions(390, True)),
+        }
+        structural_titles = {'Displacement T_XYZ', 'Displacement R_XYZ',
+                             'Eigenvectors T_XYZ', 'Eigenvectors R_XYZ'}
+        for base, (ngeometry, ntotal, titles) in expected.items():
+            bdf_filename = acoustic_path / f'{base}.bdf'
+            op2_filename = acoustic_path / f'{base}.op2'
+            test = NastranGUI()
+            test.load_nastran_geometry(bdf_filename)
+            assert len(test.result_cases) == ngeometry, (base, len(test.result_cases))
+            assert test.grid.GetNumberOfCells() == len(test.model.elements), base
+            test.load_nastran_results(op2_filename)
+            assert len(test.result_cases) == ntotal, (base, len(test.result_cases))
+
+            first_case = {}
+            for icase, (res, (unused_i, title)) in test.result_cases.items():
+                if icase >= ngeometry:
+                    first_case.setdefault(title, res)
+            actual_titles = set(first_case) - structural_titles
+            assert actual_titles == titles, (base, actual_titles ^ titles)
+
+            model = read_op2(op2_filename, debug=None)
+            acoustic = model.op2_results.acoustic
+            node_ids = test.node_ids
+            if base == 'acoustic_capsule_outputs108':
+                key = (1, 5, 1, 0, 0, '', '')
+                case = acoustic.displacements[key]
+                inid = np.searchsorted(node_ids, case.node_gridtype[:, 0])
+                pressure0 = case.data[0, :, 0]
+                for name, expected_values in [('Real', pressure0.real),
+                                              ('Imaginary', pressure0.imag),
+                                              ('Magnitude', np.abs(pressure0))]:
+                    actual = first_case[f'Pressure {name}'].scalar[inid]
+                    assert np.allclose(actual, expected_values, rtol=1e-5), name
+                phase = np.degrees(np.angle(pressure0)) % 360.
+                dphase = (first_case['Pressure Phase'].scalar[inid] - phase + 180.) % 360. - 180.
+                assert np.abs(dphase).max() < 1e-3, dphase
+                spl = 20. * np.log10(np.abs(pressure0) / 2e-5)
+                assert np.allclose(first_case['SPL (dB)'].scalar[inid], spl, atol=1e-4)
+
+                case = acoustic.velocity[key]
+                inid = np.searchsorted(node_ids, case.ids)
+                expected_mag = np.sqrt((np.abs(case.data[0]) ** 2).sum(axis=1))
+                actual = first_case['Acoustic Velocity Magnitude'].scalar[inid]
+                assert np.allclose(actual, expected_mag, rtol=1e-5)
+
+                case = acoustic.erp_element[key]
+                ieid = np.searchsorted(test.element_ids, case.ids)
+                actual = first_case['ERP'].scalar[ieid]
+                assert np.allclose(actual, case.data[0, :, 0], rtol=1e-5)
+            elif base == 'acoustic_capsule_random111':
+                case = model.op2_results.rms.pressures[(1, 5, 1, 0, 0, '', 'RANDOM  20')]
+                inid = np.searchsorted(node_ids, case.node_gridtype[:, 0])
+                actual = first_case['RMS Pressure'].scalar[inid]
+                assert np.allclose(actual, case.data[0, :, 0], rtol=1e-5)
+
+    def test_acoustic_reference_pressure(self):
+        """
+        SPL reference pressure: deck PREFDB vs the GUI preference
+
+        Tests (rtol=1e-12):
+         - FLSTCNT PREFDB (alone, with other keywords, Nastran 2.-5 format)
+         - FLSTCNT ACOUT=RMS
+         - PARAM,PREFDB / PARAM,ACOUT; FLSTCNT wins over PARAM
+         - no PREFDB: preference (Pa) converted to psi/MPa; unitless = Pa
+        """
+        log = SimpleLogger(level='warning')
+        cases = [
+            # case control lines, params, units, (pref, is_rms)
+            (['FLSTCNT PREFDB=2.9E-9'], {}, 'psi', (2.9e-9, False)),
+            (['FLSTCNT ACSYM=YES, ACOUT=RMS, PREFDB=2.-5'], {}, 'Pa', (2e-5, True)),
+            ([], {'PREFDB': 1e-6, 'ACOUT': 'RMS'}, 'Pa', (1e-6, True)),
+            (['FLSTCNT PREFDB=3.0E-5'], {'PREFDB': 1e-6, 'ACOUT': 'RMS'}, 'Pa', (3e-5, True)),
+            (['FLSTCNT ACOUT=PEAK ACSYM=NO'], {'PREFDB': 1e-6, 'ACOUT': 'RMS'}, 'Pa', (1e-6, False)),
+            ([], {}, 'Pa', (2e-5, False)),
+            ([], {}, 'unitless', (2e-5, False)),
+            ([], {}, 'MPa', (2e-11, False)),
+            ([], {}, 'psi', (2e-5 / 6894.757293168361, False)),
+        ]
+        for lines, params, units, (pref_expected, is_rms_expected) in cases:
+            model = BDF(debug=None)
+            model.case_control_deck = CaseControlDeck(
+                ['SOL 108', 'CEND'] + lines + ['SUBCASE 1', '  DISP=ALL', 'BEGIN BULK'], log=log)
+            for name, value in params.items():
+                model.add_param(name, [value])
+            pref, is_rms = get_acoustic_reference_pressure(model, 2e-5, units, log)
+            assert np.isclose(pref, pref_expected, rtol=1e-12), (lines, params, units, pref)
+            assert is_rms == is_rms_expected, (lines, params, units)
+
+    def test_aero_scaled_node_actors(self):
+        """
+        bah_plane with model units = m and display units = in
+
+        Tests (rtol=1e-5; float32 vtk points):
+         - SPLINE structure points and rigid lines/nodes are scaled to the
+           display units like the main mesh (they used to stay unscaled, so
+           they were drawn 39x too close to the origin and looked hidden)
+         - (exact) follower_nodes hold one nid_map id per drawn point, so
+           _update_follower_grids doesn't raise a KeyError on deflection
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')
+        m_to_in = 1.0 / 0.0254
+        test = NastranGUI()
+        other_settings = test.settings.other_settings
+        other_settings.units_model_in = ('m', 'N', 's', 'Pa')
+        other_settings.units_length = 'in'
+        test.load_nastran_geometry(bdf_filename)
+
+        model = read_bdf(bdf_filename, debug=None)
+        names = ['all_spline_points', 'spline2_801_structure_points',
+                 'rigid_dependent', 'rigid_independent', 'rigid_lines']
+        for name in names:
+            grid = test.alt_grids[name]
+            nids = np.unique(test.follower_nodes[name])
+            xyz_expected = np.array([model.nodes[nid].get_position() for nid in nids]) * m_to_in
+            npoints = grid.GetNumberOfPoints()
+            xyz_actual = np.array([grid.GetPoint(i) for i in range(npoints)])
+            assert np.allclose(xyz_actual.min(axis=0), xyz_expected.min(axis=0), rtol=1e-5), name
+            assert np.allclose(xyz_actual.max(axis=0), xyz_expected.max(axis=0), rtol=1e-5), name
+
+        # every follower id must be a drawn point (one per point, in point
+        # order) or deflecting the model (e.g., a flutter mode) raises a KeyError
+        for name, nids in test.follower_nodes.items():
+            grid = test.alt_grids[name]
+            assert len(nids) == grid.GetNumberOfPoints(), name
+            missing = [nid for nid in nids if nid not in test.nid_map]
+            assert len(missing) == 0, (name, missing)
+        main_points = test.grid.GetPoints()
+        nodes = np.array([main_points.GetPoint(i)
+                          for i in range(main_points.GetNumberOfPoints())])
+        test._update_follower_grids(nodes)
+
+    def test_aero_caero2_interference(self):
+        """
+        CAERO2 interference tube actor (fsw_eng: 3 ZY bodies, 8/4/4
+        interference elements, 4 theta points each).
+
+        Tests (exact):
+        - 'caero_interference' alt grid: (8 + 4 + 4) elements x 4 theta
+          cells = 64 cells; each 90 deg cell is 4 quads (22.5 deg max
+          arc) -> 256 quads, the sum of get_interference_points_elements_3d
+        - the slender body skin is still in 'caero'
+        """
+        bdf_filename = MODEL_PATH / 'aero' / 'aeparm' / 'fsw_eng.bdf'
+        test = NastranGUI()
+        test.load_nastran_aero_geometry(bdf_filename)
+        assert 'caero_interference' in test.alt_grids
+        model = read_bdf(bdf_filename, debug=None)
+        nquad = sum(caero.get_interference_points_elements_3d()[1].shape[0]
+                    for caero in model.caeros.values() if caero.type == 'CAERO2')
+        assert nquad == 256, nquad
+        assert test.alt_grids['caero_interference'].GetNumberOfCells() == nquad
+        assert test.alt_grids['caero'].GetNumberOfCells() > 0
 
     def test_aero(self):
         """tests the bah_plane"""
@@ -1337,7 +1951,7 @@ class TestNastranGUI(unittest.TestCase):
         test.write_result_cases()
         #assert nresults == 139, nresults  # 202-139; alt is 196-63=133
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 203, len(test.result_cases)
+            assert len(test.result_cases) == 251, len(test.result_cases)  # +beam/rod/shear stress/strain/force
         else:
             assert USE_OLD_TERMS
             assert len(test.result_cases) == -1, len(test.result_cases) # new terms; ???
@@ -1403,6 +2017,57 @@ class TestNastranGUI(unittest.TestCase):
         vtu_filename = MODEL_PATH / 'elements' / 'static_elements0.vtu'
         nastran_to_vtk(op2_filename, op2_filename, vtu_filename, compression_level=0)
 
+    def test_gui_vtk_complex_legacy(self):
+        """
+        tests vtu/vtk export of a SOL 111 model (complex results)
+
+        Tests:
+         - complex cases are split into '_real'/'_imag' arrays
+         - the vtu file matches the in-memory grid
+         - the first displacement matches the OP2 exactly (tol=0.0)
+         - the legacy *.vtk writes to the requested filename
+         - the source GUI grid is not modified by the export
+        """
+        from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridReader
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'freq_solid_shell_bar.op2'
+        with tempfile.TemporaryDirectory() as dirname:
+            vtu_filename = os.path.join(dirname, 'freq.vtu')
+            vtk_filename = os.path.join(dirname, 'freq.vtk')
+            vtk_ugrid = nastran_to_vtk(op2_filename, op2_filename, vtu_filename, log_level='error')
+            nastran_to_vtk(op2_filename, op2_filename, vtk_filename, log_level='error')
+            assert os.path.exists(vtk_filename), os.listdir(dirname)
+
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(vtu_filename)
+            reader.Update()
+            out = reader.GetOutput()
+            point_data = out.GetPointData()
+            cell_data = out.GetCellData()
+            assert point_data.GetNumberOfArrays() == vtk_ugrid.GetPointData().GetNumberOfArrays()
+            assert cell_data.GetNumberOfArrays() == vtk_ugrid.GetCellData().GetNumberOfArrays()
+
+            names = [point_data.GetArrayName(i) for i in range(point_data.GetNumberOfArrays())]
+            real_names = [name for name in names
+                          if 'Displacement' in name and name.endswith('_real')]
+            assert len(real_names) > 0, names
+            real = vtk_to_numpy(point_data.GetArray(real_names[0]))
+            imag = vtk_to_numpy(point_data.GetArray(real_names[0][:-5] + '_imag'))
+
+        model = read_op2(op2_filename, debug=None)
+        disp = model.displacements[1].data[0, :, :3]
+        assert np.array_equal(real, disp.real)
+        assert np.array_equal(imag, disp.imag)
+
+        gui = NastranGUI()
+        gui.log.level = 'error'
+        gui.load_nastran_geometry(op2_filename)
+        gui.load_nastran_results(op2_filename)
+        narrays0 = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()
+        vtk_ugrid = get_results_ugrid(gui)
+        assert vtk_ugrid.GetCellData().GetNumberOfArrays() > 0
+        narrays = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()
+        assert narrays == narrays0, (narrays, narrays0)
+
     def test_bdf_op2_64_bit(self):
         """
         checks d173.bdf, which tests MSC Nastran 64-bit without the
@@ -1431,7 +2096,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 203, len(test.result_cases)
+            assert len(test.result_cases) == 251, len(test.result_cases)  # +beam/rod/shear stress/strain/force
         else:
             assert USE_OLD_TERMS
             assert len(test.result_cases) == -1, len(test.result_cases)  # new terms; ???
@@ -1490,7 +2155,7 @@ class TestNastranGUI(unittest.TestCase):
         assert len(test.result_cases) == 57, len(test.result_cases)
 
         test.load_nastran_results(op2_filename)
-        assert len(test.result_cases) == 198, len(test.result_cases)
+        assert len(test.result_cases) == 246, len(test.result_cases)  # +beam/rod/shear stress/strain/force
 
         #test = NastranGUI()
         test.settings.nastran_settings.create_coords = False
@@ -1511,7 +2176,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 116, len(test.result_cases)  # old terms
+            assert len(test.result_cases) == 120, len(test.result_cases)  # old terms
         else:
             assert len(test.result_cases) == 120, len(test.result_cases)  # new terms
 
@@ -1533,12 +2198,75 @@ class TestNastranGUI(unittest.TestCase):
                 #fobj.write(f'{key}: {value}\n')
 
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 503, len(test.result_cases)  # old terms
+            # 503 before ONRGY2 (PARAM,OUMU unit kinetic energy) was read as
+            # unit_kinetic_energy; it was a second strain energy subcase,
+            # which added 3 fake modes (21 cases each).  Now it's 3 modes x
+            # (Unit Kinetic Energy, Percent of Total Unit Kinetic, Density)
+            assert len(test.result_cases) == 593, len(test.result_cases)  # +beam/rod/shear stress/strain/force
+            names = [name for unused_obj, (unused_i, name) in test.result_cases.values()]
+            assert names.count('Unit Kinetic Energy') == 3, names.count('Unit Kinetic Energy')
+            assert names.count('Strain Energy') == 3, names.count('Strain Energy')
         else:
             assert USE_OLD_TERMS
 
         #test.create_groups_by_property_id()
-        test.create_groups_by_visible_result()
+        # no active result after loading (icase=-1) -> no groups
+        assert test.create_groups_by_visible_result() == 0
+
+        # an integer ('%i') centroidal result -> one group per value
+        # (PropertyID is '%.0f', so it's rejected)
+        test.icase = [icase for icase, (unused_obj, (unused_i, name)) in test.result_cases.items()
+                      if name == 'ElementID'][0]
+        assert test.create_groups_by_visible_result() > 0
+
+    def test_gui_kinetic_energy(self):
+        """
+        Tests the kinetic energy results (OEKE1, ONRGY2/PARAM,OUMU) in the GUI
+
+        Exact (float32) checks on modes_elements_ese_sort2:
+         - 'Kinetic Energy' and 'Unit Kinetic Energy' (+ percent, density)
+           are made next to 'Strain Energy' in an 'Energy' folder
+         - the shown element values are the OP2's (by element id)
+        """
+        op2_filename = MODEL_PATH / 'elements' / 'modes_elements_ese_sort2.op2'
+        test = NastranGUI()
+        test.load_nastran_geometry(op2_filename)
+        test.load_nastran_results(op2_filename)
+        model = read_op2(op2_filename, debug=None)
+
+        titles = {name: obj for obj, (unused_i, name) in test.result_cases.values()}
+        for name in ['Strain Energy', 'Kinetic Energy', 'Percent of Total Kinetic',
+                     'Kinetic Energy Density', 'Unit Kinetic Energy',
+                     'Percent of Total Unit Kinetic', 'Unit Kinetic Energy Density']:
+            assert name in titles, (name, sorted(str(key) for key in titles))
+
+        def walk(nodes):
+            for name, icase, children in nodes:
+                yield name, icase, children
+                yield from walk(children)
+        folders = {name: children for name, icase, children in walk(test.get_form())
+                   if icase is None}
+        assert 'Energy' in folders, list(folders)
+        sub_folders = [name for name, icase, unused_children in folders['Energy']
+                       if icase is None]
+        assert sub_folders == ['Kinetic Energy', 'Unit Kinetic Energy'], sub_folders
+
+        # the first 'Kinetic Energy' case is the first time step
+        for name, results in [('Kinetic Energy', model.op2_results.kinetic_energy),
+                              ('Unit Kinetic Energy', model.op2_results.unit_kinetic_energy)]:
+            icase = [icasei for icasei, (unused_obj, (unused_i, namei))
+                     in test.result_cases.items() if namei == name][0]
+            obj, (i, unused_name) = test.result_cases[icase]
+            fringe = obj.get_fringe_result(i, name)
+            nchecked = 0
+            for table in results.get_table_types(include_class=False):
+                for case in getattr(results, table).values():
+                    itotal = np.where(case.element[0, :] == 100000000)[0][0]
+                    eids = case.element[0, :itotal]
+                    ieids = np.searchsorted(test.element_ids, eids)
+                    np.testing.assert_array_equal(fringe[ieids], case.data[0, :itotal, 0])
+                    nchecked += len(eids)
+            assert nchecked > 0, name
 
     def test_gui_elements_04(self):
         """tests a large number of elements and results in SOL 108-freq"""
@@ -1827,7 +2555,9 @@ class TestNastranGUI(unittest.TestCase):
         test = NastranGUI()
         test.load_nastran_geometry(bdf_filename)
         total_length = test.model.get_length_breakdown()[100]
-        assert np.allclose(total_length, 100.)
+        # eid 10: 50 between the grids; eid 11: between the offset ends
+        # (0, 0, 0) + (-5, 0, 20) and (50, 0, 0) + (0, 0, 30)
+        assert np.allclose(total_length, 50. + np.hypot(55., 10.)), total_length
 
     def test_gui_thermal_01(self):
         """tests thermal"""
@@ -1954,17 +2684,275 @@ class TestNastranGUI(unittest.TestCase):
         test.load_nastran_results(op2_filename)
 
 
+class TestBeams3dGui(unittest.TestCase):
+    """3D PBARL/PBEAML sections (beams3d imports vtk, so this lives in a gui test)"""
+    def test_3d_section_axis_placement(self):
+        """
+        The 3D PBARL/PBEAML sections (pyNastranGUI, *_faces) put the element
+        axis where Nastran does: the centroid for a CBAR (origin='centroid')
+        and the shear center for a CBEAM (origin='shear_center').  Also: an
+        in-memory model (add_* cards) reports its CBEAMs from
+        get_card_ids_by_card_types (card_count is only set by read_bdf).
+
+        Tolerances
+        ----------
+        - outline area vs PBARL.Area(): rel 1e-12 (ROD/TUBE are 17-gons: 3%)
+        - every solid rectangle of the shear-center model is inside the
+          outline (orientation of the drawn section vs the solved one)
+        - centroid/shear center at the origin: 1e-12 of the largest DIM
+        - CHAN: textbook e = 3 b^2 tf / (6 b tf + h tw) from the web
+          midline (tw != tf), abs 1e-12
+        """
+        from pyNastran.bdf.cards.elements.beam_connectivity import (
+            move_section_origins, _polygon_centroid, chan_faces)
+        from pyNastran.bdf.cards.properties.bars import (
+            _section_rectangles_walls, section_shear_center)
+
+        def polygon_area(yz: np.ndarray) -> float:
+            y = yz[:, 0]
+            z = yz[:, 1]
+            return abs((y * np.roll(z, -1) - np.roll(y, -1) * z).sum()) / 2.
+
+        def is_inside(yz: np.ndarray, point: np.ndarray) -> bool:
+            """even-odd ray casting"""
+            y, z = point
+            inside = False
+            for (y1, z1), (y2, z2) in zip(yz, np.roll(yz, -1, axis=0)):
+                if (z1 > z) != (z2 > z):
+                    if y < y1 + (z - z1) * (y2 - y1) / (z2 - z1):
+                        inside = not inside
+            return inside
+
+        sections = {
+            'ROD': [0.05], 'TUBE': [0.05, 0.04], 'BAR': [0.05, 0.1],
+            'BOX': [0.1, 0.2, 0.01, 0.01],
+            'I': [0.2, 0.1, 0.12, 0.01, 0.015, 0.02],
+            'I1': [0.045, 0.01, 0.17, 0.2],
+            'H': [0.1, 0.02, 0.2, 0.03],
+            'CHAN': [0.08, 0.15, 0.012, 0.006],
+            'CHAN1': [0.05, 0.004, 0.12, 0.14],
+            'T': [0.1, 0.2, 0.015, 0.01],
+            'T1': [0.2, 0.1, 0.01, 0.015],
+            'T2': [0.05, 0.03, 0.01, 0.008],
+            'L': [0.15, 0.08, 0.006, 0.01],
+            'Z': [0.045, 0.01, 0.17, 0.2],
+            'HEXA': [0.02, 0.1, 0.06],
+            'HAT': [0.06, 0.004, 0.08, 0.02],
+        }
+        assert set(sections) == set(BEAM_SETUP_MAP), set(BEAM_SETUP_MAP) - set(sections)
+        model = BDF(debug=None)
+        model.add_mat1(1, 7e10, 2.7e10, None)
+        for pid, (beam_type, dim) in enumerate(sections.items(), start=1):
+            atol = 1e-12 * max(dim)
+            unused_faces, points1, points2 = BEAM_SETUP_MAP[beam_type](dim, dim)
+            area = model.add_pbarl(pid, 1, beam_type, dim).Area()
+            if beam_type not in ('ROD', 'TUBE', 'BOX'):  # single perimeter
+                outline = points1[:, 1:] - _polygon_centroid(points1[:, 1:])
+                assert np.allclose(polygon_area(outline), area, rtol=1e-12), beam_type
+            if beam_type not in ('ROD', 'TUBE', 'BAR', 'BOX', 'H', 'I1', 'Z', 'HEXA'):
+                rects = np.array(_section_rectangles_walls(beam_type, dim)[0])
+                rect_area = (rects[:, 1] - rects[:, 0]) * (rects[:, 3] - rects[:, 2])
+                yc = (rect_area * (rects[:, 0] + rects[:, 1])).sum() / (2. * area)
+                zc = (rect_area * (rects[:, 2] + rects[:, 3])).sum() / (2. * area)
+                for y0, y1, z0, z1 in rects:
+                    for fy, fz in ((0.5, 0.5), (0.1, 0.1), (0.9, 0.9), (0.1, 0.9), (0.9, 0.1)):
+                        point = [y0 + fy * (y1 - y0) - yc, z0 + fz * (z1 - z0) - zc]
+                        assert is_inside(outline, point), (beam_type, point)
+
+            for origin in ('centroid', 'shear_center'):
+                p1, p2 = move_section_origins(beam_type, points1, points2, dim, dim, origin=origin)
+                expected = [0., 0.]
+                if origin == 'shear_center':
+                    # centroid relative to the shear center
+                    expected = -section_shear_center(beam_type, dim)
+                for points in (p1, p2):
+                    if beam_type in ('ROD', 'TUBE', 'BAR', 'BOX'):
+                        # doubly symmetric; the circles repeat their first point
+                        centroid = (points[:, 1:].min(axis=0) + points[:, 1:].max(axis=0)) / 2.
+                    else:
+                        centroid = _polygon_centroid(points[:, 1:])
+                    assert np.allclose(centroid, expected, rtol=0., atol=atol), (
+                        beam_type, origin, centroid, expected)
+
+        # CHAN on a CBEAM: the shear center is e behind the web midline
+        bflange, hall, tweb, tflange = dim = [0.08, 0.15, 0.012, 0.006]
+        b = bflange - tweb / 2.
+        h = hall - tflange
+        e = 3. * b**2 * tflange / (6. * b * tflange + h * tweb)
+        xform = np.eye(3)
+        zero = np.zeros(3)
+        unused_faces, points = chan_faces(zero, np.array([1., 0., 0.]), xform, dim, dim,
+                                          origin='shear_center')
+        np.testing.assert_allclose(points[:, 2].min(), e - tweb / 2., atol=1e-12)
+        np.testing.assert_allclose(points[:, 2].max(), e - tweb / 2. + bflange, atol=1e-12)
+        np.testing.assert_allclose([points[:, 1].min(), points[:, 1].max()],
+                                   [-hall / 2., hall / 2.], atol=1e-12)
+        with self.assertRaises(ValueError):
+            chan_faces(zero, zero, xform, dim, dim, origin='bad')
+
+        model = BDF(debug=None)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_cbeam(10, 1, [1, 2], [0., 1., 0.], None)
+        out = model.get_card_ids_by_card_types(['CBAR', 'CBEAM'])
+        self.assertEqual(out, {'CBAR': [], 'CBEAM': [10]})
+
+    def test_3d_cbend_faces(self):
+        """tests bend_faces for hollow (t > 0) and solid (t == 0) curved pipes"""
+        from pyNastran.bdf.cards.elements.beam_connectivity import bend_faces
+
+        center = np.array([0., 0., 0.])
+        r_a = np.array([1., 0., 0.])
+        z_axis = np.array([0., 0., 1.])
+        radius_centroid = 10.0
+        theta_b = np.pi / 2.
+        rm = 1.0
+        t = 0.2
+        zc = 0.5
+
+        # hollow pipe (FSI=1-6, t > 0)
+        faces, points, npoints = bend_faces(
+            center, r_a, z_axis, radius_centroid, theta_b, rm, t, zc=zc,
+            narc=17, ntheta=17)
+        self.assertEqual(npoints, 2 * 17 * 17)
+        self.assertEqual(points.shape, (npoints, 3))
+        self.assertEqual(faces.min(), 0)
+        self.assertEqual(faces.max(), npoints - 1)
+        # outer and inner radii from the centroid arc
+        nouter = 17 * 17
+        outer = points[:nouter].reshape(17, 17, 3)
+        inner = points[nouter:].reshape(17, 17, 3)
+        phi = np.linspace(0., theta_b, 17)
+        arc_centers = np.column_stack([
+            radius_centroid * np.cos(phi),
+            radius_centroid * np.sin(phi),
+            np.full(17, zc),
+        ])
+        dist_out = np.linalg.norm(outer - arc_centers[:, None, :], axis=2)
+        dist_in = np.linalg.norm(inner - arc_centers[:, None, :], axis=2)
+        np.testing.assert_allclose(dist_out, rm + t / 2., atol=1e-12)
+        np.testing.assert_allclose(dist_in, rm - t / 2., atol=1e-12)
+
+        # solid circular bend (FSI=1, t == 0)
+        faces_s, points_s, npoints_s = bend_faces(
+            center, r_a, z_axis, radius_centroid, theta_b, rm, 0.0, zc=zc,
+            narc=17, ntheta=17)
+        self.assertEqual(npoints_s, 17 * 17)
+        self.assertEqual(points_s.shape, (npoints_s, 3))
+        max_idx = max(max(face) for face in faces_s)
+        min_idx = min(min(face) for face in faces_s)
+        self.assertEqual(min_idx, 0)
+        self.assertEqual(max_idx, npoints_s - 1)
+        dist_solid = np.linalg.norm(
+            points_s.reshape(17, 17, 3) - arc_centers[:, None, :], axis=2)
+        np.testing.assert_allclose(dist_solid, rm, atol=1e-12)
+
+    def test_3d_cbend_gui(self):
+        """
+        Tests 3D CBEND/PBEND visualization in the GUI for all pipe FSI=1-6
+        (hollow and solid t=0), GEOM=1-4 (both G0 and X vector), RC/ZC offsets,
+        general-section PBEND (axes only), beams3d helpers, and deformed updates.
+        """
+        from pyNastran.bdf.cards.properties.bars import PBEND
+        from pyNastran.converters.nastran.gui.beams3d import (
+            get_beam_sections_map, create_3d_beams, update_3d_beams)
+
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.0e7, None, 0.3, rho=0.283)
+
+        # 90-degree arc of radius 10 in XY plane: GA=(10,0,0), GB=(0,10,0), center=(0,0,0)
+        model.add_grid(1, [10., 0., 0.])
+        model.add_grid(2, [0., 10., 0.])
+        model.add_grid(3, [0., 0., 0.])    # G0 = center of curvature (GEOM=1)
+        model.add_grid(4, [10., 10., 0.])  # G0 = tangent point / outside chord (GEOM=2/3/4)
+
+        # FSI=1..6 hollow pipes + FSI=1 solid pipe (t=0), covering GEOM=1..4 and G0/X
+        pbend_specs = [
+            # (eid, pid, fsi, rm, t, rb, theta_b, rc, zc, g0, x, geom)
+            (101, 101, 1, 1.0, 0.2, None, None, 0.0, 0.0, 3, None, 1),          # FSI=1, GEOM=1, G0
+            (102, 102, 2, 1.0, 0.2, None, None, 0.5, 0.2, None, [0., 1., 0.], 2),  # FSI=2, GEOM=2, X, RC/ZC
+            (103, 103, 3, 1.0, 0.2, 10.0, None, 0.0, 0.0, 4, None, 3),          # FSI=3, GEOM=3, G0
+            (104, 104, 4, 1.0, 0.2, None, 90.0, 0.0, 0.0, None, [1., 1., 0.], 4),  # FSI=4, GEOM=4, X
+            (105, 105, 5, 1.0, 0.2, None, None, 0.0, 0.0, None, [-1., 0., 0.], 1),  # FSI=5, GEOM=1, X
+            (106, 106, 6, 1.0, 0.2, None, 90.0, 0.0, 0.0, 4, None, 4),          # FSI=6, GEOM=4, G0
+            (107, 107, 1, 0.8, 0.0, None, None, 0.0, 0.0, 3, None, 1),          # FSI=1, solid t=0
+        ]
+        for eid, pid, fsi, rm, t, rb, theta_b, rc, zc, g0, x, geom in pbend_specs:
+            prop = PBEND.add_beam_type_2(pid, 1, fsi=fsi, rm=rm, t=t,
+                                         rb=rb, theta_b=theta_b, rc=rc, zc=zc)
+            model._add_methods.add_property_object(prop)
+            model.add_cbend(eid, pid, [1, 2], g0, x, geom)
+
+        # general-section PBEND (is_pipe=False): gets orientation axes, no 3D pipe cell
+        prop_gen = PBEND.add_beam_type_1(201, 1, A=1.5, i1=0.5, i2=0.5, j=1.0)
+        model._add_methods.add_property_object(prop_gen)
+        model.add_cbend(201, 201, [1, 2], 3, None, 1)
+        model.cross_reference()
+
+        test = NastranGUI()
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        test.load_nastran_geometry(model)
+
+        # all 8 CBENDs loaded into the main mesh (including X-vector CBENDs)
+        self.assertEqual(len(test.eid_map), 8)
+        self.assertIn('3d_bars', test.alt_grids)
+        self.assertIn('BEND_y', test.alt_grids)
+        self.assertIn('BEND_z', test.alt_grids)
+        self.assertIn('bend_y', test.alt_grids)
+        self.assertIn('bend_z', test.alt_grids)
+        self.assertEqual(group_of('BEND_y', rules=NASTRAN_GROUP_RULES), 'Bar Axes')
+
+        ugrid = test.alt_grids['3d_bars']
+        # 6 hollow pipes (2*17*17 pts each) + 1 solid pipe (17*17 pts)
+        expected_ncells = 7
+        expected_npoints = 6 * (2 * 17 * 17) + 1 * (17 * 17)
+        self.assertEqual(ugrid.GetNumberOfCells(), expected_ncells)
+        self.assertEqual(ugrid.GetNumberOfPoints(), expected_npoints)
+
+        # deformed update via follower_function (small shift + extreme deformation fallback)
+        pts0 = vtk_to_numpy(ugrid.GetPoints().GetData()).copy()
+        follower = test.follower_functions['3d_bars']
+        nodes_shifted = test.xyz_cid0.copy() + np.array([1.0, 2.0, 3.0], dtype='float32')
+        follower(test.nid_map, ugrid, ugrid.GetPoints(), nodes_shifted)
+        pts_shifted = vtk_to_numpy(ugrid.GetPoints().GetData())
+        np.testing.assert_allclose(pts_shifted, pts0 + np.array([1.0, 2.0, 3.0]), atol=1e-4)
+
+        # extreme chord stretch breaks GEOM=3 (|AB|/2 > RB-RC); fallback must not crash
+        nodes_stretched = test.xyz_cid0.copy()
+        nodes_stretched[0, 0] += 100.0
+        follower(test.nid_map, ugrid, ugrid.GetPoints(), nodes_stretched)
+        self.assertEqual(ugrid.GetNumberOfPoints(), expected_npoints)
+
+        # beams3d helpers also support CBEND/PBEND
+        all_eids = [spec[0] for spec in pbend_specs] + [201]
+        pid_map = get_beam_sections_map(model, all_eids)
+        self.assertEqual(sorted(pid_map.keys()), [spec[1] for spec in pbend_specs])
+        ugrid2 = create_3d_beams(model, pid_map)
+        self.assertIsNotNone(ugrid2)
+        self.assertEqual(ugrid2.GetNumberOfCells(), expected_ncells)
+        self.assertEqual(ugrid2.GetNumberOfPoints(), expected_npoints)
+        update_3d_beams(ugrid2, model, pid_map)
+        self.assertEqual(ugrid2.GetNumberOfPoints(), expected_npoints)
+
 class TestZaeroGui(unittest.TestCase):
     def test_gui_zaero_model_1(self):
         bdf_filename = MODEL_PATH / 'aero' / 'zona' / 'f16_ma41.bdf'
+        warnings: list[str] = []
         test = NastranGUI()
-        test.log = SimpleLogger(level='error', encoding='utf-8')
+        test.log = SimpleLogger(
+            level='warning', encoding='utf-8',
+            log_func=lambda typ, filename, lineno, msg: warnings.append(f'{typ}: {msg}'))
         test.load_nastran_geometry(bdf_filename)
+        all_spline_warnings = [w for w in warnings if 'all_spline_points' in w]
+        self.assertEqual(len(all_spline_warnings), 1, all_spline_warnings)
+        self.assertIn('unmirrored nids=[', all_spline_warnings[0])
+        self.assertIn('mirrored nids=[', all_spline_warnings[0])
+        self.assertIn('ZAERO model: negative NIDs are mirrored half-span nodes', all_spline_warnings[0])
 
     def test_gui_zona_model_2(self):
         bdf_file = get_zaero_model()
         test = NastranGUI()
-        test.log = SimpleLogger(level='error', encoding='utf-8')
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_file)
 
 #def test_bottle():  # pragma: no cover
@@ -1977,6 +2965,82 @@ class TestZaeroGui(unittest.TestCase):
 
     #keys = test.result_cases.keys()
     #assert (1, 'Stress1', 1, 'centroid', '%.3f') in keys, keys
+
+
+WINGBOX_BDF_FILENAME = MODEL_PATH / 'wingbox' / 'wingbox_stitched_together-000.bdf'
+
+
+def check_all_spline_boxes(test: NastranGUI, model: BDF) -> None:
+    """
+    Checks the combined 'all_spline_boxes' actor (exact):
+     - one cell per box that is on a SPLINE and exists on a CAERO
+       (union over all splines, so boxes shared by 2 splines count once)
+     - it's in the 'Splines' Edit Geometry Properties group
+     - each spline's boxes + structure points (and the all_spline_* pair)
+       share a merge_name, so they're one row in that menu
+    """
+    caero_box_ids = np.hstack([caero.box_ids.ravel()
+                               for caero in model.caeros.values()])
+    spline_box_ids = np.unique(np.hstack([spline.aero_element_ids
+                                          for spline in model.splines.values()]))
+    nboxes_expected = len(np.intersect1d(spline_box_ids, caero_box_ids))
+    grid = test.alt_grids['all_spline_boxes']
+    assert grid.GetNumberOfCells() == nboxes_expected, (grid.GetNumberOfCells(), nboxes_expected)
+    assert group_of('all_spline_boxes', rules=NASTRAN_GROUP_RULES) == 'Splines'
+
+    props = test.geometry_properties
+    assert props['all_spline_boxes'].merge_name == 'all_splines'
+    assert props['all_spline_points'].merge_name == 'all_splines'
+    for spline_id, spline in model.splines.items():
+        merge_name = f"{spline.type.lower().split('_')[0]}_{spline_id}"
+        for suffix in ('_boxes', '_structure_points'):
+            assert props[merge_name + suffix].merge_name == merge_name, merge_name + suffix
+
+
+def check_wingbox_groups(groups: dict[str, Any]) -> BDF:
+    """
+    Checks the groups the GUI made for the wingbox (shared with the
+    vectorized BDF loader test):
+     - one per property with its Femap title ('PID 2 PSHELL: skin')
+     - one per material with its Femap title ('MID 1 MAT1: Al_7075_T73')
+     - one per ``$ group:`` comment (elements and nodes)
+
+    Exact: group names, element ids and node ids vs. the BDF
+
+    Returns
+    -------
+    model : BDF
+        the reference model
+    """
+    model = read_bdf(WINGBOX_BDF_FILENAME, debug=None)
+    for name in ['PID 2 PSHELL: skin', 'PID 5 PBUSH: grounding_bush',
+                 'MID 1 MAT1: Al_7075_T73', 'MID 2 MAT1: Al_7050',
+                 'Skin, pid=2', 'spar1', 'test', 'CBUSH-gnd,pid=5']:
+        assert name in groups, (name, list(groups))
+
+    pid_to_eids = model.get_property_id_to_element_ids_map()
+    for pid, eids in pid_to_eids.items():
+        name = [namei for namei in groups if namei.startswith(f'PID {pid} ')]
+        assert len(name) == 1, (pid, name)
+        assert np.array_equal(groups[name[0]].element_ids, np.sort(eids)), pid
+
+    skin = groups['Skin, pid=2']
+    assert np.array_equal(skin.element_ids, np.arange(1, 1633)), skin.element_ids
+    assert np.array_equal(skin.node_ids, model.get_node_ids_with_elements(
+        skin.element_ids, return_array=True))
+    assert np.array_equal(groups['test'].element_ids, [1633])
+
+    # the PSHELL group matches the comment group for the same elements
+    assert np.array_equal(groups['PID 2 PSHELL: skin'].element_ids, skin.element_ids)
+
+    # each material group holds all elements of its properties
+    mid_to_pids = model.get_material_id_to_property_ids_map()
+    for mid, pids in mid_to_pids.items():
+        name = [namei for namei in groups if namei.startswith(f'MID {mid} ')]
+        assert len(name) == 1, (mid, name)
+        expected = np.unique(np.hstack([pid_to_eids[pid] for pid in pids]))
+        assert np.array_equal(groups[name[0]].element_ids, expected), mid
+    return model
 
 
 def assert_result_cases(test: NastranGUI, ncases: int,
@@ -2141,15 +3205,15 @@ def get_nreal_nresults(
         # [max_shear, avg_shear, margin]; no margin
         (nshear_stress + nshear_strain) * 2 +
 
-        #[fiber_distance, oxx, oyy, txy, angle, omax, omin, von_mises]; # 8; old
-        nplate_stress_strain * 8 * 1 * USE_OLD_TERMS +  # 1 layer
+        #[fiber_distance, oxx, oyy, txy, angle, omax, omin, von_mises, oabs]; # 9; old
+        nplate_stress_strain * 9 * 1 * USE_OLD_TERMS +  # 1 layer
 
         #[fiber_distance, oxx, oyy, txy, angle, omax, omin, von_mises, oabs, max_shear]  # 10; new
         nplate_stress_strain * 10 * 1 * USE_NEW_TERMS +  # 1 layer
         #added abs_princpal and von_mises/max_shear, so +2 results; disabld for now for testing
 
-        # [o11, o22, t12, t1z, t2z, angle, major, minor, max_shea]
-        ncomposite_stress_strain * 9 +
+        # [o11, o22, t12, t1z, t2z, angle, major, minor, max_shear, abs_principal]
+        ncomposite_stress_strain * 10 +
 
         # [oxx, oyy, ozz, txy, tyz, txz, omax, omid, omin, von_mises]
         (nsolid_stress + nsolid_strain) * 10  # OLD
@@ -2199,4 +3263,4 @@ def get_nreal_nresults(
 
 
 if __name__ == '__main__':  # pragma: no cover
-    unittest.main()
+    unittest.main(verbosity=2) # don't edit this

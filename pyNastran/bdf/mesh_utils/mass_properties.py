@@ -19,6 +19,8 @@ import numpy as np
 # from pyNastran.bdf.cards.materials import get_mat_props_S
 from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.utils.mathematics import integrate_positive_unit_line
+from pyNastran.bdf.cards.elements.bars import get_bar_end_points
+from pyNastran.bdf.cards.elements.solid import hexa_volume
 
 CHECK_MASS = False  # should additional checks be done
 
@@ -456,6 +458,8 @@ def _mass_properties_elements_init(
 ) -> tuple[list[int], list[int], list[int], list[int]]:
     """helper method
 
+    For both element_ids and mass_ids: None means "all", [] means "none".
+
     Returns element_ids, elements, mass_ids, masses
     """
     # if neither element_id nor mass_ids are specified, use everything
@@ -470,21 +474,22 @@ def _mass_properties_elements_init(
         element_ids = [elem.eid for elem in elements]
         mass_ids = [elem.eid for elem in masses]
 
-    # if either element_id or mass_ids are specified and the other is not, use only the
-    # specified ids
-    #
-    # TODO: If eids are requested, but don't exist, no warning is thrown.
-    #       Decide if this is the desired behavior.
+    # if either element_id or mass_ids are specified and the other is not,
+    # None means "all" for that category, [] means "none"
     else:
         if element_ids is None:
-            element_ids = []
+            elements = list(model.elements.values())
+            element_ids = [elem.eid for elem in elements]
+        elif len(element_ids) == 0:
             elements = []
         else:
             assert len(model.elements) > 0
             elements = [element for eid, element in model.elements.items() if eid in element_ids]
 
         if mass_ids is None:
-            mass_ids = []
+            masses = list(model.masses.values())
+            mass_ids = [mass.eid for mass in masses]
+        elif len(mass_ids) == 0:
             masses = []
         else:
             assert len(model.masses) > 0
@@ -558,7 +563,8 @@ def mass_properties(
         if not np.allclose(sum_mass_list, mass):
             raise RuntimeError(f"mass={mass} sum(mass_list)={sum_mass_list}")
     del mass_list, cg_list, inertia_list
-    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia)
+    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia,
+                                            is_cg=is_cg)
     return mass, cg, inertia
 
 
@@ -629,7 +635,8 @@ def mass_properties_no_xref(
     #     raise RuntimeError(f'mass={mass} sum(mass_list)={sum_mass_list}')
     # del mass_list, cg_list, inertia_list
 
-    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia)
+    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia,
+                                            is_cg=is_cg)
     return mass, cg, inertia
 
 
@@ -670,7 +677,8 @@ def _mass_properties(
     no_mass.add("CWELD")  # TODO: not sure
     shell_types = {"CQUAD4", "CQUAD8", "CQUADR", "CTRIA3", "CTRIA6", "CTRIAR"}
     line_types = {"CROD", "CONROD", "CBAR", "CTUBE"}
-    mass_inertia = {"CONM2"}
+    # elements with a self-inertia tensor (CBEND: exact curved-beam integral)
+    mass_inertia = {"CONM2", "CBEND"}
     batch_centroids = []
     batch_masses = []
     for elements_pack in (elements, masses):
@@ -692,13 +700,16 @@ def _mass_properties(
                 continue
             if element.type in mass_inertia:
                 centroid, massi, dinertia = element.centroid_mass_inertia()
+                # dinertia is the CONM2 tensor (QRG CONM2 remark 5: card I21 = int(rho x1 x2 dV),
+                # matrix term = -I21).  The packed [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] uses the
+                # positive integrals (same as the point-mass sum(m*dx*dy) terms), so negate.
                 di_list = [
                     dinertia[0][0],
                     dinertia[1][1],
                     dinertia[2][2],
-                    dinertia[0][1],
-                    dinertia[0][2],
-                    dinertia[1][2],
+                    -dinertia[0][1],
+                    -dinertia[0][2],
+                    -dinertia[1][2],
                 ]
 
                 # this is broken into mr^2 and self-inertia
@@ -716,7 +727,9 @@ def _mass_properties(
                 mass_list.append(0.0)
                 cg_list.append(centroid - reference_xyz)
                 inertia_list.append(di_list)
-                inertia = [i1 + di for i1, di in zip(inertia, di_list)]
+                # add in place: a list here makes a later `inertia += dinertia`
+                # (CBEAM) extend the list instead of summing
+                inertia += np.array(di_list)
                 continue
 
             if hasattr(element, "centroid_mass"):
@@ -965,8 +978,13 @@ def _mass_properties_lines_vectorized(
         mpl = element.MassPerLength()
         if mpl == 0.0:
             continue
-        n1_list.append(xyz[n1])
-        n2_list.append(xyz[n2])
+        if element.type == "CBAR":
+            # length and mass location between the offset ends (GA + WA, GB + WB)
+            p1, p2 = get_bar_end_points(element)
+        else:
+            p1, p2 = xyz[n1], xyz[n2]
+        n1_list.append(p1)
+        n2_list.append(p2)
         mpl_list.append(mpl)
 
     if n1_list:
@@ -1446,7 +1464,8 @@ def mass_properties_nsm(
             coord2=coord2,
         )
 
-    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia)
+    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia,
+                                            is_cg=is_cg)
     return mass, cg, inertia
 
 
@@ -1723,13 +1742,16 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.masses[eid]
             centroid, massi, dinertia = elem.centroid_mass_inertia()
+            # dinertia is the CONM2 tensor (QRG CONM2 remark 5: card I21 = int(rho x1 x2 dV),
+            # matrix term = -I21).  The packed [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] uses the
+            # positive integrals (same as the point-mass sum(m*dx*dy) terms), so negate.
             di_list = [
                 dinertia[0][0],
                 dinertia[1][1],
                 dinertia[2][2],
-                dinertia[0][1],
-                dinertia[0][2],
-                dinertia[1][2],
+                -dinertia[0][1],
+                -dinertia[0][2],
+                -dinertia[1][2],
             ]
             if eid in mass_ids_set:
                 mass = increment_inertia(
@@ -1743,8 +1765,9 @@ def _get_mass_nsm(
                     cg_list,
                     inertia_list,
                 )
-                # inertia isn't added twice, we have an extra bit
-                inertia = [i1 + di for i1, di in zip(inertia, di_list)]
+                # inertia isn't added twice, we have an extra bit;
+                # keep an ndarray (a list breaks inertia *= scale)
+                inertia = np.asarray(inertia, dtype="float64") + di_list
                 mass_list.append(0.0)
                 cg_list.append(centroid)
                 inertia_list.append(di_list)
@@ -1802,17 +1825,11 @@ def _get_mass_nsm(
             elem = model.elements[eid]
             n1, n2, n3, n4, n5 = elem.node_ids[:5]
             centroid1 = (xyz[n1] + xyz[n2] + xyz[n3] + xyz[n4]) / 4.0
-            area1 = 0.5 * np.linalg.norm(np.cross(xyz[n3] - xyz[n1], xyz[n4] - xyz[n2]))
             centroid5 = xyz[n5]
-
-            # V = (l * w) * h / 3
-            # V = A * h / 3
             centroid = (centroid1 + centroid5) / 2.0
-
-            # (n1, n2, n3, n4, n5) = self.get_node_positions()
-            # area1, c1 = area_centroid(n1, n2, n3, n4)
-            # volume = area1 / 3. * np.linalg.norm(c1 - n5)
-            volume = area1 / 3.0 * np.linalg.norm(centroid1 - centroid5)
+            volume = hexa_volume(
+                xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n5], xyz[n5], xyz[n5]
+            )
             massi = elem.Rho() * volume
             if CHECK_MASS and (
                 massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid())
@@ -1844,12 +1861,12 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5, n6 = elem.node_ids[:6]
-            area1 = 0.5 * np.linalg.norm(np.cross(xyz[n3] - xyz[n1], xyz[n2] - xyz[n1]))
-            area2 = 0.5 * np.linalg.norm(np.cross(xyz[n6] - xyz[n4], xyz[n5] - xyz[n4]))
             centroid1 = (xyz[n1] + xyz[n2] + xyz[n3]) / 3.0
             centroid2 = (xyz[n4] + xyz[n5] + xyz[n6]) / 3.0
             centroid = (centroid1 + centroid2) / 2.0
-            volume = (area1 + area2) / 2.0 * np.linalg.norm(centroid1 - centroid2)
+            volume = hexa_volume(
+                xyz[n1], xyz[n2], xyz[n3], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n6]
+            )
             massi = elem.Rho() * volume
             # if massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid()):  # pragma: no cover
             #     msg = 'mass_new=%s mass_old=%s\n' % (massi, elem.Mass())
@@ -1876,14 +1893,11 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5, n6, n7, n8 = elem.node_ids[:8]
-            # (A1, c1) = area_centroid(n1, n2, n3, n4)
             centroid1 = (xyz[n1] + xyz[n2] + xyz[n3] + xyz[n4]) / 4.0
-            area1 = 0.5 * np.linalg.norm(np.cross(xyz[n3] - xyz[n1], xyz[n4] - xyz[n2]))
-            # (A2, c2) = area_centroid(n5, n6, n7, n8)
             centroid2 = (xyz[n5] + xyz[n6] + xyz[n7] + xyz[n8]) / 4.0
-            area2 = 0.5 * np.linalg.norm(np.cross(xyz[n7] - xyz[n5], xyz[n8] - xyz[n6]))
-
-            volume = (area1 + area2) / 2.0 * np.linalg.norm(centroid1 - centroid2)
+            volume = hexa_volume(
+                xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n7], xyz[n8]
+            )
             massi = elem.Rho() * volume
             centroid = (centroid1 + centroid2) / 2.0
             # if massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid()):  # pragma: no cover
@@ -1892,7 +1906,6 @@ def _get_mass_nsm(
             #         str(centroid), str(elem.Centroid()), str(elem))
             #     raise RuntimeError(msg)
             # print('*centroid1=%s centroid2=%s' % (str(centroid1), str(centroid2)))
-            # print('*area1=%s area2=%s length=%s' % (area1, area2, np.linalg.norm(centroid1 - centroid2)))
             # print('*eid=%s type=%s mass=%s rho=%s V=%s' % (
             #     elem.eid, 'CHEXA', massi, elem.Rho(), volume))
             if eid in element_ids_set:
@@ -1909,25 +1922,40 @@ def _get_mass_nsm(
                 )
 
     elif etype == "CBEND":
-        model.log.info(f"elem.type={etype} mass is innaccurate")
-        # nsm = property_nsms[nsm_id]['PBEND'][pid] + element_nsms[nsm_id][eid]
         eids2 = get_sub_eids(all_eids, eids, etype)
         for eid in eids2:
             elem = model.elements[eid]
-            massi = elem.Mass()
-            centroid = elem.Centroid()
-            if eid in element_ids_set:
-                mass = increment_inertia(
-                    centroid,
-                    reference_xyz,
-                    massi,
-                    mass,
-                    cg,
-                    inertia,
-                    mass_list,
-                    cg_list,
-                    inertia_list,
-                )
+            centroid, massi, dinertia = elem.centroid_mass_inertia()
+            # NSM cards act on the arc length of the line of centroids
+            length_eids_pids["PBEND"].append((eid, elem.pid))
+            lengths["PBEND"].append(elem.Length())
+            nsm_centroids_length["PBEND"].append(elem.Centroid())
+            if eid not in element_ids_set:
+                continue
+            # dinertia uses the CONM2 tensor sign convention (see CONM2 above)
+            di_list = [
+                dinertia[0][0],
+                dinertia[1][1],
+                dinertia[2][2],
+                -dinertia[0][1],
+                -dinertia[0][2],
+                -dinertia[1][2],
+            ]
+            mass = increment_inertia(
+                centroid,
+                reference_xyz,
+                massi,
+                mass,
+                cg,
+                inertia,
+                mass_list,
+                cg_list,
+                inertia_list,
+            )
+            inertia = np.asarray(inertia, dtype="float64") + di_list
+            mass_list.append(0.0)
+            cg_list.append(centroid)
+            inertia_list.append(di_list)
 
     elif etype == "CQUADX":
         pass
@@ -1975,7 +2003,6 @@ def _get_mass_nsm(
     #     TODO: CRAC2D mass not supported...how does this work???
     #          I know it's an "area" element similar to a CQUAD4
     #     TODO: CCONEAX mass not supported...how does this work???
-    #     TODO: CBEND mass not supported...how do I calculate the length?
     #
     #     area_eids['PSHELL'].append(eid)
     #     areas['PSHELL'].append(area)
@@ -2052,9 +2079,9 @@ def _get_cbar_mass(
     for eid in eids2:
         elem = model.elements[eid]
         pid = elem.pid
-        n1, n2 = elem.node_ids
-        centroid = (xyz[n1] + xyz[n2]) / 2.0
-        length: float = np.linalg.norm(xyz[n2] - xyz[n1])
+        p1, p2 = get_bar_end_points(elem)   # GA + WA, GB + WB
+        centroid = (p1 + p2) / 2.0
+        length: float = np.linalg.norm(p2 - p1)
         mpl = elem.pid_ref.MassPerLength()
         length_eids_pids["PBAR"].append((eid, pid))
         lengths["PBAR"].append(length)
@@ -2100,8 +2127,6 @@ def _get_cbeam_mass(
         n1, n2 = elem.node_ids
         xyz1 = xyz[n1]
         xyz2 = xyz[n2]
-        centroid = (xyz1 + xyz2) / 2.0
-        length = np.linalg.norm(xyz2 - xyz1)
 
         is_failed, out = elem.get_axes(model)
         if is_failed:
@@ -2111,6 +2136,8 @@ def _get_cbeam_mass(
         _v, _ihat, jhat, khat, wa, wb = out
         p1 = xyz1 + wa
         p2 = xyz2 + wb
+        centroid = (p1 + p2) / 2.0   # length and mass location between the offset ends
+        length = np.linalg.norm(p2 - p1)
         if prop.type == "PBEAM":
             rho = prop.Rho()
 
@@ -2249,8 +2276,6 @@ def _get_cbeam_mass_no_nsm(
     """helper method for mass_properties"""
     prop = elem.pid_ref
     xyz1, xyz2 = elem.get_node_positions()
-    centroid = (xyz1 + xyz2) / 2.0
-    length = np.linalg.norm(xyz2 - xyz1)
 
     is_failed, out = elem.get_axes(model)
     if is_failed:
@@ -2260,6 +2285,8 @@ def _get_cbeam_mass_no_nsm(
     _v, _ihat, jhat, khat, wa, wb = out
     p1 = xyz1 + wa
     p2 = xyz2 + wb
+    centroid = (p1 + p2) / 2.0   # length and mass location between the offset ends
+    length = np.linalg.norm(p2 - p1)
     if prop.type == "PBEAM":
         rho = prop.Rho()
         # we don't call the MassPerLength method so we can put the NSM centroid
@@ -3021,7 +3048,7 @@ def _apply_nsm(
                     element_ids_set=element_ids_set,
                     debug=debug,
                 )
-            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE"]:
+            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE", "PBEND"]:
                 mass = _get_nsml1_prop(
                     model,
                     nsm,
@@ -3145,7 +3172,7 @@ def _apply_nsm(
                             element_ids_set=element_ids_set,
                             debug=debug,
                         )
-            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE"]:
+            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE", "PBEND"]:
                 length_all = np.array(lengths[nsm_type])
                 pids = nsm.ids
                 eids_pids = length_eids_pids[nsm_type]
@@ -3544,11 +3571,28 @@ def _apply_mass_symmetry(
     mass: float,
     cg: np.ndarray,
     inertia: np.ndarray,
+    is_cg: bool = False,
 ) -> tuple[float, np.ndarray, np.ndarray]:
     """
     Scales the mass & moment of inertia based on the symmetry axes
     and the PARAM WTMASS card
 
+    Parameters
+    ----------
+    is_cg : bool; default=False
+        True: the inertia is about the (half model's) cg, so it's moved to
+        the mirrored model's cg on the symmetry plane before it's doubled
+
+    Notes
+    -----
+    The mirrored model's cg is on the symmetry plane.  The half model's
+    inertia about its own cg is first moved to that point (parallel axis:
+    e.g., for xz symmetry, Ixx and Izz += m_half * y_cg^2), then doubled.
+    Without the shift, a half model off the plane (a wing) lost
+    2 m_half y_cg^2 (bwb_saero: Ixx 17.34e6 instead of 30.58e6).
+
+    TODO: a reference point (is_cg=False) off the symmetry plane(s) gives
+          the wrong products/moments.
     """
     sym_axis_set = _get_sym_axis(model, sym_axis)
     del sym_axis
@@ -3559,6 +3603,10 @@ def _apply_mass_symmetry(
 
         if "xz" in sym_axis_set:
             # y inertias are 0
+            if is_cg:
+                # move the half model's inertia from its cg to y=0
+                inertia[0] += mass * cg[1] ** 2  # Ixx
+                inertia[2] += mass * cg[1] ** 2  # Izz
             cg[1] = 0.0
             mass *= 2.0
             inertia[0] *= 2.0
@@ -3570,6 +3618,10 @@ def _apply_mass_symmetry(
 
         if "xy" in sym_axis_set:
             # z inertias are 0
+            if is_cg:
+                # move the half model's inertia from its cg to z=0
+                inertia[0] += mass * cg[2] ** 2  # Ixx
+                inertia[1] += mass * cg[2] ** 2  # Iyy
             cg[2] = 0.0
             mass *= 2.0
             inertia[0] *= 2.0
@@ -3581,6 +3633,10 @@ def _apply_mass_symmetry(
 
         if "yz" in sym_axis_set:
             # x inertias are 0
+            if is_cg:
+                # move the half model's inertia from its cg to x=0
+                inertia[1] += mass * cg[0] ** 2  # Iyy
+                inertia[2] += mass * cg[0] ** 2  # Izz
             cg[0] = 0.0
             mass *= 2.0
             inertia[0] *= 2.0
@@ -3661,10 +3717,6 @@ def mass_properties_breakdown(
         "CDAMP4",
         #'CHBDYP', 'CHBDYG', 'CRAC2D', 'CRAC3D',
     }
-    not_finished_elements = {
-        "CBEND",
-    }
-    skip_elements.update(not_finished_elements)
     eids_dict = defaultdict(list)
     nids_dict = defaultdict(list)
     pids_dict = defaultdict(list)
@@ -3720,6 +3772,9 @@ def mass_properties_breakdown(
             conrod_mass_per_length.append(elem.Rho() * elem.Area())
             conrod_nsm_per_length.append(elem.Nsm())
         elif etype in "CSHEAR":
+            nids_dict[etype].append(elem.nodes)
+            pids_dict[etype].append(elem.pid)
+        elif etype == "CBEND":
             nids_dict[etype].append(elem.nodes)
             pids_dict[etype].append(elem.pid)
         # elif etype in ['??']:
@@ -4022,6 +4077,20 @@ def mass_properties_breakdown(
                 thickness_dict,
             )
 
+        elif etype == "CBEND":
+            # curved arc: not vectorized; the centroid is the exact center of mass
+            mass = np.zeros(nelementsi, dtype="float64")
+            nsm = np.zeros(nelementsi, dtype="float64")
+            centroid = np.zeros((nelementsi, 3), dtype="float64")
+            size = np.zeros(nelementsi, dtype="float64")
+            for i, eid in enumerate(eids):
+                elem = model.elements[eid]
+                prop = elem.pid_ref
+                length = elem.Length()
+                centroid[i, :] = elem.centroid_mass_inertia()[0]
+                mass[i] = prop.mid_ref.Rho() * prop.Area() * length
+                nsm[i] = prop.Nsm() * length
+                size[i] = length
         elif etype == "CTETRA":
             size = None  # NSM cards do not apply to solids
             centroid, mass, nsm = _breakdown_ctetra(
@@ -4265,6 +4334,7 @@ _BREAKDOWN_NSM_GROUP = {
     "PBCOMP": "PBEAM",
     "PROD": "PROD",
     "PTUBE": "PTUBE",
+    "PBEND": "PBEND",
     "CONROD": "CONROD",
 }
 
@@ -4645,22 +4715,10 @@ def _breakdown_chexa(
     p7 = xyz_cid0[inids[:, 6], :]
     p8 = xyz_cid0[inids[:, 7], :]
 
-    v13 = p1 - p3
-    v24 = p2 - p4
-    normal = np.cross(v13, v24)
-    ni = np.linalg.norm(normal, axis=1)
     c1 = (p1 + p2 + p3 + p4) / 4.0
-    area1 = 0.5 * ni
-
-    v57 = p5 - p7
-    v68 = p6 - p8
-    normal = np.cross(v57, v68)
-    ni = np.linalg.norm(normal, axis=1)
     c2 = (p5 + p6 + p7 + p8) / 4.0
-    area2 = 0.5 * ni
-
     centroid = (c1 + c2) / 2.0
-    volume = (area1 + area2) / 2.0 * np.linalg.norm(c1 - c2, axis=1)
+    volume = hexa_volume(p1, p2, p3, p4, p5, p6, p7, p8)
     assert len(volume) == nelementsi, len(volume)
 
     mass = rho * volume
@@ -4696,10 +4754,7 @@ def _breakdown_cpenta(
     c2 = (p4 + p5 + p6) / 3.0
     centroid = (c1 + c2) / 2.0
 
-    area1 = 0.5 * np.linalg.norm(np.cross(p3 - p1, p2 - p1), axis=1)
-    area2 = 0.5 * np.linalg.norm(np.cross(p6 - p4, p5 - p4), axis=1)
-    volume = (area1 + area2) / 2.0 * np.linalg.norm(c1 - c2, axis=1)
-    volume = np.abs(volume)
+    volume = hexa_volume(p1, p2, p3, p3, p4, p5, p6, p6)
 
     mass = rho * volume
     nsm = np.zeros(nelementsi, dtype="float64")
@@ -4729,18 +4784,9 @@ def _breakdown_cpyram(
     p4 = xyz_cid0[inids[:, 3], :]
     p5 = xyz_cid0[inids[:, 4], :]
 
-    v13 = p1 - p3
-    v24 = p2 - p4
-    normal = np.cross(v13, v24)
-    ni = np.linalg.norm(normal, axis=1)
     c1 = (p1 + p2 + p3 + p4) / 4.0
-    area1 = 0.5 * ni
-
     centroid = (c1 + p5) / 2.0
-
-    volume = area1 / 3.0 * np.linalg.norm(c1 - p5, axis=1)
-    # volume = np.abs(volume)
-    # return abs(volume)
+    volume = hexa_volume(p1, p2, p3, p4, p5, p5, p5, p5)
     mass = rho * volume
     nsm = np.zeros(nelementsi, dtype="float64")
     # exx = eyy = ezz = 1.
@@ -5048,6 +5094,9 @@ def _breakdown_property_dicts(
             pids_per_volume_dict[ptype].append(pid)
             # mid_ref = prop.mids_ref
             mass_per_volume_dict[ptype].append(mpai)
+        elif ptype == "PBEND":
+            # the CBEND arc is evaluated per element in _get_mass
+            pass
         else:
             model.log.warning(f"skipping mass_properties_breakdown for {ptype}")
 

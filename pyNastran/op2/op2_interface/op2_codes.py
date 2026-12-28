@@ -7,13 +7,13 @@ from pyNastran.op2.op2_interface.msc_tables import MSC_ELEMENTS, MSC_TABLE_CONTE
 SORT1_TABLES_BYTES = [
     b'OUG1S',
 
-    b'OES1', b'OES1C', b'OES1X', b'OES1X1', b'OESVM1', b'OESVM1C',
-    b'OSTR1', b'OSTR1C', b'OSTR1X', b'OSTRVM1', b'OSTRVM1C',
+    b'OES1', b'OES1C', b'OES1X', b'OES1X1', b'OES1XMC', b'OESVM1', b'OESVM1C',
+    b'OSTR1', b'OSTR1C', b'OSTR1X', b'OSTR1XMC', b'OSTRVM1', b'OSTRVM1C',
     b'OSTRMS1C',
 
     b'OESNLXR', b'OESTRCP',
     # ----------
-    b'OEF1X', b'OEF1',
+    b'OEF1X', b'OEF1XMC', b'OEF1',
     b'HOEF1', b'DOEF1',
     b'OEFIT', b'OEFITSTN', b'OESRT', b'OESRTN',
 
@@ -28,14 +28,22 @@ SORT1_TABLES_BYTES = [
     b'OESXRMS1', b'OESPSD1C', b'OESXNO1', b'OESXNO1C', b'OESXRM1C',
     b'OSTRMS1C', b'OSTPSD1C', b'OSTNO1C', b'OSTRRMS1',
     b'OEFATO1', b'OEFRMS1', b'OEFPSD1', b'OEFNO1', b'OEFCRM1',
-    b'OESPSD1',
-    b'OSTRNO1',
+    b'OESPSD1', b'OESRMS1', b'OESNO1', b'OESCRM1', b'OESATO1',
+    b'OSTRNO1', b'OSTRCRM1', b'OSTRATO1',
     b'OSTRPSD1',
 
-    # mislabeled tables
+    # mislabeled tables; *RMS2/*NO2 are actually SORT1
     b'OESRMS2', b'OESNO2',
+    b'OSTRRMS2', b'OSTRNO2',
+    b'OEFRMS2', b'OEFNO2',
+    # PARAM,OUMU element kinetic energy (1/2*phi^T*M*phi); not SORT2 strain energy
+    b'ONRGY2',
 
     b'RAFCONS', b'RAFEATC',
+    # constraint (CONS) / attachment (EATC) mode OES tables (PARAM,RSCON/RSATT + RSOPT,1);
+    # one record per constraint/attachment mode, like a SOL 103 OES1
+    b'RASCONS', b'RAECONS', b'RAPCONS', b'RAQCONS',
+    b'RASEATC', b'RAEEATC', b'RAPEATC', b'RAQEATC',
     b'OUG1F',
 
     # SATK
@@ -48,9 +56,9 @@ SORT2_TABLES_BYTES = [
     b'OUGPSD2', b'OUGATO2', b'OESCP',
     b'OFMPF2M', b'OLMPF2M', b'OPMPF2M', b'OSMPF2M', b'OGPMPF2M',
 
-    b'OES2', b'OES2C', b'OESVM2',
-    b'OSTR2', b'OSTR2C', b'OSTRVM2',
-    b'OEF2', b'OEFNO2',
+    b'OES2', b'OES2C', b'OESVM2', b'OESVM2C',
+    b'OSTR2', b'OSTR2C', b'OSTRVM2', b'OSTRVM2C',
+    b'OEF2',
 
     # shock
     b'DOES1',
@@ -527,12 +535,19 @@ class Op2Codes:
             msg += "  ID            = %-3s\n" % self.ID
 
         dt_names = [
-            'dt', 'time', 'mode', 'eign', 'cycle', 'mode2',
+            'dt', 'time', 'mode', 'eign', 'cycle', 'mode_cycle', 'mode2',
             'freq', 'lsdvmn', 'eigr', 'eigi', 'lftsfq']
+        # only the current table's values: the reader keeps the attributes of earlier
+        # tables, e.g. a 'cycle' of a modal force table (OEF) is still set while an
+        # eigenvector table (OUG, 'mode_cycle') is read, and was printed with the new
+        # mode/eign (cycle of mode 4 next to mode 1)
+        data_names = getattr(self, 'data_names', None)
         for name in dt_names:
+            if data_names and name not in data_names:
+                continue
             if hasattr(self, name):
                 dvalue = getattr(self, name)
-                msg += "  %-6s        = %s\n" % (name, dvalue)
+                msg += "  %-14s= %s\n" % (name, dvalue)
 
 
         if self.is_msc:
@@ -625,7 +640,7 @@ class Op2Codes:
         return False
 
     def is_sort1_new(self) -> bool: # pragma: no cover
-        #is_sort1_table = self.is_sort1
+        from pyNastran.op2.result_objects.op2_objects import SORT1_TABLES, SORT2_TABLES
         table_name = self.table_name_str
         if table_name in SORT1_TABLES:
             is_sort1_table = True

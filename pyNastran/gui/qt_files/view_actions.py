@@ -22,9 +22,7 @@ class ViewActions:
         return self.gui.log_command
 
     def on_reset_camera(self) -> None:
-        self.log_command('self.on_reset_camera()')
-        self._simulate_key_press('r')
-        self.vtk_interactor.Render()
+        self.gui.on_reset_camera()
 
     def on_pan_left(self, event) -> None:
         """https://semisortedblog.wordpress.com/2014/09/04/building-vtk-user-interfaces-part-3c-vtk-interaction"""
@@ -376,7 +374,7 @@ class ViewActions:
             camera.SetViewUp(0., -1., 0.)
             camera.SetPosition(0., 0., -1.)
         else:  # pragma: no cover
-            self.log_error('invalid camera code...{code!r}')
+            self.gui.log_error(f'invalid camera code {code!r}; use +x, -x, +y, -y, +z, or -z')
             return
         self._update_camera(camera)
         self.rend.ResetCamera()

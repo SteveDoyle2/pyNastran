@@ -37,7 +37,8 @@ from pyNastran.utils import print_bad_path, PathLike
 from pyNastran.bdf import BULK_DATA_CARDS, CASE_BULK_CARDS
 from pyNastran.bdf.errors import AuxModelError, MissingDeckSections, SuperelementFlagError
 from pyNastran.bdf.bdf_interface.utils import _parse_pynastran_header
-from pyNastran.bdf.bdf_interface.include_file import get_include_filename, parse_include_lines
+from pyNastran.bdf.bdf_interface.include_file import (
+    get_include_filename, parse_include_lines, is_prefixed_include)
 from cpylog import SimpleLogger, __version__ as CPYLOG_VERSION
 if CPYLOG_VERSION > '1.6.0':
     from cpylog import get_logger
@@ -456,7 +457,28 @@ class BDFInputPy:
             try:
                 lines = bdf_file.readlines()
             except UnicodeDecodeError:
-                _show_bad_file(self, bdf_filename, encoding=self.encoding)
+                # Automatically fallback to latin1 or cp1252 for non-UTF-8 decks
+                fallback_lines = None
+                fallback_encoding = None
+                for enc in ['latin1', 'cp1252']:
+                    try:
+                        with open(bdf_filename, encoding=enc) as bdf_file_temp:
+                            fallback_lines = bdf_file_temp.readlines()
+                        fallback_encoding = enc
+                        break
+                    except UnicodeDecodeError:
+                        continue
+
+                if fallback_lines is not None and fallback_encoding is not None:
+                    old_enc = self.encoding
+                    self.encoding = fallback_encoding
+                    self.log.warning(
+                        f"File {bdf_filename!r} could not be decoded as {old_enc!r}; "
+                        f"automatically fell back to encoding={fallback_encoding!r}."
+                    )
+                    lines = fallback_lines
+                else:
+                    raise RuntimeError(f'Invalid encoding={self.encoding!r}; could not determine encoding from [latin1, cp1252, utf8].')
         return lines
 
     def lines_to_deck_lines(self, lines: list[str]) -> tuple[list[str], np.ndarray]:
@@ -490,10 +512,20 @@ class BDFInputPy:
         ifile = 1
         while i < nlines:
             try:
-                line = lines[i].rstrip('\r\n\t')
+                raw_line = lines[i]
             except IndexError:
                 break
+            if 'U' not in raw_line and 'u' not in raw_line:
+                i += 1
+                continue
+            line = raw_line.rstrip('\r\n\t')
             line_upper = line.upper()
+            if 'INCLUDE' in line_upper and is_prefixed_include(line_upper):
+                jfile, jline = ilines[i]
+                raise SyntaxError(
+                    f'invalid INCLUDE (stray characters before INCLUDE): {line!r}\n'
+                    f'  source file: {os.path.abspath(self.loaded_filenames[jfile])}\n'
+                    f'  source line: {jline+1}')
             if line_upper.startswith('INCLUDE'):
                 j, include_lines = self._get_include_lines(lines, line, i, nlines)
 
@@ -636,14 +668,31 @@ class BDFInputPy:
                 if self.encoding != encoding2:
                     read_again = True
                 else:
-                    msg = (
-                        'Invalid Encoding: encoding=%r.  Fix it by:\n'
-                        '  1.  try a different encoding (e.g., latin1, cp1252, utf8)\n'
-                        "  2.  call read_bdf(...) with `encoding`'\n"
-                        "  3.  Add '$ pyNastran : encoding=latin1"
-                        ' (or other encoding) to the top of the main/INCLUDE file\n' % (
-                            self.encoding))
-                    raise RuntimeError(msg)
+                    # Automatically fallback to latin1 or cp1252
+                    inc_lines = None
+                    for enc in ['latin1', 'cp1252']:
+                        try:
+                            with open(bdf_filename2, encoding=enc) as inc_temp:
+                                inc_lines = inc_temp.readlines()
+                            encoding2 = enc
+                            read_again = False
+                            self.log.warning(
+                                f"Include file {bdf_filename2!r} could not be decoded as {self.encoding!r}; "
+                                f"automatically fell back to encoding={enc!r}."
+                            )
+                            lines2 = inc_lines
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    if inc_lines is None:
+                        msg = (
+                            'Invalid Encoding: encoding=%r.  Fix it by:\n'
+                            '  1.  try a different encoding (e.g., latin1, cp1252, utf8)\n'
+                            "  2.  call read_bdf(...) with `encoding`'\n"
+                            "  3.  Add '$ pyNastran : encoding=latin1"
+                            ' (or other encoding) to the top of the main/INCLUDE file\n' % (
+                                self.encoding))
+                        raise RuntimeError(msg)
 
         if read_again:
             self.active_filenames.pop()

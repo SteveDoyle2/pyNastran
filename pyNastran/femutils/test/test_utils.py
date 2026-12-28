@@ -11,7 +11,7 @@ import numpy as np
 from numpy.testing import assert_equal, assert_array_equal
 
 import pyNastran
-from pyNastran.femutils.io import loadtxt_nice, savetxt_nice
+from pyNastran.femutils.io import loadtxt_nice
 from pyNastran.femutils.matrix3d import (
     dot_33_n33, dot_n33_33, dot_n33_n33,
     transpose3d,
@@ -19,7 +19,8 @@ from pyNastran.femutils.matrix3d import (
 from pyNastran.femutils.utils import (
     augmented_identity, perpendicular_vector,
     perpendicular_vector2d, vstack_lists,
-    is_monotonic, duplicates, hstack_unique)
+    is_monotonic, duplicates, hstack_unique, pivot_table, ElementRowMap, get_rows,
+    real_imag_to_complex)
 from pyNastran.femutils.coord_transforms import cylindrical_rotation_matrix
 
 from pyNastran.femutils.test.utils import is_array_close
@@ -220,6 +221,34 @@ class TestMatrix3d(unittest.TestCase):
 
 class TestNumpyUtils(unittest.TestCase):
     """tests functions in femutils.utils"""
+    def test_pivot_table_unsorted(self):
+        """
+        pivot_table with unsorted (row, col) input
+
+        Tests:
+         - a PCOMP written with plies 1, 2, 4, 3 lands in the right columns
+         - missing (row, col) pairs are NaN
+         - 1D, 2D, and 3D data
+        Tolerance: exact
+        """
+        rows = np.array([16, 16, 23, 23, 23, 23, 17])
+        cols = np.array([2, 1, 1, 2, 4, 3, 1])
+        data = np.array([12., 11., 31., 32., 34., 33., 21.])
+        expected = np.array([
+            [11., 12., np.nan, np.nan],
+            [21., np.nan, np.nan, np.nan],
+            [31., 32., 33., 34.],
+        ])
+        pivot1, rows_new = pivot_table(data, rows, cols, shape=1)
+        assert np.array_equal(rows_new, [16, 17, 23])
+        assert np.array_equal(pivot1, expected, equal_nan=True)
+
+        pivot2, unused_rows = pivot_table(np.column_stack([data, -data]), rows, cols, shape=2)
+        assert np.array_equal(pivot2[:, :, 1], -expected, equal_nan=True)
+
+        pivot3, unused_rows = pivot_table(data[np.newaxis, :, np.newaxis], rows, cols, shape=3)
+        assert np.array_equal(pivot3[0, :, :, 0], expected, equal_nan=True)
+
     def test_hstack_unique(self):
         list_of_arrays = [
             [1, 2, 3], [4, 5, 6, 7, 3],
@@ -326,6 +355,67 @@ class TestNumpyUtils(unittest.TestCase):
         #print('-----------')
         #print('diff')
         #print(v2 - out)
+
+    def test_element_row_map(self):
+        """
+        ElementRowMap / get_rows (exact).
+
+        Tests:
+         - sorted ids: identical to np.searchsorted (no argsort stored)
+         - unsorted (card-blocked) ids: element_id[rows] == ids
+         - ids past the max -> len (np.searchsorted behavior)
+         - get_rows with/without a map
+        """
+        sorted_ids = np.array([1, 5, 7, 20])
+        row_map = ElementRowMap(sorted_ids)
+        assert row_map.isort is None
+        ids = np.array([20, 1, 7])
+        assert_array_equal(row_map.rows(ids), np.searchsorted(sorted_ids, ids))
+        assert_array_equal(get_rows(sorted_ids, ids), [3, 0, 2])
+
+        # e.g., CQUAD4s then CTRIA3s
+        blocked_ids = np.array([10, 30, 40, 2, 20, 35])
+        row_map = ElementRowMap(blocked_ids)
+        assert row_map.isort is not None
+        ids = np.array([35, 2, 40, 10, 20, 30])
+        rows = get_rows(blocked_ids, ids, row_map)
+        assert_array_equal(blocked_ids[rows], ids)
+        assert_array_equal(row_map.rows(np.array([99, 2])), [6, 3])
+        assert len(row_map) == 6
+
+    def test_real_imag_to_complex(self):
+        """
+        Tests real_imag_to_complex on HDF5-style structured arrays.
+
+        Tested (exact equality; no tolerance):
+         - an inf/nan in either part does not leak into the other part
+           (``real + 1j * imag`` gives ``0 * inf = nan`` in the real part)
+         - no FloatingPointError under np.seterr(all='raise')
+         - float32 -> complex64, float64 -> complex128
+         - per-node (nnode,) shaped fields keep their shape
+        """
+        dtype = [('XR', '<f8'), ('XI', '<f8'),
+                 ('X1R', '<f4', (2,)), ('X1I', '<f4', (2,))]
+        group = np.zeros(3, dtype=dtype)
+        group['XR'] = [1., np.inf, 3.]
+        group['XI'] = [np.inf, 2., np.nan]
+        group['X1R'] = [[1., 2.], [3., 4.], [5., 6.]]
+        group['X1I'] = [[np.inf, -1.], [0., 1.], [2., 3.]]
+
+        old_settings = np.seterr(all='raise')
+        try:
+            x = real_imag_to_complex(group['XR'], group['XI'])
+            x1 = real_imag_to_complex(group['X1R'], group['X1I'])
+        finally:
+            np.seterr(**old_settings)
+
+        assert x.dtype == np.complex128, x.dtype
+        assert x1.dtype == np.complex64, x1.dtype
+        assert x1.shape == (3, 2), x1.shape
+        assert_array_equal(x.real, group['XR'])
+        assert_array_equal(x.imag, group['XI'])
+        assert_array_equal(x1.real, group['X1R'])
+        assert_array_equal(x1.imag, group['X1I'])
 
     def test_augmented_identity(self):
         """tests augmented_identity"""
@@ -446,7 +536,7 @@ class TestFemIO(unittest.TestCase):
         im = np.e
         a[:] = re - 1.0j * im
         c = BytesIO()
-        savetxt_nice(c, a, fmt='%.3e')
+        np.savetxt(c, a, fmt='%.3e')
         c.seek(0)
         lines = c.readlines()
         assert_equal(
@@ -492,8 +582,8 @@ class TestFemIO(unittest.TestCase):
         """tests that we can reimplement savetxt so it works on unicode for unicode file handlers"""
         A = np.eye(10)
         csv_filename = 'savetxt_real.csv'
-        savetxt_nice(csv_filename, A, fmt='%.18e', delimiter=',', newline='\n',
-                     header='', footer='', comments='# ')
+        np.savetxt(csv_filename, A, fmt='%.18e', delimiter=',', newline='\n',
+                   header='', footer='', comments='# ')
 
         with self.assertRaises(ValueError):
             loadtxt_nice(csv_filename, delimiter=' ', skiprows=0, comments='#',
@@ -508,8 +598,8 @@ class TestFemIO(unittest.TestCase):
 
         csv_filename = 'savetxt_complex.csv'
         B = np.eye(10, dtype='complex128') - 2 * A*1j
-        savetxt_nice(csv_filename, B, fmt='%.18e', delimiter=',', newline='\n',
-                     header='', footer='', comments='# ')
+        np.savetxt(csv_filename, B, fmt='%.18e', delimiter=',', newline='\n',
+                   header='', footer='', comments='# ')
         with self.assertRaises(ValueError):  ## TODO: mistake
             unused_B2 = loadtxt_nice(csv_filename, delimiter=',', skiprows=0, comments='#',
                                      dtype=np.float64, converters=None,

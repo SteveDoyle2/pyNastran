@@ -205,38 +205,49 @@ class XrefMesh(BDFAttributes):
             return
         self.log.debug("Cross Referencing%s..." % word)
         xref_obj: CrossReference = self.xref_obj
-        #xref_obj.model
-        #xref_obj.model.log
-        if xref_nodes:
-            xref_obj.cross_reference_nodes()
-            xref_obj.cross_reference_coordinates()
 
-        if xref_elements:
-            xref_obj.cross_reference_bolts()
-            xref_obj.cross_reference_elements()
-        if xref_masses:
-            xref_obj.cross_reference_masses()
-        if xref_rigid_elements:
-            xref_obj.cross_reference_rigid_elements()
-        if xref_properties:
-            xref_obj.cross_reference_properties()
-        if xref_materials:
-            xref_obj.cross_reference_materials()
+        # report this pass's errors only (a fixed deck must not re-raise old ones);
+        # pop_xref_errors() after a failed pass still raises them
+        xref_obj.clear_xref_errors()
+        try:
+            #xref_obj.model
+            #xref_obj.model.log
+            if xref_nodes:
+                xref_obj.cross_reference_nodes()
+                xref_obj.cross_reference_coordinates()
 
-        if xref_aero:
-            xref_obj.cross_reference_aero()
-        if xref_constraints:
-            xref_obj.cross_reference_constraints()
-        if xref_loads:
-            xref_obj.cross_reference_loads()
-        if xref_sets:
-            xref_obj.cross_reference_sets()
-        if xref_optimization:
-            xref_obj.cross_reference_optimization()
-        if xref_nodes_with_elements:
-            xref_obj.cross_reference_nodes_with_elements()
-        xref_obj.cross_reference_contact()
-        xref_obj.cross_reference_superelements()
+            if xref_elements:
+                xref_obj.cross_reference_bolts()
+                xref_obj.cross_reference_elements()
+            if xref_masses:
+                xref_obj.cross_reference_masses()
+            if xref_rigid_elements:
+                xref_obj.cross_reference_rigid_elements()
+            if xref_properties:
+                xref_obj.cross_reference_properties()
+            if xref_materials:
+                xref_obj.cross_reference_materials()
+
+            if xref_aero:
+                xref_obj.cross_reference_aero()
+            if xref_constraints:
+                xref_obj.cross_reference_constraints()
+            if xref_loads:
+                xref_obj.cross_reference_loads()
+            if xref_sets:
+                xref_obj.cross_reference_sets()
+            if xref_optimization:
+                xref_obj.cross_reference_optimization()
+            if xref_nodes_with_elements:
+                xref_obj.cross_reference_nodes_with_elements()
+            xref_obj.cross_reference_contact()
+            xref_obj.cross_reference_superelements()
+        except Exception:
+            # not a cross-reference error (a card bug); show the bad references
+            # found so far, which are often the cause, then re-raise
+            if xref_obj._stored_xref_errors:
+                self.log.error(xref_obj._xref_error_message())
+            raise
         #self.case_control_deck.cross_reference(self)
         self.pop_xref_errors()
 

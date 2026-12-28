@@ -78,7 +78,7 @@ import os
 import traceback
 from functools import partial, wraps
 from typing import Callable, Optional, Any, cast, TYPE_CHECKING
-#from pyNastran.dev.op2_vectorized3.op2_hdf5 import OP2, OP2Geom
+#from pyNastran.op2v.op2_hdf5 import OP2, OP2Geom
 import numpy as np
 
 from qtpy.QtWidgets import (
@@ -91,9 +91,9 @@ from qtpy.QtCore import QTimer, Qt
 
 from pyNastran.utils import PathLike
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.nastran_io3 import (
-    Nastran3, DisplacementResults)
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.nastran_io3 import (
+    NastranV, DisplacementResults)
 from pyNastran.f06.dev.flutter.gui.actions_builder import (
     Actions, Action, build_menus)
 from pyNastran.f06.dev.flutter.gui.scalar_bar import ScalarBar
@@ -461,7 +461,7 @@ class VtkWindow(QMainWindow):
             assert os.path.exists(bdf_filename), bdf_filename
 
         # the gui parser
-        self.analysis = Nastran3(self)
+        self.analysis = NastranV(self)
 
         # saves the BDF? object to self.analysis
         self.analysis.save_results_model = True
@@ -780,7 +780,7 @@ class VtkWindow(QMainWindow):
         self.set_pid_to_ptype(model)
 
         if isinstance(model, BDF):
-            self.analysis.load_nastran3_geometry(bdf_filename, name='main')
+            self.analysis.load_nastranv_geometry(bdf_filename, name='main')
         # elif isinstance(model, OP2):
         #     raise RuntimeError(type(model))
         else:
@@ -806,7 +806,7 @@ class VtkWindow(QMainWindow):
         get_element_table(self.analysis_model)
         get_property_table(self.analysis_model)
         get_material_table(self.analysis_model)
-        self.analysis.load_nastran3_results(op2_filename)
+        self.analysis.load_nastranv_results(op2_filename)
         log.level = 'debug'
         for key, (case, case_tag) in self.result_cases.items():
             # if cae.titles[0] == ['Eigenvector']

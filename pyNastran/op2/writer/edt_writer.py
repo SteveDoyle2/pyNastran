@@ -3,11 +3,12 @@ from __future__ import annotations
 from copy import deepcopy
 from collections import defaultdict
 from itertools import count
-from struct import pack, Struct
+from struct import pack
 from typing import Any, BinaryIO, TYPE_CHECKING
 
 import numpy as np
 
+from pyNastran.op2.op2_interface.write_utils import interlace_bytes, pack_markers, struct_size
 from .geom1_writer import write_geom_header, close_geom_table
 from .geom4_writer import write_header, write_header_nvalues
 
@@ -98,12 +99,27 @@ def write_edt(op2_file: BinaryIO, op2_ascii, model: BDF | OP2Geom,
     if model.aero:
         out[model.aero.type].append(model.aero)
 
+    # acoustics
+    if model.acmodl is not None:
+        out[model.acmodl.type].append(model.acmodl)
+    for group_id, group in sorted(model.group.items()):
+        out[group.type].append(group_id)
+    for panel_name, panel in sorted(getattr(model, 'panels', {}).items()):
+        out[panel.type].append(panel_name)
+    if nastran_format != 'nx':
+        # only the NX layouts are written
+        for card_type in ['ACMODL', 'GROUP']:
+            if card_type in out:
+                del out[card_type]
+                model.log.warning(f'removing {card_type} in OP2 writer for '
+                                  f'nastran_format={nastran_format!r} size={size}')
+
     remove_unsupported_cards(out, card_types, model.log)
     # other
     if len(out) == 0:
         return
 
-    write_geom_header(b'EDT', op2_file, op2_ascii, endian=endian)
+    write_geom_header(b'EDT', op2_file, op2_ascii, endian=endian, size=size)
     itable = -3
 
     # model.log.level = 'debug'
@@ -133,12 +149,12 @@ def write_edt(op2_file: BinaryIO, op2_ascii, model: BDF | OP2Geom,
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     #-------------------------------------
 
 def remove_unsupported_cards(card_dict: dict[str, Any],
@@ -194,7 +210,7 @@ def write_uxvec(model: BDF | OP2Geom, name: str,
     #  - label (2 fields of 4s)
     #  - ux
     nvalues = 3 * ncards + nlabels_total * 3
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for uxvec_id in uxvec_ids:
@@ -209,7 +225,7 @@ def write_uxvec(model: BDF | OP2Geom, name: str,
         data += [-1, -1]
         fmt += b'2i'
         assert None not in data, data
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
         op2_ascii.write(f'  UXVEC data={data}\n')
         #print(data)
         op2_file.write(structi.pack(*data))
@@ -236,10 +252,10 @@ def write_aedw(model: BDF | OP2Geom, name: str,
     """
     key = (7301, 73, 574)
     nvalues = 10 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     #ntotal = 10 * size # 4*10
-    structi = Struct(endian + b'f 8s 8s i 8s 8s')
+    structi = struct_size(endian + b'f 8s 8s i 8s 8s', size)
 
     for i in aedw_ids:
         aedw = model.aedw[i]
@@ -275,10 +291,10 @@ def write_aepress(model: BDF | OP2Geom, name: str,
     """
     key = (7401, 74, 575)
     nvalues = 10 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     #ntotal = 10 * size # 4*10
-    structi = Struct(endian + b'f 8s 8s i 8s 8s')
+    structi = struct_size(endian + b'f 8s 8s i 8s 8s', size)
 
     for i in aepress_ids:
         aepress = model.aepress[i]
@@ -310,10 +326,10 @@ def write_aeforce(model: BDF | OP2Geom, name: str,
 
     key = (7501, 75, 576)
     nvalues = 11 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     #ntotal = 11 * size # 4*11
-    structi = Struct(endian + b'f 8s 8s i 8s i 8s')
+    structi = struct_size(endian + b'f 8s 8s i 8s i 8s', size)
 
     for i in aeforce_ids:
         aeforce = model.aeforce[i]
@@ -369,7 +385,7 @@ def write_trim(model: BDF | OP2Geom, name: str,
     #  - label (2 fields of 4s)
     #  - ux
     nvalues = 7 * ncards + nlabels_total * 3
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for trim_id in trim_ids:
@@ -382,7 +398,7 @@ def write_trim(model: BDF | OP2Geom, name: str,
         data += [-1, -1, -1]
         assert None not in data, data
         fmt = endian + b'ifff ' + b' 8sf' * nlabels + b' 3i'
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
         op2_ascii.write(f'  TRIM data={data}\n')
         op2_file.write(structi.pack(*data))
         all_data += data
@@ -408,14 +424,10 @@ def write_csschd(model: BDF | OP2Geom, name: str,
     nvalues = 5 * ncards
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
-    if size == 4:
-        structi = Struct(endian + b'5i')
-    else:  # pragma: no cover
-        structi = Struct(endian + b'5d')
-        raise NotImplementedError(size)
+    structi = struct_size(endian + b'5i', size)
 
     for csschd_id in csschd_ids:
         csschd = model.csschds[csschd_id]
@@ -429,7 +441,7 @@ def write_csschd(model: BDF | OP2Geom, name: str,
         op2_ascii.write(f'  CSSCHD data={data}\n')
         op2_file.write(structi.pack(*data))
         all_data += data
-    assert len(data) == nvalues, f'ndata={len(data)}; nvalues={nvalues}'
+    assert len(all_data) == nvalues, f'ndata={len(all_data)}; nvalues={nvalues}'
     return nbytes
 
 def write_diverg(model: BDF | OP2Geom, name: str,
@@ -463,20 +475,21 @@ def write_diverg(model: BDF | OP2Geom, name: str,
 
     #nvalues = 7 * ncards + nlabels_total * 3
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for diverg_id in diverg_ids:
         diverg = model.divergs[diverg_id]
         data = [diverg.sid, diverg.nroots] + list(diverg.machs) + [-1]
+        nmachs = len(diverg.machs)
         fmt = endian + f'2i {nmachs}f i'.encode('ascii')
 
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
         #print(f'  DIVERG data={data}\n')
         op2_ascii.write(f'  DIVERG data={data}\n')
         op2_file.write(structi.pack(*data))
         all_data += data
-    assert len(data) == nvalues, f'ndata={len(data)}; nvalues={nvalues}'
+    assert len(all_data) == nvalues, f'ndata={len(all_data)}; nvalues={nvalues}'
     return nbytes
 
 def write_caero1(model: BDF | OP2Geom, name: str,
@@ -507,8 +520,8 @@ def write_caero1(model: BDF | OP2Geom, name: str,
     """
     key = (3002, 30, 263)
     nfields = 16
-    structi = Struct(endian + b'8i 8f')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'8i 8f', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for caero_id in caero_ids:
         caero = model.caeros[caero_id] # type: CAERO1
@@ -552,8 +565,8 @@ def write_caero2(model: BDF | OP2Geom, name: str,
     """
     key = (4301, 43, 167)
     nfields = 16
-    structi = Struct(endian + b'8i 8f')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'8i 8f', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for caero_id in caero_ids:
         caero = model.caeros[caero_id] # type: CAERO2
@@ -601,11 +614,11 @@ def write_caero3(model: BDF | OP2Geom, name: str,
     #ndatai = len(data) - n
     #ncards = ndatai // ntotal
     #assert ndatai % ntotal == 0
-    structi = Struct(endian + b'6i 2i 8f')
+    structi = struct_size(endian + b'6i 2i 8f', size)
 
     key = (4401, 44, 168)
     nfields = 16
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for caero_id in caero_ids:
         caero: CAERO3 = model.caeros[caero_id]
@@ -649,11 +662,11 @@ def write_caero4(model: BDF | OP2Geom, name: str,
     15 Z4  RS Z-coordinate of point 4 in coordinate system CP
     16 X43 RS Edge chord length in aerodynamic coordinate system
     """
-    structi = Struct(endian + b'5i 3i 8f')
+    structi = struct_size(endian + b'5i 3i 8f', size)
 
     key = (4501, 45, 169)
     nfields = 16
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for caero_id in caero_ids:
         caero = model.caeros[caero_id] # type: CAERO3
@@ -703,11 +716,11 @@ def write_caero5(model: BDF | OP2Geom, name: str,
     16 X43      RS
 
     """
-    structi = Struct(endian + b'8i 8f')
+    structi = struct_size(endian + b'8i 8f', size)
 
     key = (5001, 50, 175)
     nfields = 16
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for caero_id in caero_ids:
         caero: CAERO5 = model.caeros[caero_id]
@@ -756,8 +769,8 @@ def write_paero1(model: BDF | OP2Geom, name: str,
     """
     key = (3102, 31, 264)
     nfields = 8
-    structi = Struct(endian + b'8i')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'8i', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for paero_id in paero_ids:
         paero = model.paeros[paero_id] # type: PAERO1
@@ -801,8 +814,8 @@ def write_paero2(model: BDF | OP2Geom, name: str,
     """
     key = (4601, 46, 170)
     nfields = 15
-    structi = Struct(endian + b'i 4s 3f 10i')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 4s 3f 10i', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for paero_id in paero_ids:
         paero: PAERO2 = model.paeros[paero_id]
@@ -863,7 +876,7 @@ def write_paero5(model: BDF | OP2Geom, name: str,
         ncaoci += len(paero.caoci)
 
     nvalues = 8 * ncards + ncaoci
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for paero_id in paero_ids:
@@ -871,7 +884,7 @@ def write_paero5(model: BDF | OP2Geom, name: str,
         ncaocii = len(paero.caoci)
 
         fmt = endian + b'7i' + b'f' * ncaocii + b'i'
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
         #lrsb = 0 if paero.lrsb is None else paero.lrsb
         #lrib = 0 if paero.lrib is None else paero.lrib
         #lth1 = 0 if paero.lth[0] is None else paero.lth[0]
@@ -917,8 +930,8 @@ def write_spline1(model: BDF | OP2Geom, name: str,
     """
     key = (3302, 33, 266)
     nfields = 12
-    structi = Struct(endian + b'5if 8s 8s 2i')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'5if 8s 8s 2i', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for spline_id in spline_ids:
         spline = model.splines[spline_id] # type: SPLINE1
@@ -956,15 +969,15 @@ def write_spline2(model: BDF | OP2Geom, name: str,
     """
     key = (3402, 34, 267)
     nfields = 12
-    structi = Struct(endian + b'5i 2f i 2f 8s')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'5i 2f i 2f 8s', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for spline_id in spline_ids:
         spline = model.splines[spline_id] # type: SPLINE1
 
         usage_bytes = b'%-8s' % spline.usage.encode('ascii')
         dthx = 0.0 if spline.dthx is None else spline.dthx
-        dthy = 0.0 if spline.dthx is None else spline.dthx
+        dthy = 0.0 if spline.dthy is None else spline.dthy
         #print(spline.get_stats())
         data = [spline.eid, spline.caero, spline.box1, spline.box2,
                 spline.setg, spline.dz, spline.dtor, spline.cid,
@@ -1015,10 +1028,10 @@ def write_spline3(model: BDF | OP2Geom, name: str,
             datai.extend([nid, comp, coeff])
         #values.extend(datai)
         assert None not in datai, datai
-        msgi = Struct(fmt).pack(*datai)
+        msgi = struct_size(fmt, size).pack(*datai)
         msg += msgi
         op2_ascii.write(f'  SPLINE3 data={datai}\n')
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
     op2_file.write(msg)
     return nbytes
 
@@ -1031,8 +1044,8 @@ def write_spline4(model: BDF | OP2Geom, name: str,
     msg = b''
     if nastran_format == 'msc':
         nfields = 13
-        nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
-        structi = Struct(endian + b'4i f 8s 8s 2i if')
+        nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
+        structi = struct_size(endian + b'4i f 8s 8s 2i if', size)
         for spline_id in spline_ids:
             spline = model.splines[spline_id]
 
@@ -1055,8 +1068,8 @@ def write_spline4(model: BDF | OP2Geom, name: str,
             op2_ascii.write(f'  SPLINE4 data={datai}\n')
     else: # nx
         nfields = 11
-        nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
-        structi = Struct(endian + b'4i f 8s 8s 2i')
+        nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
+        structi = struct_size(endian + b'4i f 8s 8s 2i', size)
         for spline_id in spline_ids:
             spline = model.splines[spline_id]
 
@@ -1101,11 +1114,11 @@ def write_aesurf(model: BDF | OP2Geom, name: str,
     """
     key = (2002, 20, 338)
     nfields = 17
-    structi = Struct(endian + b'i 8s 4i fi 2f')
+    structi = struct_size(endian + b'i 8s 4i fi 2f', size)
 
-    structf = Struct(endian + b'f')
-    structs = Struct(endian + b'4s')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structf = struct_size(endian + b'f', size)
+    structs = struct_size(endian + b'4s', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for aesurf_id in aesurf_ids:
         aesurf = model.aesurf[aesurf_id] # type: AESURF
@@ -1160,8 +1173,8 @@ def write_aesurfs(model: BDF | OP2Geom, name: str,
     """
     key = (7701, 77, 581)
     nfields = 5
-    structi = Struct(endian + b'i 8s 2i')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 8s 2i', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for aesurfs_id in aesurfs_ids:
         aesurfs = model.aesurfs[aesurfs_id] # type: AESURFS
@@ -1190,8 +1203,8 @@ def write_aestat(model: BDF | OP2Geom, name: str,
     """
     key = (2102, 21, 339)
     nfields = 3
-    structi = Struct(endian + b'i 8s')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 8s', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for aestat_id in aestat_ids:
         aestat = model.aestats[aestat_id] # type: AESTAT
@@ -1235,8 +1248,8 @@ def write_flutter(model: BDF | OP2Geom, name: str,
     """
     key = (3902, 39, 272)
     nfields = 11
-    structi = Struct(endian + b'i 8s 3i 8s ifi')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 8s 3i 8s ifi', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for flutter_id in flutter_ids:
         flutter = model.flutters[flutter_id]  # type: FLUTTER
@@ -1336,7 +1349,7 @@ def write_mkaero1(model: BDF | OP2Geom, name: str,
 
     ncards = len(makero1s_final)
     nfields = 16
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for machs, reduced_freqs in makero1s_final:
         data = []
@@ -1349,7 +1362,7 @@ def write_mkaero1(model: BDF | OP2Geom, name: str,
         nint_kfreq = 8 - nkfreqs
         fmt1 = b'%if' % nmachs + b'i' * nint_mach
         fmt2 = b'%if' % nkfreqs + b'i' * nint_kfreq
-        spack = Struct(endian + fmt1 + fmt2)
+        spack = struct_size(endian + fmt1 + fmt2, size)
 
         data.extend(machs.tolist())
         assert nint_mach < 8, nint_mach
@@ -1377,11 +1390,11 @@ def write_aero(model: BDF | OP2Geom, name: str,
 
     """
     aeroi = aero[0]
-    spack = Struct(endian + b'i 3f 2i')
+    spack = struct_size(endian + b'i 3f 2i', size)
 
     key = (3202, 32, 265)
     nfields = 6
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     # cref   : 0.3048
     # is_anti_symmetric_xy : False
@@ -1414,11 +1427,11 @@ def write_aeros(model: BDF | OP2Geom, name: str,
     """
     aeroi = aeros[0]
     #print(aeroi.get_stats())
-    spack = Struct(endian + b'2i 3f 2i')
+    spack = struct_size(endian + b'2i 3f 2i', size)
 
     key = (2202, 22, 340)
     nfields = 7
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     data = [aeroi.acsid, aeroi.rcsid,
             aeroi.cref, aeroi.bref, aeroi.sref,
@@ -1463,8 +1476,8 @@ def write_flfact(model: BDF | OP2Geom, name: str,
         op2_ascii.write(f'  FLFACT data={data}\n')
 
     nvalues = len(data)
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    structi = Struct(fmt)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    structi = struct_size(fmt, size)
     op2_file.write(structi.pack(*data))
     return nbytes
 
@@ -1491,7 +1504,7 @@ def write_set1(model: BDF | OP2Geom, name: str,
 
     # 2* = sid and the -1 flag
     nvalues = 2 * ncards + ngrids
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for set_id in set_ids:
@@ -1504,7 +1517,7 @@ def write_set1(model: BDF | OP2Geom, name: str,
             dn += 1
         fmt = endian + b'%di' % (ngridsi + dn)
         #print(fmt)
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
 
         data = [
             # 2 NALPHA I
@@ -1535,9 +1548,9 @@ def write_set2(model: BDF | OP2Geom, name: str,
 
     key = (3602, 36, 269)
     nfields = 8
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
-    structi = Struct(endian + b'2i 6f')
+    structi = struct_size(endian + b'2i 6f', size)
     for set_id in set_ids:
         seti: SET2 = model.sets[set_id]
         data = [seti.sid, seti.macro, seti.sp1, seti.sp2,
@@ -1577,7 +1590,7 @@ def write_set3(model: BDF | OP2Geom, name: str,
         seti: SET3 = model.sets[set_id]
         nvalues += len(seti.ids) + 3 # + [sid, desc, -1]
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for set_id in set_ids:
@@ -1604,7 +1617,7 @@ def write_set3(model: BDF | OP2Geom, name: str,
 
         # +2 = sid and the -1 flag
         fmt = endian + b'%di' % (ngridsi + 3)
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
 
         assert None not in data, data
         op2_ascii.write(f'  SET3 data={data}\n')
@@ -1673,7 +1686,7 @@ def write_aelink(model: BDF | OP2Geom, name: str,
     #
     # 3 values per coeff
     nvalues = 6 * ncards + ncoeffs * 3
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for aelink_id in aelink_ids:
@@ -1684,7 +1697,7 @@ def write_aelink(model: BDF | OP2Geom, name: str,
             fmti = b'8sf' * ncoeffsi
             fmt = endian + b'i8s ' + fmti + b'3i'
             #print(fmt)
-            structi = Struct(fmt)
+            structi = struct_size(fmt, size)
             assert isinstance(aelink_id, integer_types) and aelink_id >= 0, aelink_id
             label = b'%-8s' % aelink.label.encode('latin1')
             data = [
@@ -1724,12 +1737,12 @@ def write_monpnt1(model: BDF | OP2Geom, name: str,
     key = (7601, 76, 577)
     if nastran_format == 'msc':
         nfields = 24
-        structi = Struct(endian + b'8s 56s i 8s i 3f i')  # msc
+        structi = struct_size(endian + b'8s 56s i 8s i 3f i', size)  # msc
     else:
         nfields = 23
-        structi = Struct(endian + b'8s 56s i 8s i 3f')  # nx
+        structi = struct_size(endian + b'8s 56s i 8s i 3f', size)  # nx
 
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
     #op2 = self.op2
     #ntotal = 4 * 24 # 4 * 24
     #ntotal = 92 # 4 * 23
@@ -1788,6 +1801,7 @@ def write_monpnt2(model: BDF | OP2Geom, name: str,
     """
     key = (8204, 82, 621)
     nvalues = 0
+    msg = b''
     #nfields = 23
     #nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
     #structi = Struct(endian + b'8s 56s 8s8s8s i')  # msc
@@ -1813,7 +1827,7 @@ def write_monpnt2(model: BDF | OP2Geom, name: str,
                 data.extend([table_bytes, eltype_bytes, item_bytes]+eids)
                 fmt += b'8s 56s 8s8s8s i'
                 nvalues += 23
-                Struct(fmt).pack(*data)
+                struct_size(fmt, size).pack(*data)
             assert len(data) == 6, f'data={data} ndata={len(data)}'
         else:
             # TODO: should have -1 and -2 flags, but I need to update nbytes for the header...
@@ -1833,11 +1847,11 @@ def write_monpnt2(model: BDF | OP2Geom, name: str,
                 nvalues += (3 * 2) + neids + 1
 
                 fmt += b'8s8s8s i ' + neids * b'i'
-                Struct(fmt).pack(*data)
+                struct_size(fmt, size).pack(*data)
             fmt += b'2i'
             data.extend([-2, -2])
             nvalues += 2
-            Struct(fmt).pack(*data)
+            struct_size(fmt, size).pack(*data)
         #name_bytes, label_bytes, table_bytes, eltype_bytes, item_bytes, eid = out
         #name = reshape_bytes_block_size(name_bytes, self.size)
         #label = reshape_bytes_block_size(label_bytes, self.size)
@@ -1845,14 +1859,16 @@ def write_monpnt2(model: BDF | OP2Geom, name: str,
         #Type = reshape_bytes_block_size(eltype_bytes, self.size)
         #nddl_item = reshape_bytes_block_size(item_bytes, self.size)
 
-        assert nvalues > 0, nvalues
-        nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-
         assert None not in data, data
         op2_ascii.write(f'  MONPNT2 data={data}\n')
         #print(f'  MONPNT2 data={data}\n')
-        structi = Struct(fmt)
-        op2_file.write(structi.pack(*data))
+        structi = struct_size(fmt, size)
+        msg += structi.pack(*data)
+
+    # the header covers all the monitor points
+    assert nvalues > 0, nvalues
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    op2_file.write(msg)
     return nbytes
 
 def write_monpnt3(model: BDF | OP2Geom, name: str,
@@ -1877,15 +1893,15 @@ def write_monpnt3(model: BDF | OP2Geom, name: str,
     """
     key = (8304, 83, 622)
     nfields = 25
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
-    structi = Struct(endian + b'8s 56s 4i 3f 2i')  # msc
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
+    structi = struct_size(endian + b'8s 56s 4i 3f 2i', size)  # msc
     for monpnt_id in monpnt_ids:
         monitor = model.monitor_points[monpnt_id]
         #print(monitor.get_stats())
         name_bytes = ('%-8s' % monitor.name).encode('latin1')
         label_bytes = ('%-56s' % monitor.label).encode('latin1')
 
-        xflag = 4
+        xflag = _monpnt3_xflag_int(monitor.xflag)
         axes = int(monitor.axes)
         data = [name_bytes, label_bytes, axes,
                 monitor.node_set_group, monitor.elem_set_group, monitor.cp,
@@ -1899,6 +1915,16 @@ def write_monpnt3(model: BDF | OP2Geom, name: str,
         #all_data.extend(data)
     return nbytes
 
+
+#: MONPNT3 XFLAG bits (S=SPC, M=MPC, A/L/P=applied, D=DMIG, C=?)
+MONPNT3_XFLAG_BITS = {'S': 2, 'M': 4, 'A': 8, 'L': 8, 'P': 8, 'D': 16, 'C': 32}
+
+def _monpnt3_xflag_int(xflag: str | None) -> int:
+    """converts a MONPNT3 XFLAG (e.g., 'SMAD') to the OP2 bit flag (e.g., 30)"""
+    if not xflag:
+        return 0
+    bits = {MONPNT3_XFLAG_BITS[char] for char in xflag.upper()}
+    return sum(bits)
 
 def write_deform(model: BDF | OP2Geom, name: str,
                  loads: list[DEFORM], ncards: int,
@@ -1916,8 +1942,8 @@ def write_deform(model: BDF | OP2Geom, name: str,
     """
     key = (104, 1, 81)
     nfields = 3
-    structi = Struct(endian + b'iif')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'iif', size)
+    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii, size=size)
 
     for load in loads:
         data = [load.sid, load.eid, load.deformation]
@@ -1954,7 +1980,7 @@ def write_aefact(model: BDF | OP2Geom, name: str,
         nvalues += 2 + len(aefacti.fractions)
 
     # 2* = sid and the -1 flag
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for aefact_id in aefact_ids:
@@ -1962,7 +1988,7 @@ def write_aefact(model: BDF | OP2Geom, name: str,
         nfractions = len(aefacti.fractions)
 
         fmt = endian + b'i %df i' % nfractions
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
         data = [aefacti.sid] + list(aefacti.fractions) + [-1]
 
         assert None not in data, data
@@ -1993,7 +2019,7 @@ def write_aelist(model: BDF | OP2Geom, name: str,
         nvalues += 2 + len(aelist.elements)
 
     # 2* = sid and the -1 flag
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
 
     all_data = []
     for aelist_id in aelist_ids:
@@ -2001,7 +2027,7 @@ def write_aelist(model: BDF | OP2Geom, name: str,
         nelements = len(aelist.elements)
 
         fmt = endian + b'i %di i' % nelements
-        structi = Struct(fmt)
+        structi = struct_size(fmt, size)
 
         data = [aelist.sid,] + aelist.elements + [-1]
         assert None not in data, data
@@ -2010,6 +2036,182 @@ def write_aelist(model: BDF | OP2Geom, name: str,
         all_data.extend(data)
     assert len(all_data) == nvalues, f'ndata={len(all_data)}; nvalues={nvalues}'
 
+    return nbytes
+
+def write_acmodl(model: BDF | OP2Geom, name: str,
+                 acmodls: list, ncards: int,
+                 op2_file: BinaryIO, op2_ascii, endian: bytes,
+                 size: int=4, nastran_format: str='nx') -> int:
+    """
+    ACMODL - NX 2019.2 (72 bytes)
+
+    1 INTER(2)      CHAR4 IDENT or DIFF method specification
+    3 INFO(2)       CHAR4 ALL, ELEMENTS, PID, SET3, and NONE
+    5 FSET              I Fluid set ID
+    6 SSET              I Structure set ID
+    7 NORML            RS Outward normal search distance
+    8 METHOD(2)     CHAR4 Interface calculation method (AS)
+    10 OVPLANG         RS Angular tolerance [deg]
+    11 SRCHUNIT(2)  CHAR4 Search unit (ABS/REL)
+    13 INTOL           RS Inward normal search distance
+    14 AREAOPT          I Area option
+    15 SKNEPS          RS SKNEPS option. Only used when AREAOPT = 0
+    16 INTORD           I Integration order
+    17 CTYPE(2)     CHAR4 Coupling type (STRONG, WEAK, WEAKINT, or WEAKEXT)
+
+    Notes
+    -----
+    METHOD is written as AS and INTORD as 0 (NX 2412 writes these for a
+    blank ACMODL; ACMODL doesn't store them for NX).
+    """
+    key = (5201, 52, 373)
+    structi = struct_size(endian + b'8s 8s 2i f 8s f 8s f ifi 8s', size)
+    nbytes = write_header(name, 18, ncards, key, op2_file, op2_ascii, size=size)
+    for acmodl in acmodls:
+        def char8(value: str | None, default: str) -> bytes:
+            return b'%-8s' % (value or default).encode('latin1')
+        data = [char8(acmodl.inter, 'DIFF'), char8(acmodl.infor, 'NONE'),
+                acmodl.fset or 0, acmodl.sset or 0, acmodl.normal,
+                b'AS      ', acmodl.olvpang, char8(acmodl.search_unit, 'REL'),
+                acmodl.intol, acmodl.area_op, acmodl.sk_neps, 0,
+                char8(acmodl.ctype, 'STRONG')]
+        op2_ascii.write(f'  ACMODL data={data}\n')
+        op2_file.write(structi.pack(*data))
+    return nbytes
+
+def write_aecomp(model: BDF | OP2Geom, name: str,
+                 aecomp_names: list[str], ncards: int,
+                 op2_file: BinaryIO, op2_ascii, endian: bytes,
+                 size: int=4, nastran_format: str='nx') -> int:
+    """
+    AECOMP(7801,78,582)
+
+    1 NAME(2)     CHAR4
+    3 LISTTYPE(2) CHAR4
+    5 LISTID          I
+    Word 5 repeats until -1
+    """
+    key = (7801, 78, 582)
+    nvalues = sum(5 + len(model.aecomps[aecomp_name].lists)
+                  for aecomp_name in aecomp_names)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    for aecomp_name in aecomp_names:
+        aecomp = model.aecomps[aecomp_name]
+        lists = [int(list_id) for list_id in aecomp.lists]
+        data = [b'%-8s' % aecomp.name.encode('latin1'),
+                b'%-8s' % aecomp.list_type.encode('latin1')] + lists + [-1]
+        op2_ascii.write(f'  AECOMP data={data}\n')
+        op2_file.write(struct_size(endian + b'8s 8s %ii' % (len(lists) + 1), size).pack(*data))
+    return nbytes
+
+def write_aecompl(model: BDF | OP2Geom, name: str,
+                  aecompl_names: list[str], ncards: int,
+                  op2_file: BinaryIO, op2_ascii, endian: bytes,
+                  size: int=4, nastran_format: str='nx') -> int:
+    """
+    AECOMPL(7901,79,583)
+
+    1 NAME(2)  CHAR4
+    3 LABEL(2) CHAR4
+    Words 3 through 4 repeat until (-1,-1) occurs
+    """
+    key = (7901, 79, 583)
+    nvalues = sum(2 * len(model.aecomps[aecompl_name].labels) + 4
+                  for aecompl_name in aecompl_names)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    for aecompl_name in aecompl_names:
+        aecompl = model.aecomps[aecompl_name]
+        data = [b'%-8s' % aecompl.name.encode('latin1')]
+        data += [b'%-8s' % label.encode('latin1') for label in aecompl.labels]
+        data += [-1, -1]
+        op2_ascii.write(f'  AECOMPL data={data}\n')
+        fmt = endian + b'8s' * (len(aecompl.labels) + 1) + b'2i'
+        op2_file.write(struct_size(fmt, size).pack(*data))
+    return nbytes
+
+def write_panel(model: BDF | OP2Geom, name: str,
+                panel_names: list[str], ncards: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes,
+                size: int=4, nastran_format: str='nx') -> int:
+    """
+    PANEL(5301,53,378)
+
+    1 NAME(2) CHAR4
+    3 SETID   I
+    Words 1 through 3 repeat until -1
+    """
+    key = (5301, 53, 378)
+    nvalues = sum(3 * len(model.panels[panel_name].names) + 1
+                  for panel_name in panel_names)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    for panel_name in panel_names:
+        panel = model.panels[panel_name]
+        data = []
+        for namei, set_id in zip(panel.names, panel.set_ids):
+            data += [b'%-8s' % namei.encode('latin1'), int(set_id)]
+        data.append(-1)
+        op2_ascii.write(f'  PANEL data={data}\n')
+        fmt = endian + b'8s i' * len(panel.names) + b' i'
+        op2_file.write(struct_size(fmt, size).pack(*data))
+    return nbytes
+
+GROUP_ID_FLAGS = {'THRU': 0, 'BY': -6, 'ALL': -7}
+
+def write_group(model: BDF | OP2Geom, name: str,
+                group_ids: list[int], ncards: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes,
+                size: int=4, nastran_format: str='nx') -> int:
+    """
+    GROUP(17400,174,616) - NX specific
+
+    1 GID          I Group identification number
+    2 NDESC(C)     I Length of group description
+    3 GDESC(2) CHAR4 Group description; repeats NDESC times
+    GTYPE          I Group type: -2 = meta, -3 = property, -4 = grid,
+                     -5 = element; -1 ends the group
+    GTYPE=-2: NMETA (includes the -1 terminator), MDESC CHAR4 * (NMETA-1), -1
+    GTYPE=-3/-4/-5: ID (> 0 for ID; 0 = THRU; -6 = BY; -7 = ALL)
+                    repeats until -1
+
+    Notes
+    -----
+    Each GRID/ELEM/PROP row of the GROUP is its own GTYPE block (that's
+    how NX 2412 writes them).
+    """
+    key = (17400, 174, 616)
+    def char_words(value: bytes) -> list[int]:
+        """CHAR4 words as ints (size=8: interlaced 'ABCD    ' int64 words)"""
+        if size == 4:
+            return np.frombuffer(value, dtype='int32').tolist()
+        return np.frombuffer(interlace_bytes(value), dtype='<i8').tolist()
+
+    all_data = []
+    for group_id in group_ids:
+        group = model.group[group_id]
+        desc = group.description.encode('latin1')
+        desc += b' ' * (-len(desc) % 4)
+        data = [int(group.group_id), len(desc) // 4]
+        data += char_words(desc)
+        meta = ''.join(group.meta).encode('latin1')
+        if meta:
+            meta += b' ' * (-len(meta) % 4)
+            nmeta = len(meta) // 4
+            data += [-2, nmeta + 1] + char_words(meta) + [-1]
+        for gtype, rows in [(-3, group.properties), (-4, group.nodes), (-5, group.elements)]:
+            for row in rows:
+                ids = [GROUP_ID_FLAGS[value] if isinstance(value, str) else int(value)
+                       for value in row]
+                data += [gtype] + ids + [-1]
+        data.append(-1)
+        op2_ascii.write(f'  GROUP data={data}\n')
+        all_data.extend(data)
+
+    nbytes = write_header_nvalues(name, len(all_data), key, op2_file, op2_ascii, size=size)
+    if size == 4:
+        op2_file.write(np.array(all_data, dtype='int32').astype(
+            np.dtype('int32').newbyteorder(endian.decode('latin1'))).tobytes())
+    else:
+        op2_file.write(np.array(all_data, dtype='<i8').tobytes())
     return nbytes
 
 EDT_MAP = {
@@ -2054,4 +2256,9 @@ EDT_MAP = {
     'AESTAT': write_aestat,
     'AELINK': write_aelink,
     #'GUST': write_gust,  # part of DIT
+    'ACMODL': write_acmodl,
+    'GROUP': write_group,
+    'AECOMP': write_aecomp,
+    'AECOMPL': write_aecompl,
+    'PANEL': write_panel,
 }

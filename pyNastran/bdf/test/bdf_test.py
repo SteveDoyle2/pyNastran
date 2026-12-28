@@ -2,11 +2,14 @@
 """the interface for bdf_test"""
 import os
 import sys
+import argparse
+from typing import Optional
 
 import pyNastran
 from pyNastran.bdf.test.test_bdf import run_lots_of_files
 from pyNastran.op2.test.op2_test import get_failed_files, get_all_files
 from pyNastran.utils.dev import get_files_of_type
+from pyNastran.utils.arg_handling import update_message
 
 
 def remove_marc_files(filenames):
@@ -135,9 +138,10 @@ def run(regenerate: bool=True, run_nastran: bool=False, debug: bool=False,
     sys.exit('finished...')
 
 
-def main():
+def main(argv: Optional[list[str]]=None) -> None:
     """the interface for bdf_test"""
-    from docopt import docopt
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
 
     #is_release = False
@@ -169,27 +173,46 @@ def main():
         '  --nosort             Dont sort the nodes, elements, ... (default=False -> nosort)\n'
         '  --notabs             Dont allow tabs (default=False -> tabs are fine)\n'
     )
-    if len(sys.argv) == 0:
-        sys.exit(msg)
+    parser = argparse.ArgumentParser(prog='bdf_test')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    parser.add_argument('-r', '--regenerate', action='store_true')
+    parser.add_argument('-c', '--crash_cards', default=None)
+    parser.add_argument('-n', '--run_nastran', action='store_true')
+    parser.add_argument('-s', '--size', action='append', default=[])
+    parser.add_argument('-e', '--nerrors', default=None)
+    parser.add_argument('-x', '--xref', action='store_true')
+    parser.add_argument('--safe', action='store_true')
+    parser.add_argument('--skip_loads', action='store_true')
+    parser.add_argument('--skip_mass', action='store_true')
+    parser.add_argument('--skip_mcid', action='store_true')
+    parser.add_argument('--skip_aero', action='store_true')
+    parser.add_argument('--skip_skin', action='store_true')
+    parser.add_argument('--no_similar_eid', action='store_true')
+    parser.add_argument('--lax', action='store_true')
+    parser.add_argument('--nosort', action='store_true')
+    parser.add_argument('--notabs', action='store_true')
 
-    data = docopt(msg, version=ver)
-    #print(data)
-    regenerate = data['--regenerate']
-    run_nastran = data['--run_nastran']
-    sum_load = not data['--skip_loads']
-    sum_mass = not data['--skip_mass']
-    run_mcid = not data['--skip_mcid']
-    run_skin_solids = not data['--skip_skin']
-    run_export_caero = not data['--skip_aero']
-    allow_similar_eid = not data['--no_similar_eid']
-    xref = not data['--xref']
-    sort_cards = not data['--nosort']
-    allow_tabs = True # not data['--notabs']
-    is_lax_parser = data['--lax']
+    # print the docopt-style message for -h/--help
+    ioptions = msg.index('Options:')
+    update_message(parser, msg[:ioptions], msg[ioptions:], '')
+    args = parser.parse_args(argv[1:])
+
+    regenerate = args.regenerate
+    run_nastran = args.run_nastran
+    sum_load = not args.skip_loads
+    sum_mass = not args.skip_mass
+    run_mcid = not args.skip_mcid
+    run_skin_solids = not args.skip_skin
+    run_export_caero = not args.skip_aero
+    allow_similar_eid = not args.no_similar_eid
+    xref = not args.xref
+    sort_cards = not args.nosort
+    allow_tabs = True # not args.notabs
+    is_lax_parser = args.lax
 
     crash_cards = []
-    if data['--crash_cards']:
-        crash_cards = data['--crash_cards'].split(',')
+    if args.crash_cards:
+        crash_cards = args.crash_cards.split(',')
     run(regenerate=regenerate, run_nastran=run_nastran,
         sum_load=sum_load, sum_mass=sum_mass,
         run_mcid=run_mcid,

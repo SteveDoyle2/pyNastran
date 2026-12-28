@@ -1,11 +1,17 @@
 """defines various Material card tests"""
 import unittest
+from io import StringIO
 import numpy as np
 
 from cpylog import get_logger
 from pyNastran.bdf.bdf import BDF, BDFCard, MAT1, MAT8, MAT11
+from pyNastran.bdf.cards.material_deps import MATT5
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestMaterials(unittest.TestCase):
@@ -44,7 +50,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat1_02(self):
         """tests MAT1, MATT1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         #k = 1000.
@@ -99,7 +105,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_creep(self):
         """tests MAT1/CREEP"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         #k = 1000.
@@ -137,7 +143,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat2_01(self):
         """tests MAT2, MATT2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         G11 = G22 = G12 = G13 = G22 = G23 = G33 = 1.0
@@ -201,7 +207,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat3_01(self):
         """tests MAT3"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         ex = 3.0e7
@@ -220,7 +226,7 @@ class TestMaterials(unittest.TestCase):
 
         matt3 = model.add_matt3(
             mid, ex_table=1, eth_table=2, ez_table=3,
-            nuth_table=4, nuxz_table=1, rho_table=1,
+            nuxth_table=2, nuth_table=4, nuxz_table=1, rho_table=1,
             gzx_table=1, ax_table=1, ath_table=1,
             az_table=1, ge_table=1, comment='matt3')
         matt3.validate()
@@ -255,9 +261,87 @@ class TestMaterials(unittest.TestCase):
 
         save_load_deck(model)
 
+    def test_matt_fields(self):
+        """tests that each table is read from and written to its own field"""
+        # every table id is the number of its field
+        expected = {
+            'MATT1': {
+                'e_table': 2, 'g_table': 3, 'nu_table': 4, 'rho_table': 5, 'a_table': 6,
+                'ge_table': 8, 'st_table': 9, 'sc_table': 10, 'ss_table': 11},
+            'MATT2': {
+                'g11_table': 2, 'g12_table': 3, 'g13_table': 4, 'g22_table': 5,
+                'g23_table': 6, 'g33_table': 7, 'rho_table': 8,
+                'a1_table': 9, 'a2_table': 10, 'a3_table': 11,
+                'ge_table': 13, 'st_table': 14, 'sc_table': 15, 'ss_table': 16},
+            'MATT3': {
+                'ex_table': 2, 'eth_table': 3, 'ez_table': 4,
+                'nuxth_table': 5, 'nuth_table': 6, 'nuxz_table': 7, 'rho_table': 8,
+                'gzx_table': 11, 'ax_table': 12, 'ath_table': 13, 'az_table': 14,
+                'ge_table': 16},
+            'MATT4': {
+                'k_table': 2, 'cp_table': 3, 'h_table': 5, 'mu_table': 6, 'hgen_table': 7},
+            'MATT5': {
+                'kxx_table': 2, 'kxy_table': 3, 'kxz_table': 4,
+                'kyy_table': 5, 'kyz_table': 6, 'kzz_table': 7,
+                'cp_table': 8, 'hgen_table': 10},
+            'MATT8': {
+                'e1_table': 2, 'e2_table': 3, 'nu12_table': 4,
+                'g12_table': 5, 'g1z_table': 6, 'g2z_table': 7, 'rho_table': 8,
+                'a1_table': 9, 'a2_table': 10,
+                'xt_table': 12, 'xc_table': 13, 'yt_table': 14, 'yc_table': 15,
+                's_table': 16, 'ge_table': 17, 'f12_table': 18},
+            'MATT9': {
+                'g11_table': 2, 'g12_table': 3, 'g13_table': 4, 'g14_table': 5,
+                'g15_table': 6, 'g16_table': 7, 'g22_table': 8, 'g23_table': 9,
+                'g24_table': 10, 'g25_table': 11, 'g26_table': 12, 'g33_table': 13,
+                'g34_table': 14, 'g35_table': 15, 'g36_table': 16, 'g44_table': 17,
+                'g45_table': 18, 'g46_table': 19, 'g55_table': 20, 'g56_table': 21,
+                'g66_table': 22, 'rho_table': 23,
+                'a1_table': 24, 'a2_table': 25, 'a3_table': 26,
+                'a4_table': 27, 'a5_table': 28, 'a6_table': 29, 'ge_table': 31},
+            'MATT11': {
+                'e1_table': 2, 'e2_table': 3, 'e3_table': 4,
+                'nu12_table': 5, 'nu13_table': 6, 'nu23_table': 7, 'g12_table': 8,
+                'g13_table': 9, 'g23_table': 10, 'rho_table': 11,
+                'a1_table': 12, 'a2_table': 13, 'a3_table': 14, 'ge_table': 16},
+        }
+        mid = 100
+        for card_type, tables in expected.items():
+            fields = [card_type, mid] + [None] * (max(tables.values()) - 1)
+            for ifield in tables.values():
+                fields[ifield] = ifield
+
+            with self.subTest(card_type=card_type):
+                model = BDF(debug=None)
+                model.add_card(fields, card_type)
+                mat = getattr(model, card_type)[mid]
+                actual = {name: getattr(mat, name) for name in tables}
+                self.assertEqual(actual, tables)
+                self.assertEqual(mat.raw_fields(), fields)
+
+                for size in [8, 16]:
+                    bdf_file = StringIO()
+                    model.write_bdf(bdf_file, size=size, close=False)
+                    bdf_file.seek(0)
+                    model2 = BDF(debug=None)
+                    model2.read_bdf(bdf_file, punch=True, xref=False)
+                    mat2 = getattr(model2, card_type)[mid]
+                    actual = {name: getattr(mat2, name) for name in tables}
+                    self.assertEqual(actual, tables)
+
+    def test_matt5_no_tables(self):
+        """tests a MATT5 where only some of the tables are defined"""
+        model = BDF(debug=None)
+        matt5 = model.add_matt5(1, kxx_table=2)
+        self.assertEqual(matt5.raw_fields(), ['MATT5', 1, 2, 0, 0, 0, 0, 0, 0, None, 0])
+
+        # the OP2 uses 0 for a blank table
+        matt5 = MATT5.add_op2_data((1, 2, 0, 0, 0, 0, 0, 0, 0, 3))
+        self.assertEqual(matt5.raw_fields(), ['MATT5', 1, 2, 0, 0, 0, 0, 0, 0, None, 3])
+
     def test_mat4_01(self):
         """tests MAT4, MATT4"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         k = 1000.
@@ -311,7 +395,7 @@ class TestMaterials(unittest.TestCase):
         #
         #MAT5           1    700.    300.    900.    400.    200.    600.     90.+
         #+             .1
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         mat5 = model.add_mat5(mid, kxx=0., kxy=0., kxz=0., kyy=0., kyz=0.,
@@ -386,7 +470,7 @@ class TestMaterials(unittest.TestCase):
             '*',
         ]
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         card = model._process_card(lines)
         #print(print_card_8(card))
@@ -410,7 +494,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat8_02(self):
         """tests MAT8, MATT8"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         e11 = 3.0e7
@@ -458,7 +542,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat9(self):
         """tests MAT9"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         #e11 = 3.0e7
@@ -495,7 +579,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat11_01(self):
         """tests MAT11"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'MAT11          1    1.+75000000. 700000.      .1     .13     .267000000.+',
@@ -559,7 +643,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat3d(self):
         """tests MAT3D"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         e1 = 1.
@@ -586,7 +670,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mats1(self):
         """tests MATS1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
 
         # MAT1 card properties
         mid = 10
@@ -614,7 +698,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_matdmg(self):
         """tests MATDMG"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         mid = 10
@@ -669,7 +753,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_multiple_materials(self):
         """tests multiple materials"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         E = 3.0e7
         G = None
@@ -738,7 +822,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mathe(self):
         """tests the MATHE"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_model = BDF(log=log)
 
         mid = 10
@@ -821,7 +905,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_matg(self):
         """tests the MATG"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         idmem = 2
@@ -854,7 +938,7 @@ class TestMaterials(unittest.TestCase):
             'G' : 7,
             'H' : 8,
         }
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         nxstrat = model.add_nxstrat(42, params)
         nxstrat.raw_fields()

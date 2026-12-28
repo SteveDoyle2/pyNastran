@@ -3,7 +3,7 @@ import os
 from typing import TYPE_CHECKING
 
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 import vtk
 
 from pyNastran.gui.vtk_rendering_core import vtkDataSetMapper # , vtkPolyDataMapper

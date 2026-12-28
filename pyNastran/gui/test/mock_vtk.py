@@ -167,10 +167,20 @@ class GeometryProperty:
 
 class GridMapper:
     def __init__(self):
+        self.lookup_table = None
+    def SetLookupTable(self, lookup_table):
+        self.lookup_table = lookup_table
+    def GetLookupTable(self):
+        return self.lookup_table
+    def UseLookupTableScalarRangeOn(self):
         pass
+    def GetInput(self):
+        return None
     def InterpolateScalarsBeforeMappingOff(self):
         pass
     def InterpolateScalarsBeforeMappingOn(self):
+        pass
+    def SetInterpolateScalarsBeforeMapping(self, is_on):
         pass
 
 
@@ -195,6 +205,8 @@ class vtkRenderer:
         pass
     def SetGradientBackground(self, a):
         pass
+    def AddObserver(self, event, callback):
+        return 0
 
 class vtkLODActor:
     def __init__(self):

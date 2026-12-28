@@ -440,13 +440,25 @@ class CBUSH(BushElement):
         return CORD2R(-1, origin, origin + kaxis, origin + iaxis)
 
     def orientation_vector(self) -> np.ndarray:
+        """
+        Gets the orientation vector v in the basic frame
+
+        Notes
+        -----
+        x is in the displacement (CD) frame of GA, using the local
+        (r, theta, z/phi) axes at GA for a cylindrical/spherical CD
+        (verified with NX Nastran 2412).
+        """
+        node1 = self.nodes_ref[0]
         if self.g0_ref is not None:
-            xa = self.nodes_ref[0].get_position()
+            xa = node1.get_position()
             x0 = self.g0_ref.get_position()
             vector = x0 - xa
         else:
             assert self.x[0] is not None, self.x
             vector = np.array(self.x, dtype='float64')
+            vector = node1.cd_ref.transform_cd_vector_to_global(
+                vector, node1.get_position())
         return vector
 
     def Ga(self) -> int:

@@ -8,6 +8,10 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, transform_inertia)
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 #from pyNastran.op2.op2 import OP2, read_op2
 
 
@@ -20,7 +24,7 @@ class TestMassElements(unittest.TestCase):
     """
     def test_conm1(self):
         """tests a CONM1"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         mass_matrix = np.zeros((6, 6), dtype='float32')
 
@@ -151,7 +155,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_conm2(self):
         """tests a conm2"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         nid = 10
         eid = 20
@@ -223,7 +227,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_cmass1(self):
         """tests a CMASS1, PMASS, CMASS2, DDVAL"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid = 1
         pid = 2
@@ -275,7 +279,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_mass_3_4(self):
         """tests a CMASS3, PMASS, CMASS4"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid = 1
         pid = 2
@@ -317,7 +321,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_cmass4(self):
         """CMASS4"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid1 = 101
         eid2 = 102
@@ -343,7 +347,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_pmass(self):
         """CMASS1/PMASS"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid1 = 101
         mass1 = 1.0
@@ -355,7 +359,8 @@ class TestMassElements(unittest.TestCase):
         pid1 = 1000
         pid2 = 2000
         pid3 = 3000
-        card_lines = ['CMASS1', eid1, pid1] + nodes1
+        # CMASS1 EID PID G1 C1 G2 C2 (C1/C2 are components 0-6)
+        card_lines = ['CMASS1', eid1, pid1, nodes1[0], 1, nodes1[1], 1]
         model.add_card(card_lines, 'CMASS1', comment='', is_list=True, has_none=True)
 
         card_lines = ['PMASS', pid1, mass1, pid2, mass2, pid3, mass3]
@@ -369,7 +374,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_nsm(self):
         """tests the NSM card"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         sid = 1
         nsmi = 0.1
@@ -388,7 +393,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_nsm1(self):
         """tests the NSM1 card"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         sid = 1
         #Type = 'PSHELL'
@@ -405,6 +410,82 @@ class TestMassElements(unittest.TestCase):
         model.add_pshell(pid, mid, t=0.1)
         model.add_mat1(mid, 3.0e7, None, 0.3)
         save_load_deck(model)
+
+    def test_conm2_qrg_remarks_5_6(self):
+        """
+        CONM2 products of inertia and cylindrical/spherical CIDs per the QRG.
+
+        Tests (atol=1e-12):
+        - remark 5: a CONM2 with I21 = int(rho x1 x2 dV) gives the same packed
+          Ixy as the equivalent pair of point masses, and the two add when
+          both are in one model (Ixy = 2 + 2 = 4, not 0)
+        - remark 6: a CORD2C/CORD2S CID is used as the local Cartesian system
+          of its axes for both the offset and the inertia, so the results
+          match a CORD2R with the same axes
+        """
+        log = get_logger(level=LOG_LEVEL)
+
+        # remark 5: point masses at (1,1,0) and (-1,-1,0); sum(m*x*y) = 2
+        points = BDF(log=log)
+        points.add_grid(1, [1., 1., 0.])
+        points.add_grid(2, [-1., -1., 0.])
+        points.add_conm2(1, 1, 1.0)
+        points.add_conm2(2, 2, 1.0)
+        points.cross_reference()
+
+        # same body as a single CONM2 at the origin
+        conm2 = BDF(log=log)
+        conm2.add_grid(3, [0., 0., 0.])
+        conm2.add_conm2(3, 3, 2.0, I=[2., 2., 2., 0., 0., 4.])
+        conm2.cross_reference()
+
+        both = BDF(log=log)
+        both.add_grid(1, [1., 1., 0.])
+        both.add_grid(2, [-1., -1., 0.])
+        both.add_grid(3, [0., 0., 0.])
+        both.add_conm2(1, 1, 1.0)
+        both.add_conm2(2, 2, 1.0)
+        both.add_conm2(3, 3, 2.0, I=[2., 2., 2., 0., 0., 4.])
+        both.cross_reference()
+
+        expected = np.array([2., 2., 4., 2., 0., 0.])
+        inertia_points = mass_properties(points)[2]
+        inertia_conm2 = mass_properties(conm2)[2]
+        inertia_both = mass_properties(both)[2]
+        assert np.allclose(inertia_points, expected, atol=1e-12), inertia_points
+        assert np.allclose(inertia_conm2, expected, atol=1e-12), inertia_conm2
+        assert np.allclose(inertia_both, 2 * expected, atol=1e-12), inertia_both
+
+        # remark 6: cylindrical/spherical CID == Cartesian CID with the same axes
+        origin = [1., 2., 3.]
+        zaxis = [1., 2., 4.]
+        xzplane = [2., 3., 3.]
+        X = [0.4, -0.7, 1.1]
+        inertia_card = [3.0, 0.4, 2.0, -0.3, 0.2, 1.5]
+        results = {}
+        for coord_type in ('R', 'C', 'S'):
+            model = BDF(log=log)
+            getattr(model, f'add_cord2{coord_type.lower()}')(
+                10, origin, zaxis, xzplane)
+            model.add_grid(1, [5., -2., 7.])
+            model.add_conm2(1, 1, 2.5, cid=10, X=X, I=inertia_card)
+            model.cross_reference()
+            elem = model.masses[1]
+            results[coord_type] = (elem.Centroid(), elem.Centroid_no_xref(model),
+                                   elem.offset(model.nodes[1].get_position()),
+                                   elem.Inertia(), mass_properties(model)[2])
+
+        centroid_r, centroid_no_xref_r, offset_r, tensor_r, inertia_r = results['R']
+        assert np.abs(tensor_r).max() > 0.
+        assert np.allclose(centroid_r, offset_r, atol=1e-12)
+        assert np.allclose(centroid_r, centroid_no_xref_r, atol=1e-12)
+        for coord_type in ('C', 'S'):
+            centroid, centroid_no_xref, offset, tensor, inertia = results[coord_type]
+            assert np.allclose(centroid, centroid_r, atol=1e-12), (coord_type, centroid, centroid_r)
+            assert np.allclose(centroid_no_xref, centroid_r, atol=1e-12), coord_type
+            assert np.allclose(offset, offset_r, atol=1e-12), coord_type
+            assert np.allclose(tensor, tensor_r, atol=1e-12), coord_type
+            assert np.allclose(inertia, inertia_r, atol=1e-12), coord_type
 
 
 if __name__ == '__main__':  # pragma: no cover

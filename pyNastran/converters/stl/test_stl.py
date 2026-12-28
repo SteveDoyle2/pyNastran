@@ -12,6 +12,9 @@ from pyNastran.converters.stl.stl_to_nastran import stl_to_nastran, stl_to_nastr
 from pyNastran.converters.stl.stl_to_cart3d import stl_to_cart3d
 from pyNastran.converters.format_converter import cmd_line_format_converter
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -40,7 +43,7 @@ class TestSTL(unittest.TestCase):
             '    endfacet\n'
             'endsolid\n'
         )
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #stl_filename = os.path.join(TEST_PATH, 'tris.stl')
         stl_filename = 'tris1.stl'
         with open(stl_filename, 'w') as stl_file:
@@ -114,7 +117,7 @@ class TestSTL(unittest.TestCase):
             '    endfacet\n'
             'endsolid\n'
         )
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         stl_filename = os.path.join(TEST_PATH, 'tris.stl')
         stl_out_filename = os.path.join(TEST_PATH, 'tris_out.stl')
         stl_bin_filename = os.path.join(TEST_PATH, 'tris_bin.stl')
@@ -168,7 +171,7 @@ class TestSTL(unittest.TestCase):
             '    endfacet\n'
             'endsolid\n'
         )
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         stl_filename = os.path.join(TEST_PATH, 'tris.stl')
         stl_out_filename = os.path.join(TEST_PATH, 'tris_out.stl')
         stl_bin_filename = os.path.join(TEST_PATH, 'tris_bin.stl')
@@ -199,7 +202,7 @@ class TestSTL(unittest.TestCase):
         #nnormals = stl.get_normals_at_nodes(cnormals)
 
     def test_stl_to_nastran_01(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         stl_filename = os.path.join(TEST_PATH, 'sphere.stl')
         bdf_filename_8 = os.path.join(TEST_PATH, 'sphere_8.bdf')
         bdf_filename_8b = os.path.join(TEST_PATH, 'sphere_8b.bdf')
@@ -219,7 +222,7 @@ class TestSTL(unittest.TestCase):
         os.remove(bdf_filename_double)
 
     def test_stl_to_cart3d_01(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         stl_filename = os.path.join(TEST_PATH, 'sphere.stl')
         cart3d_filename = os.path.join(TEST_PATH, 'sphere.tri')
         unused_model = stl_to_cart3d(stl_filename, cart3d_filename=None, log=log)

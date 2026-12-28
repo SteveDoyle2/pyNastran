@@ -1,14 +1,20 @@
+from __future__ import annotations
 import copy
+from itertools import count
 from typing import TextIO
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import BaseElement, get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.f06.f06_formatting import (
     write_float_13e, write_floats_13e_long, _eigenvalue_header)
 from pyNastran.op2.op2_interface.write_utils import (
-    set_table3_field, get_title_subtitle_label)
+    set_table3_field, get_title_subtitle_label,
+    struct_size, pack_markers, pack_record, pack_table4_header)
+from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import slice_eids_by_index
 from pyNastran.op2.writer.utils import fix_table3_types
 from pyNastran.op2.result_objects.op2_objects import set_as_sort1
@@ -78,67 +84,212 @@ class RealEnergyArray(BaseElement):
         #else:
             #raise NotImplementedError('SORT2')
 
-   #def slice_by_element_id(self, eids: np.ndarray,
-   #                        assume_exists: bool=False, inplace: bool=False):
-   #    ntime, nelement, nresult = self.data.shape
-   #
-   #    #-------------------------
-   #
-   #    # throw most of the results in the trash
-   #    neids_max = 0
-   #    obj = self if inplace else copy.deepcopy(self)
-   #    is2d = (self.element.ndim == 2)
-   #    for itime in range(ntime):
-   #        if is2d:
-   #            element = self.element[itime, :]
-   #        else:  # pragma: no cover
-   #            raise NotImplementedError('not 2d element')
-   #
-   #        #print('oee element=', element.tolist())
-   #        #print('oee eids=', eids.tolist())
-   #        neid2 = 0  # total only
-   #        if len(eids):
-   #            # verify eids exist
-   #            # filter out duplicate 0s and sort
-   #            uelement = np.unique(element)
-   #            try:
-   #                eids, _, _ = slice_eids_by_index(
-   #                    uelement, eids, assume_exists)
-   #                #print('new_eids', eids)
-   #            except AssertionError:
-   #                pass
-   #        itotal = np.where(element == 100000000)[0]
-   #
-   #        ieid = np.where(np.isin(element, eids))[0]
-   #        assert itotal not in ieid, itotal
-   #        neid2 = len(ieid)
-   #        itotal2 = neid2 #+ 1
-   #        neid_max = max(neids_max, neid2)
-   #        #print('itotal', itotal, itotal2)
-   #
-   #        ieid2 = np.arange(neid2)
-   #        assert len(ieid) == len(ieid2)
-   #        #iend = np.arange(neid2, nelement)
-   #        #print(element)
-   #        assert 100000000 not in element[ieid], element[ieid]
-   #
-   #        obj.element[itime, itotal2:] = 0
-   #        obj.element[itime, itotal2] = 100000000
-   #        obj.element[itime, ieid2] = self.element[itime, ieid]
-   #        #print('obj.element', obj.element[itime, :])
-   #
-   #        obj.data[itime, ieid2, :] = self.data[itime, ieid, :]
-   #        obj.data[itime, itotal2:, :] = np.nan
-   #        obj.data[itime, itotal2, :] = self.data[itime, itotal, :]
-   #        #print('-----------')
-   #
-   #    #downslice - breaks the shape?
-   #    #obj.element = obj.element[:, neid_max+1]
-   #    #obj.data = obj.data[:, neid_max+1, :]
-   #    obj.nelements = neid2 + 1
-   #    #print('obj.element', obj.element)
-   #    #print('===============')
-   #    return obj
+    def _element_masks(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets the masks for the element array, which is (ntimes, ntotal).
+
+        Each row (time) is:
+            [eid1, eid2, ..., eidn, 100000000 (total), pad, pad, ...]
+        The element ids may change from time to time (e.g., an ESE
+        threshold), so rows are padded out to max(ntotal) with 0
+        ('' for DMIG, which has string ids and no total row).
+
+        Returns
+        -------
+        element : (ntimes, ntotal) array
+        is_element : (ntimes, ntotal) bool array
+            True for actual elements (not the total or padding)
+        is_total : (ntimes, ntotal) bool array
+            True for the total row (eid=100000000)
+        """
+        element = np.asarray(self.element)
+        if element.dtype.kind in 'US':
+            # DMIG
+            is_total = np.zeros(element.shape, dtype='bool')
+            is_element = (element != '')
+        else:
+            is_total = (element == 100000000)
+            is_element = (element != 0) & ~is_total
+        return element, is_element, is_total
+
+    def _get_nelements(self) -> int:
+        """the actual number of elements (no total/padding) over all times"""
+        element, is_element, unused_is_total = self._element_masks()
+        return len(np.unique(element[is_element]))
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        """
+        Slices the result by element id.  The total row (eid=100000000)
+        is kept for each time; its values are not updated (they're still
+        the total of all the elements), so 'percent' is still relative
+        to the original total.
+        """
+        element, is_element, is_total = self._element_masks()
+        data = np.asarray(self.data)
+        ntimes, unused_ntotal, nresults = data.shape
+
+        uelement = np.unique(element[is_element])
+        if len(uelement) == 0:
+            # there are no elements, just the total row
+            # (e.g., every element is below the ESE threshold)
+            eids = uelement
+            neid2 = 0
+        else:
+            eids, unused_ieid, neid2 = slice_eids_by_index(uelement, eids, assume_exists)
+
+        # the element ids can vary by time, so we slice each time
+        # and left-justify the results:
+        #    [eid1, ..., eidn, 100000000 (total), pad, pad, ...]
+        is_kept = is_element & np.isin(element, eids)
+        has_total = is_total.any(axis=1)
+        nkept = is_kept.sum(axis=1)
+        ncolumns = int((nkept + has_total).max())
+
+        pad = '' if element.dtype.kind in 'US' else 0
+        element2 = np.full((ntimes, ncolumns), pad, dtype=element.dtype)
+        data2 = np.zeros((ntimes, ncolumns, nresults), dtype=data.dtype)
+        for itime in range(ntimes):
+            icolumn = np.where(is_kept[itime, :])[0]
+            ncolumn = len(icolumn)
+            element2[itime, :ncolumn] = element[itime, icolumn]
+            data2[itime, :ncolumn, :] = data[itime, icolumn, :]
+            if has_total[itime]:
+                itotal = np.where(is_total[itime, :])[0][0]
+                element2[itime, ncolumn] = element[itime, itotal]
+                data2[itime, ncolumn, :] = data[itime, itotal, :]
+
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element = element2
+        obj.data = data2
+        obj.nelements = neid2
+        return obj
+
+    def linear_combination(self, factor: float,
+                           data: np.ndarray | None=None,
+                           update: bool=True) -> None:
+        """
+        Only supports resetting the data (factor=0.0, data=None).
+
+        Energy is quadratic in the load, so it can't be accumulated one
+        case at a time; use ``linear_combination_from_tables``.
+        """
+        if factor == 0.0 and data is None:
+            self.data *= 0.
+            return
+        raise NotImplementedError(
+            f'{self.class_name} is quadratic in the load and the rows can differ '
+            'by subcase; use linear_combination_from_tables')
+
+    def linear_combination_from_tables(self, tables: list[RealEnergyArray],
+                                       factors: list[float],
+                                       update: bool=True) -> None:
+        """
+        self = combination of the tables for the load u = sum(factor_i * u_i)
+
+        Energy is quadratic in the displacement, U = 1/2 u^T K u, so the
+        energies can't be summed linearly (U(2u) = 4 U(u)).  sqrt(U) is a
+        seminorm, so per element (and for the total row):
+
+            sqrt(U) <= sum(|factor_i| * sqrt(U_i))
+            U       ~= (sum(|factor_i| * sqrt(U_i)))^2
+
+        An ESE threshold (THRESH) or SET drops different elements in
+        different subcases/times, so tables can have a different number of
+        rows.  Every time step of every table is aligned with
+        align_energy_tables, so self has common rows (the elements in any
+        table/time; 0 where a table doesn't have the element) and _ntotals is
+        the same for every time (same approach as
+        RealGridPointForcesArray.linear_combination_from_tables).
+
+        Parameters
+        ----------
+        tables : list[RealEnergyArray]
+            the tables to combine; must have the same number of times
+        factors : list[float]
+            the load case combination factors
+        update : bool; default=True
+            unused (energy has no derived components)
+
+        Notes
+        -----
+        - Exact when an element's deformations in every case are
+          proportional with the same sign after applying the factor (e.g., a
+          cantilever bending the same way under both loads).  Otherwise it is
+          an upper bound (conservative); the true value needs the cross terms
+          u_i^T K u_j, which aren't in the op2.  A linear sum is wrong for any
+          factor != 1 and unconservative for in-phase loads.
+        - A missing element is taken as 0 (it was below the threshold).  Its
+          cross term is lost too, so a combined element that was dropped in
+          one case can be low (e.g., 0.0052% + 0.1% elements -> -17%).
+        - Strain-energy density is combined the same way (it is U / volume).
+          The total row density (NaN) stays NaN.
+        - The total row (eid=100000000) is min(combined total row, sum of the
+          combined elements); both are upper bounds when no elements were
+          dropped.  With a threshold, the element sum misses the dropped
+          elements, so the total can be slightly low.
+        - The percent column is recomputed relative to that total (the sum
+          of the elements if there is no total row; e.g., DMIG).
+        - Negative energies (e.g., negative CELAS stiffness) keep their sign:
+          sqrt(U_i) -> sign(U_i) * sqrt(|U_i|).
+        """
+        assert len(tables) == len(factors), f'ntables={len(tables)} nfactors={len(factors)}'
+        element, data = align_energy_tables(tables)
+        ntimes, ntotal = data.shape[1:3]
+
+        abs_factors = np.abs(np.asarray(factors, dtype='float64'))
+        energy_density = data[:, :, :, [0, 2]].astype('float64')
+        sqrt_sum = np.einsum('i,itjk->tjk', abs_factors,
+                             np.sign(energy_density) * np.sqrt(np.abs(energy_density)))
+        energy_density = np.sign(sqrt_sum) * sqrt_sum ** 2
+        energy = energy_density[:, :, 0]
+
+        is_total = (element == 100000000)
+        total = energy[:, ~is_total].sum(axis=1)
+        if is_total.any():
+            # both are upper bounds (if no elements were dropped); take the
+            # tighter one.  The element sum is usually tighter because each
+            # element's deformation is closer to proportional than the
+            # whole model's is.
+            total = np.minimum(energy[:, is_total][:, 0], total)
+            energy[:, is_total] = total[:, None]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            percent = np.where(total[:, None] != 0., 100. * energy / total[:, None], 0.)
+
+        self.data = np.zeros((ntimes, ntotal, 3), dtype=self.data.dtype)
+        self.data[:, :, 0] = energy
+        self.data[:, :, 1] = percent
+        self.data[:, :, 2] = energy_density[:, :, 1]
+        self._set_common_rows(element)
+        if isinstance(tables[0].etotpos, float):
+            self.etotpos = float(total[0])
+            self.etotneg = 0.
+        else:
+            self.etotpos = total
+            self.etotneg = np.zeros(ntimes, dtype=total.dtype)
+
+    def update_data_components(self) -> None:
+        """energy has no derived components"""
+        return
+
+    def make_rows_common(self) -> None:
+        """
+        Aligns every time step (mode/frequency/load step) to the same rows
+        (elements) in place, so element[itime] is identical for every itime
+        (0 where the time didn't have the element; e.g., an ESE threshold).
+        Same alignment as ``linear_combination_from_tables``.
+        """
+        element, data = align_energy_tables([self])
+        self.data = data[0].astype(self.data.dtype, copy=False)
+        self._set_common_rows(element)
+
+    def _set_common_rows(self, element: np.ndarray) -> None:
+        """sets the (ntotal,) element for every time"""
+        ntimes, ntotal = self.data.shape[:2]
+        self.element = np.repeat(element[None, :], ntimes, axis=0)
+        self._ntotals = [ntotal] * ntimes
+        self.ntotal = ntotal
+        self.nelements = self._get_nelements()
 
     @property
     def is_real(self) -> bool:
@@ -222,7 +373,8 @@ class RealEnergyArray(BaseElement):
         nelements = self.element.shape[1]
 
         element = self.element.ravel()
-        if element.dtype is np.dtype(np.int32):
+        if element.dtype.kind in 'iu':
+            # int32 or int64 (64-bit op2); 0 is padding (see _element_masks)
             compare = 0
         else:
             # unicode
@@ -275,13 +427,11 @@ class RealEnergyArray(BaseElement):
                 df = pd.DataFrame(self.data[:, :, i].ravel())
                 df.columns = [header]
                 dfs.append(df)
+            # long format: column_names (e.g., Mode/Freq/Eigenvalue/Radians) are
+            # already the leading column labels; a flat Index has one level, so
+            # columns.names = column_names failed (and printed) for every
+            # multi-name case (same as ComplexStrainEnergyArray)
             self.data_frame = df1.join(dfs)
-            try:
-                self.data_frame.columns.names = column_names
-            except ValueError:
-                #print('headers =', headers)
-                print(f'self.cannot apply column_names={column_names} '
-                      f'to {self.class_name}: {self.element_name}')
 
             # remove empty rows
             assert self.data_frame is not None
@@ -446,6 +596,10 @@ class RealEnergyArray(BaseElement):
         self.itotal += 1
 
     def finalize(self):
+        # build() sizes the arrays with nelements=max(ntotal), which
+        # includes the total row (eid=100000000); nelements is the
+        # *actual* number of elements
+        self.nelements = self._get_nelements()
         self.set_as_sort1()
 
     def set_as_sort1(self):
@@ -676,16 +830,22 @@ class RealEnergyArray(BaseElement):
 
     def write_op2(self, op2_file, op2_ascii, itable: int,
                   new_result, date,
-                  is_mag_phase: bool=False, endian: bytes=b'>'):
-        """writes an OP2"""
-        import inspect
-        from struct import Struct, pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+                  is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4):
+        """
+        writes an OP2; size=4/8 for a 32/64-bit OP2
+
+        Notes
+        -----
+        Elements without energy at a time step (e.g., rigid body modes,
+        where only the total row is written) are stored as eid=0 padding
+        at the end of the row and aren't written.
+        """
+        from struct import pack
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         ntotali = self.num_wide
@@ -699,16 +859,24 @@ class RealEnergyArray(BaseElement):
         apply_device_code = True
         eids_dtype_kind = self.element.dtype.kind
         if eids_dtype_kind == 'i':
-            struct1 = Struct(endian + b'i 3f')
+            struct1 = struct_size(endian + b'i 3f', size)
         elif eids_dtype_kind == 'U':
             apply_device_code = False
-            struct1 = Struct(endian + b'4s 3f')
+            struct1 = struct_size(endian + b'4s 3f', size)
         else:  # pragma: no cover
             raise NotImplementedError(f'{self.class_name}: element.dtype.kind = {eids_dtype_kind!r}')
 
         for itime in range(self.ntimes):
             eids = self.element[itime, :]
+            if apply_device_code:
+                # the reader pads time steps with fewer elements with eid=0
+                ivalid = np.where(eids > 0)[0]
+            else:
+                ivalid = np.arange(len(eids))
+            eids = eids[ivalid]
             nelements = len(eids)
+            if apply_device_code and size == 4 and nelements and eids.max() > MAX_32_BIT_INT:
+                raise SixtyFourBitError(f'max id={eids.max()} requires a 64-bit OP2 (size=8)')
             ntotal = ntotali * nelements
             op2_ascii.write(f'nelements={nelements:d}\n')
 
@@ -716,7 +884,7 @@ class RealEnergyArray(BaseElement):
                 eids_device = eids * 10 + self.device_code
             else:
                 eids_device = eids.view('|S4')
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -725,14 +893,17 @@ class RealEnergyArray(BaseElement):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            energy = self.data[itime, :, 0]
-            percent = self.data[itime, :, 1]
-            density = self.data[itime, :, 2]
+            energy = self.data[itime, ivalid, 0]
+            percent = self.data[itime, ivalid, 1]
+            density = self.data[itime, ivalid, 2]
             for (eid, eid_device, energyi, percenti, densityi) in zip(eids, eids_device, energy, percent, density):
                 data = [eid_device, energyi, percenti, densityi]
 
@@ -747,19 +918,16 @@ class RealEnergyArray(BaseElement):
                 op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
 
     def _write_table_3(self, op2_file, op2_ascii, new_result,
-                       itable, itime):
-        import inspect
+                       itable, itime, size: int=4):
         from struct import pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(op2_ascii, self, 'write_table_3')
 
         #print('new_result=%s itable=%s' % (new_result, itable))
         if new_result and itable != -3:
@@ -773,7 +941,10 @@ class RealEnergyArray(BaseElement):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
 
         approach_code = self.approach_code
@@ -876,8 +1047,16 @@ class RealEnergyArray(BaseElement):
             raise NotImplementedError(self.analysis_code)
         # we put these out of order, so we can set the element_name field
         # (that spans 2 fields) in the right order
+        # set fields 17-19 before 6-7; b'4s' is 2 characters, which shifts
+        # the later fields
+        ftable3 = set_table3_field(ftable3, 17, b'f')  # field 17; thresh
+        ftable3 = set_table3_field(ftable3, 18, b'f')  # field 18; etotpos
+        ftable3 = set_table3_field(ftable3, 19, b'f')  # field 19; etotneg
         ftable3 = set_table3_field(ftable3, 7, b'4s')  # field 7
         ftable3 = set_table3_field(ftable3, 6, b'4s')  # field 6
+        etotpos = _value_at_time(self.etotpos, itime)
+        etotneg = _value_at_time(self.etotneg, itime)
+        thresh = _value_at_time(getattr(self, 'thresh', 0.), itime)
         element_name0 = element_name[:4]
         element_name1 = element_name[4:]
         #str(self)
@@ -885,7 +1064,7 @@ class RealEnergyArray(BaseElement):
             approach_code, table_code, 0, isubcase, field5,
             element_name0, element_name1, load_set, format_code, num_wide,
             s_code, acoustic_flag, 0, 0, 0,
-            0, 0, 0, 0, 0,
+            0, thresh, etotpos, etotneg, 0,
             0, 0, thermal, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0,
@@ -898,7 +1077,10 @@ class RealEnergyArray(BaseElement):
         fmt = b'i' + ftable3 + b'i'
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
 
 class RealStrainEnergyArray(RealEnergyArray):
@@ -962,6 +1144,19 @@ class ComplexStrainEnergyArray(BaseElement):
         if not is_sort1:
             raise NotImplementedError('SORT2')
 
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        # element is (ntimes, nelements); the ids are the same at every time
+        element = self.element[0, :]
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(element), eids, assume_exists)
+        # keep the total row (eid=100000000) if there is one
+        icol = np.where(np.isin(element, eids) | (element == 100000000))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element = obj.element[:, icol]
+        obj.data = obj.data[:, icol, :]
+        obj.nelements = neid2
+        return obj
+
     @property
     def is_real(self) -> bool:
         return False
@@ -1018,7 +1213,7 @@ class ComplexStrainEnergyArray(BaseElement):
         #[energy, percent, density]
         assert isinstance(self.ntimes, integer_types), self.ntimes
         assert isinstance(self.ntotal, integer_types), self.ntotal
-        self.data = np.zeros((self.ntimes, self.nelements, 4), dtype='float32')
+        self.data = np.zeros((self.ntimes, self.nelements, 4), dtype=('float64' if self.size == 8 else 'float32'))
 
     #def build_dataframe(self):
         #"""
@@ -1196,6 +1391,83 @@ class ComplexStrainEnergyArray(BaseElement):
         msg += self.get_data_code()
         return msg
 
+    def write_op2(self, op2_file, op2_ascii, itable: int,
+                  new_result: bool, date,
+                  is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (num_wide=5): ``[eid_device, energyr, energyi, percent, density]``
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        The energy is written as stored (real/imag or mag/phase per format_code).
+        Elements missing at a time step are stored as eid=0 padding at the end
+        of the row and aren't written.
+        TODO: SORT2 and the DMIG (string id) layout aren't supported.
+        """
+        from struct import pack
+        write_caller(op2_ascii, self, 'write_op2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        if not self.is_sort1:
+            raise NotImplementedError(f'{self.class_name}: SORT2')
+        if self.element.dtype.kind != 'i':  # pragma: no cover
+            raise NotImplementedError(f'{self.class_name}: element.dtype.kind = {self.element.dtype.kind!r}')
+
+        ntotali = self.num_wide
+        assert ntotali == 5, f'{self.class_name}: num_wide={ntotali}'
+        struct1 = struct_size(endian + b'i 4f', size)
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        for itime in range(self.ntimes):
+            eids = self.element[itime, :]
+            # the reader pads time steps with fewer elements with eid=0
+            ivalid = np.where(eids > 0)[0]
+            eids = eids[ivalid]
+            nelements = len(eids)
+            if size == 4 and nelements and eids.max() > MAX_32_BIT_INT:
+                raise SixtyFourBitError(f'max id={eids.max()} requires a 64-bit OP2 (size=8)')
+            ntotal = ntotali * nelements
+            op2_ascii.write(f'nelements={nelements:d}\n')
+            eids_device = eids * 10 + self.device_code
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+            # record 4
+            itable -= 1
+            if size == 4:
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                op2_file.write(pack(f'{len(header)}i', *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\nr4 [4, {4 * ntotal:d}, 4]\n')
+
+            data = self.data[itime, ivalid, :]
+            for eid_device, (energyr, energyi, percent, density) in zip(eids_device.tolist(), data.tolist()):
+                op2_file.write(struct1.pack(eid_device, energyr, energyi, percent, density))
+
+            itable -= 1
+            op2_file.write(pack('i', size * ntotal))
+            op2_ascii.write(f'footer = {[size * ntotal]}\n')
+            new_result = False
+        return itable
+
+    def _write_table_3(self, op2_file, op2_ascii, new_result: bool,
+                       itable: int, itime: int, size: int=4) -> None:
+        """writes the ONRGY table 3 (same layout as the real strain energy)"""
+        RealEnergyArray._write_table_3(self, op2_file, op2_ascii, new_result,
+                                       itable, itime, size=size)
+
     def write_f06(self, f06_file, header=None, page_stamp: str='PAGE %s', page_num: int=1, is_mag_phase: bool=False, is_sort1: bool=True):
         if header is None:
             header = []
@@ -1318,3 +1590,60 @@ def oee_data_code(table_name, analysis_code,
         'num_wide': 8,  # displacement-style table
     }
     return data_code
+
+
+def _value_at_time(value, itime: int) -> float:
+    """etotpos/etotneg/thresh are a float (1 time) or an array (ntimes)"""
+    if isinstance(value, (float, int)):
+        return float(value)
+    return float(np.asarray(value).ravel()[itime])
+
+
+def align_energy_tables(tables: list[RealEnergyArray]) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Aligns every time step of every table to common element rows.
+
+    Parameters
+    ----------
+    tables : list[RealEnergyArray]
+        tables with the same number of times
+
+    Returns
+    -------
+    element : (ntotal, ) int (or str for DMIG) ndarray
+        the sorted elements in any table/time; the total row
+        (eid=100000000) is last
+    data : (ntables, ntimes, ntotal, 3) float ndarray
+        [energy, percent, density]; 0 where a table/time doesn't have the row
+
+    Notes
+    -----
+    An ESE threshold (THRESH) or SET drops different elements in different
+    subcases/times, so tables (and the times of one table) can have a
+    different number of rows.  Padding (eid=0, or '' for DMIG) is skipped.
+    Same approach as align_grid_point_force_tables.
+    """
+    assert len(tables) > 0
+    ntimes = tables[0].data.shape[0]
+    for table in tables:
+        assert table.data.shape[0] == ntimes, f'ntimes={table.data.shape[0]}; expected {ntimes}'
+
+    is_row_list = []
+    element_list = []
+    for table in tables:
+        element, is_element, is_total = table._element_masks()
+        is_row = is_element | is_total
+        is_row_list.append(is_row)
+        element_list.append(element[is_row])
+
+    # the total row (100000000) sorts after any real element id
+    element = np.unique(np.hstack(element_list))
+    ntotal = len(element)
+    data = np.zeros((len(tables), ntimes, ntotal, 3), dtype='float64')
+    for itable, table, is_row in zip(count(), tables, is_row_list):
+        table_element = np.asarray(table.element)
+        for itime in range(ntimes):
+            irow = is_row[itime, :]
+            icolumn = np.searchsorted(element, table_element[itime, irow])
+            data[itable, itime, icolumn, :] = table.data[itime, irow, :]
+    return element, data

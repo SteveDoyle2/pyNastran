@@ -3,15 +3,23 @@
 import os
 import sys
 
+try:
+    import matplotlib
+    matplotlib.use('Agg')
+except Exception:
+    pass
+
 import pyNastran
 
 pkg_path = pyNastran.__path__[0]
 
 #bdf
 from pyNastran.bdf.test.all_tests import *
+from pyNastran.bdfv.test.all_tests import *
 
 #op2
 from pyNastran.op2.test.test_op2_no_scipy import *
+from pyNastran.op2v.test.all_tests import *
 
 #f06
 #from pyNastran.f06.test.all_tests import *

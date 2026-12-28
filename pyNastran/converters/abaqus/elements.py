@@ -575,7 +575,7 @@ def _etypes_nnodes() -> list[tuple[str, int]]:
         ('r2d2', 2),  #  similar to a RBAR
 
         # rod
-        ('r2d2', 2),  # CROD/PROD or CONROD
+        ('t3d2', 2),  # CROD/PROD or CONROD
 
         # bar/beam
         # 2 required nodes, but 3rd orientation node (g0) is possible

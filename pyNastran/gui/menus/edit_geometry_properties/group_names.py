@@ -20,6 +20,11 @@ The attribute always wins, so the IO layer can be made precise over time
 without anyone having to touch the regexes.  Set ``group=''`` on an object to
 explicitly force it to stay ungrouped.
 
+Separately, actors that share a ``merge_name`` attribute (e.g., a spline's
+``spline1_100_boxes`` + ``spline1_100_structure_points``) are drawn as a single
+row named ``merge_name`` (see ``merge_geometry_names``); selecting it edits
+all of them.
+
 A format contributes its rules by defining a
 ``get_<format>_geometry_group_rules()`` method on its IO class, following the
 same optional-hook convention as ``_create_<format>_tools_and_menu_items()``.
@@ -221,3 +226,45 @@ def group_geometry_names(
     # the main mesh always goes on top
     groups.sort(key=lambda pair: pair[1] != [PRIMARY_NAME])
     return groups
+
+
+def merge_geometry_names(names: list[str],
+                         data: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    """
+    Collapses the actors that share a ``merge_name`` into one row.
+
+    Parameters
+    ----------
+    names : list[str]
+        the actor names of one group (or the standalone rows), in order
+    data : dict[str, AltGeometry | CoordProperties]
+        the ``out_data`` dict
+
+    Returns
+    -------
+    rows : list[(str, list[str])]
+        ``(label, actor_names)`` pairs in the order of ``names``; a merged
+        row is at the position of its first actor and labeled ``merge_name``
+
+    Notes
+    -----
+    A ``merge_name`` with only one actor (e.g., the other was deleted) is
+    shown under the actor's own name.
+    """
+    merged: dict[str, list[str]] = {}
+    for name in names:
+        merge_name = getattr(data.get(name), 'merge_name', '')
+        if merge_name:
+            merged.setdefault(merge_name, []).append(name)
+
+    rows: list[tuple[str, list[str]]] = []
+    done = set()
+    for name in names:
+        merge_name = getattr(data.get(name), 'merge_name', '')
+        if merge_name and len(merged[merge_name]) > 1:
+            if merge_name not in done:
+                done.add(merge_name)
+                rows.append((merge_name, merged[merge_name]))
+            continue
+        rows.append((name, [name]))
+    return rows

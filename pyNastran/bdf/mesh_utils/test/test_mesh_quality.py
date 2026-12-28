@@ -15,6 +15,9 @@ from pyNastran.bdf.mesh_utils.delete_bad_elements import (
     delete_bad_shells, get_bad_shells, quad_quality_nastran,
 )
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.abspath(os.path.join(PKG_PATH, '..', 'models'))
 
@@ -56,7 +59,7 @@ class TestMeshQuality(unittest.TestCase):
             'MAT1,1,3.0,, 0.3\n'
             'ENDDATA'
         )
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = 'cquad4.bdf'
         with open(bdf_filename, 'w') as bdf_file:
             bdf_file.write(msg)
@@ -162,7 +165,7 @@ class TestMeshQuality(unittest.TestCase):
             'MAT1,1,3.0,, 0.3\n'
             'ENDDATA'
         )
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = 'cquad4.bdf'
         with open(bdf_filename, 'w') as bdf_file:
             bdf_file.write(msg)
@@ -262,7 +265,7 @@ class TestMeshQuality(unittest.TestCase):
             'MAT1,1,3.0,, 0.3\n'
             'ENDDATA'
         )
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = 'cquad4.bdf'
         with open(bdf_filename, 'w') as bdf_file:
             bdf_file.write(msg)
@@ -341,7 +344,7 @@ class TestMeshQuality(unittest.TestCase):
             'CQUAD4,2, 2, 1,2,3,5',
             'CQUAD4,3, 2, 1,6,3,5',
         ]
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = 'fix_bad_quads.bdf'
         with open(bdf_filename, 'w') as bdf_file:
             bdf_file.write('\n'.join(msg))

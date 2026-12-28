@@ -19,7 +19,7 @@ import vtkmodules
 
 # pyNastran
 import pyNastran
-from pyNastran.gui.formats import Cart3dIO#, CLASS_MAP
+from pyNastran.converters.cart3d.cart3d_io import Cart3dIO
 from pyNastran.gui.arg_handling import get_inputs
 #from pyNastran.gui.qt_files.gui_qt_common import GuiQtCommon
 from pyNastran.gui.gui_common import GuiCommon2, QSettingsLike

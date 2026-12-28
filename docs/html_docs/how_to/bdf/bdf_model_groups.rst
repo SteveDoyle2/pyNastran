@@ -22,7 +22,7 @@ As such, they're not written out because they'd lose their association with the 
 
 Some features:
  - An object may be in multiple groups at once
- - Element groups are recognized by ``--groups`` flag
+ - element groups show up in the GUI Groups menu (View -> "Modify Groups")
  - node groups are recognized in the "Edit Geometry Properties" menu
  
 Group types include:

@@ -12,7 +12,7 @@ defines:
 """
 from typing import Optional, Any
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 
 from cpylog import SimpleLogger
 import pyNastran
@@ -76,7 +76,10 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_composite_plates_strength_ra
 
 from pyNastran.op2.tables.oes_stressStrain.oes_nonlinear_rod import RealNonlinearRodArray
 from pyNastran.op2.tables.oes_stressStrain.oes_nonlinear import RealNonlinearPlateArray, RealNonlinearSolidArray
-from pyNastran.op2.tables.oes_stressStrain.oes_hyperelastic import HyperelasticQuadStressArray, HyperelasticQuadStrainArray
+from pyNastran.op2.tables.oes_stressStrain.oes_hyperelastic import (
+    HyperelasticQuadStressArray, HyperelasticQuadStrainArray,
+    HyperelasticNonlinear2DStressArray, HyperelasticSolidStressArray,
+)
 
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_bars import ComplexBarStressArray, ComplexBarStrainArray
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_beams import ComplexBeamStressArray, ComplexBeamStrainArray
@@ -119,6 +122,7 @@ from pyNastran.op2.tables.ogs_grid_point_stresses.ogs_surface_stresses import (
     GridPointStrainsSurfaceDiscontinutiesArray,
 )
 
+from pyNastran.op2.tables.acoustic.acoustic_objects import AcousticResultArray, ContributionArray
 from pyNastran.op2.tables.oee_energy.oee_objects import (
     RealStrainEnergyArray, ComplexStrainEnergyArray, RealKineticEnergyArray)
 from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import RealGridPointForcesArray, ComplexGridPointForcesArray
@@ -248,6 +252,20 @@ TABLE_OBJ_MAP = {
     'nrl.displacements': (RealDisplacementArray, ComplexDisplacementArray),
     'srss.displacements': (RealDisplacementArray, ComplexDisplacementArray),
     'acoustic.displacements': (ComplexDisplacementArray, ),
+    'acoustic.velocity': (AcousticResultArray, ),
+    'acoustic.intensity': (AcousticResultArray, ),
+    'acoustic.power': (AcousticResultArray, ),
+    'acoustic.incident_power': (AcousticResultArray, ),
+    'acoustic.transmitted_power': (AcousticResultArray, ),
+    'acoustic.transmission_loss': (AcousticResultArray, ),
+    'acoustic.power_psd': (AcousticResultArray, ),
+    'acoustic.erp': (AcousticResultArray, ),
+    'acoustic.erp_element': (AcousticResultArray, ),
+    'acoustic.panel_contributions': (ContributionArray, ),
+    'acoustic.grid_contributions': (ContributionArray, ),
+    'acoustic.reciprocal_panel_contributions': (ContributionArray, ),
+    'acoustic.fluid_modal_contributions': (ContributionArray, ),
+    'modal_contribution.displacements': (ContributionArray, ),
 
     'velocities': (RealVelocityArray, ComplexVelocityArray, RealThermalVelocityVectorArray),
     'no.velocities': (RealVelocityArray, ComplexVelocityArray),
@@ -389,6 +407,13 @@ TABLE_OBJ_MAP = {
     'failure_indices.cquad4_composite_force': (FailureIndicesArray, ),
     'failure_indices.cquad8_composite_force': (FailureIndicesArray, ),
     'failure_indices.cquadr_composite_force': (FailureIndicesArray, ),
+
+    'failure_indices_strain.ctria3_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.ctria6_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.ctriar_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.cquad4_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.cquad8_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.cquadr_composite_force': (FailureIndicesArray, ),
 
     'force.celas1_force': (RealSpringForceArray, ComplexSpringForceArray),
     'ato.celas1_force': (RealSpringForceArray, ),
@@ -573,6 +598,10 @@ TABLE_OBJ_MAP = {
     'rms.cbeam_stress': (RandomBeamStressArray, ),
     'no.cbeam_stress': (RandomBeamStressArray, ),
     'modal_contribution.cbeam_stress': (RealBeamStressArray, ComplexBeamStressArray, ),
+    'RASCONS.cbeam_stress': (RealBeamStressArray, ),
+    'RASEATC.cbeam_stress': (RealBeamStressArray, ),
+    'RAECONS.cbeam_strain': (RealBeamStrainArray, ),
+    'RAEEATC.cbeam_strain': (RealBeamStrainArray, ),
 
     'strain.cbeam_strain': (RealBeamStrainArray, ComplexBeamStrainArray),
     'ato.cbeam_strain': (RandomBeamStrainArray, ),
@@ -597,6 +626,8 @@ TABLE_OBJ_MAP = {
     'no.cbend_strain': (RandomBendStrainArray, ),
 
     'force.cbeam_force': (RealCBeamForceArray, ComplexCBeamForceArray),
+    'RAFCONS.cbeam_force': (RealCBeamForceArray, ),
+    'RAFEATC.cbeam_force': (RealCBeamForceArray, ),
     'ato.cbeam_force': (RealCBeamForceArray, ),
     'crm.cbeam_force': (RealCBeamForceArray, ),
     'psd.cbeam_force': (RealCBeamForceArray, ),
@@ -632,16 +663,16 @@ TABLE_OBJ_MAP = {
     'ato.cquad8_stress': (RandomPlateStressArray, ),
     'crm.cquad8_stress': (RandomPlateStressArray, ),
     'psd.cquad8_stress': (RandomPlateStressArray, ),
-    'rms.cquad8_stress': (RandomPlateStressArray, ),
-    'no.cquad8_stress': (RandomPlateStressArray, ),
+    'rms.cquad8_stress': (RandomPlateStressArray, RandomPlateVMStressArray),
+    'no.cquad8_stress': (RandomPlateStressArray, RandomPlateVMStressArray),
     'modal_contribution.cquad8_stress': (RealPlateStressArray, ComplexPlateStressArray, ComplexPlateVMStressArray),
 
     'stress.ctria6_stress': (RealPlateStressArray, ComplexPlateStressArray),
     'ato.ctria6_stress': (RandomPlateStressArray, ),
     'crm.ctria6_stress': (RandomPlateStressArray, ),
     'psd.ctria6_stress': (RandomPlateStressArray, ),
-    'rms.ctria6_stress': (RandomPlateStressArray, ),
-    'no.ctria6_stress': (RandomPlateStressArray, ),
+    'rms.ctria6_stress': (RandomPlateStressArray, RandomPlateVMStressArray),
+    'no.ctria6_stress': (RandomPlateStressArray, RandomPlateVMStressArray),
     'modal_contribution.ctria6_stress': (RealPlateStressArray, ComplexPlateStressArray, ComplexPlateVMStressArray),
 
     'stress.ctriar_stress': (RealPlateStressArray, ComplexPlateStressArray),
@@ -1051,6 +1082,44 @@ TABLE_OBJ_MAP = {
     'kinetic_energy.cseam_kinetic_energy': (RealKineticEnergyArray, ),
     'kinetic_energy.cbeam3_kinetic_energy': (RealKineticEnergyArray, ),
 
+    # unit kinetic energy (ONRGY2; PARAM,OUMU)
+    'unit_kinetic_energy.celas1_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.celas2_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.celas3_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.celas4_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.conrod_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.crod_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctube_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cbush_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cbar_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cbeam_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctria3_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctria6_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctriar_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cquad4_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cquad8_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cquadr_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cshear_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cquadx_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctetra_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cpenta_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.chexa_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cpyram_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cdum8_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctriax_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.ctriax6_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cgap_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cbend_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.genel_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.dmig_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.conm2_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.rbe1_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.rbe3_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cweld_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cfast_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cseam_kinetic_energy': (RealKineticEnergyArray, ),
+    'unit_kinetic_energy.cbeam3_kinetic_energy': (RealKineticEnergyArray, ),
+
     # strain energy
     'strain_energy.celas1_strain_energy': (RealStrainEnergyArray, ComplexStrainEnergyArray),
     'strain_energy.celas2_strain_energy': (RealStrainEnergyArray, ComplexStrainEnergyArray),
@@ -1163,7 +1232,34 @@ TABLE_OBJ_MAP = {
     'nonlinear.stress.cpyram_stress_strain': (RealNonlinearSolidArray, ),
 
     'stress.hyperelastic_cquad4_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_cquad_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_cquadx4_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_cquadx_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctria3_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctria_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctriax3_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctriax_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_chexa_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_cpenta6_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_cpenta_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_ctetra4_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_ctetra_stress': (HyperelasticSolidStressArray, ),
     'strain.hyperelastic_cquad4_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_cquad_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_cquadx4_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_cquadx_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctria3_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctria_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctriax3_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctriax_strain': (HyperelasticQuadStrainArray, ),
+    'nonlinear.hyperelastic_cquad4_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_cquad_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_cquadx4_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_cquadx_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctria3_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctria_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctriax3_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctriax_stress': (HyperelasticNonlinear2DStressArray, ),
 
     'force.ctetra_pressure_force': (RealSolidPressureForceArray, ComplexSolidPressureForceArray,),
     'force.cpenta_pressure_force': (RealSolidPressureForceArray, ComplexSolidPressureForceArray,),
@@ -1239,6 +1335,47 @@ TABLE_OBJ_MAP = {
     'thermal_load.chbdyg_thermal_load_flux': (RealChbdyHeatFluxArray, ),
     # ----------------------------------------------------------
 
+    # constraint / attachment mode stress and strain (NX PARAM,RSOPT,1);
+    # one entry per slot of RASCONS / RASEATC / RAECONS / RAEEATC
+    'RASCONS.ctria6_stress': (RealPlateStressArray, ),
+    'RASCONS.cquad8_stress': (RealPlateStressArray, ),
+    'RASCONS.cquadr_stress': (RealPlateStressArray, ),
+    'RASCONS.ctriar_stress': (RealPlateStressArray, ),
+    'RASCONS.ctetra_strain': (RealSolidStrainArray, ),
+    'RASCONS.cpenta_strain': (RealSolidStrainArray, ),
+    'RASCONS.chexa_strain': (RealSolidStrainArray, ),
+    'RASCONS.ctria3_strain': (RealPlateStrainArray, ),
+    'RASCONS.ctria6_strain': (RealPlateStrainArray, ),
+    'RASCONS.cquad4_strain': (RealPlateStrainArray, ),
+    'RASCONS.cquad8_strain': (RealPlateStrainArray, ),
+    'RASCONS.cquadr_strain': (RealPlateStrainArray, ),
+    'RASCONS.ctriar_strain': (RealPlateStrainArray, ),
+    'RASEATC.ctria6_stress': (RealPlateStressArray, ),
+    'RASEATC.cquad8_stress': (RealPlateStressArray, ),
+    'RASEATC.cquadr_stress': (RealPlateStressArray, ),
+    'RASEATC.ctriar_stress': (RealPlateStressArray, ),
+    'RASEATC.cbar_strain': (RealBarStrainArray, ),
+    'RASEATC.cbeam_strain': (RealBeamStrainArray, ),
+    'RASEATC.ctetra_strain': (RealSolidStrainArray, ),
+    'RASEATC.cpenta_strain': (RealSolidStrainArray, ),
+    'RASEATC.chexa_strain': (RealSolidStrainArray, ),
+    'RASEATC.ctria3_strain': (RealPlateStrainArray, ),
+    'RASEATC.ctria6_strain': (RealPlateStrainArray, ),
+    'RASEATC.cquad4_strain': (RealPlateStrainArray, ),
+    'RASEATC.cquad8_strain': (RealPlateStrainArray, ),
+    'RASEATC.cquadr_strain': (RealPlateStrainArray, ),
+    'RASEATC.ctriar_strain': (RealPlateStrainArray, ),
+    'RAECONS.cbar_strain': (RealBarStrainArray, ),
+    'RAECONS.ctria6_strain': (RealPlateStrainArray, ),
+    'RAECONS.cquad8_strain': (RealPlateStrainArray, ),
+    'RAECONS.cquadr_strain': (RealPlateStrainArray, ),
+    'RAECONS.ctriar_strain': (RealPlateStrainArray, ),
+    'RAEEATC.cbar_strain': (RealBarStrainArray, ),
+    'RAEEATC.ctria6_strain': (RealPlateStrainArray, ),
+    'RAEEATC.cquad8_strain': (RealPlateStrainArray, ),
+    'RAEEATC.cquadr_strain': (RealPlateStrainArray, ),
+    'RAEEATC.ctriar_strain': (RealPlateStrainArray, ),
+
     'temperatures': (RealTemperatureArray, ),
     'thermal_gradient_and_flux': (RealTemperatureGradientAndFluxArray, ),
     'thermal_load_vectors': (RealTemperatureVectorArray, ),
@@ -1251,6 +1388,24 @@ for key, data in list(TABLE_OBJ_MAP.items()):
 del keya
 
 TABLE_OBJ_KEYS = list(TABLE_OBJ_MAP.keys())
+
+
+def _load_cddata(h5_result) -> Optional[CampbellData]:
+    """Loads a CampbellData object"""
+    if h5_result is None or 'solution' not in h5_result:
+        return None
+    solution = int(_cast(h5_result.get('solution')))
+    ncurves = int(_cast(h5_result.get('ncurves')))
+    cddata_list = []
+    for icurve in range(ncurves):
+        curve_group = h5_result.get(f'curve_{icurve}')
+        if curve_group is None:
+            continue
+        curve_dict = {}
+        for key in curve_group.keys():
+            curve_dict[key] = _cast(curve_group.get(key))
+        cddata_list.append(curve_dict)
+    return CampbellData(solution, cddata_list)
 
 
 def _load_grid_point_weight(h5_result):
@@ -1507,7 +1662,7 @@ def export_op2_to_hdf5_filename(hdf5_filename: str, op2_model: OP2) -> None:
     """exports an OP2 object to an HDF5 file"""
     #no_sort2_classes = ['RealEigenvalues', 'ComplexEigenvalues', 'BucklingEigenvalues']
     try:
-        with h5py.File(hdf5_filename, 'w') as hdf5_file:
+        with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
             op2_model.log.info(f'starting export_op2_to_hdf5_file of {hdf5_filename!r}')
             export_op2_to_hdf5_file(hdf5_file, op2_model)
     except OSError:
@@ -1518,6 +1673,9 @@ def export_op2_to_hdf5_filename(hdf5_filename: str, op2_model: OP2) -> None:
 def export_op2_to_hdf5_file(hdf5_file, op2_model: OP2) -> None:
     """exports an OP2 object to an HDF5 file object"""
     assert not isinstance(hdf5_file, str), hdf5_file
+    # tags the file for pyNastranGUI's .h5 format detection (vs. MSC h5/fluent);
+    # an attribute, so the loaders that walk the root keys don't see it
+    hdf5_file.attrs['format'] = 'pynastran'
     create_info_group(hdf5_file, op2_model)
     export_matrices(hdf5_file, op2_model)
     _export_subcases(hdf5_file, op2_model)
@@ -1602,7 +1760,7 @@ def load_op2_from_hdf5_filename(hdf5_filename: str, combine: bool=True,
 
     log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
     debug = False
-    with h5py.File(hdf5_filename, 'r') as h5_file:
+    with h5_tables.File(hdf5_filename, 'r') as h5_file:
         load_op2_from_hdf5_file(model, h5_file, log, debug=debug)
     model.combine_results(combine=combine)
     return model
@@ -1636,8 +1794,10 @@ def load_op2_from_hdf5_file(model: OP2, h5_file,
                     obj = _load_grid_point_weight(h5_result)
                     model.grid_point_weight[obj.superelement_adaptivity_index] = obj
                 elif result_name == 'cddata':
-                    #h5_result = h5_subcase.get(result_name)
-                    pass
+                    h5_result = h5_subcase.get(result_name)
+                    obj = _load_cddata(h5_result)
+                    if obj is not None:
+                        model.op2_results.cddata[obj.solution] = obj
 
                 elif result_name in TABLE_OBJ_KEYS:
                     if debug:

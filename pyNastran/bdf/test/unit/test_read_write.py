@@ -1,9 +1,18 @@
 import os
 import unittest
+import tempfile
 from pathlib import Path
 from io import StringIO
 
 from cpylog import SimpleLogger
+try:
+    from cpylog import capture_log
+except ImportError:
+    def capture_log(level: str = 'info') -> tuple[SimpleLogger, list[str]]:
+        msgs = []
+        log = SimpleLogger(level=level,
+                           log_func=lambda typ, filename, lineno, msg: msgs.append(msg))
+        return log, msgs
 import pyNastran
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.bdf_interface.pybdf import BDFInputPy
@@ -13,6 +22,9 @@ from pyNastran.bdf.bdf_interface.include_file import (
 ) # ,_split_to_tokens
 from pyNastran.utils import print_bad_path
 from pyNastran.bdf.bdf_interface.test.test_case_control_deck import compare_lines
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 ROOT_PATH = Path(pyNastran.__path__[0])
 TEST_PATH = ROOT_PATH / 'bdf' / 'test' / 'unit'
@@ -26,14 +38,14 @@ class TestReadWriteFiles(unittest.TestCase):
         paths should be able to go down or up the file
         chain relative to the local deck
         """
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(TEST_PATH, 'include_dir2', 'level2', 'file1.bdf')
         model = read_bdf(bdf_filename, log=log)
         assert len(model.nodes) == 5, model.nodes
 
     def test_read_include_dir_2_files(self):
         """tests a model that will write to multiple files"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(log=log, debug=False)
         bdf_filename = TEST_PATH / 'test_include2.bdf'
         #print(bdf_filename)
@@ -73,7 +85,7 @@ class TestReadWriteFiles(unittest.TestCase):
 
 
     def test_isat_fast(self):
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = MODEL_PATH / 'iSat' / 'iSat_launch_100Hz.dat'
         model = BDF(log=log, debug=False)
 
@@ -91,7 +103,7 @@ class TestReadWriteFiles(unittest.TestCase):
 
     def test_isat_files(self):
         """read/writes the isat model with the file structure"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = MODEL_PATH / 'iSat' / 'iSat_launch_100Hz.dat'
         model = read_bdf(bdf_filename, validate=True, xref=False, punch=False,
                          save_file_structure=True, skip_cards=None, read_cards=None,
@@ -107,14 +119,8 @@ class TestReadWriteFiles(unittest.TestCase):
             out_filenames[fname] = os.path.join(dirname, 'out_' + basename)
             if 'antenna_pressure' not in fname:
                 out_filenames2[fname] = os.path.join(dirname, 'out2_' + basename)
-            #print(bdf_filename2)
-        #print('out_filenames =', out_filenames)
 
         all_lines, ilines = model.include_zip(bdf_filename, encoding=None)
-        #for (ifile, iline), line in zip(ilines, all_lines):
-            #if iline > 100:
-                #continue
-            #print(ifile, iline, line.rstrip())
 
         assert len(model.include_filenames) == 1, len(model.include_filenames)
         assert len(model.include_filenames[0]) == 2, len(model.include_filenames[0])
@@ -124,9 +130,17 @@ class TestReadWriteFiles(unittest.TestCase):
         model.log.debug('saving new model')
         model.write_bdfs(out_filenames2, relative_dirname='')
 
-        bdf_filename = os.path.abspath(bdf_filename)
-        read_bdf(out_filenames[bdf_filename])
-        read_bdf(out_filenames2[bdf_filename])
+        try:
+            bdf_filename = os.path.abspath(bdf_filename)
+            read_bdf(out_filenames[bdf_filename])
+            read_bdf(out_filenames2[bdf_filename])
+        finally:
+            for fname in out_filenames.values():
+                if os.path.exists(fname):
+                    os.remove(fname)
+            for fname in out_filenames2.values():
+                if os.path.exists(fname):
+                    os.remove(fname)
 
 class TestReadWrite(unittest.TestCase):
     """various BDF I/O tests"""
@@ -135,7 +149,7 @@ class TestReadWrite(unittest.TestCase):
         """
         Tests 1 read method and various write methods
         """
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
 
         bdf_name = MESH_UTILS_PATH / 'test_mass.dat'
         model = read_bdf(bdf_name, log=log)
@@ -157,7 +171,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_punch_1(self):
         """Tests punch file reading"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(log=log, debug=False)
         bdf_name = os.path.join(TEST_PATH, 'include_dir', 'include_alt.inc')
         model.read_bdf(bdf_name, xref=False, punch=True)
@@ -169,7 +183,7 @@ class TestReadWrite(unittest.TestCase):
     def test_read_include_dir_1(self):
         """Tests various read methods using various include files"""
         # fails correctly
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = TEST_PATH / 'test_include.bdf'
         model = read_bdf(bdf_filename, xref=True, punch=False, log=log)
         #self.assertRaises(IOError, model.read_bdf, bdf_name, xref=True, punch=False)
@@ -180,14 +194,14 @@ class TestReadWrite(unittest.TestCase):
         model2 = read_bdf(bdf_filename, xref=True, punch=False, log=log)
 
     def test_read_include_dir_2(self):
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = TEST_PATH / 'test_include2.bdf'
         model = read_bdf(bdf_filename, xref=True, punch=False, log=log)
         #model.write_bdf('junk.bdf')
 
     def test_enddata_1(self):
         """There is an ENDDATA is in the baseline BDF, so None -> ENDDATA"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
 
         bdf_filename = TEST_PATH / 'test_include.bdf'
         model2 = read_bdf(bdf_filename, xref=True, punch=False, log=log)
@@ -218,7 +232,7 @@ class TestReadWrite(unittest.TestCase):
         """
         There is no ENDDATA is in the baseline BDF, so None -> no ENDDATA
         """
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_name = MESH_UTILS_PATH / 'test_mass.dat'
         model2 = read_bdf(bdf_name, xref=True, punch=False, log=log)
 
@@ -244,7 +258,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_add_card_skip(self):
         """tests that a fake card 'JUNK' is skipped"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(log=log, debug=False)
 
         card_name = 'JUNK'
@@ -260,8 +274,39 @@ class TestReadWrite(unittest.TestCase):
         assert 'JUNK           1       2       3' in msg, msg
         assert 'JUNK           a       b       c' in msg, msg
 
+    def test_reject_card_location(self):
+        """
+        Tests that a short rejected card reports its source file and line
+
+        Tests:
+         - a bad 'B' card inside an INCLUDE'd file is still rejected
+         - the error message lists the INCLUDE'd filename (not main.bdf)
+         - the error message lists the 1-based line number (line=3)
+        Tolerances: exact string matching
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        model = BDF(log=log, debug=False)
+        errors: list[str] = []
+        model.log.error = errors.append
+
+        with tempfile.TemporaryDirectory() as dirname:
+            main_filename = os.path.join(dirname, 'main.bdf')
+            include_filename = os.path.join(dirname, 'inc.blk')
+            with open(main_filename, 'w') as bdf_file:
+                bdf_file.write('CEND\nBEGIN BULK\nGRID,1\nINCLUDE inc.blk\nENDDATA\n')
+            with open(include_filename, 'w') as bdf_file:
+                bdf_file.write('$ comment\nGRID,2\nB\n')
+            model.read_bdf(main_filename, validate=False, xref=False)
+
+        assert len(model.reject_lines) == 1, model.reject_lines
+        msgs = [msg for msg in errors if "card_name='B'" in msg]
+        assert len(msgs) == 1, errors
+        msg = msgs[0]
+        assert f'file={include_filename!r}' in msg, msg
+        assert 'line=3' in msg, msg
+
     def test_add_card_fail(self):
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(log=log, debug=False)
         card_lines1 = ['GRID', 1, 'a', 'b', 'c']
         card_lines2 = ['GRID', 1, 'd', 'e', 'f']
@@ -288,7 +333,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_include_end(self):
         """tests multiple levels of includes"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open('include_end_a.bdf', 'w') as bdf_file:
             bdf_file.write('CEND\n')
             bdf_file.write('BEGIN BULK\n')
@@ -320,7 +365,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_include_end_02(self):
         """tests multiple levels of includes"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open('include_02_a.bdf', 'w') as bdf_file:
             bdf_file.write('CEND\n')
             bdf_file.write('BEGIN BULK\n')
@@ -348,7 +393,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_include_03(self):
         """tests executive/case control includes"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open('include_03_a.bdf', 'w') as bdf_file:
             bdf_file.write("INCLUDE 'include_03_executive_control.inc'\n\n")
             bdf_file.write('CEND\n')
@@ -387,7 +432,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_include_04(self):
         """tests pyNastran: punch=True with includes"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open('include4.bdf', 'w') as bdf_file:
             bdf_file.write('$ pyNastran: punch=True\n')
             bdf_file.write('$ pyNastran: dumplines=True\n')
@@ -412,7 +457,7 @@ class TestReadWrite(unittest.TestCase):
         self.assertEqual(model.nnodes, 1, 'nnodes=%s' % model.nnodes)
 
     def test_include_05(self):
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open('include_05.bdf', 'w') as bdf_file:
             bdf_file.write('$ pyNastran: punch=True\n')
             bdf_file.write('$ pyNastran: dumplines=True\n')
@@ -446,7 +491,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_encoding_write(self):
         """tests encodings in BDF header"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = TEST_PATH / 'encoding_write.bdf'
         mesh = BDF(log=log, debug=False)
         mesh.add_card(['GRID', 100000, 0, 43.91715, -29., .8712984], 'GRID')
@@ -463,8 +508,46 @@ class TestReadWrite(unittest.TestCase):
             compare_lines(self, lines, lines_expected, has_endline=False)
 
 
+    def test_encoding_read_header(self):
+        """read_bdf(encoding='latin1') reads non-utf-8 comment bytes.
+
+        Tested: a comment with 0x91/0x92 (Word quotes) and 0x81 (undefined in
+        cp1252, invalid in utf-8, so the platform default fails on Windows and
+        Linux):
+        - read_bdf(encoding='latin1'): the GRID is read
+        - the header parse with encoding='utf-8' does not raise: the flag
+          before the bad line is parsed (punch=True), the bad line is logged
+          once as a warning, and the header read stops there
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        comment = b"$ ALTER \x91IF (DDRMM >=-1)\x92 \x81\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            bdf_filename = Path(tmp) / 'latin1.bdf'
+            bdf_filename.write_bytes(
+                comment + b"CEND\nBEGIN BULK\nGRID,1,,1.0,2.0,3.0\nENDDATA\n")
+            model = read_bdf(bdf_filename, xref=False, encoding='latin1', log=log)
+            self.assertEqual(list(model.nodes), [1])
+
+            # Auto fallback when encoding is None: should automatically decode without error
+            model_auto = read_bdf(bdf_filename, xref=False, encoding=None, log=log)
+            self.assertEqual(list(model_auto.nodes), [1])
+            self.assertEqual(model_auto._encoding, 'latin1')
+
+            bdf_filename.write_bytes(
+                b"$pyNastran: punch=True\n" + comment +
+                b"$pyNastran: dumplines=True\nGRID,1,,1.0,2.0,3.0\n")
+            log2, msgs = capture_log(level='warning')
+            model = BDF(log=log2)
+            model._encoding = 'utf-8'
+            model.punch = False
+            model._parse_primary_file_header(bdf_filename)
+        self.assertTrue(model.punch)
+        self.assertFalse(model.dumplines)  # after the bad (non-flag) line
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn('line 2', msgs[0])
+
     def test_include_stop(self):
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open('include_stop_a.bdf', 'w') as bdf_file:
             bdf_file.write('CEND\n')
             bdf_file.write('BEGIN BULK\n')
@@ -492,7 +575,7 @@ class TestReadWrite(unittest.TestCase):
         read_includes = True
         dumplines = False
         encoding = 'ascii'
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = BDFInputPy(read_includes, dumplines, encoding,
                            log=log, debug=False)
         model.active_filenames = ['fake.file']
@@ -510,7 +593,7 @@ class TestReadWrite(unittest.TestCase):
             'RBE2    1500002215000014  123456 1000177 1000178 1000186 1000187\n',
         ]
         bdf_filename = TEST_PATH / 'xref_test.bdf'
-        log = SimpleLogger(level='debug', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         with open(bdf_filename, 'w') as bdf_file:
             bdf_file.writelines(lines)
 
@@ -527,7 +610,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_disable_cards(self):
         """tests disabling cards"""
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.bdf'
         model = read_bdf(bdf_filename, skip_cards=['CTETRA'], log=log)
         assert len(model.elements) == 0, len(model.elements)
@@ -615,7 +698,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_paths_sat(self):
         """runs through the various satellite includes on windows and linux"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         sat_path = (MODEL_PATH / 'Satellite_V02').absolute()
         paths = {
             'Satellite_V02_base': sat_path,
@@ -701,7 +784,7 @@ class TestReadWrite(unittest.TestCase):
 
     def test_two_envs(self):
         """fails for two environment variables"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         sat_path = (MODEL_PATH / 'Satellite_V02').absolute()
         paths = {
             'Satellite_V02_base': sat_path,

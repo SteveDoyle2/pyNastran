@@ -9,6 +9,9 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.mesh_utils.refine import (
     refine_model, _quad_nids_to_node_ids, _hexa_nids_to_node_ids,
     _insert_quad_nodes)
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 pkg_path = Path(pyNastran.__path__[0])
 #model_path = os.path.join(pkg_path, '..', 'models')
 #bwb_path = os.path.join(model_path, 'bwb')
@@ -145,7 +148,7 @@ class TestRefine(unittest.TestCase):
     def test_tri(self):
         bdf_filename_out = os.path.join(DIRNAME, 'tri.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -167,7 +170,7 @@ class TestRefine(unittest.TestCase):
     def test_quad_bar(self):
         bdf_filename_out = os.path.join(DIRNAME, 'quad_bar.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -196,7 +199,7 @@ class TestRefine(unittest.TestCase):
     def test_quad(self):
         bdf_filename_out = os.path.join(DIRNAME, 'quad.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -217,7 +220,7 @@ class TestRefine(unittest.TestCase):
     def test_hexa(self):
         bdf_filename_out = os.path.join(DIRNAME, 'hexa.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -244,7 +247,7 @@ class TestRefine(unittest.TestCase):
     def test_hexa_quad(self):
         bdf_filename_out = os.path.join(DIRNAME, 'hexa_quad.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -289,7 +292,7 @@ class TestRefine(unittest.TestCase):
         """
         bdf_filename_out = os.path.join(DIRNAME, 'penta.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -325,7 +328,7 @@ class TestRefine(unittest.TestCase):
     def test_hexa2(self):
         bdf_filename_out = os.path.join(DIRNAME, 'hexa2.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -365,7 +368,7 @@ class TestRefine(unittest.TestCase):
     def test_quad2(self):
         bdf_filename_out = os.path.join(DIRNAME, 'quad2.bdf')
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])

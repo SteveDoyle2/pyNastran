@@ -61,6 +61,7 @@ from pyNastran.utils import PathLike, is_binary_file
 from pyNastran.f06.errors import FatalError
 from pyNastran.op2.errors import EmptyRecordError
 from pyNastran.op2.op2_interface.op2_reader import OP2Reader, reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.bdf.cards.params import PARAM
 
 #============================
@@ -70,6 +71,7 @@ from pyNastran.op2.op2_interface.nx_tables import NX_RESULT_TABLES, NX_MATRIX_TA
 
 from pyNastran.op2.op2_interface.op2_common import OP2Common
 from pyNastran.op2.op2_interface.read_matrix import read_matrix
+from pyNastran.op2.op2_interface.op2_dispatch import dispatch_unregistered_block
 from pyNastran.op2.fortran_format import FortranFormat
 
 from pyNastran.op2.result_objects.grid_point_weight import GridPointWeight
@@ -79,7 +81,7 @@ ftp://161.24.15.247/Nastran2011/seminar/SEC04-DMAP_MODULES.pdf
 Datablock	Type	Description
 EFMFSMS	Matrix	6 x 1 Total Effective mass matrix
 EFMASSS	Matrix	6 x 6 Effective mass matrix
-RBMASS	Matrix	6 x 6 Rigid body mass matrix
+RBMASSS	Matrix	6 x 6 Rigid body mass matrix
 EFMFACS	Matrix	6 X N Modal effective mass fraction matrix
 MPFACS	Matrix	6 x N Modal participation factor matrix
 MEFMASS	Matrix	6 x N Modal effective mass matrix
@@ -119,7 +121,7 @@ RAFEATC	OEF	Attachment mode element force table
 OEF1X	OEF	Modal Element Force Table
 OGPFB1	OGPFB	Modal Grid Point Force Table
 ONRGY1	ONRGY1	Modal Element Strain Energy Table
-ONRGY2	ONRGY1
+ONRGY2	OUMU	Element kinetic energy (1/2*phi^T*M*phi; SORT1)
 
 #--------------------
 
@@ -346,7 +348,7 @@ FLOAT_PARAMS_2 = {
     # handled as a special case
     #b'G1', b'G2', b'G3', b'G4', b'G5', b'G6', b'G7', b'G8', b'G9', b'G10',
     #b'G11', b'G12', b'G13', b'G14', b'G15', b'G16', b'G17', b'G18', b'G19',
-    b'ALPHA1', b'ALPHA2',
+    b'ALPHA1', b'ALPHA2', b'ALPHA1FL', b'ALPHA2FL',
     b'CA1', b'CA2',
     b'CP1', b'CP2',
     b'LOADFACS',
@@ -366,7 +368,35 @@ SATK_STR_PARAMS1 = {
 STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'PRTMAXIM',
     b'POSTEXT', b'PRTMAXIM', b'AUTOSPC', b'OGEOM', b'PRGPST',
-    b'RESVEC', b'RESVINER', b'ALTRED', b'OGPS', b'OIBULK', b'OMACHPR',
+    b'RESVEC', b'RESVINER', b'RVMASS', b'RVMTV', b'ALTRED', b'OGPS', b'OIBULK',
+    b'OMACHPR',
+    # NX 2412 (superelements/extse04c_xsop2dir.op2); default in ()
+    #  - ADTOQDLD (NO): SOL 401; YES adds the extensional force of PSHEAR /
+    #    PSHLPNL shear panels (F1-F4 effectiveness factors) to the axial force
+    #    output of the CBAR/CBEAM/CROD elements on the panel edges
+    #  - STABAO (NO): FEMAO (adaptive order) acoustics; YES stabilizes the Gauss
+    #    points of order=1 elements (not CPYRAM) to reduce high-frequency
+    #    dispersion error (pollution effect); FEMAO version of STABFEM
+    #  - TIREAPP (NO): SOL 111 of a rotating structure in the rotating frame;
+    #    YES includes Coriolis, spin softening and (if any) preceding-static
+    #    differential stiffness; NO with a ROTORD runs legacy rotor dynamics
+    #  - WTMASALL (YES): incompressible fluid, defined fluid mass method;
+    #    YES scales the fluid mass by WTMASS, NO scales it by WTMASSFL
+    #  The next 3 are not in the QRG; meanings are from the DMAP source
+    #  (param.ddl and the subDMAPs that use them):
+    #  - SLOSHXY (RBM): incompressible fluid slosh surfaces (incmpfl2, incmpfli,
+    #    dmmodes); RBM finds the structure rigid-body modes (AUTOSUPX) and
+    #    drives the slosh-surface X/Y DOFs with that rigid-body motion;
+    #    YES or MPC removes the fluid coupling in the slosh-surface X/Y
+    #    directions
+    #  - VCONSTRS (YES): incompressible fluid volume constraints in statics
+    #    (semodes, semfreq, semtran); NO removes them from KGG/KAA (INCMPNOV)
+    #    when there are fluid surface areas (NSAREA > 0)
+    #  - WMODALFL (NO): fluid version of WMODAL (gma, ccdamp0/1); YES zeroes
+    #    W3FL/W4FL when fluid modes (LAMAF) exist, so fluid structural damping
+    #    is converted to viscous damping per mode instead of with W3FL/W4FL
+    b'ADTOQDLD', b'SLOSHXY', b'STABAO', b'TIREAPP', b'VCONSTRS', b'WMODALFL',
+    b'WTMASALL',
     b'UNITSYS', b'F56', b'OUGCORD', b'OGEM', b'EXTSEOUT',
     b'CDIF', b'SUPAERO', b'RSCON', b'AUTOMPC', b'AUTOQSET', b'DBCCONV',
     b'AUTOSPRT', b'PBRPROP', b'OMID', b'HEATSTAT', b'SECOMB', b'ELEMITER',
@@ -374,7 +404,7 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'PRTRESLT', b'SRCOMPS', b'CHECKOUT', b'SEMAP', b'AESMETH', b'RESVALT',
     b'ROTSYNC', b'SYNCDAMP', b'PRGPOST', b'WMODAL', b'SDAMPUP',
     b'COLPHEXA', b'CHKOUT', b'CTYPE', b'DBNAME', b'VUHEXA', b'VUPENTA', b'VUTETRA',
-    b'MESH', b'OPTION', b'PRINT', b'SENAME', b'MECHFIX', b'RMXTRAN', b'FLEXINV',
+    b'MESH', b'OPTION', b'PRINT', b'SENAME', b'MECHFIX', b'MECHPRT', b'RMXTRAN', b'FLEXINV',
     b'ADSTAT', b'ACOUT', b'ACSYM', b'ACTYPE', b'ADBX', b'AUTOSEEL',
     b'RDSPARSE',
     b'SPARSEDR',
@@ -424,6 +454,7 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
 
     # vbaop2_test
     b'STABFEM',
+    b'DORESFLX',
 }
 def _check_unique_sets(*sets: list[set[str]]) -> None:
     """verifies that the sets are unique"""
@@ -450,7 +481,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
     @property
     def rigid_body_mass_matrix(self):
         """6x6 matrix"""
-        return self.matrices['RBMASS']
+        return self.matrices['RBMASSS']
 
     @property
     def modal_effective_mass_fraction(self):
@@ -531,6 +562,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         self.f06_filename = None
         self.des_filename = None
         self.h5_filename = None
+        self.load_as_h5_filename = None
         self._encoding = 'utf8'
 
         #: should a MATPOOL "symmetric" matrix be stored as symmetric
@@ -617,6 +649,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         reader_onr = self._op2_readers.reader_onr
         reader_opg = self._op2_readers.reader_opg
         reader_opr = self._op2_readers.reader_opr
+        reader_oac = self._op2_readers.reader_oac
         reader_oqg = self._op2_readers.reader_oqg
         reader_ogs = self._op2_readers.reader_ogs
 
@@ -734,8 +767,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OSTRVM1C' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'NX random strain'],  # isat_random
 
             b'OSTRVM2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
+            b'OSTRVM2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
 
             b'OESVM2' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],    # big random
+            b'OESVM2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],
             b'OES2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],
             b'OSTR2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'], # TODO: disable
             b'OSTR2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
@@ -749,6 +784,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'RADCONS': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Constraint Mode'], # Displacement Constraint Mode (OUG)
             b'RADEFFM': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Effective Inertia Mode'], # Displacement Effective Inertia Mode (OUG)
             b'RADEATC': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Equivalent Inertia Attachment mode'], # Displacement Equivalent Inertia Attachment mode (OUG)
+            # TODO: RADNATC (U3 USET + PARAM,RSATT,YES + PARAM,RSOPT,1 in NX 2412 SOL 103) is
+            #       skipped; it needs a RADNATC storage class like RADEATC
+            b'RADNATC': [self._table_passer, self._table_passer, 'Displacement Nodal Attachment Mode'],
 
             # broken - isat_launch_100hz.op2 - wrong numwide
             # ply strains (per NX DMAP: Q = ply strains)
@@ -817,9 +855,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
             #OEFIT    OEF Table of composite element failure indices. Output by SDRCOMP.
             #OEFITDS  OEF Table of composite element failure indices for design responses.
             #OEFITDSN OEF Table of composite element failure indices for the perturbed configuration.
-            b'OEFITSTN' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'failure indices strain????'],
+            b'OEFITSTN' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'failure indices strain'],
             b'OEFIT' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'failure indices'],  # failure indices
             b'OEF1X' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'element force at intermediate stations'],  # element forces at intermediate stations
+            b'OEF1XMC' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'element force at intermediate stations'],  # XMC variant of OEF1X; format-identical
             b'OEF1'  : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'element force/heat flux'],  # element forces or heat flux
             b'HOEF1' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'element heat flux'],  # element heat flux
 
@@ -863,8 +902,8 @@ class OP2_Scalar(OP2Common, FortranFormat):
             # strain energy density
             b'ONRGY'  : [reader_onr._read_onr1_3, reader_onr._read_onr1_4, 'strain energy density'],
             b'ONRGY1' : [reader_onr._read_onr1_3, reader_onr._read_onr1_4, 'strain energy density'],  # strain energy density
-            b'ONRGY2':  [reader_onr._read_onr2_3, reader_onr._read_onr1_4, 'strain energy density'],
-            #b'ONRGY2':  [self._table_passer, self._table_passer],
+            # not SORT2: element kinetic energy 1/2*phi^T*M*phi (PARAM,OUMU,YES)
+            b'ONRGY2':  [reader_onr._read_onr1_3, reader_onr._read_onr1_4, 'element kinetic energy (OUMU)'],
             #===========================================================
             # OES
             # stress
@@ -874,6 +913,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OES1X1' : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'linear/nonlinear stress'], # stress - nonlinear elements
             b'OES1'   : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'linear stress'], # stress - linear only
             b'OES1X'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'linear stress'], # element stresses at intermediate stations & nonlinear stresses
+            b'OES1XMC'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'linear stress'], # XMC variant of OES1X; format-identical
             b'OES1C'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'composite stress'], # stress - composite
             b'OESCP'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'nonlinear? stress'], # stress - nonlinear???
             b'OESRT'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'ply strength ratio'], # ply strength ratio
@@ -882,6 +922,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             # strain
             b'OSTR1' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'linear strain'],  # strain - autodesk/9zk6b5uuo.op2
             b'OSTR1X'  : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'isotropic linear strain'],  # strain - isotropic
+            b'OSTR1XMC'  : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'isotropic linear strain'],  # XMC variant of OSTR1X; format-identical
             b'OSTR1C'  : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'composite strain'],  # strain - composite
             b'OESTRCP' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'composite ply strain'],  # strain - composite ply
 
@@ -938,8 +979,8 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'ROUGV1'  : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'g-set relative U in CD frame'],  # relative OUG
             b'OPHSA'   : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'g-set displacement in CD frame'],  # Displacement table in SORT1
             b'OUXY1'   : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'h/d-set displacement in CD frame'],  # Displacements in SORT1 format for h-set or d-set.
-            b'OUGPC1'  : [reader_oug._read_ougpc1_3, reader_oug._read_ougpc_4, 'panel contributions'],  # panel contributions
-            b'OUGPC2'  : [reader_oug._read_ougpc2_3, reader_oug._read_ougpc_4, 'panel contributions'],  # panel contributions
+            b'OUGPC1'  : [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'panel contributions'],  # panel contributions
+            b'OUGPC2'  : [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'panel contributions'],  # panel contributions
             b'OUGF1' : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Acoustic pressures at microphone points'], # Acoustic pressures at microphone points in SORT1 format
             b'OUGF2' : [reader_oug._read_oug2_3, reader_oug._read_oug_4, 'Acoustic pressures at microphone points'], # Acoustic pressures at microphone points in SORT1 format
 
@@ -957,7 +998,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'DOSTR1' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'ABS/NRL/SRSS strain'], # strain
 
             # modal contribution
-            b'OUGMC1'  : [reader_oug._read_oug1_3, reader_oug._read_ougmc_4, 'NX 2019.2 modal contribution displacement'],  # displacement
+            b'OUGMC1'  : [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 modal contribution displacement'],  # displacement
             b'OQGMC1'  : [reader_oqg._read_oqg1_3, reader_oug._read_ougmc_4, 'NX 2019.2 modal contribution spc/mpc? force'],  # spc/mpc? force
             b'OESMC1'  : [reader_oes._read_oes1_3, reader_oes._read_oesmc_4, 'NX 2019.2 modal contribution stress'],  # stress
             b'OEFMC1'  : [reader_oef._read_oef1_3, reader_oef._read_oefmc_4, 'NX 2019.2 modal contribution force'],  # force
@@ -1002,6 +1043,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             #b'OBC1' : [self._read_obc1_3, self._read_obc1_4],
             b'OBC1' : [reader_obc.read_sort1_3, reader_obc.read_4, 'Contact pressures and tractions at grid points'],
             b'OBC2' : [self._nx_table_passer, self._table_passer, 'Contact pressures and tractions at grid points'], # Contact pressures and tractions at grid points.
+            # SOL 402 contact; only in a 64-bit OP2 (PARAM,OP2FMT,64), undocumented:
+            # OUG-like, numwide=5 (grid*10+device, -0.0, 0, 0, 0)
+            b'ODPBC1' : [self._nx_table_passer, self._table_passer, 'SOL 402 contact (undocumented)'],
 
             # Glue normal and tangential tractions at grid point in basic coordinate system
             b'OBG1': (reader_obg.read_sort1_3, reader_obg.read_4, 'Glue normal and tangential tractions at grid point in cid=0 frame'),
@@ -1115,11 +1159,11 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'ONMD' : [reader_onmd._read_onmd_3, reader_onmd._read_onmd_4, 'Normalized Mass Density'],
 
             ## Equivalent Radiated Power
-            b'OERP':    [self._table_passer, self._table_passer, 'Equivalent Radiated Power Output'],
+            b'OERP':    [reader_oac._read_oac_3, reader_oac._read_oac_4, 'Equivalent Radiated Power Output'],
             b'OERPDSN': [self._table_passer, self._table_passer, 'Equivalent Radiated Power Output; design response'],
             b'OERPM':   [self._table_passer, self._table_passer, 'Modal Participation Factors of Equivalent Radiated Power Output'], # 'MODAL PARTICIPATION FACTORS OF EQUIVALENT RADIATED POWER',
-            b'OERPEL1': [self._table_passer, self._table_passer, 'NX 2019.2 ERP design responses at element level; SORT1'],
-            b'OERPEL2': [self._table_passer, self._table_passer, 'NX 2019.2 ERP design responses at element level; SORT2'],
+            b'OERPEL1': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 ERP design responses at element level; SORT1'],
+            b'OERPEL2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 ERP design responses at element level; SORT2'],
 
             ## NX optimization
             b'ODELBGPD' : [self._nx_table_passer, self._table_passer, 'NX 2019.2 Shape optimization geometry changes'],
@@ -1182,27 +1226,27 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'ODAMGPFR': [self._table_passer, self._table_passer, 'NX 2019.2 Table of crack density for ply failure EUD model from SOL 401. Crack density at corner grids on the middle of plies. The values are unitless'],
 
             ## NX acoustics
-            b'OACCQ'    : [self._table_passer, self._table_passer, 'NX 2019.2 Acoustic coupling information; SORT1'],
+            b'OACCQ'    : [reader_oac._read_diagnostic_3, reader_oac._read_oaccq_4, 'NX 2019.2 Acoustic coupling information; SORT1'],
             b'OCCORF'   : [self._table_passer, self._table_passer, 'NX 2019.2 Output table of acoustic cross-correlation functions'],
-            b'OEFMXORD' : [self._table_passer, self._table_passer, 'NX 2019.2 Maximum frequency per element and element order contribution in SOL 108 FEMAO analysis'],
-            b'OACPERF'  : [self._table_passer, self._table_passer, 'NX 2019.2 Performance data indicating computation time per frequency in seconds and memory consumed in GB per frequency in FEMAO analysis'],
-            b'OACPWR2'  : [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
-            b'OAPPSD2'  : [self._table_passer, self._table_passer, 'NX 2019.2 Table of acoustic power for the PSD function; SORT2'],
-            b'OACPWRI2' : [self._table_passer, self._table_passer, 'NX 2019.2 Data block of incident acoustic power for FACES or GROUPs of 2D elements; SORT2'],
-            b'OACPWRT2' : [self._table_passer, self._table_passer, 'NX 2019.2 Data block of transmitted acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
-            b'OACTRLS2': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic transmission loss; SORT2'],
+            b'OEFMXORD' : [reader_oac._read_diagnostic_3, reader_oac._read_oefmxord_4, 'NX 2019.2 Maximum frequency per element and element order contribution in SOL 108 FEMAO analysis'],
+            b'OACPERF'  : [reader_oac._read_diagnostic_3, reader_oac._read_oacperf_4, 'NX 2019.2 Performance data indicating computation time per frequency in seconds and memory consumed in GB per frequency in FEMAO analysis'],
+            b'OACPWR2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
+            b'OAPPSD2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Table of acoustic power for the PSD function; SORT2'],
+            b'OACPWRI2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of incident acoustic power for FACES or GROUPs of 2D elements; SORT2'],
+            b'OACPWRT2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of transmitted acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
+            b'OACTRLS2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic transmission loss; SORT2'],
 
-            b'OACVELO1': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT1'],
-            b'OACVELO2': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT2'],
+            b'OACVELO1': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT1'],
+            b'OACVELO2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT2'],
 
-            b'OACINT1': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT1'],
-            b'OACINT2': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT2'],
+            b'OACINT1': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT1'],
+            b'OACINT2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT2'],
 
-            b'OUGRC1': [self._table_passer, self._table_passer, 'NX 2019.2 Table of reciprocal panel contributions; SORT1'],
-            b'OUGRC2': [self._table_passer, self._table_passer, 'NX 2019.2 Table of reciprocal panel contributions; SORT2'],
+            b'OUGRC1': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 Table of reciprocal panel contributions; SORT1'],
+            b'OUGRC2': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 Table of reciprocal panel contributions; SORT2'],
 
-            b'OUGGC1': [self._table_passer, self._table_passer, 'NX 2019.2 acoustic grid contribution; SORT1'],
-            b'OUGGC2': [self._table_passer, self._table_passer, 'NX 2019.2 acoustic grid contribution; SORT2'],
+            b'OUGGC1': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 acoustic grid contribution; SORT1'],
+            b'OUGGC2': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 acoustic grid contribution; SORT2'],
 
             # glue
             b'OTEMPP': [self._table_passer, self._table_passer, 'TOP/BOT/MID temperature'],
@@ -1250,8 +1294,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OUGATO2' : [reader_oug._read_oug2_3, reader_oug._read_oug_ato, 'g-set auto-correlation for U'],
             b'OUGCRM2' : [reader_oug._read_oug2_3, reader_oug._read_oug_crm, 'g-set cumulative RMS for U'],
             b'OUGPSD2' : [reader_oug._read_oug2_3, reader_oug._read_oug_psd, 'g-set PSD for U'],
-            b'OUGRMS2' : [self._table_passer, self._table_passer, 'g-set RMS for U'],  # buggy on isat random
-            b'OUGNO2'  : [self._table_passer, self._table_passer, 'g-set number of crossings for U'],  # buggy on isat random
+            # *RMS2/*NO2 tables are actually SORT1 (all nodes in 1 record, nid*10+device),
+            # so use the SORT1 table3 parser; the SORT2 one treats the nid as dt
+            b'OUGRMS2' : [reader_oug._read_oug1_3, reader_oug._read_oug_rms, 'g-set RMS for U'],
+            b'OUGNO2'  : [reader_oug._read_oug1_3, reader_oug._read_oug_no, 'g-set number of crossings for U'],
             #b'OUGRMS2' : [reader_oug._read_oug2_3, reader_oug._read_oug_rms],  # buggy on isat random
             #b'OUGNO2'  : [reader_oug._read_oug2_3, reader_oug._read_oug_no],  # buggy on isat random
 
@@ -1312,8 +1358,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OQGATO2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_4, 'g-set auto-correlation for spc/mpc force'],
             b'OQGCRM2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_4, 'g-set cumulative RMS for spc/mpc force'],
             b'OQGPSD2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_4, 'g-set PSD for spc/mpc force'],
-            b'OQGRMS2' : [self._table_passer, self._table_passer, 'g-set RMS for spc/mpc force'],  # buggy on isat random
-            b'OQGNO2'  : [self._table_passer, self._table_passer, 'g-set number of crossings for spc/mpc force'],  # buggy on isat random
+            # *RMS2/*NO2 are actually SORT1 (see OUGRMS2)
+            b'OQGRMS2' : [reader_oqg._read_oqg1_3, reader_oqg._read_oqg_4, 'g-set RMS for spc/mpc force'],
+            b'OQGNO2'  : [reader_oqg._read_oqg1_3, reader_oqg._read_oqg_4, 'g-set number of crossings for spc/mpc force'],
             #b'OQGRMS2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_4, 'g-set RMS for spc/mpc force'],  # buggy on isat random
             #b'OQGNO2'  : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_4, 'g-set number of crossings for spc/mpc force'],  # buggy on isat random
 
@@ -1331,8 +1378,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OQMATO2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_mpc_ato, 'g-set auto-correlation for mpc force'],
             b'OQMCRM2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_mpc_crm, 'g-set cumulative RMS for mpc force'],
             b'OQMPSD2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_mpc_psd, 'g-set PSD for mpc force'],
-            b'OQMRMS2' : [self._table_passer, self._table_passer, 'g-set RMS for mpc force'],  # buggy on isat random
-            b'OQMNO2'  : [self._table_passer, self._table_passer, 'g-set number of crossings for mpc force'],  # buggy on isat random
+            # *RMS2/*NO2 are actually SORT1 (see OUGRMS2)
+            b'OQMRMS2' : [reader_oqg._read_oqg1_3, reader_oqg._read_oqg_mpc_rms, 'g-set RMS for mpc force'],
+            b'OQMNO2'  : [reader_oqg._read_oqg1_3, reader_oqg._read_oqg_mpc_no, 'g-set number of crossings for mpc force'],
             #b'OQMRMS2' : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_mpc_rms, 'g-set RMS for mpc force'],  # buggy on isat random
             #b'OQMNO2'  : [reader_oqg._read_oqg2_3, reader_oqg._read_oqg_mpc_no, 'g-set number of crossings for mpc force'],  # buggy on isat random
 
@@ -1342,13 +1390,13 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OPRATO1' : [reader_opr._read_opr1_3, reader_opr._read_opr_ato, 'g-set auto-correlation for acoustic pressure'],
             b'OPRCRM1' : [reader_opr._read_opr1_3, reader_opr._read_opr_crm, 'g-set cumulative RMS for acoustic pressure'],
             b'OPRPSD1' : [reader_opr._read_opr1_3, reader_opr._read_opr_psd, 'g-set PSD for acoustic pressure'],
-            b'OPRRMS1' : [self._nx_table_passer, self._table_passer, 'g-set RMS for acoustic pressure'],
+            b'OPRRMS1' : [reader_opr._read_opr1_3, reader_opr._read_opr_rms, 'g-set RMS for acoustic pressure'],
             b'OPRNO1' : [reader_opr._read_opr1_3, reader_opr._read_opr_no, 'g-set number of crossings for acoustic pressure'],
 
             b'OPRATO2' : [reader_opr._read_opr2_3, reader_opr._read_opr_ato, 'g-set auto-correlation for acoustic pressure'],
             b'OPRCRM2' : [reader_opr._read_opr2_3, reader_opr._read_opr_crm, 'g-set cumulative RMS for acoustic pressure'],
             b'OPRPSD2' : [reader_opr._read_opr2_3, reader_opr._read_opr_psd, 'g-set PSD for acoustic pressure'],
-            b'OPRRMS2' : [self._nx_table_passer, self._table_passer, 'g-set RMS for acoustic pressure'],
+            b'OPRRMS2' : [reader_opr._read_opr2_3, reader_opr._read_opr_rms, 'g-set RMS for acoustic pressure'],
             b'OPRNO2' : [reader_opr._read_opr2_3, reader_opr._read_opr_no, 'g-set number of crossings for acoustic pressure'],
 
             # stress
@@ -1369,8 +1417,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OESPSD2' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'PSD for stress'],
             #b'OESRMS2' : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'RMS for stress'],  # buggy on isat random
             #b'OESNO2'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'number of crossings for stress'],  # buggy on isat random
-            b'OESRMS2' : [self._table_passer, self._table_passer, 'RMS for stress'],  # buggy on isat random
-            b'OESNO2'  : [self._table_passer, self._table_passer, 'number of crossings for stress'],  # buggy on isat random
+            # *RMS2/*NO2 are actually SORT1 (see OUGRMS2)
+            b'OESRMS2' : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'RMS for stress'],
+            b'OESNO2'  : [reader_oes._read_oes1_3, reader_oes._read_oes1_4, 'number of crossings for stress'],
 
             b'OESPSD2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'PSD for composite stress'],  # isat_random (nx)
             b'OSTPSD2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'PSD for composite strain'], # isat_random (nx)
@@ -1386,8 +1435,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OSTRATO2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'auto-correlation for strain'],
             b'OSTRCRM2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'cumulative RMS for strain'],
             b'OSTRPSD2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'PSD for composite strain'],
-            b'OSTRRMS2' : [self._table_passer, self._table_passer, 'RMS for composite strain'], # buggy on isat random
-            b'OSTRNO2' : [self._table_passer, self._table_passer, 'number of crossings for strain'],  # buggy on isat random
+            # *RMS2/*NO2 are actually SORT1 (see OUGRMS2)
+            b'OSTRRMS2' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'RMS for strain'],
+            b'OSTRNO2' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'number of crossings for strain'],
             #b'OSTRRMS2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'RMS for composite strain'], # buggy on isat random
             #b'OSTRNO2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'number of crossings for strain'],  # buggy on isat random
 
@@ -1404,8 +1454,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OEFATO2' : [reader_oef._read_oef2_3, reader_oef._read_oef2_4, 'auto-correlation for element force'],
             b'OEFCRM2' : [reader_oef._read_oef2_3, reader_oef._read_oef2_4, 'cumulative RMS for element force'],
             b'OEFPSD2' : [reader_oef._read_oef2_3, reader_oef._read_oef2_4, 'PSD for composite element force'],
-            b'OEFRMS2' : [self._table_passer, self._table_passer, 'RMS for element force'], # buggy on isat random
-            b'OEFNO2'  : [self._table_passer, self._table_passer, 'number of crossings for element force'],
+            # *RMS2/*NO2 are actually SORT1 (see OUGRMS2)
+            b'OEFRMS2' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'RMS for element force'],
+            b'OEFNO2'  : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'number of crossings for element force'],
             #b'OEFRMS2' : [reader_oef._read_oef2_3, reader_oef._read_oef2_4, 'number of crossings for element force'], # buggy on isat random
         }
 
@@ -1686,6 +1737,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             flag_data = data[(i+2)*xword:(i+3)*xword]
             flag = structi.unpack(flag_data)[0]
 
+            # -----------------------------
             # =1
             # 4 INT     I* =2
             # 4 REAL    RS* =3
@@ -1706,19 +1758,21 @@ class OP2_Scalar(OP2Common, FortranFormat):
             # =5 4 CMPLXS  CS*
             # =6 4 CMPLXD  CD
             # =7 4 LOGICAL LOGIC*
+            # -----------------------------
+
+            # Each entry is: name (2 words), flag (1 word), value
+            #   flag=1 int        1 word   -> 4 words total
+            #   flag=2 float      1 word   -> 4 words total
+            #   flag=3 8 bytes    2 words  -> 5 words total
+            #          either text ('YES     ', 'MN-MM   ') or a double
+            #          (e.g., K6ROT=100., WTMASS=.002588); the flag doesn't
+            #          say which, so we check if the bytes look like text
+            #   flag=5 2 floats   2 words  -> 5 words total (e.g., G123)
+            #   flag=7 logical    1 word   -> 4 words total
 
             if debug_param:  # pragma: no cover
                 print(f'word={word!r} flag={flag}')
-            #word = s8.unpack(word)[0]#.decode(self._encoding)
 
-            #if flag == 1:
-                #flag_str = 'int'
-            #elif flag == 2:
-                #flag_str = 'float'
-            #elif flag == 3:
-                #flag_str = 'str'
-
-            # the first two entries are typically trash, then we can get values
             if flag == 1:  # int
                 #self.show_data(data[i*xword:(i+4)*xword], types='isq', endian=None, force=False)
                 assert self.size in [4, 8], (key, self.size, flag)
@@ -1737,10 +1791,8 @@ class OP2_Scalar(OP2Common, FortranFormat):
                 #assert word in FLOAT_PARAMS_1, f'word={word}'
                 i += 4
 
-            elif flag == 3:  # float / string
+            elif flag == 3:  # 8 bytes: string or double
                 assert self.size in [4, 8], (key, self.size, flag)
-                #slot = data[(i+3)*xword:(i+4)*xword]
-                #i += 4
                 slot = data[(i+3)*xword:(i+5)*xword]
                 try:
                     bvalue, = structs8.unpack(slot)
@@ -1763,7 +1815,14 @@ class OP2_Scalar(OP2Common, FortranFormat):
                         else:
                             assert value.isalnum(), f'{key} = {value!r}'
                 except AssertionError:
-                    value, = structf.unpack(slot[4:])
+                    # not text, so it's a double (all 8 bytes);
+                    # e.g., PARAM,K6ROT,100. -> 00 00 00 00 00 00 59 40
+                    if self.size != 4:
+                        # no 64-bit examples of this yet
+                        raise NotImplementedError(
+                            f'PARAM {key} flag=3 numeric value for size={self.size}; '
+                            f'slot={slot!r}')
+                    value, = Struct(self._endian + b'd').unpack(slot)
                 values = [value]
 
                 if isinstance(value, str):
@@ -1917,8 +1976,11 @@ class OP2_Scalar(OP2Common, FortranFormat):
         self.op2_reader.load_as_h5 = load_as_h5
         if load_as_h5:
             h5_file = None
-            import h5py
-            self.h5_file = h5py.File(self.h5_filename, 'w')
+            from pyNastran.utils import h5_tables
+            # load_as_h5_filename: put the scratch file somewhere other than next to
+            # the op2 (default: <op2 base>.h5, overwritten)
+            h5_filename = getattr(self, 'load_as_h5_filename', None) or self.h5_filename
+            self.h5_file = h5_tables.File(h5_filename, 'w')
             self.op2_reader.h5_file = self.h5_file
 
         self._count = 0
@@ -2118,6 +2180,15 @@ class OP2_Scalar(OP2Common, FortranFormat):
 
         op2_reader = self.op2_reader
         self.table_count = defaultdict(int)
+        #if table_name.startswith(b'PVT'):
+        #     self.log.warning(f'{table_name} tell={self.n}')
+        #     ia = self.n
+        #else:
+        #    self.log.warning(f'{table_name} tell={self.n}')
+        #    bbb
+        #
+        #     op2_reader.show(700-12, types='ifs')
+        #     asdf
         while table_name is not None:
             self.table_count[table_name] += 1
             table_names.append(table_name)
@@ -2168,10 +2239,12 @@ class OP2_Scalar(OP2Common, FortranFormat):
                 read_matrix(op2_reader, table_name)
             elif table_name in RESULT_TABLES:
                 op2_reader.read_results_table()
-            elif self.skip_undefined_matrices:
-                read_matrix(op2_reader, table_name)
             elif table_name.strip() in self.additional_matrices:
                 read_matrix(op2_reader, table_name)
+            elif dispatch_unregistered_block(
+                op2_reader, table_name, allow_matrices=self.skip_undefined_matrices
+            ):
+                pass
             else:
                 #self.show(1000, types='ifsq')
                 msg = (
@@ -2203,6 +2276,17 @@ class OP2_Scalar(OP2Common, FortranFormat):
 
             table_name = op2_reader._read_table_name(last_table_name=table_name,
                                                      rewind=True, stop_on_failure=False)
+            #
+            # if table_name is not None and table_name.startswith(b'PVT'):
+            #      self.log.warning(f'{table_name} tell={self.n}')
+            #      ia = self.n
+            # else:
+            #     self.log.warning(f'{table_name} tell={self.n}')
+            #     ib = self.n
+                # ndata = ib - ia
+                # op2_reader._goto(ia)
+                # self.show(ndata)
+                # eee
 
     def set_additional_generalized_tables_to_read(self, tables: dict[bytes, Callable]) -> None:
         """
@@ -2408,10 +2492,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
         #self.show_data(data[:40], types='if')
 
         approach_code, tcode, int3, frame_id, int5, dof, float7, rms_value, float9, int10, stress_strain_flag = unpack(
-            self._endian + b'6i 3f 2i', data[:44])
+            self._endian + mapfmt(b'6i 3f 2i', self.size), data[:44 * self.factor])
         self.stress_strain_flag = stress_strain_flag
 
-        ints = np.frombuffer(data[:200], dtype=self.idtype)
+        ints = np.frombuffer(data[:200 * self.factor], dtype=self.idtype8)
         if ints[11:].max() > 0:
             self.log.warning(f'ints11 = {ints[11:].tolist()}')
 
@@ -2464,7 +2548,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         if self.read_mode == 1:
             return ndata
         #self.show_data(data[:100], types='ifs', endian=None)
-        data2 = np.frombuffer(data, dtype=self.fdtype)
+        data2 = np.frombuffer(data, dtype=self.fdtype8)
         ndata = len(data2)
         nfreqs = ndata // 2
         data2 = data2.reshape(nfreqs, 2)

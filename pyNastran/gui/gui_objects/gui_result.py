@@ -117,6 +117,10 @@ class GuiResultCommon:
     def get_fringe_vector_result(self, i: int, name: str) -> tuple[Any, Any]:  # pragma: no cover
         raise NotImplementedError(f'{self.class_name}.get_fringe_vector_result')
 
+    def get_labels(self, i: int, name: str) -> Optional[dict[int, str]]:
+        """string labels of an integer (categorical) result: {code: label}; None = numeric"""
+        return getattr(self, 'string_labels', None)
+
     def get_vector_size(self, i: int, name: str) -> int:
         """vector_size=1 is the default"""
         return 1
@@ -290,8 +294,6 @@ class GridPointForceResult(GuiResultCommon):
     def get_min_max(self, i: int, name: str) -> tuple[float, float]:
         return np.nan, np.nan
 
-    #def save_vtk_result(self, used_titles: set[str]) -> None:
-
     def __repr__(self) -> str:
         msg = '<GridPointForceResult>'
         return msg
@@ -303,7 +305,8 @@ class NormalResult(GuiResultCommon):
                  nlabels=2, labelsize=5, ncolors=2,
                  colormap: str='jet',
                  data_format: str='%.1f',
-                 uname: str='NormalResult'):
+                 uname: str='NormalResult',
+                 normals: Optional[np.ndarray]=None):
         """
         subcase_id : int
             the flag that points to self.subcases for a message
@@ -319,9 +322,19 @@ class NormalResult(GuiResultCommon):
             the type of data result (e.g. '%i', '%.2f', '%.3f')
         uname : str
             some unique name for ...
+        normals : (ncells, 3) float ndarray; default=None
+            the unit normal of each cell (same order as the grid cells);
+            non-shell cells are NaN or 0.0 and get no arrow.
+            None : only color the front (red) and back (blue) faces
+
+        Notes
+        -----
+        When normals is set, the GUI also draws a normal arrow at the
+        center of each shell (pointing out of the red/front face).
         """
         GuiResultCommon.__init__(self)
         self.scalar = None
+        self.normals = normals
         self.subcase_id = subcase_id
         self.title = title
         self.header = header
@@ -331,6 +344,10 @@ class NormalResult(GuiResultCommon):
         self.labelsize = labelsize
         self.ncolors = ncolors
         self.colormap = colormap
+        self.nlabels_default = nlabels
+        self.labelsize_default = labelsize
+        self.ncolors_default = ncolors
+        self.colormap_default = colormap
 
         self.title_default = self.title
         self.header_default = self.header
@@ -438,7 +455,8 @@ class NormalResult(GuiResultCommon):
         return self.title_default
 
     def get_default_nlabels_labelsize_ncolors_colormap(self, i: int, name: str):
-        return self.get_nlabels_labelsize_ncolors_colormap(i, name)
+        return (self.nlabels_default, self.labelsize_default,
+                self.ncolors_default, self.colormap_default)
 
     #------------
     # unmodifyable getters
@@ -474,11 +492,12 @@ class GuiResult(GuiResultCommon):
                  scalar: npt.NDArray[np.int_] | npt.NDArray[np.float64],
                  mask_value: Optional[int]=None, nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None, ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  data_map: Any=None,
                  data_format: Optional[str]=None,
                  scale_type: str='',
-                 uname: str='GuiResult'):
+                 uname: str='GuiResult',
+                 labels: Optional[dict[int, str]]=None):
         """
         Parameters
         ----------
@@ -500,9 +519,19 @@ class GuiResult(GuiResultCommon):
             ???
         uname : str
             some unique name for ...
+        labels : dict[int, str]; default=None
+            string (categorical) result: ``scalar`` holds integer codes and
+            labels[code] is the string shown in the legend and by the probe
+            (e.g. {1: 'steel', 2: 'aluminum'})
 
         """
         GuiResultCommon.__init__(self)
+        if labels is not None:
+            assert scalar.dtype.kind in 'iu', f'title={title!r}: labels need an int scalar; dtype={scalar.dtype}'
+            labels = {int(code): str(label) for code, label in labels.items()}
+            missing = sorted(set(np.unique(scalar).tolist()) - set(labels) - {mask_value})
+            assert len(missing) == 0, f'title={title!r}: codes {missing} have no label'
+        self.string_labels = labels
         self.scale_type = scale_type
         self.data_map = data_map
         self.subcase_id = subcase_id
@@ -528,6 +557,10 @@ class GuiResult(GuiResultCommon):
         self.labelsize = labelsize
         self.ncolors = ncolors
         self.colormap = colormap
+        self.nlabels_default = nlabels
+        self.labelsize_default = labelsize
+        self.ncolors_default = ncolors
+        self.colormap_default = colormap
 
         #print('title=%r data_type=%r' % (self.title, self.data_type))
         if self.data_type in INT_TYPES:
@@ -631,7 +664,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __rsub__(self, new):
         subcase_id, header, title, location = self._validate(new)
@@ -642,7 +675,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __sub__(self, new):
         return self.__add__(-new)
@@ -662,7 +695,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __mod__(self, new):
         subcase_id, header, title, location = self._validate(new)
@@ -676,7 +709,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __abs__(self):
         subcase_id, header, title, location = self._validate(self)
@@ -684,7 +717,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __rtruediv__(self, new):
         subcase_id, header, title, location = self._validate(new)
@@ -696,7 +729,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __truediv__(self, new):
         return self.__mul__(1. / new)
@@ -712,7 +745,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     #def __div__(self, new):
         #return self.__mul__(1. / new)
@@ -806,8 +839,8 @@ class GuiResult(GuiResultCommon):
         return self.title_default
 
     def get_default_nlabels_labelsize_ncolors_colormap(self, i: int, name: str):
-        # TODO: do this right
-        return self.get_nlabels_labelsize_ncolors_colormap(i, name)
+        return (self.nlabels_default, self.labelsize_default,
+                self.ncolors_default, self.colormap_default)
 
     #------------
     # unmodifyable getters
@@ -864,20 +897,6 @@ class GuiResult(GuiResultCommon):
             #phase = self.phase
         #return self.xyz, xyz
 
-    def save_vtk_result(self, icase: int, used_titles: set[str]):
-        titlei = f'icase={icase}; {self.title}'
-        if self.subcase_id > 0:
-            titlei = f'icase={icase}; {self.title}_subcase={self.subcase_id:d}'
-
-        from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk
-        vtk_array = numpy_to_vtk(self.scalar, deep=0, array_type=None)
-
-        #if i != 1:
-            #log.warning(f'duplicate GuiResult {titlei} because it is already used -> {title_out}')
-        titlei = check_title(titlei, used_titles)
-        vtk_array.SetName(titlei)
-        return vtk_array
-
     def __repr__(self) -> str:
         msg = 'GuiResult\n'
         msg += '    title=%r\n' % self.title
@@ -891,7 +910,7 @@ class GuiResultIDs(GuiResult):
                  ids: Any, scalar: Any,
                  mask_value: Optional[int]=None, nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None, ncolors: Optional[int]=None,
-                 colormap: str='jet', data_map: Any=None,
+                 colormap: str='', data_map: Any=None,
                  data_format: Optional[str]=None, uname: str='GuiResult'):
         """a GuiResult with node/element ids"""
         self.ids = ids

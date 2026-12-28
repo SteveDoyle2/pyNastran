@@ -1,560 +1,554 @@
-from __future__ import annotations
-"""
-Calculator
-
-+-----+-------------+
-|     |             |
-| Res |       Funcs |
-|     |             |
-+-----+-------------+
-"""
 """
 defines:
  - CalculatorWindow
 
-"""
-"""
-defines:
- - AnimationWindow
++-----------+-----------+------------------------------------+
+| Results   | Functions | Variables                          |
+| (tree)    | (list)    | +--------+-----------------------+ |
+|           |           | | Name   | Expression            | |
+| dbl-click | dbl-click | +--------+-----------------------+ |
+| -> r12    | -> sqrt(  | Name ______  Expression __________ |
+|           |           | [Save Variable] [New] [Delete]     |
+|           |           |                                    |
+|           |           | Expression:                        |
+|           |           | +--------------------------------+ |
+|           |           | | sqrt(r3**2 + r4**2)            | |
+|           |           | +--------------------------------+ |
+|           |           | Result Name ______  Constant at __ |
+|           |           | status                             |
+|           |           | [Preview] [Apply] [Close]          |
++-----------+-----------+------------------------------------+
 
+Double clicking a result/function/variable inserts it into the last
+active editor (the result expression or the variable expression).
+Double clicking a result inserts an alias of it (e.g., oxx = r12) with the
+active sidebar settings (derivation, transform, nodal combine, layers), so
+expressions read like math (sqrt(oxx**2 + oyy**2)).  The same case can be
+aliased with different settings (e.g., vm_max/vm_min).  Unused settings are
+ignored (e.g., a derivation on a displacement).
 """
-import os
-from typing import TYPE_CHECKING
+from __future__ import annotations
+import warnings
+from typing import Any, Optional, TYPE_CHECKING
 
-import numpy
-#np_funcs2 = []
-#np_linalg_funcs2 = []
-import scipy
-import scipy.interpolate
-
-from qtpy.QtCore import Qt
+import numpy as np
+from qtpy.QtCore import Qt, QEvent, QObject
 from qtpy.QtWidgets import (
-    QApplication, QLabel, QPushButton, QLineEdit,
-    #QWidget, QButtonGroup,
-    QGridLayout, QHBoxLayout, QVBoxLayout, QSpinBox, QDoubleSpinBox,
-    QCheckBox, QGroupBox, QComboBox, QFileDialog)
-from qtpy.compat import getexistingdirectory
+    QLabel, QPushButton, QLineEdit, QPlainTextEdit, QComboBox,
+    QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QListWidget, QListWidgetItem,
+    QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
+    QGridLayout, QHBoxLayout, QVBoxLayout, QSplitter, QWidget)
 
-from pyNastran.gui.menus.python_console import PythonConsoleWidget, PythonConsoleLayout
 from pyNastran.gui.utils.qt.pydialog import PyDialog
-from pyNastran.gui.utils.qt.qcombobox import set_combo_box_text, get_combo_box_text
-from pyNastran.gui.utils.qt.checks.qlineedit import (
-    check_int, check_float, check_name_str, check_path,
-    QLINEEDIT_ERROR)
-#from pyNastran.gui.utils.qt.dialogs import open_file_dialog
-from pyNastran.gui.menus.results_sidebar import ResultsWindow
-from pyNastran.gui.menus.results_sidebar_utils import (
-    get_cases_from_tree,  # build_pruned_tree
-)
-
+from pyNastran.gui.menus.calculator.calculator_utils import (
+    FUNCTION_DOCS, CONSTANTS, MODEL_VARIABLES, RESULT_REGEX, settings_to_str)
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.gui.main_window import MainWindow
+    from pyNastran.gui.menus.calculator.calculator_object import CalculatorObject
 
-IS_RESULTS_SELECTOR = True
+ROLE_INSERT = Qt.UserRole
+STATUS_OK = 'color: green;'
+STATUS_ERROR = 'color: red;'
+
+
 class CalculatorWindow(PyDialog):
     """
-    +-------------------+
-    | Animation         |
-    +-------------------------+
-    | icase   ______          |
-    | scale   ______  Default |
-    | time    ______  Default |
-    |                         |
-    | nframes ______  Default |
-    | resolu. ______  Default |
-    | Dir     ______  Browse  |
-    | iFrame  ______          |
-    |                         |
-    | Animations:             |
-    | o Scale, Phase, Time    |
-    |                         |
-    | x delete images         |
-    | x repeat                |  # TODO: change to an integer
-    | x make gif              |
-    |                         |
-    |      Step, RunAll       |
-    |         Close           |
-    +-------------------------+
-
-    TODO: add key-frame support
+    The Calculator menu: makes new fringe results from expressions of
+    existing results (r<icase>), model variables and user variables.
     """
-    def __init__(self, data,
-                 win_parent=None, modules_form=None,
-                 fringe_cases=None,
-                 is_gui_parent: bool=False):
+    def __init__(self, data: dict[str, Any], calculator_obj: CalculatorObject,
+                 win_parent=None):
         PyDialog.__init__(self, data, win_parent)
-
-        # is the parent the gui?
-        self.is_gui_parent = False
-        self.module_map = modules_form[0]
-        self.modules_form = modules_form[1]
-        assert isinstance(self.module_map, dict), self.module_map
-        assert isinstance(self.modules_form, list), self.modules_form
-        self.fringe_cases = fringe_cases
+        self.calculator_obj = calculator_obj
         self.set_font_size(data['font_size'])
-        self.istep = 0
-        self._animate_type = 'time'
-
-        self._updated_animation = False
-        self._active_deformation = 0.
-        self._icase_fringe = data['icase_fringe']
-        self._icase_disp = data['icase_disp']
-        self._icase_vector = data['icase_vector']
-
-        self._default_title = data['title']
-        self._default_time = data['time']
-        self._default_fps = data['frames/sec']
-        self._default_resolution = data['resolution']
-
-        self._scale = data['scale']
-        self._default_scale = data['default_scale']
-        self._default_is_scale = data['is_scale']
-
-        self._arrow_scale = data['arrow_scale']
-        self._default_arrow_scale = data['default_arrow_scale']
-
-        self._phase = data['phase']
-        self._default_phase = data['default_phase']
-
-        self._default_dirname = data['dirname']
-        self._default_gif_name = os.path.join(self._default_dirname, data['title'] + '.gif')
-
-        self.animation_types = [
-            'Animate Scale',
-        ]
-            #'Animate Phase',
-            #'Animate Time',
-            #'Animate Frequency Sweep'
-        #]
-
         self.setWindowTitle('Calculator')
-        self.create_widgets()
+
+        # where double-clicked items get inserted
+        self._insert_target: QLineEdit | QPlainTextEdit = None
+        # the variable being edited (None -> a new variable)
+        self._edit_variable_name: Optional[str] = None
+        # the settings of the alias being edited
+        self._edit_settings: dict[str, Any] = {}
+
+        self.create_widgets(data)
         self.create_layout()
         self.set_connections()
+        self.update_results(data['form'])
+        self.update_variables()
+        self._set_edit_settings(None)
+        self._insert_target = self.expression_edit
 
-        self.is_gui = False
-        self.gui = None  # type: MainWindow
-        if hasattr(self.win_parent, '_updated_legend'):
-            self.win_parent.is_animate_open = True
-            self.is_gui = True
-            self.gui = self.win_parent.win_parent
-
-        icase_max = 1000
-        if is_gui_parent:
-            self.is_gui = True
-            self.gui = self.win_parent
-            icase_max = max(self.gui.result_cases)  # TODO: update 1000
-
-        #self.icase_fringe_edit.setRange(0, icase_max)
-        #self.icase_disp_edit.setRange(1, icase_max)
-        #self.icase_vector_edit.setRange(1, icase_max)
-
-
-    def create_widgets(self):
+    #---------------------------------------------------------------------------
+    def create_widgets(self, data: dict[str, Any]) -> None:
         """creates the menu objects"""
-        self.code_window = PythonConsoleLayout(self)
-        #widget = QWidget(self)
-        #horizontal_vertical_group = QButtonGroup(widget)
-        #horizontal_vertical_group.addButton(self.animate_scale_radio)
-        #horizontal_vertical_group.addButton(self.animate_phase_radio)
-        #horizontal_vertical_group.addButton(self.animate_time_radio)
-        #horizontal_vertical_group.addButton(self.animate_freq_sweeep_radio)
+        self.results_label = QLabel('Results (r<icase>):')
+        self.results_tree = QTreeWidget()
+        self.results_tree.setHeaderLabels(['Result', 'Case', 'Alias'])
+        self.results_tree.setToolTip('double click to insert the result '
+                                     '(its alias if it has one; otherwise r<icase>)')
+        self.alias_button = QPushButton('Alias Selected Result')
+        self.alias_button.setToolTip(
+            'name the selected result (e.g., oxx = r12), so expressions read\n'
+            'like math: sqrt(oxx**2 + oyy**2); rename it in the variables editor')
 
-        # bottom buttons
-        self.cancel_button = QPushButton("Close")
+        self.functions_label = QLabel('Functions && Variables:')
+        self.functions_list = QListWidget()
+        self.functions_list.setToolTip('double click to insert')
+        self._fill_functions_list()
 
-    def set_connections(self):
-        """creates the actions for the menu"""
-        self.cancel_button.clicked.connect(self.on_cancel)
+        # variables
+        self.variables_label = QLabel('User Variables:')
+        self.variables_table = QTableWidget(0, 2)
+        self.variables_table.setHorizontalHeaderLabels(['Name', 'Definition'])
+        self.variables_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.variables_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.variables_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.variables_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.variables_table.verticalHeader().setVisible(False)
+        self.variables_table.setToolTip('select to edit; double click to insert the name')
 
-    def on_default_title(self):
-        """sets the default gif name"""
-        self.gif_edit.setText(self._default_title + '.gif')
+        self.variable_name_label = QLabel('Name:')
+        self.variable_name_edit = QLineEdit()
+        self.variable_name_edit.setPlaceholderText('e.g., vm')
+        self.variable_expression_label = QLabel('Expression:')
+        self.variable_expression_edit = QLineEdit()
+        self.variable_expression_edit.setPlaceholderText(
+            'e.g., sqrt(oxx**2 + oyy**2), or r12 for a result alias')
+        self.variable_expression_edit.setToolTip(
+            'an expression, or r<icase> to alias a result with the settings below')
+        self.settings_label = QLabel('Settings:')
+        self.settings_value_label = QLabel('')
+        self.settings_value_label.setWordWrap(True)
+        self.settings_value_label.setToolTip(
+            'the sidebar settings (derivation, transform, nodal combine, layers)\n'
+            'an alias reads its result with; unused settings are ignored')
+        self.use_active_settings_button = QPushButton('Use Active Settings')
+        self.use_active_settings_button.setToolTip(
+            "use the sidebar's active settings for this alias\n"
+            '(show the result with the settings you want first)')
+        self.save_variable_button = QPushButton('Save Variable')
+        self.new_variable_button = QPushButton('New')
+        self.delete_variable_button = QPushButton('Delete')
+        self.delete_variable_button.setEnabled(False)
 
-    def create_layout(self):
+        # result expression
+        self.expression_label = QLabel('Result Expression:')
+        self.expression_edit = QPlainTextEdit()
+        self.expression_edit.setPlainText(data['expression'])
+        self.expression_edit.setPlaceholderText(
+            'e.g., sqrt(oxx**2 + oyy**2)\n'
+            'or several lines:\n'
+            '  a = oxx ** 2\n'
+            '  sqrt(a + oyy ** 2)')
+
+        self.name_label = QLabel('Result Name:')
+        self.name_edit = QLineEdit(data['name'])
+        self.location_label = QLabel('Constant at:')
+        self.location_pulldown = QComboBox()
+        self.location_pulldown.addItems(['node', 'centroid'])
+        self.location_pulldown.setToolTip(
+            'the location of a result that only uses constants '
+            '(otherwise, the location of the inputs is used)')
+
+        self.status_label = QLabel('')
+        self.status_label.setWordWrap(True)
+
+        self.preview_button = QPushButton('Preview')
+        self.apply_button = QPushButton('Apply')
+        self.close_button = QPushButton('Close')
+
+    def _fill_functions_list(self) -> None:
+        """fills the functions/variables list"""
+        def add_header(text: str) -> None:
+            item = QListWidgetItem(text)
+            font = item.font()
+            font.setBold(True)
+            item.setFont(font)
+            item.setFlags(Qt.NoItemFlags)
+            self.functions_list.addItem(item)
+
+        def add_item(text: str, insert: str, tooltip: str) -> None:
+            item = QListWidgetItem(text)
+            item.setData(ROLE_INSERT, insert)
+            item.setToolTip(tooltip)
+            self.functions_list.addItem(item)
+
+        add_header('Model Variables')
+        for name, (location, doc) in MODEL_VARIABLES.items():
+            add_item(f'  {name}', name, f'{doc} ({location})')
+        add_header('Constants')
+        for name in CONSTANTS:
+            add_item(f'  {name}', name, f'{name} = {CONSTANTS[name]}')
+        add_header('Functions')
+        for name, (unused_func, doc) in FUNCTION_DOCS.items():
+            add_item(f'  {name}()', f'{name}(', doc)
+
+    def create_layout(self) -> None:
         """displays the menu objects"""
-        #----------
-        # bottom buttons
-        ok_cancel_box = QHBoxLayout()
-        ok_cancel_box.addWidget(self.cancel_button)
+        vbox_results = QVBoxLayout()
+        vbox_results.addWidget(self.results_label)
+        vbox_results.addWidget(self.results_tree)
+        vbox_results.addWidget(self.alias_button)
 
-        label = QLabel('Python Console:')
+        vbox_functions = QVBoxLayout()
+        vbox_functions.addWidget(self.functions_label)
+        vbox_functions.addWidget(self.functions_list)
 
-        vbox = QVBoxLayout()
-        #vbox.addWidget(self.code_window)
-        vbox.addWidget(label)
-        vbox.addLayout(self.code_window)
-        vbox.addStretch()
-        vbox.addLayout(ok_cancel_box)
+        grid_variable = QGridLayout()
+        grid_variable.addWidget(self.variable_name_label, 0, 0)
+        grid_variable.addWidget(self.variable_name_edit, 0, 1)
+        grid_variable.addWidget(self.variable_expression_label, 1, 0)
+        grid_variable.addWidget(self.variable_expression_edit, 1, 1)
+        grid_variable.addWidget(self.settings_label, 2, 0)
+        grid_variable.addWidget(self.settings_value_label, 2, 1)
+        hbox_variable_buttons = QHBoxLayout()
+        hbox_variable_buttons.addWidget(self.save_variable_button)
+        hbox_variable_buttons.addWidget(self.new_variable_button)
+        hbox_variable_buttons.addWidget(self.delete_variable_button)
+        hbox_variable_buttons.addWidget(self.use_active_settings_button)
 
-        if IS_RESULTS_SELECTOR and self.fringe_cases:
-            cases = get_cases_from_tree(self.modules_form)
-            parent = self
-            name = 'modules'
-            data = self.modules_form
-            choices = cases
-            def on_print(icase):
-                module, func_str = self.module_map[icase]
-                func = getattr(module, func_str)
-                print(func.__doc__)
-                print('-------------------------------')
-                print(f'on_print(icase={icase}) -> {func_str}')
-                try:
+        grid_name = QGridLayout()
+        grid_name.addWidget(self.name_label, 0, 0)
+        grid_name.addWidget(self.name_edit, 0, 1)
+        grid_name.addWidget(self.location_label, 0, 2)
+        grid_name.addWidget(self.location_pulldown, 0, 3)
 
-                    args = func.__code__.co_varnames
-                    #('x', 'y')
-                    arg_word = [', '.join(args)]
-                    word = f'{module.__name__}.{func_str}({arg_word})'
-                    self.code_window.enter_data.add(word)
-                    #print(f'on_print(icase={icase}) -> {outi}')
-                except AttributeError:
-                    word = f'{module.__name__}.{func_str}()'
-                    self.code_window.enter_data.add(word)
+        hbox_buttons = QHBoxLayout()
+        hbox_buttons.addWidget(self.preview_button)
+        hbox_buttons.addWidget(self.apply_button)
+        hbox_buttons.addStretch()
+        hbox_buttons.addWidget(self.close_button)
 
+        vbox_main = QVBoxLayout()
+        vbox_main.addWidget(self.variables_label)
+        vbox_main.addWidget(self.variables_table)
+        vbox_main.addLayout(grid_variable)
+        vbox_main.addLayout(hbox_variable_buttons)
+        vbox_main.addWidget(self.expression_label)
+        vbox_main.addWidget(self.expression_edit)
+        vbox_main.addLayout(grid_name)
+        vbox_main.addWidget(self.status_label)
+        vbox_main.addLayout(hbox_buttons)
 
-            module_actions = [
-                ## (right_click_msg, callback, validate?)
-                ##('Clear Results...', self.on_clear_results, False),
-                ##('Apply Results to Fringe...', 'fringe', self.on_fringe, True),
-                ##('Apply Results to Displacement...', self.on_disp, True),
-                ##('Apply Results to Vector...', self.on_vector, True),
-                ('Print...', on_print, True),
-                #('Modify...', on_modify, True),
-            ]
-            def on_add(icase):
-                pass
-            results_actions = [
-                ## (right_click_msg, callback, validate?)
-                ##('Clear Results...', self.on_clear_results, False),
-                ##('Apply Results to Fringe...', 'fringe', self.on_fringe, True),
-                ##('Apply Results to Displacement...', self.on_disp, True),
-                ##('Apply Results to Vector...', self.on_vector, True),
-                ('Add...', on_add, True),
-            ]
+        splitter = QSplitter()
+        for layout in (vbox_results, vbox_functions, vbox_main):
+            widget = QWidget()
+            widget.setLayout(layout)
+            splitter.addWidget(widget)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 3)
 
-            self.modules_widget = ResultsWindow(
-                parent, name, data, choices,
-                is_single_select=True,
-                left_click_callback=None,
-                right_click_actions=module_actions,
-                include_export_case=False,
-                include_clear=False,
-                include_delete=False)
-            #---------------
-            cases = get_cases_from_tree(self.fringe_cases)
-            parent = self
-            name = 'main'
-            data = self.fringe_cases
-            choices = cases
-            self.results_widget = ResultsWindow(
-                parent, name, data, choices,
-                is_single_select=True,
-                left_click_callback=None,
-                right_click_actions=results_actions,
-                #include_export_case=True,
-                #include_delete=True,
-                include_clear=False, include_delete=False)
-            #-----------------------------------------------------------------------------
-            vbox_modules = QVBoxLayout()
-            results_widget_label = QLabel('Modules:')
-            vbox_modules.addWidget(results_widget_label)
-            vbox_modules.addWidget(self.modules_widget)
+        hbox = QHBoxLayout()
+        hbox.addWidget(splitter)
+        self.setLayout(hbox)
+        self.resize(1100, 500)
 
-            vbox_results = QVBoxLayout()
-            results_widget_label = QLabel('Results:')
-            vbox_results.addWidget(results_widget_label)
-            vbox_results.addWidget(self.results_widget)
-            hbox_main = QHBoxLayout()
-            hbox_main.addLayout(vbox_modules)
-            hbox_main.addLayout(vbox)
-            hbox_main.addLayout(vbox_results)
-            self.setLayout(hbox_main)
+    def set_connections(self) -> None:
+        """creates the actions for the menu"""
+        self.results_tree.itemDoubleClicked.connect(self.on_result_double_clicked)
+        self.alias_button.clicked.connect(self.on_alias_result)
+        self.functions_list.itemDoubleClicked.connect(self.on_function_double_clicked)
+        self.variables_table.itemSelectionChanged.connect(self.on_variable_selected)
+        self.variables_table.cellDoubleClicked.connect(self.on_variable_double_clicked)
+        self.save_variable_button.clicked.connect(self.on_save_variable)
+        self.new_variable_button.clicked.connect(self.on_new_variable)
+        self.delete_variable_button.clicked.connect(self.on_delete_variable)
+        self.use_active_settings_button.clicked.connect(self.on_use_active_settings)
+        self.preview_button.clicked.connect(self.on_preview)
+        self.apply_button.clicked.connect(self.on_apply)
+        self.close_button.clicked.connect(self.on_close)
+
+        # track the last focused editor (for inserting)
+        self.expression_edit.installEventFilter(self)
+        self.variable_expression_edit.installEventFilter(self)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """remembers the last focused editor"""
+        if event.type() == QEvent.FocusIn and obj in (self.expression_edit,
+                                                      self.variable_expression_edit):
+            self._insert_target = obj
+        return super().eventFilter(obj, event)
+
+    #---------------------------------------------------------------------------
+    def update_results(self, form: Optional[list]=None) -> None:
+        """fills the results tree from the sidebar form"""
+        if form is None:
+            form = self.calculator_obj.gui.get_form()
+        self.results_tree.clear()
+        _add_form_items(self.results_tree.invisibleRootItem(), form)
+        self.results_tree.expandToDepth(0)
+        self.update_aliases()
+        self.results_tree.resizeColumnToContents(0)
+
+    def update_aliases(self) -> None:
+        """fills the Alias column of the results tree"""
+        case_aliases = self.calculator_obj.get_case_aliases()
+        iterator = QTreeWidgetItemIterator(self.results_tree)
+        while iterator.value():
+            item = iterator.value()
+            icase = item.data(0, ROLE_INSERT)
+            if icase is not None:
+                item.setText(2, ', '.join(case_aliases.get(icase, [])))
+            iterator += 1
+
+    def update_variables(self) -> None:
+        """fills the variables table (aliases, then variables)"""
+        rows = [(name, str(alias)) for name, alias in self.calculator_obj.aliases.items()]
+        rows += list(self.calculator_obj.user_variables.items())
+        self.variables_table.blockSignals(True)
+        self.variables_table.setRowCount(len(rows))
+        irow_selected = -1
+        for irow, (name, definition) in enumerate(rows):
+            self.variables_table.setItem(irow, 0, QTableWidgetItem(name))
+            self.variables_table.setItem(irow, 1, QTableWidgetItem(definition))
+            if name == self._edit_variable_name:
+                irow_selected = irow
+        self.variables_table.clearSelection()
+        if irow_selected >= 0:
+            self.variables_table.selectRow(irow_selected)
+        self.variables_table.blockSignals(False)
+        self.delete_variable_button.setEnabled(irow_selected >= 0)
+        self.update_aliases()
+
+    def insert_text(self, text: str) -> None:
+        """inserts text into the last active editor"""
+        target = self._insert_target
+        if target is None:
+            target = self.expression_edit
+        if isinstance(target, QLineEdit):
+            target.insert(text)
         else:
-            self.setLayout(vbox)
+            target.insertPlainText(text)
+        target.setFocus()
 
-    #def on_fringe(self, icase):
-        #"""sets the icase fringe"""
-        #pass
+    def set_status(self, msg: str, is_error: bool=False) -> None:
+        """shows a message below the expression"""
+        self.status_label.setText(msg)
+        self.status_label.setStyleSheet(STATUS_ERROR if is_error else STATUS_OK)
 
-    #def on_disp(self, icase):
-        #"""sets the icase disp"""
-        #pass
+    #---------------------------------------------------------------------------
+    def on_result_double_clicked(self, item: QTreeWidgetItem, unused_column: int) -> None:
+        """
+        inserts an alias of the result with the active sidebar settings
+        (reusing an alias with the same case/settings)
+        """
+        icase = item.data(0, ROLE_INSERT)
+        if icase is None:
+            return
+        try:
+            alias = self.calculator_obj.add_alias(icase)
+        except ValueError as error:
+            self.set_status(str(error), is_error=True)
+            return
+        self.update_variables()
+        self.insert_text(alias)
+        self.set_status(f'{alias} = {self.calculator_obj.aliases[alias]}')
 
-    #def on_vector(self, icase):
-        #"""sets the icase vector"""
-        #pass
+    def on_alias_result(self) -> bool:
+        """
+        Aliases the selected result with the active sidebar settings and a
+        name from its label (e.g., 'Max Principal' -> max_principal), and
+        loads it into the variable editor, so it can be renamed.
+        """
+        items = self.results_tree.selectedItems()
+        icase = items[0].data(0, ROLE_INSERT) if items else None
+        if icase is None:
+            self.set_status('select a result to alias', is_error=True)
+            return False
+        try:
+            alias = self.calculator_obj.add_alias(icase)
+        except ValueError as error:
+            self.set_status(str(error), is_error=True)
+            return False
+        self._edit_variable_name = alias
+        self.update_variables()
+        self.on_variable_selected()
+        self.variable_name_edit.setFocus()
+        self.variable_name_edit.selectAll()
+        self.set_status(f'{alias} = {self.calculator_obj.aliases[alias]}; '
+                        'rename it and click Update Variable')
+        return True
 
-    #def on_clear_results(self):
-        #"""sink for the right click menu"""
-        #pass
+    def on_function_double_clicked(self, item: QListWidgetItem) -> None:
+        """inserts a function/variable"""
+        text = item.data(ROLE_INSERT)
+        if text:
+            self.insert_text(text)
 
-    def _on_execute_python_button(self, clear=False):
-        pass
+    def on_variable_double_clicked(self, irow: int, unused_column: int) -> None:
+        """inserts the variable name into the result expression"""
+        name = self.variables_table.item(irow, 0).text()
+        self._insert_target = self.expression_edit
+        self.insert_text(name)
 
-    def on_validate(self, wipe=False):
-        """checks to see if the input is valid"""
-        # requires no special validation
-        icase_fringe, flag0 = check_int(self.icase_fringe_edit)
-        icase_disp, unused_flaga = check_int(self.icase_disp_edit)
-        icase_vector, unused_flagb = check_int(self.icase_vector_edit)
-        #icase_disp = self._icase_disp
-        #icase_vector = self._icase_vector
-
-        scale, flag1 = check_float(self.scale_edit)
-        time, flag2 = check_float(self.time_edit)
-        fps, flag3 = check_float(self.fps_edit)
-
-        min_value = max_value = None
-        flag4 = flag5 = True
-        if self.min_value_edit.isEnabled():
-            min_value, flag4 = check_float(self.min_value_edit)
-        if self.max_value_edit.isEnabled():
-            max_value, flag5 = check_float(self.max_value_edit)
-
-        if wipe:
-            animate_in_gui = False
-            scale = 0.
-            flag1 = True
+    def on_variable_selected(self) -> None:
+        """loads the selected variable/alias into the editor"""
+        rows = self.variables_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        irow = rows[0].row()
+        name = self.variables_table.item(irow, 0).text()
+        alias = self.calculator_obj.aliases.get(name)
+        self._edit_variable_name = name
+        self.variable_name_edit.setText(name)
+        if alias is None:
+            self.variable_expression_edit.setText(self.calculator_obj.user_variables[name])
+            self._set_edit_settings(None)
         else:
-            animate_in_gui = self.animate_in_gui_checkbox.isChecked()
-            if scale == 0.0:
-                self.scale_edit.setStyleSheet(QLINEEDIT_ERROR)
-                flag1 = False
+            self.variable_expression_edit.setText(f'r{alias.icase}')
+            self._set_edit_settings(alias.settings)
+        self.delete_variable_button.setEnabled(True)
+        self.save_variable_button.setText('Update Variable')
 
-        if animate_in_gui or wipe:
-            passed = all([flag0, flag1, flag2, flag3, flag4, flag5])
-            magnify, output_dir, gifbase = None, None, None
+    def _set_edit_settings(self, settings: Optional[dict[str, Any]]) -> None:
+        """shows the settings of the edited alias (None -> not an alias)"""
+        self._edit_settings = {} if settings is None else dict(settings)
+        if settings is None:
+            text = '(an alias is r<icase>; it uses the active settings)'
         else:
-            magnify, flag6 = check_int(self.resolution_edit)
-            output_dir, flag7 = check_path(self.browse_folder_edit)
-            gifbase, flag8 = check_name_str(self.gif_edit)
-            passed = all([flag0, flag1, flag2, flag3, flag4, flag5, flag6, flag7, flag8])
-        return passed, (icase_fringe, icase_disp, icase_vector, scale, time, fps, animate_in_gui,
-                        magnify, output_dir, gifbase, min_value, max_value)
+            text = settings_to_str(settings) or 'default'
+        self.settings_value_label.setText(text)
 
-    #def on_ok(self):
-        #"""click the OK button"""
-        #passed = self.on_apply()
-        #if passed:
-            #self.win_parent._animation_window_shown = False
-            #self.close()
-            ##self.destroy()
+    def on_use_active_settings(self) -> None:
+        """uses the active sidebar settings for the edited alias"""
+        name = self._edit_variable_name
+        alias = self.calculator_obj.aliases.get(name)
+        icase = alias.icase if alias is not None else None
+        settings = self.calculator_obj.get_active_settings(icase)
+        self._edit_settings = settings
+        self.settings_value_label.setText(
+            (settings_to_str(settings) or 'default') + ' (click Update Variable)')
 
-    def on_cancel(self):
-        """click the Cancel button"""
+    def on_new_variable(self) -> None:
+        """clears the editor to create a new variable"""
+        self._edit_variable_name = None
+        self.variable_name_edit.clear()
+        self.variable_expression_edit.clear()
+        self._set_edit_settings(None)
+        self.variables_table.clearSelection()
+        self.delete_variable_button.setEnabled(False)
+        self.save_variable_button.setText('Save Variable')
+        self.variable_name_edit.setFocus()
+
+    def on_save_variable(self) -> bool:
+        """
+        creates/updates a variable; a definition of r<icase> is a result
+        alias (with the edited settings or, for a new one, the active ones)
+        """
+        calc = self.calculator_obj
+        name = self.variable_name_edit.text().strip()
+        expression = self.variable_expression_edit.text().strip()
+        old_name = self._edit_variable_name
+        was_alias = old_name in calc.aliases
+        match = RESULT_REGEX.match(expression)
+        # for undoing a variable <-> alias conversion that fails
+        old_aliases = dict(calc.aliases)
+        old_variables = dict(calc.user_variables)
+        try:
+            if match:
+                icase = int(match.group(1))
+                settings = self._edit_settings if was_alias else calc.get_active_settings(icase)
+                if old_name is not None and not was_alias:
+                    # variable -> alias
+                    calc.delete_variable(old_name)
+                    old_name = None
+                calc.set_alias(name, icase, settings=settings, old_name=old_name)
+            else:
+                if was_alias:
+                    # alias -> variable
+                    calc.delete_variable(old_name)
+                    old_name = None
+                calc.set_variable(name, expression, old_name=old_name)
+            value, location = calc.evaluate_variable(name)
+        except ValueError as error:
+            calc.aliases = old_aliases
+            calc.user_variables = old_variables
+            self.set_status(str(error), is_error=True)
+            return False
+        self._edit_variable_name = name
+        self.update_variables()
+        self.on_variable_selected()
+        definition = calc.aliases[name] if name in calc.aliases else calc.user_variables[name]
+        self.set_status(f'{name} = {definition}: {_describe(value, location)}')
+        return True
+
+    def on_delete_variable(self) -> bool:
+        """deletes the selected variable"""
+        name = self._edit_variable_name
+        if name is None:
+            return False
+        try:
+            self.calculator_obj.delete_variable(name)
+        except ValueError as error:
+            self.set_status(str(error), is_error=True)
+            return False
+        self.on_new_variable()
+        self.update_variables()
+        self.set_status(f'variable {name!r} deleted')
+        return True
+
+    def on_preview(self) -> bool:
+        """evaluates the expression without adding a result"""
+        expression = self.expression_edit.toPlainText()
+        location = self.location_pulldown.currentText()
+        try:
+            scalar, location = self.calculator_obj.preview(expression, default_location=location)
+        except ValueError as error:
+            self.set_status(str(error), is_error=True)
+            return False
+        self.set_status(_describe(scalar, location))
+        return True
+
+    def on_apply(self) -> bool:
+        """adds the result to the Calculator folder of the Results sidebar"""
+        expression = self.expression_edit.toPlainText()
+        name = self.name_edit.text()
+        location = self.location_pulldown.currentText()
+        try:
+            icase = self.calculator_obj.calculate(expression, name, default_location=location)
+        except ValueError as error:
+            self.set_status(str(error), is_error=True)
+            return False
+        self.update_results()
+        self.set_status(f'added {name.strip()!r} as r{icase}')
+        return True
+
+    def on_close(self) -> None:
+        """closes the menu"""
         self.out_data['close'] = True
         self.close()
 
+    on_cancel = on_close
 
-def enable_disable_objects(qt_objects, enable=True):
-    for obj in qt_objects:
-        obj.setEnabled(enable)
-
-
-def load_module_functions(module, func_list, exclusion_set):
-    for func in dir(module):
-        skip = (
-            func.startswith('_') or
-            func.endswith('_') or
-            func.upper() == func or
-            func.endswith(('Warning', 'Error')) or
-            func in exclusion_set)
-        if skip:
-            continue
-        func_list.append(func)
+    def closeEvent(self, event) -> None:
+        """tells the object the menu is closed"""
+        self.calculator_obj.on_calculator_window_closed()
+        super().closeEvent(event)
 
 
-def main(): # pragma: no cover
-    """test example for CalculatorWindow"""
-    # kills the program when you hit Cntl+C from the command line
-    # doesn't save the current state as presumably there's been an error
-    import signal
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-
-
-    import sys
-    # Someone is launching this directly
-    # Create the QApplication
-    app = QApplication(sys.argv)
-    #The Main window
-
-    #from pyNastran.gui.menus.legend.animation import AnimationWindow
-    data2 = {
-        'font_size': 8,
-        'icase_fringe': 1,
-        'icase_disp': 2,
-        'icase_vector': 3,
-
-        'title': 'cat',
-        'time': 2,
-        'frames/sec': 30,
-        'resolution': 1,
-        'iframe': 0,
-        'is_scale': False,
-        'dirname': os.getcwd(),
-        'scale': 2.0,
-        'default_scale': 10,
-
-        'arrow_scale': 3.0,
-        'default_arrow_scale': 30,
-
-        #'phase': 0.,
-        'phase': None,
-        'default_phase': 120.,
-        #'default_phase': None,
-
-        #'start_time': 0.,
-        #'end_time': 0.,
-        'default_time': 0.,
-        'icase_start': 10,
-        'icase_delta': 3,
-        'stress_min': 0.,
-        'stress_max': 1000.,
-    }
-    data2['phase'] = 0.  # uncomment for phase
-
-    form = [
-        ['Geometry', None, [
-            ('NodeID', 0, []),
-            ('ElementID', 1, []),
-            ('PropertyID', 2, []),
-            ('MaterialID', 3, []),
-            ('E', 4, []),
-            ('Element Checks', None, [
-                ('ElementDim', 5, []),
-                ('Min Edge Length', 6, []),
-                ('Min Interior Angle', 7, []),
-                ('Max Interior Angle', 8, [])],
-            ),],
-        ],
-    ]
-    np_funcs = []
-    #np_linalg_funcs = []
-
-    modules = [
-        ('numpy', numpy, [], []),
-        ('numpy.linalg', numpy.linalg, [], []),
-        ('scipy', scipy, [], []),
-        ('scipy.interpolate', scipy.interpolate, [], []),
-        ('scipy.special', scipy.special, [], []),
-        #('scipy', scipy, [], []),
-        #('scipy', scipy, [], []),
-        #('numpy', numpy),
-        #('numpy', numpy),
-        #('numpy', numpy),
-        #('numpy', numpy),
-    ]
-
-    #modules_form = [
-        #['numpy', None, np_funcs2],
-        #['numpy.linalg', None, np_linalg_funcs2],
-    #]
-
-    #from pyNastran.utils import object_methods
-    ['ALLOW_THREADS', 'AxisError', 'BUFSIZE', 'Bytes0', 'CLIP', 'ComplexWarning', 'DataSource', 'Datetime64', 'ERR_CALL',
-     'ERR_DEFAULT', 'ERR_IGNORE', 'ERR_LOG', 'ERR_PRINT', 'ERR_RAISE', 'ERR_WARN', 'FLOATING_POINT_SUPPORT', 'FPE_DIVIDEBYZERO', 'FPE_INVALID', 'FPE_OVERFLOW', 'FPE_UNDERFLOW', 'False_', 'Inf', 'Infinity', 'MAXDIMS', 'MAY_SHARE_BOUNDS', 'MAY_SHARE_EXACT', 'MachAr', 'ModuleDeprecationWarning', 'NAN', 'NINF', 'NZERO', 'NaN', 'PINF', 'PZERO', 'RAISE', 'RankWarning', 'SHIFT_DIVIDEBYZERO', 'SHIFT_INVALID', 'SHIFT_OVERFLOW', 'SHIFT_UNDERFLOW', 'ScalarType', 'Str0', 'Tester', 'TooHardError', 'True_', 'UFUNC_BUFSIZE_DEFAULT', 'UFUNC_PYVALS_NAME', 'Uint64', 'VisibleDeprecationWarning', 'WRAP', '_NoValue', '_UFUNC_API', '__NUMPY_SETUP__', '__all__', '__builtins__', '__cached__', '__config__', '__deprecated_attrs__', '__dir__', '__doc__', '__expired_functions__', '__file__', '__getattr__', '__git_revision__', '__loader__', '__name__', '__package__', '__path__', '__spec__', '__version__', '_add_newdoc_ufunc', '_builtins', '_distributor_init', '_financial_names', '_globals', '_mat', '_pytesttester', 'abs', 'absolute', 'add', 'add_docstring', 'add_newdoc', 'add_newdoc_ufunc', 'alen', 'all', 'allclose', 'alltrue', 'amax', 'amin', 'angle', 'any', 'append', 'apply_along_axis', 'apply_over_axes', 'arange', 'arccos', 'arccosh', 'arcsin', 'arcsinh', 'arctan', 'arctan2', 'arctanh', 'argmax', 'argmin', 'argpartition', 'argsort', 'argwhere', 'around', 'array', 'array2string', 'array_equal', 'array_equiv', 'array_repr', 'array_split', 'array_str', 'asanyarray', 'asarray', 'asarray_chkfinite', 'ascontiguousarray', 'asfarray', 'asfortranarray', 'asmatrix', 'asscalar', 'atleast_1d', 'atleast_2d', 'atleast_3d', 'average', 'bartlett', 'base_repr', 'binary_repr', 'bincount', 'bitwise_and', 'bitwise_not', 'bitwise_or', 'bitwise_xor', 'blackman', 'block', 'bmat', 'bool8', 'bool_', 'broadcast', 'broadcast_arrays', 'broadcast_shapes', 'broadcast_to', 'busday_count', 'busday_offset', 'busdaycalendar', 'byte', 'byte_bounds', 'bytes0', 'bytes_', 'c_', 'can_cast', 'cast', 'cbrt', 'cdouble', 'ceil', 'cfloat', 'char', 'character', 'chararray', 'choose', 'clip', 'clongdouble', 'clongfloat', 'column_stack', 'common_type', 'compare_chararrays', 'compat', 'complex128', 'complex64', 'complex_', 'complexfloating', 'compress', 'concatenate', 'conj', 'conjugate', 'convolve', 'copy', 'copysign', 'copyto', 'core', 'corrcoef', 'correlate', 'cos', 'cosh', 'count_nonzero', 'cov', 'cross', 'csingle', 'ctypeslib', 'cumprod', 'cumproduct', 'cumsum', 'datetime64', 'datetime_as_string', 'datetime_data', 'deg2rad', 'degrees', 'delete', 'deprecate', 'deprecate_with_doc', 'diag', 'diag_indices', 'diag_indices_from', 'diagflat', 'diagonal', 'diff', 'digitize', 'disp', 'divide', 'divmod', 'dot', 'double', 'dsplit', 'dstack', 'dtype', 'e', 'ediff1d', 'einsum', 'einsum_path', 'emath', 'empty', 'empty_like', 'equal', 'errstate', 'euler_gamma', 'exp', 'exp2', 'expand_dims', 'expm1', 'extract', 'eye', 'fabs', 'fastCopyAndTranspose', 'fft', 'fill_diagonal', 'find_common_type', 'finfo', 'fix', 'flatiter', 'flatnonzero', 'flexible', 'flip', 'fliplr', 'flipud', 'float16', 'float32', 'float64', 'float_', 'float_power', 'floating', 'floor', 'floor_divide', 'fmax', 'fmin', 'fmod', 'format_float_positional', 'format_float_scientific', 'format_parser', 'frexp', 'frombuffer', 'fromfile', 'fromfunction', 'fromiter', 'frompyfunc', 'fromregex', 'fromstring', 'full', 'full_like', 'gcd', 'generic', 'genfromtxt', 'geomspace', 'get_array_wrap', 'get_include', 'get_printoptions', 'getbufsize', 'geterr', 'geterrcall', 'geterrobj', 'gradient', 'greater', 'greater_equal', 'half', 'hamming', 'hanning', 'heaviside', 'histogram', 'histogram2d', 'histogram_bin_edges', 'histogramdd', 'hsplit', 'hstack', 'hypot', 'i0', 'identity', 'iinfo', 'imag', 'in1d', 'index_exp', 'indices', 'inexact', 'inf', 'info', 'infty', 'inner', 'insert', 'int0', 'int16', 'int32', 'int64', 'int8', 'int_', 'intc', 'integer', 'interp', 'intersect1d', 'intp', 'invert', 'is_busday', 'isclose', 'iscomplex', 'iscomplexobj', 'isfinite', 'isfortran', 'isin', 'isinf', 'isnan', 'isnat', 'isneginf', 'isposinf', 'isreal', 'isrealobj', 'isscalar', 'issctype', 'issubclass_', 'issubdtype', 'issubsctype', 'iterable', 'ix_', 'kaiser', 'kron', 'lcm', 'ldexp', 'left_shift', 'less', 'less_equal', 'lexsort', 'lib', 'linalg', 'linspace', 'little_endian', 'load', 'loads', 'loadtxt', 'log', 'log10', 'log1p', 'log2', 'logaddexp', 'logaddexp2', 'logical_and', 'logical_not', 'logical_or', 'logical_xor', 'logspace', 'longcomplex', 'longdouble', 'longfloat', 'longlong', 'lookfor', 'ma', 'mafromtxt', 'mask_indices', 'mat', 'math', 'matmul', 'matrix', 'matrixlib', 'max', 'maximum', 'maximum_sctype', 'may_share_memory', 'mean', 'median', 'memmap', 'meshgrid', 'mgrid', 'min', 'min_scalar_type', 'minimum', 'mintypecode', 'mod', 'modf', 'moveaxis', 'msort', 'multiply', 'nan', 'nan_to_num', 'nanargmax', 'nanargmin', 'nancumprod', 'nancumsum', 'nanmax', 'nanmean', 'nanmedian', 'nanmin', 'nanpercentile', 'nanprod', 'nanquantile', 'nanstd', 'nansum', 'nanvar', 'nbytes', 'ndarray', 'ndenumerate', 'ndfromtxt', 'ndim', 'ndindex', 'nditer', 'negative', 'nested_iters', 'newaxis', 'nextafter', 'nonzero', 'not_equal', 'numarray', 'number', 'obj2sctype', 'object0', 'object_', 'ogrid', 'oldnumeric', 'ones', 'ones_like', 'os', 'outer', 'packbits', 'pad', 'partition', 'percentile', 'pi', 'piecewise', 'place', 'poly', 'poly1d', 'polyadd', 'polyder', 'polydiv', 'polyfit', 'polyint', 'polymul', 'polynomial', 'polysub', 'polyval', 'positive', 'power', 'printoptions', 'prod', 'product', 'promote_types', 'ptp', 'put', 'put_along_axis', 'putmask', 'quantile', 'r_', 'rad2deg', 'radians', 'random', 'ravel', 'ravel_multi_index', 'real', 'real_if_close', 'rec', 'recarray', 'recfromcsv', 'recfromtxt', 'reciprocal', 'record', 'remainder', 'repeat', 'require', 'reshape', 'resize', 'result_type', 'right_shift', 'rint', 'roll', 'rollaxis', 'roots', 'rot90', 'round', 'round_', 'row_stack', 's_', 'safe_eval', 'save', 'savetxt', 'savez', 'savez_compressed', 'sctype2char', 'sctypeDict', 'sctypes', 'searchsorted', 'select', 'set_numeric_ops', 'set_printoptions', 'set_string_function', 'setbufsize', 'setdiff1d', 'seterr', 'seterrcall', 'seterrobj', 'setxor1d', 'shape', 'shares_memory', 'short', 'show_config', 'sign', 'signbit', 'signedinteger', 'sin', 'sinc', 'single', 'singlecomplex', 'sinh', 'size', 'sometrue', 'sort', 'sort_complex', 'source', 'spacing', 'split', 'sqrt', 'square', 'squeeze', 'stack', 'std', 'str0', 'str_', 'string_', 'subtract', 'sum', 'swapaxes', 'sys', 'take', 'take_along_axis', 'tan', 'tanh', 'tensordot', 'test', 'testing', 'tile', 'timedelta64', 'trace', 'tracemalloc_domain', 'transpose', 'trapz', 'tri', 'tril', 'tril_indices', 'tril_indices_from', 'trim_zeros', 'triu', 'triu_indices', 'triu_indices_from', 'true_divide', 'trunc', 'typeDict', 'typecodes', 'typename', 'ubyte', 'ufunc', 'uint', 'uint0', 'uint16', 'uint32', 'uint64', 'uint8', 'uintc', 'uintp', 'ulonglong', 'unicode_', 'union1d', 'unique', 'unpackbits', 'unravel_index', 'unsignedinteger', 'unwrap', 'use_hugepage', 'ushort', 'vander', 'var', 'vdot', 'vectorize', 'version', 'void', 'void0', 'vsplit', 'vstack', 'warnings', 'where', 'who', 'zeros', 'zeros_like']
-
-    exclusion_set = set([
-        'os', 'sys', 'True_', 'False_', 'Bytes0', 'Tester', 'add_docstring', 'add_newdoc', 'add_newdoc_ufunc',
-        'Str0', 'Tester', 'True_', 'Uint64',
-        'bytes0', 'bytes_', 'c_', 'can_cast', 'cast', 'cbrt', 'cdouble', 'cfloat', 'char', 'character', 'chararray',
-        'clongdouble', 'clongfloat',
-        #'choose', 'clip', 'column_stack', 'common_type', 'compare_chararrays', 'compat', 'complex128', 'complex64', 'complex_', 'complexfloating', 'compress', 'concatenate', 'conj', 'conjugate', 'convolve', 'copy', 'copysign', 'copyto', 'core', 'corrcoef', 'correlate', 'cos', 'cosh', 'count_nonzero', 'cov', 'cross', 'csingle', 'ctypeslib', 'cumprod', 'cumproduct', 'cumsum', 'datetime64', 'datetime_as_string', 'datetime_data', 'deg2rad', 'degrees', 'delete', 'deprecate', 'deprecate_with_doc', 'diag', 'diag_indices', 'diag_indices_from', 'diagflat', 'diagonal', 'diff', 'digitize', 'disp', 'divide', 'divmod', 'dot', 'double', 'dsplit', 'dstack', 'dtype', 'e', 'ediff1d', 'einsum', 'einsum_path', 'emath', 'empty', 'empty_like', 'equal', 'errstate', 'euler_gamma', 'exp', 'exp2', 'expand_dims', 'expm1', 'extract', 'eye', 'fabs', 'fastCopyAndTranspose', 'fft', 'fill_diagonal', 'find_common_type', 'finfo', 'fix', 'flatiter', 'flatnonzero', 'flexible', 'flip', 'fliplr', 'flipud', 'float16', 'float32', 'float64', 'float_', 'float_power', 'floating', 'floor', 'floor_divide', 'fmax', 'fmin', 'fmod', 'format_float_positional', 'format_float_scientific', 'format_parser', 'frexp', 'frombuffer', 'fromfile', 'fromfunction', 'fromiter', 'frompyfunc', 'fromregex', 'fromstring', 'full', 'full_like', 'gcd', 'generic', 'genfromtxt', 'geomspace', 'get_array_wrap', 'get_include', 'get_printoptions', 'getbufsize', 'geterr', 'geterrcall', 'geterrobj', 'gradient', 'greater', 'greater_equal', 'half', 'hamming', 'hanning', 'heaviside', 'histogram', 'histogram2d', 'histogram_bin_edges', 'histogramdd', 'hsplit', 'hstack', 'hypot', 'i0', 'identity', 'iinfo', 'imag', 'in1d', 'index_exp', 'indices', 'inexact', 'inf', 'info', 'infty', 'inner', 'insert', 'int0', 'int16', 'int32', 'int64', 'int8', 'int_', 'intc', 'integer', 'interp', 'intersect1d', 'intp', 'invert', 'is_busday', 'isclose', 'iscomplex', 'iscomplexobj', 'isfinite', 'isfortran', 'isin', 'isinf', 'isnan', 'isnat', 'isneginf', 'isposinf', 'isreal', 'isrealobj', 'isscalar', 'issctype', 'issubclass_', 'issubdtype', 'issubsctype', 'iterable', 'ix_', 'kaiser', 'kron', 'lcm', 'ldexp', 'left_shift', 'less', 'less_equal', 'lexsort', 'lib', 'linalg', 'linspace', 'little_endian', 'load', 'loads', 'loadtxt', 'log', 'log10', 'log1p', 'log2', 'logaddexp', 'logaddexp2', 'logical_and', 'logical_not', 'logical_or', 'logical_xor', 'logspace', 'longcomplex', 'longdouble', 'longfloat', 'longlong', 'lookfor', 'ma', 'mafromtxt', 'mask_indices', 'mat', 'math', 'matmul', 'matrix', 'matrixlib', 'max', 'maximum', 'maximum_sctype', 'may_share_memory', 'mean', 'median', 'memmap', 'meshgrid', 'mgrid', 'min', 'min_scalar_type', 'minimum', 'mintypecode', 'mod', 'modf', 'moveaxis', 'msort', 'multiply', 'nan', 'nan_to_num', 'nanargmax', 'nanargmin', 'nancumprod', 'nancumsum', 'nanmax', 'nanmean', 'nanmedian', 'nanmin', 'nanpercentile', 'nanprod', 'nanquantile', 'nanstd', 'nansum', 'nanvar', 'nbytes', 'ndarray', 'ndenumerate', 'ndfromtxt', 'ndim', 'ndindex', 'nditer', 'negative', 'nested_iters', 'newaxis', 'nextafter', 'nonzero', 'not_equal', 'numarray', 'number', 'obj2sctype', 'object0', 'object_', 'ogrid', 'oldnumeric', 'ones', 'ones_like', 'os', 'outer', 'packbits', 'pad', 'partition', 'percentile', 'pi', 'piecewise', 'place', 'poly', 'poly1d', 'polyadd', 'polyder', 'polydiv', 'polyfit', 'polyint', 'polymul', 'polynomial', 'polysub', 'polyval', 'positive', 'power', 'printoptions', 'prod', 'product', 'promote_types', 'ptp', 'put', 'put_along_axis', 'putmask', 'quantile', 'r_', 'rad2deg', 'radians', 'random', 'ravel', 'ravel_multi_index', 'real', 'real_if_close', 'rec', 'recarray', 'recfromcsv', 'recfromtxt', 'reciprocal', 'record', 'remainder', 'repeat', 'require', 'reshape', 'resize', 'result_type', 'right_shift', 'rint', 'roll', 'rollaxis', 'roots', 'rot90', 'round', 'round_', 'row_stack', 's_', 'safe_eval', 'save', 'savetxt', 'savez', 'savez_compressed', 'sctype2char', 'sctypeDict', 'sctypes', 'searchsorted', 'select', 'set_numeric_ops', 'set_printoptions', 'set_string_function', 'setbufsize', 'setdiff1d', 'seterr', 'seterrcall', 'seterrobj', 'setxor1d', 'shape', 'shares_memory', 'short', 'show_config', 'sign', 'signbit', 'signedinteger', 'sin', 'sinc', 'single', 'singlecomplex', 'sinh', 'size', 'sometrue', 'sort', 'sort_complex', 'source', 'spacing', 'split', 'sqrt', 'square', 'squeeze', 'stack', 'std', 'str0', 'str_', 'string_', 'subtract', 'sum', 'swapaxes', 'sys', 'take', 'take_along_axis', 'tan', 'tanh', 'tensordot', 'test', 'testing', 'tile', 'timedelta64', 'trace', 'tracemalloc_domain', 'transpose', 'trapezoid', 'tri', 'tril', 'tril_indices', 'tril_indices_from', 'trim_zeros', 'triu', 'triu_indices', 'triu_indices_from', 'true_divide', 'trunc',
-        'typeDict', 'typecodes', 'typename', 'ubyte', 'ufunc', 'uint', 'uint0', 'uint16', 'uint32', 'uint64', 'uint8', 'uintc', 'uintp'
-    ])
-
-    #load_module_functions(numpy, np_funcs, exclusion_set)
-    #exclusion_set.update(set(np_funcs))
-    #load_module_functions(numpy.linalg, np_linalg_funcs, exclusion_set)
-
-    """
-    Operations on field output:
-    +	Perform addition.
-    −	Perform subtraction or unary negation.
-    *	Perform multiplication.
-    /	Perform division.
-    abs(A)	Take the absolute value.
-    acos(A)	Take the arccosine.
-    asin(A)	Take the arcsine.
-    atan(A)	Take the arctangent.
-    cos(A)	Take the cosine.
-    degreeToRadian(A)	Convert degrees to radians.
-    exp(A)	Take the natural exponential.
-    exp10(A)	Take the base 10 exponential.
-    log(A)	Take the natural logarithm.
-    log10(A)	Take the base 10 logarithm.
-    power(FO,F)	Raise a field output object to a power.
-    radianToDegree(A)	Convert radians to degrees.
-    sin(A)	Take the sine.
-    sqrt(A)	Take the square root.
-    tan(A)	Take the tangent.
-    """
-    funcs_dict = {
-        #'numpy' : ('Inf', 'Infinity', 'NaN', 'abs', 'add', 'all', 'allclose', 'angle', 'any', 'append', 'arange',
-        #           'arccos', 'arccosh', 'arcsin', 'arcsinh', 'arctan', 'arctan2', 'arctanh', 'argmax', 'argmin',
-        #           'argsort', 'argwhere', 'around', 'array', 'array_equal', 'array_equiv', 'asarray', 'atleast_1d', 'atleast_2d',
-        #           'atleast_3d', 'average', 'bartlett', 'base_repr', 'binary_repr', 'bincount', 'bitwise_and', 'bitwise_not', 'bitwise_or', 'bitwise_xor', 'blackman', 'block', 'bmat', 'bool8', 'broadcast', 'broadcast_arrays', 'broadcast_shapes', 'broadcast_to', 'busday_count', 'busday_offset', 'busdaycalendar', 'byte', 'byte_bounds', 'ceil', 'choose', 'clip', 'column_stack', 'common_type', 'compare_chararrays', 'compat', 'complex128', 'complex64', 'complexfloating', 'compress', 'concatenate', 'conj', 'conjugate', 'convolve', 'copy', 'copysign', 'copyto', 'core', 'corrcoef', 'correlate', 'cos', 'cosh', 'count_nonzero', 'cov', 'cross', 'csingle', 'ctypeslib', 'cumprod', 'cumproduct', 'cumsum', 'datetime64', 'datetime_as_string', 'datetime_data', 'deg2rad', 'degrees', 'delete', 'deprecate', 'deprecate_with_doc', 'diag', 'diag_indices', 'diag_indices_from', 'diagflat', 'diagonal', 'diff', 'digitize', 'disp', 'divide', 'divmod', 'dot', 'double', 'dsplit', 'dstack', 'dtype', 'e', 'ediff1d', 'einsum', 'einsum_path', 'emath', 'empty', 'empty_like', 'equal', 'errstate', 'euler_gamma',
-        #           'exp', 'exp2', 'expand_dims', 'expm1', 'extract', 'eye', 'fabs', 'fastCopyAndTranspose', 'fft', 'fill_diagonal',
-        # 'find_common_type', 'finfo', 'fix', 'flatiter', 'flatnonzero', 'flexible', 'flip', 'fliplr', 'flipud', 'float16', 'float32', 'float64', 'float_power', 'floating', 'floor', 'floor_divide', 'fmax', 'fmin', 'fmod', 'format_float_positional', 'format_float_scientific', 'format_parser', 'frexp', 'frombuffer', 'fromfile', 'fromfunction', 'fromiter', 'frompyfunc', 'fromregex', 'fromstring', 'full', 'full_like', 'gcd', 'generic', 'genfromtxt', 'geomspace', 'get_array_wrap', 'get_include', 'get_printoptions', 'getbufsize', 'geterr', 'geterrcall', 'geterrobj', 'gradient', 'greater', 'greater_equal', 'half', 'hamming', 'hanning', 'heaviside', 'histogram', 'histogram2d', 'histogram_bin_edges', 'histogramdd', 'hsplit', 'hstack', 'hypot', 'i0', 'identity', 'iinfo', 'imag', 'in1d', 'index_exp', 'indices', 'inexact', 'inf', 'info', 'infty', 'inner', 'insert', 'int0', 'int16', 'int32', 'int64', 'int8', 'intc', 'integer', 'interp', 'intersect1d', 'intp', 'invert', 'is_busday', 'isclose', 'iscomplex', 'iscomplexobj', 'isfinite', 'isfortran', 'isin', 'isinf', 'isnan', 'isnat', 'isneginf', 'isposinf', 'isreal', 'isrealobj', 'isscalar', 'issctype', 'issubdtype', 'issubsctype', 'iterable', 'kaiser', 'kron', 'lcm', 'ldexp', 'left_shift', 'less', 'less_equal', 'lexsort', 'lib', 'linalg', 'linspace', 'little_endian', 'load', 'loads', 'loadtxt', 'log', 'log10', 'log1p', 'log2', 'logaddexp', 'logaddexp2', 'logical_and', 'logical_not', 'logical_or', 'logical_xor', 'logspace', 'longcomplex', 'longdouble', 'longfloat', 'longlong', 'lookfor', 'ma', 'mafromtxt', 'mask_indices', 'mat', 'math', 'matmul', 'matrix', 'matrixlib', 'max', 'maximum', 'maximum_sctype', 'may_share_memory', 'mean', 'median', 'memmap', 'meshgrid', 'mgrid', 'min', 'min_scalar_type', 'minimum', 'mintypecode', 'mod', 'modf', 'moveaxis', 'msort', 'multiply', 'nan', 'nan_to_num', 'nanargmax', 'nanargmin', 'nancumprod', 'nancumsum', 'nanmax', 'nanmean', 'nanmedian', 'nanmin', 'nanpercentile', 'nanprod', 'nanquantile', 'nanstd', 'nansum', 'nanvar', 'nbytes', 'ndarray', 'ndenumerate', 'ndfromtxt', 'ndim', 'ndindex', 'nditer', 'negative', 'nested_iters', 'newaxis', 'nextafter', 'nonzero', 'not_equal', 'numarray', 'number', 'obj2sctype', 'object0', 'ogrid', 'oldnumeric', 'ones', 'ones_like', 'outer', 'packbits', 'pad', 'partition', 'percentile', 'pi', 'piecewise', 'place', 'poly', 'poly1d', 'polyadd', 'polyder', 'polydiv', 'polyfit', 'polyint', 'polymul', 'polynomial', 'polysub', 'polyval', 'positive', 'power', 'printoptions', 'prod', 'product', 'promote_types', 'ptp', 'put', 'put_along_axis', 'putmask', 'quantile', 'rad2deg', 'radians', 'random', 'ravel', 'ravel_multi_index', 'real', 'real_if_close', 'rec', 'recarray', 'recfromcsv', 'recfromtxt', 'reciprocal', 'record', 'remainder', 'repeat', 'require', 'reshape', 'resize', 'result_type', 'right_shift', 'rint', 'roll', 'rollaxis', 'roots', 'rot90', 'round', 'row_stack', 'savetxt', 'searchsorted', 'setdiff1d', 'setxor1d', 'shape', 'sign', 'sin', 'sinc', 'sinh', 'sometrue', 'sort', 'sqrt', 'square', 'squeeze', 'stack', 'std', 'sum', 'swapaxes', 'tan', 'tanh', 'tensordot', 'tile', 'transpose', 'trapezoid', 'union1d', 'unique', 'vdot', 'vectorize', 'vsplit', 'vstack', 'where', 'zeros'),
-        'numpy': ('abs', 'arccos', 'arcsin', 'arctan', 'cos', 'degrees', 'radians', 'exp', 'log', 'log10', 'power', 'sqrt', 'tan'),
-        'scipy.special': ('exp10', ),
-    }
-    i = 0
-    modules_form = []
-    module_map = {}
-    for mod in modules:
-        mod_name, module, func_list, func_list2 = mod
-        if mod_name in funcs_dict:
-            func_list.extend(funcs_dict[mod_name])
+def _add_form_items(parent: QTreeWidgetItem, form: list) -> None:
+    """adds the sidebar form ((label, icase/None, children)) to a tree"""
+    for item in form:
+        label, icase, children = item[0], item[1], item[2]
+        if icase is None:
+            node = QTreeWidgetItem(parent, [str(label), '', ''])
+            _add_form_items(node, children)
         else:
-            # load the functions into func_list
-            continue
-            load_module_functions(module, func_list, exclusion_set)
-        exclusion_set.update(set(func_list))
-
-        # build the lookup table
-        modules_form.append([mod_name, None, func_list2])
-        for func in func_list:
-            module_map[i] = (module, func)
-            func_list2.append((func, i, []))
-            i += 1
-
-    #for func in np_funcs:
-        #func_list2.append((func, i, []))
-        #if i > 3:
-            #break
-    #for func in np_linalg_funcs:
-        #np_linalg_funcs2.append((func, i, []))
-        #i += 1
-    print(np_funcs)
-
-    #modules_form = [
-        #['Geometry', None, [
-            #('NodeID', 0, []),
-            #('ElementID', 1, []),
-            #('PropertyID', 2, []),
-            #('MaterialID', 3, []),
-        #]]
-    #]
-    #modules_form = ['Modules', None, [
-        #['numpy', None, [
-            #[
-                #('DataSource', 0, []),
-                #('Datetime64', 1, []),
-                #('Inf', 2, []),
-                #('Infinity', 3, []),
-            #]]
-            #]]
-    #]
-
-    #[0, 1, 2, 3, 4, 5, 6, 7, 8]
-    main_window = CalculatorWindow(data2,
-                                   modules_form=(module_map, modules_form),
-                                   fringe_cases=form)
-    main_window.show()
-    # Enter the main loop
-    app.exec_()
+            node = QTreeWidgetItem(parent, [str(label), f'r{icase}', ''])
+            node.setData(0, ROLE_INSERT, icase)
+            node.setToolTip(0, f'double click to insert r{icase}')
 
 
-if __name__ == "__main__":  # pragma: no cover
-    main()
+def _describe(value: Any, location: Optional[str]) -> str:
+    """summarizes a value for the status bar"""
+    array = np.asarray(value)
+    where = location if location is not None else 'constant'
+    if array.ndim == 0:
+        return f'{where}: {array[()]!r}'
+    if array.dtype.kind in 'fiub' and array.size:
+        with warnings.catch_warnings():
+            # all-NaN -> RuntimeWarning; nanmin returns nan, which is fine
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return (f'{where}: n={array.size} min={np.nanmin(array):g} '
+                    f'max={np.nanmax(array):g}')
+    return f'{where}: shape={array.shape} dtype={array.dtype}'

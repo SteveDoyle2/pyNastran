@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from struct import pack, Struct
+from struct import pack
 from typing import BinaryIO, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.errors import SixtyFourBitError
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 from .geom1_writer import write_geom_header, close_geom_table
 integer_types = int
 if TYPE_CHECKING:  # pragma: no cover
@@ -14,7 +15,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 def write_geom2(op2_file: BinaryIO, op2_ascii,
                 model: OP2Geom, endian=b'<',
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4) -> None:
     if not hasattr(model, 'elements'):
         return
     #if not hasattr(model, 'nodes'):
@@ -25,11 +26,12 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
     nelements = len(model.elements)
     nmic = len(model.micpnt)
     nbc = len(model.bcs)
-    nall = nelements + nplotels + nspoints + nmic + nbc
+    nmasses = len(model.masses)  # CONM2-only models (no elements)
+    nall = nelements + nplotels + nspoints + nmic + nbc + nmasses
     if nall == 0:
         return
     cards_written = {}
-    write_geom_header(b'GEOM2', op2_file, op2_ascii)
+    write_geom_header(b'GEOM2', op2_file, op2_ascii, size=size)
     itable = -3
 
     log =model.log
@@ -66,8 +68,9 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
 
     if nspoints:
         out['SPOINT'] = list(model.spoints.keys())
-    if nplotels:
-        out['PLOTEL'] = list(model.plotels.keys())
+    for eid, plotel in model.plotels.items():
+        # PLOTEL, PLOTEL3, PLOTEL4
+        out[plotel.type].append(eid)
 
     # elements with fixed lengths
     allowed_etypes = list(GEOM2_MAP)
@@ -78,7 +81,7 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
         eid0 = eids[0]
         if isinstance(eid0, integer_types):
             max_eid_id = max(eids)
-            if max_eid_id > 99999999:
+            if size == 4 and max_eid_id > 99999999:
                 raise SixtyFourBitError(f'64-bit OP2 writing is not supported; {name}: max eid={max_eid_id}')
 
         cards_written[name] = nelements
@@ -86,9 +89,9 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
         if name in GEOM2_MAP:
             func = GEOM2_MAP[name]
             nbytes = func(model, name, eids, nelements,
-                          op2_file, op2_ascii, endian, nastran_format=nastran_format)
+                          op2_file, op2_ascii, endian, nastran_format=nastran_format, size=size)
             assert isinstance(nbytes, int), nbytes
-            itable = _write_end_block(nbytes, itable, op2_file, op2_ascii)
+            itable = _write_end_block(nbytes, itable, op2_file, op2_ascii, size=size)
             continue
 
         log.warning(f'skipping GEOM2-{name}')
@@ -97,25 +100,29 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     model.log.debug(str(cards_written))
 
     #-------------------------------------
 
 def _write_intermediate_block(name: str, key: tuple[int, int, int],
                               nfields: int, nelements: int,
-                              op2_file: BinaryIO, op2_ascii):
-    """writes the start of the geometry block; goes in the middle of the writer"""
+                              op2_file: BinaryIO, op2_ascii, size: int=4) -> int:
+    """
+    writes the start of the geometry block; goes in the middle of the writer
+
+    nfields is the number of words per card (same for size=4 and 8)
+    """
     nvalues = nfields * nelements + 3 # +3 comes from the keys
-    nbytes = nvalues * 4
-    op2_file.write(pack('3i', *[4, nvalues, 4]))
+    nbytes = nvalues * size
+    op2_file.write(pack_markers([nvalues], size))
     op2_file.write(pack('i', nbytes)) #values, nbtyes))
 
-    op2_file.write(pack('3i', *key))
+    op2_file.write(struct_size(b'<3i', size).pack(*key))
     op2_ascii.write('%s %s\n' % (name, str(key)))
     return nbytes
 
-def _write_end_block(nbytes, itable, op2_file, op2_ascii):
+def _write_end_block(nbytes: int, itable: int, op2_file, op2_ascii, size: int=4) -> int:
     """closes off the geometry block"""
     op2_file.write(pack('i', nbytes))
 
@@ -124,20 +131,20 @@ def _write_end_block(nbytes, itable, op2_file, op2_ascii):
         4, itable, 4,
         4, 1, 4,
         4, 0, 4]
-    op2_file.write(pack('9i', *data))
+    op2_file.write(pack_markers([itable, 1, 0], size))
     op2_ascii.write(str(data) + '\n')
     return itable
 
 def write_cbeam(model: OP2Geom, name, eids, nelements, op2_file, op2_ascii, endian,
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4):
     """writes the CBEAM"""
     key = (5408, 54, 261)
     #spack = None
     nfields = 18
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
-    s1 = Struct(endian + b'6i3f3i6f')
-    s3 = Struct(endian + b'12i6f')
+    s1 = struct_size(endian + b'6i3f3i6f', size)
+    s3 = struct_size(endian + b'12i6f', size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         ga, gb = elem.node_ids
@@ -173,15 +180,15 @@ def write_cbeam(model: OP2Geom, name, eids, nelements, op2_file, op2_ascii, endi
     return nbytes
 
 def write_cbar(model: OP2Geom, name, eids, nelements, op2_file, op2_ascii, endian,
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4):
     """writes the CBAR"""
     key = (2408, 24, 180)
     #spack = None
     nfields = 16
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
-    s1 = Struct(endian + b'4i3f3i6f')
-    s3 = Struct(endian + b'7ii2i6f')
+    s1 = struct_size(endian + b'4i3f3i6f', size)
+    s3 = struct_size(endian + b'7ii2i6f', size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         ga, gb = elem.node_ids
@@ -244,7 +251,7 @@ def write_cbar(model: OP2Geom, name, eids, nelements, op2_file, op2_ascii, endia
 
 def write_solid(model, name: str, eids: np.ndarray, nelements: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """writes the solid elements"""
     if name == 'CTETRA':
         key = (5508, 55, 217)
@@ -263,9 +270,9 @@ def write_solid(model, name: str, eids: np.ndarray, nelements: int,
     else:  # pragma: no cover
         raise NotImplementedError(name)
     nfields = nnodes + 2
-    spack = Struct(endian + b'%ii' % nfields)
+    spack = struct_size(endian + b'%ii' % nfields, size)
 
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -284,11 +291,11 @@ def write_solid(model, name: str, eids: np.ndarray, nelements: int,
 
 def write_chbdyp(model, name: str, eids: np.ndarray, nelements: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str = 'nx') -> int:
+                nastran_format: str = 'nx', size: int=4) -> int:
     key = (10908, 109, 407)
-    spack = Struct(endian + b'12i 3f')
+    spack = struct_size(endian + b'12i 3f', size)
     nfields = 15
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     surface_type_str_to_int = {
         'POINT' : 1,
         'LINE' : 2,
@@ -325,11 +332,11 @@ def write_chbdyp(model, name: str, eids: np.ndarray, nelements: int,
 
 def write_chbdyg(model, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str = 'nx') -> int:
+                 nastran_format: str = 'nx', size: int=4) -> int:
     key = (10808, 108, 406)
-    spack = Struct(endian + b'16i')
+    spack = struct_size(endian + b'16i', size)
     nfields = 16
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     surface_type_str_to_int = {
         'REV' : 3,
         'AREA3' : 4,
@@ -360,11 +367,11 @@ def write_chbdyg(model, name: str, eids: np.ndarray, nelements: int,
 
 def write_plotel(model: OP2Geom, name, eids, nelements,
                 op2_file, op2_ascii, endian: bytes,
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4):
     key = (5201, 52, 11)
-    spack = Struct(endian + b'3i')
+    spack = struct_size(endian + b'3i', size)
     nfields = 3
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.plotels[eid]
         nids = elem.node_ids
@@ -374,15 +381,43 @@ def write_plotel(model: OP2Geom, name, eids, nelements,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_plotel3(model: OP2Geom, name, eids, nelements,
+                  op2_file, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4):
+    """writes the NX PLOTEL3 (5202, 52, 669): EID, G1, G2, G3"""
+    return _write_plotel_n(model, name, (5202, 52, 669), 3, eids, nelements,
+                           op2_file, op2_ascii, endian, size)
+
+def write_plotel4(model: OP2Geom, name, eids, nelements,
+                  op2_file, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4):
+    """writes the NX PLOTEL4 (5203, 52, 670): EID, G1, G2, G3, G4"""
+    return _write_plotel_n(model, name, (5203, 52, 670), 4, eids, nelements,
+                           op2_file, op2_ascii, endian, size)
+
+def _write_plotel_n(model: OP2Geom, name: str, key: tuple[int, int, int], nnodes: int,
+                    eids: list[int], nelements: int,
+                    op2_file, op2_ascii, endian: bytes, size: int) -> int:
+    """writes a PLOTEL3/PLOTEL4 (EID + nnodes node ids)"""
+    nfields = 1 + nnodes
+    spack = struct_size(endian + b'%di' % nfields, size)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        nids = model.plotels[eid].node_ids
+        assert len(nids) == nnodes, (name, eid, nids)
+        op2_ascii.write(f'  eid={eid} nids={nids}\n')
+        op2_file.write(spack.pack(eid, *nids))
+    return nbytes
+
 def write_cbush(model: OP2Geom, name, eids, nelements,
                 op2_file, op2_ascii, endian,
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4):
     key = (2608, 26, 60)
     nfields = 14
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
-    spacki = Struct(endian + b'4i iii i ifi3f')
-    spackf = Struct(endian + b'4i fff i ifi3f')
+    spacki = struct_size(endian + b'4i iii i ifi3f', size)
+    spackf = struct_size(endian + b'4i fff i ifi3f', size)
     for eid in sorted(eids):
         elem = model.elements[eid]
 
@@ -429,11 +464,11 @@ def write_cbush(model: OP2Geom, name, eids, nelements,
 
 def write_cbush1d(model: OP2Geom, name, eids, nelements,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str='nx'):
+                  nastran_format: str='nx', size: int=4):
     key = (5608, 56, 218)
-    spack = Struct(endian + b'8i')
+    spack = struct_size(endian + b'8i', size)
     nfields = 8
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         #(eid, pid, g1, g2, cid, unused_a, unused_b, unused_c) = out
@@ -447,13 +482,13 @@ def write_cbush1d(model: OP2Geom, name, eids, nelements,
 
 def write_cgap(model: OP2Geom, name, eids, nelements,
                op2_file, op2_ascii, endian,
-               nastran_format: str='nx'):
+               nastran_format: str='nx', size: int=4):
     key = (1908, 19, 104)
     nfields = 9
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
-    structf = Struct(endian + b'4i3fii')
-    structi = Struct(endian + b'4i3iii')
+    structf = struct_size(endian + b'4i3fii', size)
+    structi = struct_size(endian + b'4i3iii', size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         #(eid, pid, ga, gb, x1, x2, x3, f, cid) = out  # f=0,1
@@ -463,16 +498,18 @@ def write_cgap(model: OP2Geom, name, eids, nelements,
         if cid is None:
             cid = -1
 
-        if elem.x[0] is not None and elem.g0 is None:
+        # x is None when G0 is used
+        x0 = None if elem.x is None else elem.x[0]
+        if x0 is not None and elem.g0 is None:
             f = 1
             x1, x2, x3 = elem.x
             data = [eid, pid, ga, gb, x1, x2, x3, f, cid]
             op2_file.write(structf.pack(*data))
-        elif elem.x[0] is None and elem.g0 is None:
+        elif x0 is None and elem.g0 is None:
             f = 1
             data = [eid, pid, ga, gb, 1., 0., 0., f, cid]
             op2_file.write(structf.pack(*data))
-        elif elem.x[0] is not None:
+        elif x0 is not None:
             f = 1
             x1, x2, x3 = elem.x
             data = [eid, pid, ga, gb, x1, x2, x3, f, cid]
@@ -482,23 +519,23 @@ def write_cgap(model: OP2Geom, name, eids, nelements,
             f = 2
             g0 = elem.g0
             data = [eid, pid, ga, gb, g0, 0, 0, f, cid]
-            print('CGAP g0; x=%s gab0=%s data=%s' % (g0, [ga, gb, g0], data))
+            op2_ascii.write(f'  CGAP g0; g0={g0} gab0={[ga, gb, g0]} data={data}\n')
             op2_file.write(structi.pack(*data))
     return nbytes
 
 def write_cquad4_cquadr(model: OP2Geom, name: str,
                         eids: list[int], nelements: int,
                         op2_file, op2_ascii, endian,
-                        nastran_format: str='nx'):
+                        nastran_format: str='nx', size: int=4):
     if name == 'CQUAD4':
         key = (2958, 51, 177)
     elif name == 'CQUADR':
         key = (8009, 80, 367)
     else:  #  pragma: no cover
         raise NotImplementedError(name)
-    spack = Struct(endian + b'6iffii4f')
+    spack = struct_size(endian + b'6iffii4f', size)
     nfields = 14
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     for eid in sorted(eids):
         elem = model.elements[eid]
@@ -526,15 +563,15 @@ def write_cquad4_cquadr(model: OP2Geom, name: str,
     return nbytes
 
 def write_conv(model: OP2Geom, name, eids, nelements,
-               op2_file, op2_ascii, endian, nastran_format: str='nx'):
+               op2_file, op2_ascii, endian, nastran_format: str='nx', size: int=4):
     key = (12701, 127, 408)
     if nastran_format == 'nx':
         nfields = 12
-        structi = Struct(endian + b'12i')
+        structi = struct_size(endian + b'12i', size)
     else:
         nfields = 20
-        structi = Struct(endian + b'12i 8f')
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+        structi = struct_size(endian + b'12i 8f', size)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     # element = op2.conv
     # element_id = ints[:, 0]
@@ -558,15 +595,15 @@ def write_conv(model: OP2Geom, name, eids, nelements,
     return nbytes
 
 def write_convm(model: OP2Geom, name, eids, nelements,
-                op2_file, op2_ascii, endian, nastran_format: str='nx'):
+                op2_file, op2_ascii, endian, nastran_format: str='nx', size: int=4):
     key = (8908, 89, 422)
     if nastran_format == 'nx':
         nfields = 6
-        structi = Struct(endian + b'6i')
+        structi = struct_size(endian + b'6i', size)
     else:
         nfields = 7
-        structi = Struct(endian + b'6i f')
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+        structi = struct_size(endian + b'6i f', size)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     # element_id = ints[:, 0]
     # pconvm_id = ints[:, 1]
@@ -586,11 +623,11 @@ def write_convm(model: OP2Geom, name, eids, nelements,
     return nbytes
 
 def write_chbdye(model: OP2Geom, name, eids, nelements,
-                 op2_file, op2_ascii, endian, nastran_format: str='nx'):
+                 op2_file, op2_ascii, endian, nastran_format: str='nx', size: int=4):
     key = (8308, 83, 405)
-    structi = Struct(endian + b'7i')
+    structi = struct_size(endian + b'7i', size)
     nfields = 7
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     # element = op2.conv
     # element_id = ints[:, [0, 1]]
@@ -609,7 +646,7 @@ def write_chbdye(model: OP2Geom, name, eids, nelements,
 
 def write_cfast(model: OP2Geom,
                 name, eids, nelements, itable, op2_file, op2_ascii, endian,
-                nastran_format='nx') -> int:
+                nastran_format='nx', size: int=4) -> int:
     # MSC 2005r2 -> 2016
     # CFAST(9801,98,506) - the marker for Record 34
     # gs     : 1
@@ -630,7 +667,7 @@ def write_cfast(model: OP2Geom,
     tmin = 0.0
     #                   up low thickness
     fmt = endian + b'8i 8i 8i f 2i f'
-    spack = Struct(fmt)
+    spack = struct_size(fmt, size)
     # 1 EID       I Element identification number
     # 2 PID       I Property identification number
     # 3 GS        I Spot weld master node identification numberGS
@@ -659,28 +696,27 @@ def write_cfast(model: OP2Geom,
 
     nfields = 16
     key = ()
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         print(elem.get_stats())
         data_in = [eid, elem.pid, elem.gs, formati, elem.ida, elem.idb, typei, cid] + g_upper + [tavg, blank1, blank2, tmin]
         #op2_ascii.write('  eid=%s nids=%s\n' % (eid, str(nids)))
         op2_file.write(spack.pack(*data_in))
-    itable = _write_end_block(nbytes, itable, op2_file, op2_ascii)
-    asdf
+    itable = _write_end_block(nbytes, itable, op2_file, op2_ascii, size=size)
     return itable
 
 
 def write_spoint(model: OP2Geom, name, nids, nelements,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     nids.sort()
 
     key = (5551, 49, 105)
     nfields = 1
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
-    spack = Struct('%ii' % len(nids))
+    spack = struct_size(endian + b'%ii' % len(nids), size)
     op2_ascii.write('  spoints%s\n' % str(nids))
     op2_file.write(spack.pack(*nids))
     return nbytes
@@ -688,11 +724,11 @@ def write_spoint(model: OP2Geom, name, nids, nelements,
 
 def write_cmass1(model: OP2Geom, name, eids, nelements,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     key = (1001, 10, 65)
     nfields = 6
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'6i')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'6i', size)
 
     for eid in sorted(eids):
         elem = model.masses[eid]
@@ -708,11 +744,11 @@ def write_cmass1(model: OP2Geom, name, eids, nelements,
 
 def write_cmass2(model: OP2Geom, name, eids, nelements,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     key = (1101, 11, 66)
     nfields = 6
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'if4i')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'if4i', size)
 
     for eid in sorted(eids):
         elem = model.masses[eid]
@@ -727,11 +763,11 @@ def write_cmass2(model: OP2Geom, name, eids, nelements,
 
 def write_cmass3(model: OP2Geom, name, eids, nelements,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     key = (1201, 12, 67)
     nfields = 4
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'4i')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'4i', size)
 
     for eid in sorted(eids):
         elem = model.masses[eid]
@@ -746,11 +782,11 @@ def write_cmass3(model: OP2Geom, name, eids, nelements,
 
 def write_cmass4(model: OP2Geom, name, eids, nelements,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     key = (1301, 13, 68)
     nfields = 4
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'ifii')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'ifii', size)
     for eid in sorted(eids):
         elem = model.masses[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -763,11 +799,11 @@ def write_cmass4(model: OP2Geom, name, eids, nelements,
 
 def write_conm1(model: OP2Geom, name, eids, nelements,
                 op2_file, op2_ascii, endian,
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4):
     key = (1401, 14, 63)
     nfields = 24
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'3i 21f')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'3i 21f', size)
     for eid in sorted(eids):
         elem = model.masses[eid]
         mass_matrix = elem.mass_matrix
@@ -804,11 +840,11 @@ def write_conm1(model: OP2Geom, name, eids, nelements,
 
 def write_conm2(model: OP2Geom, name, eids, nelements,
                 op2_file, op2_ascii, endian,
-                nastran_format: str='nx'):
+                nastran_format: str='nx', size: int=4):
     key = (1501, 15, 64)
     nfields = 13
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'3i 10f')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'3i 10f', size)
     for eid in sorted(eids):
         elem = model.masses[eid]
         # (eid, g, cid, m, x1, x2, x3, i1, i2a, i2b, i3a, i3b, i3c) = out
@@ -822,11 +858,11 @@ def write_conm2(model: OP2Geom, name, eids, nelements,
 
 def write_conrod(model: OP2Geom, name, eids, nelements,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     key = (1601, 16, 47)
     nfields = 8
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
-    spack = Struct(endian + b'4i4f')
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'4i4f', size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -840,7 +876,7 @@ def write_conrod(model: OP2Geom, name, eids, nelements,
 def write_ctria3_ctriar(model: OP2Geom, name: str,
                         eids: list[int], nelements: int,
                         op2_file, op2_ascii, endian,
-                        nastran_format: str='nx'):
+                        nastran_format: str='nx', size: int=4):
     if name == 'CTRIA3':
          key = (5959, 59, 282)
     elif name == 'CTRIAR':
@@ -848,9 +884,9 @@ def write_ctria3_ctriar(model: OP2Geom, name: str,
     else:  #  pragma: no cover
         raise NotImplementedError(name)
 
-    spack = Struct(endian + b'5iff3i3f')
+    spack = struct_size(endian + b'5iff3i3f', size)
     nfields = 13
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -870,12 +906,12 @@ def write_ctria3_ctriar(model: OP2Geom, name: str,
 def write_cquad8(model: OP2Geom, name: str,
                  eids: list[int], nelements: int,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str='nx'):
+                 nastran_format: str='nx', size: int=4):
     # current; not 2001
     key = (4701, 47, 326)
-    spack = Struct(endian + b'10i 6f i')
+    spack = struct_size(endian + b'10i 6f i', size)
     nfields = 17
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     for eid in sorted(eids):
         elem = model.elements[eid]
@@ -906,12 +942,12 @@ def write_cquad8(model: OP2Geom, name: str,
 def write_ctria6(model: OP2Geom, name: str,
                  eids: list[int], nelements: int,
                  op2_file, op2_ascii, endian,
-                 nastran_format: str = 'nx'):
+                 nastran_format: str = 'nx', size: int=4):
     # current; not 2001
     key = (4801, 48, 327)
-    spack = Struct(endian + b'8i 5f i')
+    spack = struct_size(endian + b'8i 5f i', size)
     nfields = 14
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = [nid if nid is not None else 0
@@ -922,8 +958,8 @@ def write_ctria6(model: OP2Geom, name: str,
         t1 = elem.T1 if elem.T1 is not None else -1.
         t2 = elem.T2 if elem.T2 is not None else -1.
         t3 = elem.T3 if elem.T3 is not None else -1.
-        data = [eid, pid] + nids + [t1, t2, t3,
-                                    theta, elem.zoffset, elem.tflag]
+        data = [eid, pid] + nids + [theta, elem.zoffset,
+                                    t1, t2, t3, elem.tflag]
         assert None not in data, '%s data=%s' % (name, data)
         assert elem.tflag in [-1, 0, 1], elem.get_stats()
         #print('  CTRIA6 eid=%s pid=%s nids=%s data=%s\n' % (eid, pid, str(nids), data[6:]))
@@ -934,11 +970,11 @@ def write_ctria6(model: OP2Geom, name: str,
 def write_cplsts3(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str = 'nx'):
+                  nastran_format: str = 'nx', size: int=4):
     key = (8801, 88, 984)
-    spack = Struct(endian + b'6i f 4i i3f i')
+    spack = struct_size(endian + b'6i f 4i i3f i', size)
     nfields = 16
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     for eid in sorted(eids):
         elem = model.elements[eid]
@@ -969,11 +1005,11 @@ def write_cplsts3(model: OP2Geom, name: str,
 def write_cplsts4(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str = 'nx'):
+                  nastran_format: str = 'nx', size: int=4):
     key = (8401, 84, 985)
-    spack = Struct(endian + b'6i f 4i i4f')
+    spack = struct_size(endian + b'6i f 4i i4f', size)
     nfields = 16
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -1002,11 +1038,11 @@ def write_cplsts4(model: OP2Geom, name: str,
 def write_cplsts6(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str = 'nx'):
+                  nastran_format: str = 'nx', size: int=4):
     key = (1801, 18, 986)
-    spack = Struct(endian + b'2i 8i fi 4f 4i 4f')
+    spack = struct_size(endian + b'2i 8i fi 4f 4i 4f', size)
     nfields = 24
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -1037,18 +1073,17 @@ def write_cplsts6(model: OP2Geom, name: str,
         # print('  CQUAD4 eid=%s pid=%s nids=%s data=%s\n' % (eid, pid, str(nids), data[6:]))
         op2_ascii.write('  eid=%s pid=%s nids=%s\n' % (eid, pid, str(nids)))
         assert None not in data, '  %s eid=%s pid=%s nids=%s\n%s' % (name, eid, pid, str(nids), data)
-        print(spack.format)
         op2_file.write(spack.pack(*data))
     return nbytes
 
 def write_cplsts8(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str = 'nx'):
+                  nastran_format: str = 'nx', size: int=4):
     key = (3601, 36, 987)
-    spack = Struct(endian + b'2i 8i fi 4f 4i 4f')
+    spack = struct_size(endian + b'2i 8i fi 4f 4i 4f', size)
     nfields = 24
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -1074,14 +1109,52 @@ def write_cplsts8(model: OP2Geom, name: str,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_cplstn3(model: OP2Geom, name: str,
+                  eids: list[int], nelements: int,
+                  op2_file, op2_ascii, endian,
+                  nastran_format: str = 'nx', size: int=4) -> int:
+    """writes the CPLSTN3 (1701, 17, 980) record; see GEOM2.read_cplstn3"""
+    key = (1701, 17, 980)
+    spack = struct_size(endian + b'2i 3i f 10i', size)
+    nfields = 16
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        nids = elem.node_ids
+        #(eid, pid, n1, n2, n3, theta, *undef) = out
+        data = [eid, elem.pid] + nids + [elem.theta] + [0] * 10
+        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={nids}\n')
+        assert None not in data, f'  {name} eid={eid} nids={nids}\n{data}'
+        op2_file.write(spack.pack(*data))
+    return nbytes
+
+def write_cplstn4(model: OP2Geom, name: str,
+                  eids: list[int], nelements: int,
+                  op2_file, op2_ascii, endian,
+                  nastran_format: str = 'nx', size: int=4) -> int:
+    """writes the CPLSTN4 (5701, 57, 981) record; see GEOM2.read_cplstn4"""
+    key = (5701, 57, 981)
+    spack = struct_size(endian + b'2i 4i f 9i', size)
+    nfields = 16
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        nids = elem.node_ids
+        #(eid, pid, n1, n2, n3, n4, theta, *undef) = out
+        data = [eid, elem.pid] + nids + [elem.theta] + [0] * 9
+        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={nids}\n')
+        assert None not in data, f'  {name} eid={eid} nids={nids}\n{data}'
+        op2_file.write(spack.pack(*data))
+    return nbytes
+
 def write_cplstn6(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str = 'nx'):
+                  nastran_format: str = 'nx', size: int=4):
     key = (5801, 58, 982)
-    spack = Struct(endian + b'2i 6i f 7i')
+    spack = struct_size(endian + b'2i 6i f 7i', size)
     nfields = 16
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
 
     for eid in sorted(eids):
         elem =model.elements[eid]
@@ -1101,11 +1174,11 @@ def write_cplstn6(model: OP2Geom, name: str,
 def write_cplstn8(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
-                  nastran_format: str = 'nx'):
+                  nastran_format: str = 'nx', size: int=4):
     key = (7201, 72, 983)
-    spack = Struct(endian + b'2i 8i f 5i')
+    spack = struct_size(endian + b'2i 8i f 5i', size)
     nfields = 16
-    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -1137,7 +1210,7 @@ def get_theta_from_theta_mcid(theta_mcid: int | float) -> float:
 
 def write_radbc(model, name: str, elems, nelements: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     RADBC(12801,128,417)
 
@@ -1147,7 +1220,7 @@ def write_radbc(model, name: str, elems, nelements: int,
     3 CONTROL_NODE  I Control point for radiation boundary condition
     4 NODAMB   I
     """
-    structi = Struct(endian + b'ifii')
+    structi = struct_size(endian + b'ifii', size)
     nelements = 0
     for elem in elems:
         nelements += len(elem.eids)
@@ -1155,7 +1228,7 @@ def write_radbc(model, name: str, elems, nelements: int,
     nfields = 4
     key = (12801, 128, 417)
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for elem in elems:
         famb = elem.famb
         control_node = elem.control_node
@@ -1171,7 +1244,7 @@ def write_radbc(model, name: str, elems, nelements: int,
 
 def write_micpnt(model, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     RECORD – MICPNT(2801,28,630)
     Word Name Type Description
@@ -1181,9 +1254,9 @@ def write_micpnt(model, name: str, eids: np.ndarray, nelements: int,
     """
     key = (2801, 28, 630)
     nfields = 14
-    struc = Struct(endian + b'2i 48s')
+    struc = struct_size(endian + b'2i 48s', size)
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.micpnt[eid]
         # eid, node_id, name_bytes = out
@@ -1192,14 +1265,44 @@ def write_micpnt(model, name: str, eids: np.ndarray, nelements: int,
         data = [eid, elem.nid, name_bytes]
         op2_ascii.write(f'  eid={eid} nid={elem.nid} nids={name}\n')
         datai = struc.pack(*data)
-        assert len(datai) == nfields*4, len(datai)
-        op2_file.write(struc.pack(*data))
+        assert len(datai) == nfields*size, len(datai)
+        op2_file.write(datai)
+    return nbytes
+
+
+def write_caabsf(model, name: str, eids: np.ndarray, nelements: int,
+                 op2_file: BinaryIO, op2_ascii, endian: bytes,
+                 nastran_format: str='nx', size: int=4) -> int:
+    """2-CAABSF (2708,27,59)
+
+    Word Name Type Description
+    1 EID I Element identification number
+    2 PID I Property identification number
+    3 G1  I Grid point 1 identification number
+    4 G2  I Grid point 2 identification number
+    5 G3  I Grid point 3 identification number
+    6 G4  I Grid point 4 identification number
+    """
+    key = (2708, 27, 59)
+    nfields = 6
+    struc = struct_size(endian + b'6i', size)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements,
+                                       op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        # a triangular face leaves G4 blank (None)
+        nids = [nid if nid is not None else 0 for nid in elem.nodes]
+        data = [eid, elem.pid] + nids
+        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={nids}\n')
+        datai = struc.pack(*data)
+        assert len(datai) == nfields*size, len(datai)
+        op2_file.write(datai)
     return nbytes
 
 
 def write_elem_nodes(model, name: str, eids: np.ndarray, nelements: int,
                      op2_file: BinaryIO, op2_ascii, endian: bytes,
-                     nastran_format: str = 'nx') -> int:
+                     nastran_format: str = 'nx', size: int=4) -> int:
     if name == 'CROD':
         key = (3001, 30, 48)
         fmt = b'4i'
@@ -1220,8 +1323,8 @@ def write_elem_nodes(model, name: str, eids: np.ndarray, nelements: int,
         raise NotImplementedError(name)
 
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
-    spack = Struct(endian + fmt)
+                                       op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + fmt, size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = elem.node_ids
@@ -1234,7 +1337,7 @@ def write_elem_nodes(model, name: str, eids: np.ndarray, nelements: int,
 
 def write_elem_nodes_theta(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                            op2_file: BinaryIO, op2_ascii, endian: bytes,
-                           nastran_format: str = 'nx') -> int:
+                           nastran_format: str = 'nx', size: int=4) -> int:
     if name == 'CTRAX3':
         key = (6111, 61, 996)
         fmt = b'5if'
@@ -1254,8 +1357,8 @@ def write_elem_nodes_theta(model: OP2Geom, name: str, eids: np.ndarray, nelement
     else:  # pragma: no cover
         raise NotImplementedError(name)
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
-    spack = Struct(endian + fmt)
+                                       op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + fmt, size)
     for eid in sorted(eids):
             elem = model.elements[eid]
             nids = elem.node_ids
@@ -1269,19 +1372,22 @@ def write_elem_nodes_theta(model: OP2Geom, name: str, eids: np.ndarray, nelement
 
 def write_ctriax(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str = 'nx') -> int:
+                 nastran_format: str = 'nx', size: int=4) -> int:
+    # the 8-word form; GEOM2.read_ctriax tries it first, so it's unambiguous
+    # (a 9-word record with nelements=8*k is also a multiple of 32 bytes).
+    # TODO: THETA/MCID has no slot in the (10108, 101, 512) record
     key = (10108, 101, 512)
-    spack = Struct(endian + b'9i')
-    nfields = 9
+    spack = struct_size(endian + b'8i', size)
+    nfields = 8
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = [nid if nid is not None else 0
                 for nid in elem.node_ids]
         pid = elem.pid
-        #eid, pid, n1, n2, n3, n4, n5, n6, unused_undef1 = data
-        data = [eid, pid] + nids + [0]
+        #eid, pid, n1, n2, n3, n4, n5, n6 = data
+        data = [eid, pid] + nids
         assert None not in data, '%s data=%s' % (name, data)
         #print('  CTRIAX eid=%s mid=%s nids=%s data=%s\n' % (eid, pid, str(nids), data[6:]))
         op2_ascii.write('  eid=%s pid=%s nids=%s\n' % (eid, pid, str(nids)))
@@ -1290,12 +1396,12 @@ def write_ctriax(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
 
 def write_ctriax6(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                   op2_file: BinaryIO, op2_ascii, endian: bytes,
-                  nastran_format: str = 'nx') -> int:
+                  nastran_format: str = 'nx', size: int=4) -> int:
     key = (6108, 61, 107)
-    spack = Struct(endian + b'8i f ii')
+    spack = struct_size(endian + b'8i f ii', size)
     nfields = 11
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         nids = [nid if nid is not None else 0
@@ -1311,17 +1417,17 @@ def write_ctriax6(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
 
 def write_cquad_cquadx(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                        op2_file: BinaryIO, op2_ascii, endian: bytes,
-                       nastran_format: str = 'nx') -> int:
+                       nastran_format: str = 'nx', size: int=4) -> int:
     if name == 'CQUAD':
         key = (9108, 91, 507)
     elif name == 'CQUADX':
         key = (9008, 90, 508)
     else:  # pragma: no cover
         raise NotImplementedError(name)
-    spack = Struct(endian + b'11i')
+    spack = struct_size(endian + b'11i', size)
     nfields = 11
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
 
     for eid in sorted(eids):
         elem = model.elements[eid]
@@ -1337,17 +1443,17 @@ def write_cquad_cquadx(model: OP2Geom, name: str, eids: np.ndarray, nelements: i
 
 def write_celas1_cdamp1(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                         op2_file: BinaryIO, op2_ascii, endian: bytes,
-                        nastran_format: str = 'nx') -> int:
+                        nastran_format: str = 'nx', size: int=4) -> int:
     if name == 'CELAS1':
         key = (601, 6, 73)
     elif name =='CDAMP1':
         key = (201, 2, 69)
     else:  # pragma: no cover
         raise NotImplementedError(name)
-    spack = Struct(endian + b'6i')
+    spack = struct_size(endian + b'6i', size)
     nfields = 6
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -1360,12 +1466,12 @@ def write_celas1_cdamp1(model: OP2Geom, name: str, eids: np.ndarray, nelements: 
 
 def write_celas2(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str = 'nx') -> int:
+                 nastran_format: str = 'nx', size: int=4) -> int:
     key = (701, 7, 74)
-    spack = Struct(endian + b'if4iff')
+    spack = struct_size(endian + b'if4iff', size)
     nfields = 8
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -1378,7 +1484,7 @@ def write_celas2(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
 
 def write_celas3_cdamp3_cdamp5(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                                op2_file: BinaryIO, op2_ascii, endian: bytes,
-                               nastran_format: str = 'nx') -> int:
+                               nastran_format: str = 'nx', size: int=4) -> int:
     if name == 'CELAS3':
         key = (801, 8, 75)
     elif name == 'CDAMP3':
@@ -1388,9 +1494,9 @@ def write_celas3_cdamp3_cdamp5(model: OP2Geom, name: str, eids: np.ndarray, nele
     else:  # pragma: no cover
         raise NotImplementedError(name)
     nfields = 4
-    spack = Struct(endian + b'4i')
+    spack = struct_size(endian + b'4i', size)
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -1403,12 +1509,12 @@ def write_celas3_cdamp3_cdamp5(model: OP2Geom, name: str, eids: np.ndarray, nele
 
 def write_cdamp2(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str = 'nx') -> int:
+                 nastran_format: str = 'nx', size: int=4) -> int:
     key = (301, 3, 70)
-    spack = Struct(endian + b'if4i')
+    spack = struct_size(endian + b'if4i', size)
     nfields = 6
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -1422,12 +1528,12 @@ def write_cdamp2(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
 
 def write_cdamp4(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str = 'nx') -> int:
+                 nastran_format: str = 'nx', size: int=4) -> int:
     key = (501, 5, 72)
-    spack = Struct(endian + b'ifii')
+    spack = struct_size(endian + b'ifii', size)
     nfields = 4
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -1439,12 +1545,12 @@ def write_cdamp4(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
 
 def write_celas4(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str = 'nx') -> int:
+                 nastran_format: str = 'nx', size: int=4) -> int:
     key = (901, 9, 76)
-    spack = Struct(endian + b'ifii')
+    spack = struct_size(endian + b'ifii', size)
     nfields = 4
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
-                                       op2_file, op2_ascii)
+                                       op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
         elem = model.elements[eid]
         n1, n2 = [nid if nid else 0 for nid in elem.node_ids]
@@ -1454,8 +1560,38 @@ def write_celas4(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_cbend(model: OP2Geom, name: str, eids: list[int], nelements: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes,
+                nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the CBEND (4601,46,298)
+
+    EID, PID, GA, GB, (X1, X2, X3 | GO, 0, 0), F, UNDEF(4), GEOM - 13 words
+
+    Notes
+    -----
+    F=0 and F=1 both store X; the CBEND doesn't keep F, so an X vector
+    is written as F=0.
+    """
+    key = (4601, 46, 298)
+    nbytes = _write_intermediate_block(name, key, 13, nelements, op2_file, op2_ascii, size=size)
+    sx = struct_size(endian + b'4i 3f 6i', size)
+    sg0 = struct_size(endian + b'4i 3i 6i', size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        if elem.g0 is None:
+            x1, x2, x3 = elem.x
+            data = [eid, elem.pid, elem.ga, elem.gb, x1, x2, x3, 0, 0, 0, 0, 0, elem.geom]
+            op2_file.write(sx.pack(*data))
+        else:
+            data = [eid, elem.pid, elem.ga, elem.gb, elem.g0, 0, 0, 2, 0, 0, 0, 0, elem.geom]
+            op2_file.write(sg0.pack(*data))
+        op2_ascii.write(f'  CBEND data={data}\n')
+    return nbytes
+
 GEOM2_MAP = {
     'SPOINT': write_spoint,
+    'CBEND': write_cbend,
     # masses
     'CMASS1': write_cmass1,
     'CMASS2': write_cmass2,
@@ -1477,6 +1613,8 @@ GEOM2_MAP = {
 
     # 1d
     'PLOTEL': write_plotel,
+    'PLOTEL3': write_plotel3,
+    'PLOTEL4': write_plotel4,
     'CONROD': write_conrod,
     'CBUSH': write_cbush,
     'CBUSH1D': write_cbush1d,
@@ -1501,6 +1639,8 @@ GEOM2_MAP = {
     'CPLSTS6': write_cplsts6,
     'CPLSTS8': write_cplsts8,
 
+    'CPLSTN3': write_cplstn3,
+    'CPLSTN4': write_cplstn4,
     'CPLSTN6': write_cplstn6,
     'CPLSTN8': write_cplstn8,
 
@@ -1508,6 +1648,7 @@ GEOM2_MAP = {
     'CTRAX6': write_elem_nodes_theta,
     'CQUADX4': write_elem_nodes_theta,
     'CQUADX8': write_elem_nodes_theta,
+    'CTRIAX': write_ctriax,
     'CTRIAX6': write_ctriax6,
 
     'CQUAD': write_cquad_cquadx,
@@ -1526,4 +1667,5 @@ GEOM2_MAP = {
     'CHBDYE': write_chbdye,
     'CHBDYP': write_chbdyp,
     'CHBDYG': write_chbdyg,
+    'CAABSF': write_caabsf,
 }

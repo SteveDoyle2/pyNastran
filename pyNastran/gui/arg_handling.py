@@ -8,6 +8,7 @@ import pyNastran
 from pyNastran import DEV
 from pyNastran.utils import check_path
 from pyNastran.utils.arg_handling import argparse_to_dict, swap_key, update_message
+from pyNastran.gui.user_formats import read_user_formats, get_user_format_names
 
 #from gui.formats import format_string
 if sys.version_info < (3, 10):  # pragma: no cover
@@ -15,10 +16,6 @@ if sys.version_info < (3, 10):  # pragma: no cover
 
 # load in multiple files at once (tecplot, stl)
 SUPPORT_MULTIMODEL = False
-
-# True: --groups flag
-# False: --nogroups flag
-GROUPS_DEFAULT = True
 
 OUTPUT_FORMAT_TO_EXTENSION = {
     'nastran': ['.op2'],
@@ -29,7 +26,9 @@ INPUT_FORMAT_TO_EXTENSION = {
     # an extension should not be added to this list if it is
     # shared with another type
     'nastran': ['.bdf', '.ecd', '.nas', '.op2', '.pch', '.blk', '.neu'],  # '.dat'
-    'h5nastran': ['.h5'],
+    # MSC h5; MainWindow loads h5 with nastranv (h5nastran isn't in its format list)
+    # a pyNastran BDF/OP2 h5 needs '-f nastran'
+    'nastranv': ['.h5'],
     #'nastran2': ['.bdf', '.ecd', '.nas',],
 
     'stl': ['.stl'],
@@ -64,6 +63,98 @@ INPUT_FORMAT_TO_EXTENSION = {
 }
 
 
+def _get_user_formats() -> dict[str, dict[str, Any]]:
+    """reads ~/pynastrangui_formats.json; bad entries are logged and skipped"""
+    log = SimpleLogger(level='warning')
+    return read_user_formats(log=log)
+
+
+def get_input_format_to_extension() -> dict[str, list[str]]:
+    """
+    Gets INPUT_FORMAT_TO_EXTENSION with the user formats.
+
+    A user format with extensions overwrites the built-in extensions
+    (e.g., a user cart3d with .tri), so ``model.tri`` maps to the user format.
+    """
+    format_to_extension = {key: list(value) for key, value in INPUT_FORMAT_TO_EXTENSION.items()}
+    user_formats = _get_user_formats()
+    for name, user_format in user_formats.items():
+        extensions = user_format['extensions']
+        if not extensions or os.path.isdir(user_format['path']):
+            # a directory's format names come from its classes, so its
+            # extensions can't be assigned to a format
+            continue
+        # an extension belongs to one format
+        for exts in format_to_extension.values():
+            for ext in extensions:
+                if ext in exts:
+                    exts.remove(ext)
+        format_to_extension[name] = list(extensions)
+    return format_to_extension
+
+
+# h5 root format attribute -> GUI format (others are the same name, e.g., fluent)
+H5_TAG_TO_FORMAT = {
+    'pynastran': 'nastran',  # pyNastran BDF/OP2 h5
+}
+
+
+def get_h5_format(h5_filename: str) -> Optional[str]:
+    """
+    Gets the GUI format of an .h5 file from its contents.
+
+    Parameters
+    ----------
+    h5_filename : str
+        the path to the .h5 file
+
+    Returns
+    -------
+    h5_format : str / None
+        'nastran'  : pyNastran BDF/OP2 h5 (root attribute format='pynastran',
+                     or an older file with the 'minor_attributes'/'info' groups)
+        'fluent'   : pyNastran fluent h5 cache (root attribute or /format dataset)
+        'nastranv' : MSC Nastran h5 (/NASTRAN group)
+        None       : unknown, missing file, or PyTables isn't installed
+
+    Notes
+    -----
+    The extension can't tell these apart, so the writers tag the root
+    with a ``format`` attribute.  Files written before the tag existed
+    are identified by their groups.  The tag names the file type, not the
+    GUI format ('pynastran' is loaded by the 'nastran' format).
+    """
+    if not os.path.isfile(h5_filename):
+        return None
+    try:
+        import tables
+    except ImportError:
+        return None
+
+    try:
+        h5_file = tables.open_file(h5_filename, 'r')
+    except (OSError, tables.HDF5ExtError):
+        # not an HDF5 file (or unreadable); fall back to the extension
+        return None
+
+    with h5_file:
+        root = h5_file.root
+        attrs = root._v_attrs
+        if 'format' in attrs._v_attrnames:
+            h5_format = str(attrs['format'])
+            return H5_TAG_TO_FORMAT.get(h5_format, h5_format)
+        if '/format' in h5_file:
+            # fluent h5 caches written before the root attribute
+            value = h5_file.get_node('/format').read()[0]
+            return value.decode('latin1') if isinstance(value, bytes) else str(value)
+        if '/NASTRAN' in h5_file:
+            return 'nastranv'
+        if '/minor_attributes' in h5_file or '/info' in h5_file:
+            # pyNastran BDF/OP2 h5 written before the root attribute
+            return 'nastran'
+    return None
+
+
 def determine_input_output_formats(log: SimpleLogger,
                                    filenames: list[str],
                                    allowed_formats: list[str]) -> list[str]:
@@ -82,7 +173,7 @@ def determine_input_output_formats(log: SimpleLogger,
         return formats
 
     extension_to_format = {
-        ext: formati for formati, format_exts in INPUT_FORMAT_TO_EXTENSION.items()
+        ext: formati for formati, format_exts in get_input_format_to_extension().items()
         for ext in format_exts}
     for formati, format_exts in OUTPUT_FORMAT_TO_EXTENSION.items():
         for ext in format_exts:
@@ -107,6 +198,11 @@ def determine_format(input_filename: str,
     Tries to map the input filename to an extension.
 
     .. note :: this function will not support generic extensions (e.g. .inp, .dat)
+
+    Notes
+    -----
+    .h5 is read to get the format (see ``get_h5_format``); an untagged or
+    unreadable .h5 falls back to nastranv.
     """
     if output_filenames is None:
         output_filenames = []
@@ -122,7 +218,7 @@ def determine_format(input_filename: str,
     if allowed_formats is None:
         # used to include None...
         allowed_formats = [
-            'nastran', 'nastran_aero',
+            'nastran', 'nastran_aero', 'nastranv',
             'stl', 'cart3d', 'fld', 'fluent', 'tecplot', 'ugrid', 'ugrid3d', 'panair',
             #'plot3d',
             'surf', 'lawgs', 'shabp', 'avus', 'fast', 'abaqus',
@@ -130,15 +226,21 @@ def determine_format(input_filename: str,
             'avl', 'vtk',
         ]
         if DEV:
-            allowed_formats.extend(['degen_geom', 'obj', 'vrml', 'h5nastran', 'nastran2', 'nastran3'])
+            allowed_formats.extend(['degen_geom', 'obj', 'vrml', 'h5nastran', 'nastran2'])
+        allowed_formats.extend(name for name in get_user_format_names(_get_user_formats())
+                               if name not in allowed_formats)
     print(f'allowed_formats = {allowed_formats}')
 
     in_ext = os.path.splitext(input_filename)[1].lower()
-    in_extension_to_format = {val: key for key, value in INPUT_FORMAT_TO_EXTENSION.items()
+    in_extension_to_format = {val: key for key, value in get_input_format_to_extension().items()
                               for val in value}
     out_extension_to_format = {val: key for key, value in OUTPUT_FORMAT_TO_EXTENSION.items()
                                for val in value}
-    if in_ext in in_extension_to_format:
+    h5_format = get_h5_format(input_filename) if in_ext == '.h5' else None
+    if h5_format is not None:
+        # .h5 is shared by nastran/nastranv/fluent; the file says which
+        formati = h5_format
+    elif in_ext in in_extension_to_format:
         formati = in_extension_to_format[in_ext]
     elif out_ext in out_extension_to_format:
         formati = out_extension_to_format[out_ext]
@@ -154,7 +256,7 @@ def determine_format(input_filename: str,
 
 def get_inputs(print_inputs: bool=False,
                argv: Optional[list[str]]=None) -> dict[str, Any]:
-    """Gets the inputs for pyNastranGUI using docopt."""
+    """Gets the inputs for pyNastranGUI using argparse."""
     if argv is None:
         argv = sys.argv[1:]  # same as argparse
         #print('get_inputs; argv was None -> %s' % argv)
@@ -178,7 +280,7 @@ def get_inputs(print_inputs: bool=False,
         'postscript': None,  # post_script
         'user_points': None,  # user_points
         'user_geom': None,  # user_geom
-        'is_groups': not GROUPS_DEFAULT,
+        'is_groups': True,
         'log': None,
         'test': False,
     }
@@ -196,11 +298,11 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
     #qt = ' [--qt QT] [--plugin]'
 
     #msg += "  pyNastranGUI INPUT [-f FORMAT] [-o OUTPUT]\n"
-    #msg += '               [-q] [--groups] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
+    #msg += '               [-q] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
 
     # You don't need to throw a -o flag
     #msg += "  pyNastranGUI INPUT OUTPUT [-f FORMAT] [-o OUTPUT]\n"
-    #msg += '               [-q] [--groups] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
+    #msg += '               [-q] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
 
     dev = ''
     dev_list: list[str] = []
@@ -226,11 +328,8 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
         '  pyNastranGUI -v | --version\n'
         '  [options] = [-g GSCRIPT] [-p PSCRIPT]\n'
         '              [-u POINTS_FNAME...] [--user_geom GEOM_FNAME...]\n'
+        f'              [-q] [--log LOG]{dev}\n'
     )
-    if GROUPS_DEFAULT:
-        usage += f'              [-q] [--groups] [--log LOG]{dev}\n'
-    else:
-        usage += f'              [-q] [--nogroups] [--log LOG]{dev}\n'
 
     arg_msg = (
         ''
@@ -245,12 +344,8 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
         '\n'
     )
 
-    arg_msg += 'Secondary Options:\n'
-    if GROUPS_DEFAULT:
-        arg_msg += '  --groups                        enables groups\n'
-    else:
-        arg_msg += '  --nogroups                      disables groups\n'
     arg_msg += (
+        'Secondary Options:\n'
         '  -g GSCRIPT, --geomscript        path to geometry script file (runs before load geometry)\n'
         '  -p PSCRIPT, --postscript        path to post script file (runs after load geometry)\n'
         '  --user_geom GEOM_FNAME          add user specified geometry (repeatable)\n'
@@ -353,11 +448,6 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
         parent_parser.add_argument('--plugin', help='disables the format check',
                                    action='store_true')
 
-    if GROUPS_DEFAULT:
-        parent_parser.add_argument('--groups', help='enables groups', action='store_true')
-    else:
-        parent_parser.add_argument('--nogroups', help='disables groups', action='store_false')
-
     parent_parser.add_argument('-q', '--quiet',
                                help='prints debug messages (default=True)', action='store_true')
     #parent_parser.add_argument('-h', '--help', help='show this help message and exits',
@@ -368,7 +458,7 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
     #foo_parser = argparse.ArgumentParser(parents=[parent_parser])
     #foo_parser.parse_args(['INPUT', '--format', '--output',
                            #'--geomscript', '--postscript', '--points_fname', '--user_geom',
-                           #'--quiet', '--groups', '--log' '--help'] + dev_list)
+                           #'--quiet', '--log' '--help'] + dev_list)
 
     #msg += "  pyNastranGUI INPUT [-f FORMAT] [-o OUTPUT]\n"
     #parser_no_output = p
@@ -425,7 +515,8 @@ def _update_argparse_argdict(argdict: dict[str, Any]) -> dict[str, Any]:
     argdict['debug'] = not argdict['quiet']
     del argdict['quiet']
 
-    _set_groups_key(argdict)
+    # groups are always on
+    argdict['is_groups'] = True
     swap_key(argdict, 'points_fname', 'user_points')
 
     input_filenames = _add_inputs_outputs(argdict['INPUT'], argdict['input'], word='input')
@@ -497,13 +588,6 @@ def _update_argparse_argdict(argdict: dict[str, Any]) -> dict[str, Any]:
     return argdict
 
 
-def _set_groups_key(argdict: dict[str, str]) -> None:
-    if not GROUPS_DEFAULT:
-        swap_key(argdict, 'nogroups', 'is_groups')
-    else:
-        argdict['is_groups'] = argdict['groups']
-
-
 def _update_format(argdict: dict[str, Any],
                    input_filenames: list[str],
                    output_filenames: list[str]) -> list[str]:
@@ -534,7 +618,7 @@ def _update_format(argdict: dict[str, Any],
 def _validate_format(input_formats: list[str]) -> None:
     # None is for custom geometry
     allowed_formats = [
-        'nastran', 'nastran_aero',
+        'nastran', 'nastran_aero', 'nastranv',
         'stl', 'cart3d', 'fld', 'fluent', 'tecplot',
         'ugrid', 'ugrid3d', 'panair',
         #'plot3d',
@@ -545,7 +629,9 @@ def _validate_format(input_formats: list[str]) -> None:
     ]
 
     if DEV:
-        allowed_formats += ['obj', 'h5nastran', 'nastran2', 'nastran3']
+        allowed_formats += ['obj', 'h5nastran', 'nastran2']
+    allowed_formats += [name for name in get_user_format_names(_get_user_formats())
+                        if name not in allowed_formats]
 
     for input_format in input_formats:
         if None in allowed_formats:

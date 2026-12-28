@@ -5,13 +5,15 @@ defines some methods for cleaning up a model
 
 """
 from __future__ import annotations
-from typing import Any, TYPE_CHECKING
+from typing import Any, Iterable, TYPE_CHECKING
 import numpy as np
 from pyNastran.bdf.bdf import BDF, read_bdf
+from pyNastran.bdf.cards.dynamic import RCROSS_ELEMENT_RTYPES
 from pyNastran.utils import PathLike
 #from pyNastran.bdf.mesh_utils.bdf_renumber import bdf_renumber
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
+    from pyNastran.bdf.cards.dmig import DMIG
 
 
 def remove_unused(bdf_filename: PathLike,
@@ -85,7 +87,7 @@ def remove_unused(bdf_filename: PathLike,
     unreferenced_types_case_control = {
         'EIGR', 'EIGRL', 'EIGB', 'EIGP', 'EIGC',
         'FREQ', 'FREQ1', 'FREQ2',
-        'TSTEP', 'TSTEP1', 'TSTEPNL',
+        'TSTEP', 'TSTEP1', 'TSTEPNL', 'DAMPING',
         'NLPCI', 'NLPARM',
 
         # aero
@@ -105,7 +107,8 @@ def remove_unused(bdf_filename: PathLike,
         'SPOINT', 'EPOINT', 'DESVAR',
         'ROTORG', 'ROTORD',
         'DAREA', 'DEQATN',
-        'DMIG', 'DMI', 'DMIJ', 'DMIK', 'DMIJI', 'DMIAX',
+        # DMIK/DMIJ/DMIJI rows/cols are aero box ids; DMI uses indices
+        'DMI', 'DMIJ', 'DMIK', 'DMIJI', 'DMIAX',
         'POINT', 'EPOINT',
         'DELAY', 'DPHASE',
         'CBARAO', 'AEPARM',
@@ -128,7 +131,7 @@ def remove_unused(bdf_filename: PathLike,
         'PHBDY', 'CHBDYG', 'CHBDYP', 'CHBDYE', 'RADBC', 'CONVM',  # 'CONV',
         'QVOL', 'PCONVM',  # 'PCONV',
         'VIEW', 'VIEW3D',
-        'RADCAV', 'RADMTX',
+        'RADCAV', 'RADLST', 'RADMTX',
 
         #'PBCOMP', 'PDAMP5', 'CFAST',
         'CWELD',
@@ -161,6 +164,8 @@ def remove_unused(bdf_filename: PathLike,
 
         # acoustic
         'PACABS', 'PMIC', 'MATPOR', 'AMLREG', 'CAABSF', 'MICPNT',
+        'MAT10C', 'MATF10C', 'PAABSF1', 'PANEL', 'ALOAD', 'ACPRESS', 'ACPNVEL',
+        'ACPOLE1', 'ACPOLE2', 'ACMODPE', 'IPLANE',
 
         # superelements
         'SEBULK', 'SELOC', 'SEEXCLD', 'SELABEL', 'SESUP',
@@ -300,21 +305,9 @@ def remove_unused(bdf_filename: PathLike,
         elif card_type in elements:
             _store_elements(card_type, model, ids, nids_used, pids_used, mids_used, cids_used)
 
-        elif card_type == 'PLPLANE':
-            for pid in ids:
-                prop = model.properties[pid]
-                cids_used.add(prop.cid)
-                mids_used.add(prop.Mid())
-        elif card_type == 'PPLANE':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-        elif card_type == 'PGPLSN':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-                nids_used.add(prop.cgid)
-
+        elif card_type in PROPERTY_TYPES_WITH_REFS:
+            _store_properties(card_type, model, ids, nids_used, mids_used,
+                              mids_thermal_used, cids_used)
         elif card_type in {'PLOTEL', 'PLOTEL3', 'PLOTEL4',
                            'PLOTEL6', 'PLOTEL8'}:
             for eid in ids:
@@ -326,52 +319,6 @@ def remove_unused(bdf_filename: PathLike,
                 nidsi = set(elem.node_ids)
                 nidsi.discard(0)
                 nids_used.update(nidsi)
-        elif card_type in {'PSOLID', 'PLSOLID'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-        elif card_type == 'PDAMP5':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_thermal_used.add(prop.Mid())
-        elif card_type in {'PBAR', 'PBARL', 'PROD', 'PTUBE', 'PBEAM', 'PBEAML', 'PBEAM3',
-                           'PSHEAR', 'PRAC2D', 'PRAC3D', 'PBEND'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-        elif card_type == 'PSHELL':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = [mid for mid in prop.material_ids if mid is not None]
-                mids_used.update(mids)
-        elif card_type in {'PCOMP', 'PCOMPG'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = prop.material_ids
-                mids_used.update(mids)
-        elif card_type == 'PBCOMP':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = prop.Mids()
-                mids_used.add(prop.Mid())
-                mids_used.update(mids)
-        elif card_type in {'PCOMPS', 'PCOMPLS'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = prop.Mids()
-                mids_used.update(mids)
-                cids_used.add(prop.cordm)
-
-        elif card_type == 'PCONEAX':
-            for pid in ids:
-                # MID1 T1 MID2 I MID3 T2 NSM
-                prop = model.properties[pid]
-                #print(prop.object_methods())
-                mids = [mid for mid in prop.Mids() if mid not in (0, None)]
-                prop = model.properties[pid]
-                mids_used.update(mids)
-                del prop
-
         elif card_type in {'RBAR', 'RBAR1', 'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', 'RSSCON'}:
             for eid in ids:
                 elem = model.rigid_elements[eid]
@@ -426,6 +373,30 @@ def remove_unused(bdf_filename: PathLike,
         elif card_type == 'TIC':
             for tic in model.tics.values():
                 nids_used.update(tic.node_ids)
+        elif card_type in {'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4'}:
+            for nolins in model.nolins.values():
+                for nolin in nolins:
+                    nids_used.update(nolin.node_ids)
+        elif card_type == 'DMIG':
+            for name in ids:
+                dmig = model.dmig[name]
+                if name != 'UACCEL':  # DMIG,UACCEL (DMIG_UACCEL) has no GCi/GCj
+                    nids_used.update(_dmig_node_ids(dmig))
+        elif card_type == 'MFLUID':
+            for mfluids in model.mfluids.values():
+                for mfluid in mfluids:
+                    cids_used.add(mfluid.Cid())
+        elif card_type in {'RCROSS', 'RCROSSC'}:
+            for rcrosses in model.rcrosses.values():
+                for rcross in rcrosses:
+                    for rtype, idi in rcross.response_types_ids():
+                        if rtype in RCROSS_ELEMENT_RTYPES:
+                            eids_used.add(idi)
+                        else:  # DISP, VELO, ..., PRESS (fluid grid)
+                            nids_used.add(idi)
+        elif card_type == 'ELIST':
+            for elist in model.elists.values():
+                eids_used.update(abs(eid) for eid in elist.signed_element_ids)
         elif card_type == 'GRID':
             for unused_nid, node in model.nodes.items():
                 cids_used.update([node.Cp(), node.Cd()])
@@ -507,6 +478,9 @@ def remove_unused(bdf_filename: PathLike,
             obj = card_type[:4].lower() + 's'
             sets = getattr(model, obj)  # list of SETs
             for set_card in sets:
+                nids_used.update(set_card.ids)
+        elif card_type in {'RVDOF', 'RVDOF1'}:
+            for set_card in model.rvdofs:
                 nids_used.update(set_card.ids)
 
         elif card_type == 'SESET':
@@ -646,6 +620,9 @@ def remove_unused(bdf_filename: PathLike,
                     if conv.type != 'CONV':
                         continue
                     pconv_used.add(conv.pconid)
+        elif card_type == 'BCPROP':
+            for idi in ids:
+                pids_used.update(model.bcprop[idi].Pids)
         elif card_type == 'BLSEG':
             for idi in ids:
                 blseg = model.blseg[idi]
@@ -706,14 +683,14 @@ def remove_unused(bdf_filename: PathLike,
                     if monpnt.elem_set_group:
                         group = model.Group(monpnt.elem_set_group)
                         # print(group.get_stats())
-                        # assert len(group.elements) > 0, group
-                        eids_used.update(group.elements)
+                        eids, is_all = group.get_element_ids()
+                        eids_used.update(model.elements if is_all else eids)
                         del group
                     if monpnt.node_set_group:
                         group = model.Group(monpnt.node_set_group)
                         # print(group.get_stats())
-                        # assert len(group.nodes) > 0, group
-                        nids_used.update(group.nodes)
+                        nids, is_all = group.get_node_ids()
+                        nids_used.update(model.nodes if is_all else nids)
                         del group
 
         elif card_type == 'AECOMP':
@@ -794,6 +771,21 @@ def remove_unused(bdf_filename: PathLike,
     return model, out_dict
 
 
+def _dmig_node_ids(dmig: DMIG) -> set[int]:
+    """Gets the GRID/SPOINT/EPOINT ids used as rows/columns of a DMIG.
+
+    Notes
+    -----
+    DMIG rows/columns are g-set (or p-set) DOFs, so every Gi/Gj is a node id.
+    """
+    nids = set()
+    for gc in (dmig.GCi, dmig.GCj):
+        gc_array = np.asarray(gc)
+        if gc_array.size:
+            nids.update(gc_array.reshape(-1, 2)[:, 0].tolist())
+    return nids
+
+
 def _store_splines(model: BDF, card_type: str, ids: np.ndarray,
                    nids_used: set[int],
                    cids_used: set[int],
@@ -831,6 +823,86 @@ def _store_aero(model: BDF,
     aero = model.aero
     if aero is not None:
         cids_used.add(aero.acsid)
+
+
+PROPERTY_TYPES_WITH_REFS = {
+    'PLPLANE', 'PPLANE', 'PGPLSN', 'PSOLID', 'PLSOLID', 'PDAMP5',
+    'PBAR', 'PBARL', 'PROD', 'PTUBE', 'PBEAM', 'PBEAML', 'PBEAM3',
+    'PSHEAR', 'PRAC2D', 'PRAC3D', 'PBEND',
+    'PSHELL', 'PCOMP', 'PCOMPG', 'PBCOMP', 'PCOMPS', 'PCOMPLS', 'PCONEAX',
+}
+
+
+def _store_properties(card_type: str, model: BDF, ids: Iterable[int],
+                      nids_used: set[int], mids_used: set[int],
+                      mids_thermal_used: set[int], cids_used: set[int]) -> None:
+    """
+    Stores the materials, coords, and nodes used by properties of
+    type ``card_type`` (one of PROPERTY_TYPES_WITH_REFS)
+    """
+    if card_type == 'PLPLANE':
+        for pid in ids:
+            prop = model.properties[pid]
+            cids_used.add(prop.cid)
+            mids_used.add(prop.Mid())
+    elif card_type == 'PPLANE':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+    elif card_type == 'PGPLSN':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+            nids_used.add(prop.cgid)
+
+    elif card_type in {'PSOLID', 'PLSOLID'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+    elif card_type == 'PDAMP5':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_thermal_used.add(prop.Mid())
+    elif card_type in {'PBAR', 'PBARL', 'PROD', 'PTUBE', 'PBEAM', 'PBEAML', 'PBEAM3',
+                       'PSHEAR', 'PRAC2D', 'PRAC3D', 'PBEND'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+    elif card_type == 'PSHELL':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = [mid for mid in prop.material_ids if mid is not None]
+            mids_used.update(mids)
+    elif card_type in {'PCOMP', 'PCOMPG'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = prop.material_ids
+            mids_used.update(mids)
+    elif card_type == 'PBCOMP':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = prop.Mids()
+            mids_used.add(prop.Mid())
+            mids_used.update(mids)
+    elif card_type in {'PCOMPS', 'PCOMPLS'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = prop.Mids()
+            mids_used.update(mids)
+            cids_used.add(prop.cordm)
+
+    elif card_type == 'PCONEAX':
+        for pid in ids:
+            # MID1 T1 MID2 I MID3 T2 NSM
+            prop = model.properties[pid]
+            #print(prop.object_methods())
+            mids = [mid for mid in prop.Mids() if mid not in (0, None)]
+            prop = model.properties[pid]
+            mids_used.update(mids)
+            del prop
+
+    else:  # pragma: no cover
+        raise NotImplementedError(card_type)
 
 
 def _store_elements(card_type, model, ids, nids_used, pids_used, mids_used, cids_used):
@@ -962,7 +1034,7 @@ def _store_nsm(model: BDF, ids: np.ndarray, pids_used: set[int]) -> None:
             idsi = nsm.ids
 
             if nsm.nsm_type in ['PROD', 'PTUBE', 'PBUSH',
-                                'PBAR', 'PBARL', 'PBEAM', 'PBEAML',
+                                'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PBEND',
                                 'PSHELL', 'PCOMP', 'PCOMPG']:
                 if len(idsi) == 1 and idsi[0] == 'ALL':
                     idsi = list(model.properties.keys())

@@ -1,10 +1,7 @@
 import os
 import sys
-#from functools import partial
-
-# kills the program when you hit Cntl+C from the command line
 import signal
-signal.signal(signal.SIGINT, signal.SIG_DFL)
+#from functools import partial
 
 from qtpy.QtWidgets import QApplication, QPushButton
 
@@ -269,4 +266,8 @@ def main():  # pragma: no cover
 
 
 if __name__ == "__main__":  # pragma: no cover
+    # kills the program when you hit Cntl+C from the command line
+    # (not at import: signal.signal fails off the main thread, e.g.,
+    # when the headless GUI is driven from a worker thread)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     main()

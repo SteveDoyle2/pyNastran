@@ -1,13 +1,15 @@
 from __future__ import annotations
 from typing import Optional
 
-ALLOWED_MODEL_GROUP_TERMS = {
-    'nodes', 'elements', 'rigid_elements', 'masses',
-    'properties', 'materials',
-    'spcs', 'mpcs', 'loads',
+#: the '$ group:' keywords in the order they're written (a tuple, so the
+#: written line doesn't change from run to run like a set's order would)
+ALLOWED_MODEL_GROUP_TERMS = (
     # gui command
     'is_visible',
-}
+    'elements', 'nodes', 'rigid_elements', 'masses',
+    'properties', 'materials',
+    'spcs', 'mpcs', 'loads',
+)
 
 
 class ModelGroup:
@@ -72,7 +74,7 @@ class ModelGroup:
         """
         sline = [val.strip() for val in comment.strip().split(';')]
         group_dict = {}
-        group_keywords = {'name'} | ALLOWED_MODEL_GROUP_TERMS  # union
+        group_keywords = {'name', *ALLOWED_MODEL_GROUP_TERMS}
 
         for keyword_value in sline:
             keyword, value = keyword_value.split('=', 1)
@@ -116,6 +118,15 @@ class ModelGroup:
                 strs.append(f'{start:d}:{stop:d}:{step:d}')
         nodes_str = ','.join(strs)
         return nodes_str
+
+    def write(self) -> str:
+        """
+        Writes the group as a bulk data comment that ``read_bdf`` reads back.
+
+        $ group: name='Skin'; is_visible=False; elements=1:1632; nodes=1:1683
+        """
+        assert ';' not in self.name, f'a group name cannot have a semicolon; name={self.name!r}'
+        return f'$ {self!r}\n'
 
     def __repr__(self) -> str:
         msg = f'group: name={self.name!r}'

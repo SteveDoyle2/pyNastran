@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import RealPlateStressArray, RealPlateStrainArray
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_plates import (
@@ -112,6 +112,21 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj.data[obj.itime, itotal:itotal2, :] = floats1.copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, numwide_real, itime0, itime1)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, numwide_real)[:, 1:].reshape(nelements, 2, 8)
+            obj.data[itime0:itime1, row0:row1, :] = floats1.copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize centroidal quad: {op2.element_name}-{op2.element_type} real '
@@ -142,11 +157,11 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             ielement = obj.ielement
             ielement2 = ielement + nelements
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 15 * nnodes_all)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 15 * nnodes_all)
             floats1 = floats[:, 1:].reshape(nelements * nnodes_all * 2, 7).copy()
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 15 * nnodes_all).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 15 * nnodes_all).copy()
                 eids = ints[:, 0] // 10
                 ints[:, 0] = 0
                 ints1 = ints.reshape(nelements * nnodes_all, 15)
@@ -166,6 +181,23 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj.data[obj.itime, itotal:itotal2, :] = real_imag
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 15, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 15)[:, 1:].reshape(nelements * 2, 7).copy()
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[:2, 0]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[itime0:itime1, row0:row1, :] = real_imag.reshape(nelements, 2, 3)
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize CQUAD4-33 imag SORT{sort_method}')
@@ -210,7 +242,7 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
 
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype)
+                    ints = np.frombuffer(data, dtype=op2.idtype8)
                     ints1 = ints.reshape(nelements, 9)
                     eids = ints1[:, 0] // 10
                     assert eids.min() > 0, eids.min()
@@ -223,7 +255,7 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                     # print(f'eids.shape={eids.shape} obj.element_node.shape={obj.element_node.shape}')
                     obj.element_node[itotal:itotal2, 0] = eids2
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9)[:, 1:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)[:, 1:]
                 # fd1, sx1, sy1, txy1, fd2, fx2, fy2, txy2
                 floats2 = floats.reshape(nelements * nnodes_expected, 8)
 
@@ -248,12 +280,12 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 obj.element_node[ie_lower, 0] = dt
                 # obj._times[obj.itime] = dt
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9)  # [:, 1:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)  # [:, 1:]
                 # itime is actually ielement
                 # we grab the element id from the ints for all times
                 if op2._analysis_code_fmt == b'i' and obj.itime == 0:
                     # print('analysis_code ', op2.analysis_code, op2._analysis_code_fmt)
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 9)
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
                     eids = ints[:, 0] // 10
                     # nids = np.zeros(len(eids), dtype='int32')
                     # print(eids)
@@ -325,30 +357,25 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized and 0:  # pragma: no cover
-            n = nelements * 4 * num_wide
+        if op2.use_vector and is_vectorized and sort_method == 1:
+            n = nelements * ntotal
             ielement = obj.ielement
             ielement2 = ielement + nelements
             itotal = obj.itotal
-            itotal2 = itotal + nelements * nnodes_expected
+            itotal2 = itotal + nlayers
             obj._times[obj.itime] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)[:, 1:]
+            # [fd, sx, sy, txy, ovm]
+            floats1 = floats.reshape(nlayers, 5)
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype)
-                ints1 = ints.reshape(nelements, 9)
-                eids = ints1[:, 0] // 10
-                print(eids)
-                eids = np.vstack([eids, eids]).T.ravel()
-                print(eids.shape)
-                print(eids)
-                print(obj.element)
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11)
+                eids = ints[:, 0] // 10
                 assert eids.min() > 0, eids.min()
-                obj.element[itotal:itotal2, 0] = eids
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, 2)
+                obj.element_node[itotal:itotal2, 1] = 0
+                obj.fiber_distance[itotal:itotal2] = floats1[:, 0]
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 11)[:, 1:]
-            # print(floats.shape)
-            # fd, sx, sy, txy,
-            floats1 = floats.reshape(nelements * nnodes_expected, 10)
-            obj.data[obj.itime, itotal:itotal2, :] = floats1.copy()
+            obj.data[obj.itime, itotal:itotal2, :] = floats1[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
         else:
@@ -390,8 +417,43 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         # -0.5, -0.8152692317962646, 0.0, -1.321874737739563, 0.0, -3.1585168838500977, 0.0, 5.591334342956543,
         # 0.5,   1.7285730838775635, 0.0, -7.103837490081787, 0.0,  2.8560397624969482, 0.0, 9.497518539428711)
         obj = op2.obj
-        if is_vectorized and op2.use_vector and op2.sort_method == 1 and 0:  # pragma: no cover
-            raise NotImplementedError(op2.table_name_str)
+        if is_vectorized and op2.use_vector and op2.sort_method == 1:
+            # per layer: [fd, sxr, sxi, syr, syi, txyr, txyi, ovm]; ovm is real
+            n = nelements * ntotal
+            itotal = obj.itotal
+            itotal2 = itotal + nlayers
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 17)
+            floats1 = floats[:, 1:].reshape(nlayers, 8)
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 17)
+                eids = ints[:, 0] // 10
+                assert eids.min() > 0, eids.min()
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, 2)
+                obj.element_node[itotal:itotal2, 1] = 0  # center
+                obj.fiber_distance[itotal:itotal2] = floats1[:, 0]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[obj.itime, itotal:itotal2, :3] = real_imag
+            obj.data[obj.itime, itotal:itotal2, 3] = floats1[:, 7]
+            obj.itotal = itotal2
+        elif is_vectorized and op2.use_vector and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 17, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 17)[:, 1:].reshape(nelements * 2, 8)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[:2, 0]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[itime0:itime1, row0:row1, :3] = real_imag.reshape(nelements, 2, 3)
+            obj.data[itime0:itime1, row0:row1, 3] = floats1[:, 7].reshape(nelements, 2)
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CQUAD4-33 complex '
@@ -530,6 +592,26 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
             # [fiber_dist, oxx, oyy, txy, angle, majorP, minorP, ovm]
             obj.data[obj.itime, istart:iend, :] = results
             assert obj.element_node[:, 0].min() > 0, obj.element_node[:, 0]
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            nrows_per_elem = nnodes_all * 2
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nrows_per_elem
+            row1 = row0 + nrows_per_elem
+            set_sort2_times(op2, obj, data, nelements, numwide_real, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real)
+                nids = ints[0, 2:].reshape(nnodes_all, 17)[:, 0].copy()
+                nids[0] = 0
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = np.repeat(nids, 2)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)
+            floats1 = floats[:, 2:].reshape(nelements, nnodes_all, 17)[:, :, 1:].reshape(
+                nelements, nrows_per_elem, 8)
+            obj.data[itime0:itime1, row0:row1, :] = floats1.copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug(f'vectorize nodal shell: {element_name_type}... real SORT{sort_method}')
@@ -593,6 +675,28 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
             obj.data[obj.itime, itotal:itotal2, :] = real_imag
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            nrows_per_elem = nnodes_all * 2
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nrows_per_elem
+            row1 = row0 + nrows_per_elem
+            set_sort2_times(op2, obj, data, nelements, numwide_imag, itime0, itime1)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_imag)
+            floats2 = floats[:, 2:].reshape(nelements, nnodes_all, 15)[:, :, 1:].reshape(
+                nelements * nrows_per_elem, 7).copy()
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_imag)
+                nids = ints[0, 2:].reshape(nnodes_all, 15)[:, 0].copy()
+                nids[0] = 0
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = np.repeat(nids, 2)
+                obj.fiber_distance[row0:row1] = floats2[:nrows_per_elem, 0]
+            real_imag = apply_mag_phase(floats2, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[itime0:itime1, row0:row1, :] = real_imag.reshape(nelements, nrows_per_elem, 3)
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug(f'vectorize CQUAD4-144/{element_name_type}... imag SORT{sort_method}')
@@ -604,26 +708,12 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
                                       nelements, nnodes_all-1,
                                       dt, is_magnitude_phase)
 
-    # elif result_type == 2 and num_wide == (2 + 9*nnodes_all):  # random
-    elif num_wide == (2 + 9 * nnodes_all) and op2.table_name in {  # complex
-        b'OESPSD1', b'OESPSD2',
-        b'OSTRPSD1', b'OSTRPSD2', }:
-        # 47 = 2 + 9*5
-        if data is None:
-            return ndata, None, None
-
-        obj = None
-        n = cquad4_real_vm_17b(
-            op2, data, obj,
-            nelements, nnodes_all)
-        return ndata, None, None
-
     elif num_wide == (2 + 9 * nnodes_all) and op2.table_name in {  # random
         # TODO: ATO is transient; others are random, so may need to split...
-        b'OESATO1', b'OESNO1', b'OESCRM1', b'OESRMS1',
-        b'OESATO2', b'OESNO2', b'OESCRM2',
-        b'OSTRATO1', b'OSTRNO1', b'OSTRCRM1', b'OSTRRMS1',
-        b'OSTRATO2', b'OSTRNO2', b'OSTRCRM2'}:
+        b'OESATO1', b'OESNO1', b'OESCRM1', b'OESRMS1', b'OESPSD1',
+        b'OESATO2', b'OESNO2', b'OESCRM2', b'OESPSD2',
+        b'OSTRATO1', b'OSTRNO1', b'OSTRCRM1', b'OSTRRMS1', b'OSTRPSD1',
+        b'OSTRATO2', b'OSTRNO2', b'OSTRCRM2', b'OSTRPSD2'}:
         # 47 - CQUAD8-64
         # 38 - CTRIAR-70
         ntotal = num_wide * 4 * factor
@@ -644,44 +734,28 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
 
         obj = op2.obj
         # print('dt=%s, itime=%s' % (obj.itime, dt))
-        if op2.use_vector and is_vectorized and 0:
-            # self.itime = 0
-            # self.ielement = 0
-            # self.itotal = 0
-            # self.ntimes = 0
-            # self.nelements = 0
+        if op2.use_vector and is_vectorized and sort_method == 1:
             n = nelements * ntotal
-
             istart = obj.itotal
             iend = istart + nlayers
             obj._times[obj.itime] = dt
 
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_random)
+            floats1 = floats[:, 2:].reshape(nelements * nnodes_all, 9)[:, 1:].reshape(nlayers, 4)
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, numwide_real)
-                ints1 = ints[:, 2:].reshape(nlayers // 2, 17)[:, 0].reshape(nelements, nnodes_all).copy()
-                ints1[:, 0] = 0.
-                nids = ints1.ravel()
-
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random)
+                nids = ints[:, 2:].reshape(nelements, nnodes_all, 9)[:, :, 0].copy()
+                nids[:, 0] = 0
                 eids = ints[:, 0] // 10
-                eids2 = np.array([eids] * (nnodes_all * 2), dtype='int32').T.ravel()
-                nids2 = np.vstack([nids, nids]).T.ravel()
-                obj.element_node[istart:iend, 0] = eids2
-                obj.element_node[istart:iend, 1] = nids2
-                # assert obj.element_node[:iend, 0].min() > 0, eids2
-                if obj.nonlinear_factor is not None:
-                    float_mask = np.arange(nelements * numwide_real, dtype=np.int32).reshape(nelements, numwide_real)
-                    float_mask1 = float_mask[:, 2:].reshape(nlayers // 2, 17)[:, 1:].reshape(nlayers, 8)
-                    obj.float_mask = float_mask1
+                assert eids.min() > 0, eids.min()
+                obj.element_node[istart:iend, 0] = np.repeat(eids, nnodes_all * 2)
+                obj.element_node[istart:iend, 1] = np.repeat(nids.ravel(), 2)
+                obj.fiber_distance[istart:iend] = floats1[:, 0]
 
-            if obj.nonlinear_factor is not None:
-                results = np.frombuffer(data, dtype=op2.fdtype)[obj.float_mask].copy()
-            else:
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)
-                floats1 = floats[:, 2:].reshape(nlayers // 2, 17)
-                results = floats1[:, 1:].reshape(nlayers, 8).copy()
-
-            # [fiber_dist, oxx, oyy, txy, angle, majorP, minorP, ovm]
-            obj.data[obj.itime, istart:iend, :] = results
+            # [oxx, oyy, txy]
+            obj.data[obj.itime, istart:iend, :] = floats1[:, 1:].copy()
+            obj.itotal = iend
+            obj.ielement += nelements
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug(f'vectorize CQUAD4-144/{element_name_type}... random SORT{sort_method}')
@@ -742,8 +816,35 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
         # self.show_data(data)
         # print(ndata, ntotal)
         obj = op2.obj
-        n = cquad4_complex_vm_17(op2, data, obj, nelements, nnodes_all,
-                                 is_magnitude_phase)
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = complex_vm_17_vectorized(op2, data, obj, nelements, 2, nnodes_all,
+                                         dt, is_magnitude_phase)
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            nrows_per_elem = nnodes_all * 2
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nrows_per_elem
+            row1 = row0 + nrows_per_elem
+            set_sort2_times(op2, obj, data, nelements, num_wide, itime0, itime1)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, num_wide)
+            floats2 = floats[:, 2:].reshape(nelements, nnodes_all, 17)[:, :, 1:].reshape(
+                nelements * nrows_per_elem, 8)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+                nids = ints[0, 2:].reshape(nnodes_all, 17)[:, 0].copy()
+                nids[0] = 0
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = np.repeat(nids, 2)
+                obj.fiber_distance[row0:row1] = floats2[:nrows_per_elem, 0]
+            real_imag = apply_mag_phase(floats2, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[itime0:itime1, row0:row1, :3] = real_imag.reshape(nelements, nrows_per_elem, 3)
+            obj.data[itime0:itime1, row0:row1, 3] = floats2[:, 7].reshape(nelements, nrows_per_elem)
+            obj.itotal = itime1
+        else:
+            n = cquad4_complex_vm_17(op2, data, obj, nelements, nnodes_all,
+                                     is_magnitude_phase)
 
         # if result_type == 1 and num_wide in [70, 87]:
         # 70 - CTRIA6-75
@@ -855,7 +956,30 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        n = cquad4_random_vm_57(op2, data, op2.obj, nelements, ntotal, nnodes_all, dt)
+        if op2.use_vector and is_vectorized and sort_method == 1:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nlayers
+            obj._times[obj.itime] = dt
+
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, num_wide)
+            floats1 = floats[:, 2:].reshape(nelements * nnodes_all, 11)[:, 1:].reshape(nlayers, 5)
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+                nids = ints[:, 2:].reshape(nelements, nnodes_all, 11)[:, :, 0].copy()
+                nids[:, 0] = 0
+                eids = ints[:, 0] // 10
+                assert eids.min() > 0, eids.min()
+                obj.element_node[istart:iend, 0] = np.repeat(eids, nnodes_all * 2)
+                obj.element_node[istart:iend, 1] = np.repeat(nids.ravel(), 2)
+                obj.fiber_distance[istart:iend] = floats1[:, 0]
+
+            # [oxx, oyy, txy, ovm]
+            obj.data[obj.itime, istart:iend, :] = floats1[:, 1:].copy()
+            obj.itotal = iend
+            obj.ielement += nelements
+        else:
+            n = cquad4_random_vm_57(op2, data, op2.obj, nelements, ntotal, nnodes_all, dt)
     # elif result_type == 1 and op2.table_name in [b'OESPSD1'] and op2.element_type == 82 and num_wide == 47:  # QUADR
     #     msg = op2.code_information()
     #     return op2._not_implemented_or_skip(data, ndata, msg), None, None
@@ -956,6 +1080,21 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj._times[obj.itime] = dt
             obj.itotal += nlayers
             n = nbytes
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 17, itime0, itime1)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 17)[:, 1:].reshape(nelements, 2, 8)
+            obj.data[itime0:itime1, row0:row1, :] = floats1.copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize centroidal tri: {element_name_type} real SORT{sort_method}')
@@ -1007,6 +1146,23 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj.data[obj.itime, itotal:itotal2, :] = real_imag
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 15, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 15)[:, 1:].reshape(nelements * 2, 7).copy()
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[:2, 0]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[itime0:itime1, row0:row1, :] = real_imag.reshape(nelements, 2, 3)
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize CTRIA3 imag SORT{sort_method}')
@@ -1057,8 +1213,30 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         #    ID.        DISTANCE              NORMAL-X                       NORMAL-Y                      SHEAR-XY               VON MISES
         # 0       1  -4.359080E+00  -1.391918E+00 /  2.474756E-03  -1.423926E+00 /  2.530494E-03   2.655153E-02 / -5.158625E-05   1.408948E+00
         #            4.359080E+00   1.391918E+00 / -2.474756E-03   1.423926E+00 / -2.530494E-03  -2.655153E-02 /  5.158625E-05   1.408948E+00
-        n = ctria3_complex_vm_17(op2, data, obj, nelements, ntotal, dt,
-                                 is_magnitude_phase)
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = complex_vm_17_vectorized(op2, data, obj, nelements, 0, 1,
+                                         dt, is_magnitude_phase)
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 17, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 17)[:, 1:].reshape(nelements * 2, 8)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[:2, 0]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[itime0:itime1, row0:row1, :3] = real_imag.reshape(nelements, 2, 3)
+            obj.data[itime0:itime1, row0:row1, 3] = floats1[:, 7].reshape(nelements, 2)
+            obj.itotal = itime1
+        else:
+            n = ctria3_complex_vm_17(op2, data, obj, nelements, ntotal, dt,
+                                     is_magnitude_phase)
         assert n is not None, n
 
     elif op2.format_code in [1, 2, 3] and num_wide == 11:  # random; CTRIA3
@@ -1094,30 +1272,25 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized and 0:  # pragma: no cover
-            n = nelements * 4 * num_wide
+        if op2.use_vector and is_vectorized and sort_method == 1:
+            n = nelements * ntotal
             ielement = obj.ielement
             ielement2 = ielement + nelements
             itotal = obj.itotal
-            itotal2 = itotal + nelements * nnodes_expected
+            itotal2 = itotal + nlayers
             obj._times[obj.itime] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)[:, 1:]
+            # [fd, sx, sy, txy, ovm]
+            floats1 = floats.reshape(nlayers, 5)
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype)
-                ints1 = ints.reshape(nelements, 9)
-                eids = ints1[:, 0] // 10
-                # print(eids)
-                eids = np.vstack([eids, eids]).T.ravel()
-                # print(eids.shape)
-                # print(eids)
-                # print(obj.element)
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11)
+                eids = ints[:, 0] // 10
                 assert eids.min() > 0, eids.min()
-                obj.element[itotal:itotal2, 0] = eids
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, 2)
+                obj.element_node[itotal:itotal2, 1] = 0
+                obj.fiber_distance[itotal:itotal2] = floats1[:, 0]
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 11)[:, 1:]
-            # print(floats.shape)
-            # fd, sx, sy, txy,
-            floats1 = floats.reshape(nelements * nnodes_expected, 10)
-            obj.data[obj.itime, itotal:itotal2, :] = floats1.copy()
+            obj.data[obj.itime, itotal:itotal2, :] = floats1[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
         else:
@@ -1153,30 +1326,25 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized and 0:  # pragma: no cover
-            n = nelements * 4 * num_wide
+        if op2.use_vector and is_vectorized and sort_method == 1:
+            n = nelements * ntotal
             ielement = obj.ielement
             ielement2 = ielement + nelements
             itotal = obj.itotal
-            itotal2 = itotal + nelements * nnodes_expected
+            itotal2 = itotal + nlayers
             obj._times[obj.itime] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)[:, 1:]
+            # [fd, sx, sy, txy]
+            floats1 = floats.reshape(nlayers, 4)
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype)
-                ints1 = ints.reshape(nelements, 9)
-                eids = ints1[:, 0] // 10
-                # print(eids)
-                eids = np.vstack([eids, eids]).T.ravel()
-                # print(eids.shape)
-                # print(eids)
-                # print(obj.element)
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
+                eids = ints[:, 0] // 10
                 assert eids.min() > 0, eids.min()
-                obj.element[itotal:itotal2, 0] = eids
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, 2)
+                obj.element_node[itotal:itotal2, 1] = 0
+                obj.fiber_distance[itotal:itotal2] = floats1[:, 0]
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9)[:, 1:]
-            # print(floats.shape)
-            # fd, sx, sy, txy,
-            floats1 = floats.reshape(nelements * nnodes_expected, 8)
-            obj.data[obj.itime, itotal:itotal2, :] = floats1.copy()
+            obj.data[obj.itime, itotal:itotal2, :] = floats1[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
         else:
@@ -1197,8 +1365,8 @@ def cquad4_real_vm_17b(op2: OP2, data: bytes,
     size = op2.size
     ntotal1 = 2 * size
     ntotal2 = 9 * size
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'4s')
-    struct2 = Struct(op2._endian + b'i 8f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, size) + (b'4s' if op2.size == 4 else b'8s'))
+    struct2 = Struct(op2._endian + mapfmt(b'i 8f', size))
 
     for ieid in range(nelements):
         datai = data[n:n + ntotal1]
@@ -1290,7 +1458,7 @@ def cquad4_33_complex_15(op2: OP2,
     15 EXY2I RS Shear in xy at Z2
     """
     n = 0
-    s1 = Struct(op2._endian + op2._analysis_code_fmt + b'14f')
+    s1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'14f', op2.size))
     cen = 0  # 'CEN/4'
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
 
@@ -1334,9 +1502,8 @@ def cquad4_random_vm_57(op2: OP2,
         struct1 = Struct(op2._endian + b'i4si 10f')
         struct2 = Struct(op2._endian + b'i 10f')
     else:
-        # print('ntotal =', ntotal, 228*2)
-        struct1 = Struct(op2._endian + b'i4si 10f')
-        struct2 = Struct(op2._endian + b'i 10f')
+        struct1 = Struct(op2._endian + b'q8sq 10d')
+        struct2 = Struct(op2._endian + b'q 10d')
         # raise NotImplementedError('64-bit')
 
     nnodes_corners = nnodes - 1
@@ -1358,7 +1525,7 @@ def cquad4_random_vm_57(op2: OP2,
             eid_device, op2.nonlinear_factor, op2.sort_method)
         #print(eid, cen)
         add_sort_x(dt, eid, cen,
-                   fd1, ox2, oy2, txy2, vm1,
+                   fd1, ox1, oy1, txy1, vm1,
                    fd2, ox2, oy2, txy2, vm2)
         ni += ntotal1
         #print(eid, grid1,
@@ -1375,7 +1542,7 @@ def cquad4_random_vm_57(op2: OP2,
                   #fd1, ox1, oy1, txy1, vm1,
                   #fd2, ox2, oy2, txy2, vm2)
             add_sort_x(dt, eid, grid,
-                       fd1, ox2, oy2, txy2, vm1,
+                       fd1, ox1, oy1, txy1, vm1,
                        fd2, ox2, oy2, txy2, vm2)
         assert ni == ntotal, f'ni={ni}'
         n += ntotal
@@ -1445,6 +1612,71 @@ def cquad4_144_complex_77(op2: OP2,
             add_sort_x(dt, eid, grid,
                        fd1, sx1, sy1, txy1,
                        fd2, sx2, sy2, txy2)
+    return n
+
+
+def complex_vm_17_vectorized(op2: OP2, data: bytes,
+                             obj: ComplexPlateVMStressArray | ComplexPlateVMStrainArray,
+                             nelements: int, nheader: int, nnodes: int,
+                             dt: Any, is_magnitude_phase: bool) -> int:
+    """
+    Vectorized SORT1 reader for complex plate stress/strain with von Mises
+    (the 17-word layer pair block).
+
+    Each element is ``nheader`` words followed by ``nnodes`` blocks of::
+
+        [nid, fd1, oxx1r, oxx1i, oyy1r, oyy1i, txy1r, txy1i, ovm1,
+              fd2, oxx2r, oxx2i, oyy2r, oyy2i, txy2r, txy2i, ovm2]
+
+    Parameters
+    ----------
+    nheader : int
+        0 for CTRIA3 (the 1st word of the block is eid_device)
+        2 for CQUAD4-144/CQUADR/CTRIA6... ([eid_device, 'CEN/'])
+    nnodes : int
+        1 (centroid) or 1 + number of corner nodes
+
+    Notes
+    -----
+    The node id of the 1st block is the centroid, which is stored as 0
+    (same as cquad4_complex_vm_17/ctria3_complex_vm_17).
+    The von Mises terms are real, but are stored in the complex array.
+
+    """
+    num_wide = nheader + 17 * nnodes
+    ntotal = num_wide * 4 * op2.factor
+    n = nelements * ntotal
+    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+    floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, num_wide)
+    eids = ints[:, 0] // 10
+    assert eids.min() > 0, eids.min()
+    if nheader == 2:
+        if op2.size == 4:
+            cen = np.frombuffer(data, dtype='S4').reshape(nelements, num_wide)[:, 1]
+        else:
+            cen = np.frombuffer(data, dtype='S8').reshape(nelements, num_wide)[:, 1]
+        assert np.char.startswith(cen, b'CEN/').all(), np.unique(cen)
+
+    nids = ints[:, nheader:].reshape(nelements, nnodes, 17)[:, :, 0].copy()
+    nids[:, 0] = 0  # centroid
+
+    # (nelements * nnodes * 2, 8): [fd, oxxr, oxxi, oyyr, oyyi, txyr, txyi, ovm]
+    nlayers = nelements * nnodes * 2
+    layers = floats[:, nheader:].reshape(nelements, nnodes, 17)[:, :, 1:].reshape(nlayers, 8)
+
+    itime = obj.itime
+    itotal = obj.itotal
+    itotal2 = itotal + nlayers
+    obj._times[itime] = dt
+    obj.element_node[itotal:itotal2, 0] = np.repeat(eids, nnodes * 2)
+    obj.element_node[itotal:itotal2, 1] = np.repeat(nids.ravel(), 2)
+    obj.fiber_distance[itotal:itotal2] = layers[:, 0]
+    # [oxx, oyy, txy, ovm]
+    obj.data[itime, itotal:itotal2, :3] = apply_mag_phase(
+        layers, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+    obj.data[itime, itotal:itotal2, 3] = layers[:, 7]
+    obj.itotal = itotal2
+    obj.ielement += nelements
     return n
 
 
@@ -1582,13 +1814,14 @@ def cquad4_complex_vm_17(op2: OP2, data: bytes,
         #self.show_data(edata1)
         n += ntotal1
 
-        fmt1 = mapfmt(op2._endian + op2._analysis_code_fmt + b'4s', op2.size)
+        fmt1 = op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + (b'4s' if op2.size == 4 else b'8s')
         #fmt2 = mapfmt(op2._endian + b'i 5f2if 5f2if', op2.size)
         fmt2 = mapfmt(op2._endian + b'i 16f', op2.size)
         s1 = Struct(fmt1)
         s2 = Struct(fmt2)
 
         eid_device, cen = s1.unpack(edata1)
+        cen = cen[:4]  # 64-bit: b'CEN/    '
         #self.show_data(data, types='ifs')
         assert cen == b'CEN/', (eid_device, cen)
 
@@ -1629,7 +1862,7 @@ def cquad4_33_random_9(op2: OP2, data: bytes,
     n = 0
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     #print('cquad33_9 - SORT1')
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'8f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'8f', op2.size))
     #cen = 0 # CEN/4
     for unused_i in range(nelements):
         edata = data[n:n+ntotal]
@@ -1786,7 +2019,7 @@ def ctria3_random_9(op2: OP2, data: bytes,
      fd2, sx2, sy2, txy2,) = out
     """
     n = 0
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'8f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'8f', op2.size))
     cen = 0 # CEN/4
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     #print('ctria3_9 - SORT1')
@@ -1820,7 +2053,7 @@ def cquad4_33_random_vm_11(op2: OP2, data: bytes,
      fd1, sx1, sy1, txy1, ovm1,
      fd2, sx2, sy2, txy2, ovm2,) = out
     """
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'10f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'10f', op2.size))
     cen = 0 # CEN/4
     n = 0
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
@@ -1856,7 +2089,7 @@ def ctria3_random_vm_11(op2: OP2, data: bytes,
      fd2, sx2, sy2, txy2, ovm2,) = out
     """
     n = 0
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'10f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'10f', op2.size))
 
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     cen = 0 # CEN/4
@@ -1970,8 +2203,10 @@ def cquad4_144_random(op2: OP2, data: bytes,
      fd2, sx2, sy2, txy2,) = out
     """
     n = 0
-    center_format = op2._endian + op2._analysis_code_fmt + b'4s i8f'
-    node_format = op2._endian + b'i8f'
+    # mapfmt doesn't map strings; 'CEN/' is one 8-byte word in a 64-bit OP2
+    str_fmt = b'4s' if op2.size == 4 else b'8s'
+    center_format = op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + str_fmt + mapfmt(b'i8f', op2.size)
+    node_format = op2._endian + mapfmt(b'i8f', op2.size)
     cs = Struct(center_format)
     ns = Struct(node_format)
 

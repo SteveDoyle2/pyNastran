@@ -35,8 +35,10 @@ from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double, string, string_or_blank,
     double_or_string, double_or_blank, integer_or_string)
-from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_string
+from pyNastran.bdf.bdf_interface.assign_type_force import (
+    force_double_or_string, force_double_or_blank)
 from pyNastran.bdf.field_writer_8 import array_float_8
+from pyNastran.utils.numpy_utils import float_types
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -90,7 +92,10 @@ class Table(BaseCard):
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         y_arr = np.asarray(self.y)
-        if size == 8 and not is_double and self.tid <= MAX_INT and y_arr.dtype.kind == 'f':
+        # the fast writer only knows x/y pairs; tables without them (TABLED4/TABLEM4
+        # polynomials, ...) keep the base empty arrays and use repr_fields
+        if (size == 8 and not is_double and self.tid <= MAX_INT and y_arr.dtype.kind == 'f'
+                and y_arr.size > 0):
             return self.write_card_8()
         card = self.repr_fields()
         if size == 8:
@@ -247,17 +252,17 @@ class TABLED1(Table):
     Defines a tabular function for use in generating frequency-dependent and
     time-dependent dynamic loads.
 
-    +---------+------+-------+-------+--------+-----+-----+------+------+
-    |    1    |   2  |   3   |   4   |    5   |  6  |  7  |  8   |   9  |
-    +=========+======+=======+=======+========+=====+=====+======+======+
-    | TABLED1 |  TID | XAXIS | YAXIS | EXTRAP |     |     |      |      |
-    +---------+------+-------+-------+--------+-----+-----+------+------+
-    |         |  x1  |  y1   |   x2  |   y2   | x3  | y3  | etc. | ENDT |
-    +---------+------+-------+-------+--------+-----+-----+------+------+
-    | TABLED1 |  32  |       |       |        |     |     |      |      |
-    +---------+------+-------+-------+--------+-----+-----+------+------+
-    |         | -3.0 |  6.9  |  2.0  |   5.6  | 3.0 | 5.6 | ENDT |      |
-    +---------+------+-------+-------+--------+-----+-----+------+------+
+    +---------+------+-------+-------+--------+-----+------+------+------+
+    |    1    |   2  |   3   |   4   |    5   |  6  |   7  |  8   |   9  |
+    +=========+======+=======+=======+========+=====+======+======+======+
+    | TABLED1 |  TID | XAXIS | YAXIS | EXTRAP | LOW | HIGH |      |      |
+    +---------+------+-------+-------+--------+-----+------+------+------+
+    |         |  x1  |  y1   |   x2  |   y2   | x3  |  y3  | etc. | ENDT |
+    +---------+------+-------+-------+--------+-----+------+------+------+
+    | TABLED1 |  32  |       |       |        |     |      |      |      |
+    +---------+------+-------+-------+--------+-----+------+------+------+
+    |         | -3.0 |  6.9  |  2.0  |   5.6  | 3.0 |  5.6 | ENDT |      |
+    +---------+------+-------+-------+--------+-----+------+------+------+
 
     ..note:: EXTRAP is NX specific
 
@@ -273,7 +278,8 @@ class TABLED1(Table):
 
     def __init__(self, tid: int, x: np.ndarray, y: np.ndarray,
                  xaxis: str='LINEAR', yaxis: str='LINEAR',
-                 extrap: int=0, comment: str=''):
+                 extrap: int=0, low_extrap: float=0.0,
+                       high_extrap: float=0.0, comment: str=''):
         """
         Creates a TABLED1, which is a dynamic load card that is applied
         by the DAREA card
@@ -292,9 +298,14 @@ class TABLED1(Table):
             LINEAR, LOG
         extrap : int; default=0
             Extrapolation method:
-                0 : linear
+                0 : linear extrapolation
                 1 : constant
+                2 : NX 2019
             .. note:: this is NX specific
+        low_extrap: float; default=0.0
+            only applies for extrap=2
+        high_extrap: float; default=0.0
+            only applies for extrap=2
         comment : str; default=''
             a comment for the card
 
@@ -303,11 +314,13 @@ class TABLED1(Table):
         if comment:
             self.comment = comment
         self.tid = tid
-        self.extrap = extrap
         self.x = np.asarray(x, dtype='float64')
         self.y = np.asarray(y, dtype='float64')
         self.xaxis = xaxis
         self.yaxis = yaxis
+        self.extrap = extrap
+        self.low_extrap = low_extrap
+        self.high_extrap = high_extrap
         assert self.xaxis in ['LINEAR', 'LOG'], f'xaxis={self.xaxis!r}'
         assert self.yaxis in ['LINEAR', 'LOG'], f'yaxis={self.yaxis!r}'
 
@@ -327,10 +340,16 @@ class TABLED1(Table):
         table_id = integer(card, 1, 'tid')
         xaxis = string_or_blank(card, 2, 'xaxis', default='LINEAR')
         yaxis = string_or_blank(card, 3, 'yaxis', default='LINEAR')
+
+        # NX 2019
         extrap = integer_or_blank(card, 4, 'extrap', default=0)
+        low_extrap = double_or_blank(card, 5, 'low_extrap', default=0.0)
+        high_extrap = double_or_blank(card, 6, 'high_extrap', default=0.0)
 
         x, y = read_table(card, table_id, 'TABLED1')
-        return TABLED1(table_id, x, y, xaxis=xaxis, yaxis=yaxis, extrap=extrap, comment=comment)
+        return TABLED1(table_id, x, y, xaxis=xaxis, yaxis=yaxis,
+                       extrap=extrap, low_extrap=low_extrap,
+                       high_extrap=high_extrap, comment=comment)
 
     @classmethod
     def add_card_lax(cls, card: BDFCard, comment: str=''):
@@ -349,9 +368,13 @@ class TABLED1(Table):
         xaxis = string_or_blank(card, 2, 'xaxis', default='LINEAR')
         yaxis = string_or_blank(card, 3, 'yaxis', default='LINEAR')
         extrap = integer_or_blank(card, 4, 'yaxis', default=0)
+        low_extrap = force_double_or_blank(card, 5, 'low_extrap', default=0.0)
+        high_extrap = force_double_or_blank(card, 6, 'high_extrap', default=0.0)
 
         x, y = read_table_lax(card, table_id, 'TABLED1')
-        return TABLED1(table_id, x, y, xaxis=xaxis, yaxis=yaxis, extrap=extrap, comment=comment)
+        return TABLED1(table_id, x, y, xaxis=xaxis, yaxis=yaxis,
+                       extrap=extrap, low_extrap=low_extrap,
+                       high_extrap=high_extrap, comment=comment)
 
     @classmethod
     def add_op2_data(cls, data, comment: str=''):
@@ -360,68 +383,140 @@ class TABLED1(Table):
         yaxis = _map_axis(ycode)
         x = np.array(xs, dtype='float64')
         y = np.array(ys, dtype='float64')
-        return TABLED1(table_id, x, y, xaxis=xaxis, yaxis=yaxis, extrap=extrap, comment=comment)
+        return TABLED1(table_id, x, y, xaxis=xaxis, yaxis=yaxis,
+                       extrap=extrap, comment=comment)
 
     def raw_fields(self):
         xy = []
         for xi, yi in zip(self.x, self.y):
             xy.extend([xi, yi])
+
         list_fields = ['TABLED1', self.tid, self.xaxis, self.yaxis, self.extrap,
-                       None, None, None, None] + xy + ['ENDT']
+                       self.low_extrap, self.high_extrap, None, None] + xy + ['ENDT']
         return list_fields
 
     def repr_fields(self):
         extrap = set_blank_if_default(self.extrap, 0)
+        low_extrap = set_blank_if_default(self.low_extrap, 0.0)
+        high_extrap = set_blank_if_default(self.high_extrap, 0.0)
         xy = []
         for xi, yi in zip(self.x, self.y):
             xy.extend([xi, yi])
         list_fields = ['TABLED1', self.tid, self.xaxis, self.yaxis, extrap,
-                       None, None, None, None] + xy + ['ENDT']
+                       low_extrap, high_extrap, None, None] + xy + ['ENDT']
         return list_fields
 
-    def interpolate(self, x):
-        if isinstance(x, float):
-            x = [x]
-        x = np.asarray(x)
-        #nx = x.size
-        #ny = self.y.size
+    def atvalue(self, interp_x: np.ndarray) -> np.ndarray:
+        """Same as ``interpolate``; kept for backwards compatibility."""
+        return self.interpolate(interp_x)
 
-        # xj follow xi
-        i = np.searchsorted(self.x, x, side='left') - 1
-        j = i + 1
-        #k = np.where(j == ny)[0]
+    def interpolate(self, x: np.ndarray) -> np.ndarray:
+        """
+        Table lookup at x with the XAXIS/YAXIS, EXTRAP, LOEXT/HIEXT rules
 
-        # TODO: handle out of range errors
-        xi = self.x[i]
-        yi = self.y[i]
-        try:
-            xj = self.x[j]
-            yj = self.y[j]
-        except IndexError:
-            #print('table.x = %s' % self.x)
-            #print('table.y = %s' % self.y)
-            #print('x = %s' % x)
-            #print('yi = %s' % yi)
-            return yi
+        >>> table = TABLED1(42, [0., 1., 1., 2.], [2., 2., 1., 0.])
+        >>> table.interpolate([0., 1., 3.])  # jump -> average; EXTRAP=0 -> linear
+        array([ 2. ,  1.5, -1. ])
 
-        # TODO: could probably speed this up with log rules
-        if self.xaxis == 'LINEAR' and self.yaxis == 'LINEAR':
-            dx = xj - xi
-            y = (xj - x) / dx * yi + (x - xi) / dx * yj
-        elif self.xaxis == 'LOG' and self.yaxis == 'LINEAR':
-            dx = np.log(xj / xi)
-            y = np.log(xj / x) / dx * yi + np.log(x / xi) / dx * yj
-        elif self.xaxis == 'LINEAR' and self.yaxis == 'LOG':
-            dx = xj - xi
-            lny = (xj - x) / dx * np.log(yi) + (x - xi) / dx * np.log(yj)
-            y = np.exp(lny)
-        elif self.xaxis == 'LOG' and self.yaxis == 'LOG':
-            dx = np.log(xj / xi)
-            lny = (xj - x) / dx * np.log(yi) + (x - xi) / dx * np.log(yj)
-            y = np.exp(lny)
-        else:
-            raise NotImplementedError('xaxis=%r yaxis=%r' % (self.xaxis, self.yaxis))
-        return y
+        See ``interpolate_tabled`` for the details.
+        """
+        return interpolate_tabled(self.x, self.y, x, xaxis=self.xaxis, yaxis=self.yaxis,
+                                  extrap=self.extrap, low_extrap=self.low_extrap,
+                                  high_extrap=self.high_extrap)
+
+
+def interpolate_tabled(x_table: np.ndarray, y_table: np.ndarray, x: np.ndarray,
+                       xaxis: str='LINEAR', yaxis: str='LINEAR', extrap: int=0,
+                       low_extrap: float=0.0, high_extrap: float=0.0) -> np.ndarray:
+    """
+    Table lookup of a TABLED1/TABLED2/TABLED3/TABDMP1 (NX 2412 QRG rules)
+
+    Parameters
+    ----------
+    x_table, y_table : (n, ) float ndarray
+        the table points; x is ascending or descending (TABDMP1)
+    x : float or (m, ) float ndarray
+        the lookup points (already shifted/scaled for TABLED2/TABLED3)
+    xaxis, yaxis : str; default='LINEAR'
+        LINEAR or LOG; interpolation is linear in (log) x and (log) y
+    extrap : int; default=0
+        -1 : zero outside the table (SOL 402 force convention)
+         0 : extend the line through the two end points (also TABDMP1)
+         1 : hold the end values
+         2 : low_extrap below the table, high_extrap above it
+    low_extrap, high_extrap : float; default=0.0
+        the values for extrap=2
+
+    Returns
+    -------
+    y : float or (m, ) float ndarray
+        a float for a scalar x
+
+    Notes
+    -----
+    * A repeated x is a discontinuity. Exactly at it (to 1e-9 of the table's
+      largest |x|, since k*dt rarely equals the table x in floating point) the
+      average of the two values is used (QRG TABLED1 remark 3, TABDMP1
+      remark 8); with YAXIS=LOG it is the average of the logs.
+    * EXTRAP=0 uses the two starting/ending points even if the table has a
+      discontinuity next to them (QRG TABLED1 remark 3).
+    * LOG axes need positive values (NX fatal); a ValueError is raised.
+    """
+    is_scalar = np.ndim(x) == 0
+    x = np.atleast_1d(np.asarray(x, dtype='float64'))
+    xs = np.asarray(x_table, dtype='float64')
+    ys = np.asarray(y_table, dtype='float64')
+    assert xs.shape == ys.shape and xs.ndim == 1 and xs.size > 0, (xs.shape, ys.shape)
+    if xs.size > 1 and xs[0] > xs[-1]:
+        xs = xs[::-1]
+        ys = ys[::-1]
+    if np.any(np.diff(xs) < 0.0):
+        raise ValueError(f'table x must be monotonic; x={xs}')
+
+    if xaxis == 'LOG':
+        if np.any(xs <= 0.0) or np.any(x <= 0.0):
+            raise ValueError(f'XAXIS=LOG needs x > 0; table x={xs}; lookup x={x}')
+        xt, ut = np.log(xs), np.log(x)
+    elif xaxis == 'LINEAR':
+        xt, ut = xs, x
+    else:
+        raise ValueError(f'xaxis={xaxis!r}')
+    if yaxis == 'LOG':
+        if np.any(ys <= 0.0):
+            raise ValueError(f'YAXIS=LOG needs y > 0; table y={ys}')
+        yt = np.log(ys)
+    elif yaxis == 'LINEAR':
+        yt = ys
+    else:
+        raise ValueError(f'yaxis={yaxis!r}')
+
+    y = np.interp(ut, xt, yt)
+    atol = 1e-9 * max(float(np.abs(xs).max()), 1e-30)
+    for i in np.flatnonzero(np.diff(xs) == 0.0):
+        y[np.abs(x - xs[i]) <= atol] = 0.5 * (yt[i] + yt[i + 1])
+
+    low = ut < xt[0]
+    high = ut > xt[-1]
+    if extrap == 0:
+        if xs.size > 1:
+            for mask, (i, j) in ((low, (0, 1)), (high, (-2, -1))):
+                dx = xt[j] - xt[i]
+                slope = (yt[j] - yt[i]) / dx if dx != 0.0 else 0.0
+                y[mask] = yt[i] + slope * (ut[mask] - xt[i])
+    elif extrap == 1:
+        pass  # np.interp holds the end values
+    elif extrap not in (-1, 2):
+        raise ValueError(f'extrap={extrap!r}; expected -1, 0, 1, 2')
+
+    if yaxis == 'LOG':
+        y = np.exp(y)
+    if extrap == 2:
+        y[low] = low_extrap
+        y[high] = high_extrap
+    elif extrap == -1:
+        y[low | high] = 0.0
+    return float(y[0]) if is_scalar else y
+
 
 
 class TABLED2(Table):
@@ -443,7 +538,8 @@ class TABLED2(Table):
 
     def __init__(self, tid: int, x1: float,
                  x: np.ndarray, y: np.ndarray,
-                 extrap: int=0, comment: str=''):
+                 extrap: int=0, low_extrap: float=0.0,
+                 high_extrap: float=0.0, comment: str=''):
         """
         Parameters
         ----------
@@ -470,6 +566,8 @@ class TABLED2(Table):
         self.tid = tid
         self.x1 = x1
         self.extrap = extrap
+        self.low_extrap = low_extrap
+        self.high_extrap = high_extrap
         self.x = np.asarray(x, dtype='float64')
         self.y = np.asarray(y, dtype='float64')
 
@@ -489,8 +587,11 @@ class TABLED2(Table):
         table_id = integer(card, 1, 'tid')
         x1 = double_or_blank(card, 2, 'x1', default=0.0)
         extrap = integer_or_blank(card, 3, 'extrap', default=0)
+        low_extrap = double_or_blank(card, 4, 'low_extrap', default=0.0)
+        high_extrap = double_or_blank(card, 5, 'high_extrap', default=0.0)
         x, y = read_table(card, table_id, 'TABLED2')
-        return TABLED2(table_id, x1, x, y, extrap=extrap, comment=comment)
+        return TABLED2(table_id, x1, x, y, extrap=extrap, low_extrap=low_extrap,
+                       high_extrap=high_extrap, comment=comment)
 
     @classmethod
     def add_card_lax(cls, card: BDFCard, comment: str=''):
@@ -508,8 +609,11 @@ class TABLED2(Table):
         table_id = integer(card, 1, 'tid')
         x1 = double_or_blank(card, 2, 'x1', default=0.0)
         extrap = integer_or_blank(card, 3, 'extrap', default=0)
+        low_extrap = force_double_or_blank(card, 4, 'low_extrap', default=0.0)
+        high_extrap = force_double_or_blank(card, 5, 'high_extrap', default=0.0)
         x, y = read_table_lax(card, table_id, 'TABLED2')
-        return TABLED2(table_id, x1, x, y, extrap=extrap, comment=comment)
+        return TABLED2(table_id, x1, x, y, extrap=extrap, low_extrap=low_extrap,
+                       high_extrap=high_extrap, comment=comment)
 
     @classmethod
     def add_op2_data(cls, data, comment: str=''):
@@ -522,41 +626,18 @@ class TABLED2(Table):
         y = xy[:, 1]
         return TABLED2(table_id, x1, x, y, comment=comment)
 
-    def interpolate(self, x):
-        if isinstance(x, float):
-            x = [x]
-        x = np.asarray(x)
-        #nx = x.size
-        #ny = self.y.size
-
-        # xj follow xi
-        i = np.searchsorted(self.x, x, side='left') - 1
-        j = i + 1
-        #k = np.where(j == ny)[0]
-
-        # TODO: handle out of range errors
-        xi = self.x[i]
-        yi = self.y[i]
-        try:
-            xj = self.x[j]
-            yj = self.y[j]
-        except IndexError:
-            #print('table.x = %s' % self.x)
-            #print('table.y = %s' % self.y)
-            #print('x = %s' % x)
-            #print('yi = %s' % yi)
-            return yi
-
-        dx = xj - xi
-        y = (xj - x) / dx * yi + (x - xi) / dx * yj
-        return y
+    def interpolate(self, x: np.ndarray) -> np.ndarray:
+        """Table lookup ``yT(x - X1)`` with the EXTRAP rules (see ``interpolate_tabled``)."""
+        return interpolate_tabled(self.x, self.y, np.asarray(x, dtype='float64') - self.x1,
+                                  extrap=self.extrap, low_extrap=self.low_extrap,
+                                  high_extrap=self.high_extrap)
 
     def raw_fields(self):
         xy = []
         for xi, yi in zip(self.x, self.y):
             xy.extend([xi, yi])
-        list_fields = ['TABLED2', self.tid, self.x1, self.extrap, None, None,
-                       None, None, None] + xy + ['ENDT']
+        list_fields = ['TABLED2', self.tid, self.x1, self.extrap, self.low_extrap,
+                       self.high_extrap, None, None, None] + xy + ['ENDT']
         return list_fields
 
     def repr_fields(self):
@@ -564,8 +645,10 @@ class TABLED2(Table):
         for xi, yi in zip(self.x, self.y):
             xy.extend([xi, yi])
         extrap = set_blank_if_default(self.extrap, 0)
-        list_fields = ['TABLED2', self.tid, self.x1, extrap, None, None,
-                       None, None, None] + xy + ['ENDT']
+        low_extrap = set_blank_if_default(self.low_extrap, 0.0)
+        high_extrap = set_blank_if_default(self.high_extrap, 0.0)
+        list_fields = ['TABLED2', self.tid, self.x1, extrap, low_extrap,
+                       high_extrap, None, None, None] + xy + ['ENDT']
         return list_fields
 
 
@@ -589,7 +672,8 @@ class TABLED3(Table):
 
     def __init__(self, tid: int, x1: float, x2: float,
                  x: np.ndarray, y: np.ndarray,
-                 extrap: int=0, comment: str=''):
+                 extrap: int=0, low_extrap: float=0.0,
+                 high_extrap: float=0.0, comment: str=''):
         """
         Parameters
         ----------
@@ -597,8 +681,8 @@ class TABLED3(Table):
             table id
         x1 : float
             y = yT(x - x1)
-        x2 : ???
-            ???
+        x2 : float
+            y = yT((x - x1) / x2); x2 != 0
         x : list[float]
             the x values
         y : list[float]
@@ -619,6 +703,8 @@ class TABLED3(Table):
         self.x1 = x1
         self.x2 = x2
         self.extrap = extrap
+        self.low_extrap = low_extrap
+        self.high_extrap = high_extrap
         self.x = np.asarray(x, dtype='float64')
         self.y = np.asarray(y, dtype='float64')
         assert self.x2 != 0.0
@@ -640,8 +726,11 @@ class TABLED3(Table):
         x1 = double(card, 2, 'x1')
         x2 = double(card, 3, 'x2')
         extrap = integer_or_blank(card, 4, 'extrap', default=0)
+        low_extrap = double_or_blank(card, 5, 'low_extrap', default=0.0)
+        high_extrap = double_or_blank(card, 6, 'high_extrap', default=0.0)
         x, y = read_table(card, table_id, 'TABLED3')
-        return TABLED3(table_id, x1, x2, x, y, extrap=extrap, comment=comment)
+        return TABLED3(table_id, x1, x2, x, y, extrap=extrap, low_extrap=low_extrap,
+                       high_extrap=high_extrap, comment=comment)
 
     @classmethod
     def add_card_lax(cls, card, comment: str=''):
@@ -660,8 +749,11 @@ class TABLED3(Table):
         x1 = double(card, 2, 'x1')
         x2 = double(card, 3, 'x2')
         extrap = integer_or_blank(card, 4, 'extrap', default=0)
+        low_extrap = force_double_or_blank(card, 5, 'low_extrap', default=0.0)
+        high_extrap = force_double_or_blank(card, 6, 'high_extrap', default=0.0)
         x, y = read_table_lax(card, table_id, 'TABLED3')
-        return TABLED3(table_id, x1, x2, x, y, extrap=extrap, comment=comment)
+        return TABLED3(table_id, x1, x2, x, y, extrap=extrap, low_extrap=low_extrap,
+                       high_extrap=high_extrap, comment=comment)
 
     @classmethod
     def add_op2_data(cls, data, comment: str=''):
@@ -678,16 +770,25 @@ class TABLED3(Table):
         for xi, yi in zip(self.x, self.y):
             xy.extend([xi, yi])
         list_fields = ['TABLED3', self.tid, self.x1, self.x2, self.extrap,
-                       None, None, None, None] + xy + ['ENDT']
+                       self.low_extrap, self.high_extrap, None, None] + xy + ['ENDT']
         return list_fields
+
+    def interpolate(self, x: np.ndarray) -> np.ndarray:
+        """Table lookup ``yT((x - X1) / X2)`` with the EXTRAP rules (see ``interpolate_tabled``)."""
+        return interpolate_tabled(self.x, self.y,
+                                  (np.asarray(x, dtype='float64') - self.x1) / self.x2,
+                                  extrap=self.extrap, low_extrap=self.low_extrap,
+                                  high_extrap=self.high_extrap)
 
     def repr_fields(self):
         xy = []
         for xi, yi in zip(self.x, self.y):
             xy.extend([xi, yi])
         extrap = set_blank_if_default(self.extrap, 0)
+        low_extrap = set_blank_if_default(self.low_extrap, 0.0)
+        high_extrap = set_blank_if_default(self.high_extrap, 0.0)
         list_fields = ['TABLED3', self.tid, self.x1, self.x2, extrap,
-                       None, None, None, None] + xy + ['ENDT']
+                       low_extrap, high_extrap, None, None] + xy + ['ENDT']
         return list_fields
 
 
@@ -773,30 +874,17 @@ class TABLED4(Table):
     def repr_fields(self):
         return self.raw_fields()
 
-    def interpolate(self, x):
+    def interpolate(self, x: np.ndarray) -> np.ndarray:
         """
-        y = sum_{i=0}^N Ai * ((x-x1)/x2))^i
+        y = sum_{i=0}^N Ai * ((x - X1) / X2)^i, with x clamped to [X3, X4]
+
+        Returns a float for a scalar x and an array otherwise; x is not modified.
         """
-        if isinstance(x, float):
-            x = [x]
-        x = np.asarray(x)
-        nx = x.size
-
-        na = self.a.size
-        n = np.arange(0., na)
-
-        x1 = np.ones(nx) * self.x1
-        x2 = np.ones(nx) * self.x2
-
-        i = np.where(x < self.x3)[0]
-        x[i] = self.x3
-
-        j = np.where(x > self.x4)[0]
-        x[j] = self.x4
-
-        #yi = np.zeros(x.shape, dtype=x.dtype)
-        yi = self.a * ((x - x1) / x2) ** n
-        return yi.sum()
+        is_scalar = np.ndim(x) == 0
+        xc = np.clip(np.atleast_1d(np.asarray(x, dtype='float64')), self.x3, self.x4)
+        u = (xc - self.x1) / self.x2
+        y = np.polyval(np.asarray(self.a, dtype='float64')[::-1], u)
+        return float(y[0]) if is_scalar else y
 
 class TABLED5(Table):
     """
@@ -845,11 +933,11 @@ class TABLED5(Table):
             if card.field(n) == 'ENDT':
                 break
             x = double_or_string(card, n, 'x' + str(i + 1))
-            table_id = integer_or_string(card, n + 1, 'table_id' + str(i + 1))
-            if x == 'SKIP' or table_id == 'SKIP':
+            table_idi = integer_or_string(card, n + 1, 'table_id' + str(i + 1))
+            if x == 'SKIP' or table_idi == 'SKIP':
                 continue
             xs.append(x)
-            table_ids.append(table_id)
+            table_ids.append(table_idi)
         string(card, nfields, 'ENDT')
         return TABLED5(table_id, xs, table_ids, comment=comment)
 
@@ -983,6 +1071,9 @@ class TABDMP1(Table):
         """Interpolate damping at a given frequency.
 
         Returns the structural damping coefficient g (hysteretic).
+        Linear interpolation; outside the table the line through the two
+        end points is extended; at a discontinuity the average is used; the
+        frequencies may be descending (QRG TABDMP1 remarks 7-8).
         Converts from CRIT (ζ) or Q as needed:
             - Type='G': returns g directly
             - Type='CRIT': returns g = 2*ζ
@@ -998,7 +1089,7 @@ class TABDMP1(Table):
         g : float
             Structural damping coefficient at freq_hz.
         """
-        val = float(np.interp(freq_hz, self.x, self.y))
+        val = float(interpolate_tabled(self.x, self.y, float(freq_hz), extrap=0))
         if self.Type == 'CRIT':
             return 2.0 * val
         elif self.Type == 'Q':
@@ -1021,7 +1112,7 @@ class TABDMP1(Table):
             Structural damping coefficients.
         """
         freqs_hz = np.asarray(freqs_hz, dtype='float64')
-        vals = np.interp(freqs_hz, self.x, self.y)
+        vals = interpolate_tabled(self.x, self.y, freqs_hz, extrap=0)
         if self.Type == 'CRIT':
             return 2.0 * vals
         elif self.Type == 'Q':
@@ -2134,9 +2225,12 @@ def _map_axis(axis: int) -> str:
 def read_table(card: BDFCard, table_id: int, table_type: str) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
@@ -2156,9 +2250,12 @@ def read_table_lax(card: BDFCard, table_id: int,
                    require_endt: bool=True) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
@@ -2180,9 +2277,12 @@ def read_table_lax(card: BDFCard, table_id: int,
 def read_tablest(card: BDFCard, table_id: int, table_type: str) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
@@ -2202,9 +2302,12 @@ def read_table_float_int(card: BDFCard, table_id: int,
                          table_type: str) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):

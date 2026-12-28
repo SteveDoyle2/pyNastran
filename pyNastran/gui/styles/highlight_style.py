@@ -75,7 +75,7 @@ class HighlightStyle(vtkInteractorStyleTrackballCamera):  # works
         pixel_x, pixel_y = self.parent.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.parent.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.parent.get_picked_cell_id(picker)
 
         if cell_id < 0:
             return
@@ -86,7 +86,7 @@ class HighlightStyle(vtkInteractorStyleTrackballCamera):  # works
 
         world_position = picker.GetPickPosition()
 
-        grid = self.parent.get_grid_selected(self.model_name)
+        grid = self.parent.get_grid(self.model_name)
         cell_ids = [cell_id]
         point_ids = []
         if self.is_eids: # highlight_style = 'centroid

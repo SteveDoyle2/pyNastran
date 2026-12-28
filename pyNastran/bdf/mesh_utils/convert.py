@@ -51,7 +51,8 @@ def convert(model: BDF, units_to: list[str],
     xyz_scale, mass_scale, time_scale, force_scale, gravity_scale = get_scale_factors(
         units, units_to, model.log)
 
-    scale_model(model, xyz_scale, mass_scale, time_scale, force_scale, gravity_scale)
+    scale_model(model, xyz_scale, mass_scale, time_scale, force_scale, gravity_scale,
+                is_unit_conversion=True)
 
 
 def scale_by_terms(bdf_filename: BDF | str, terms: list[str], scales: list[float],
@@ -97,7 +98,8 @@ def scale_by_terms(bdf_filename: BDF | str, terms: list[str], scales: list[float
                      punch=False, save_file_structure=False,
                      skip_cards=None, read_cards=None,
                      encoding=encoding, log=log, debug=debug, mode='msc')
-    scale_model(model, xyz_scale, mass_scale, time_scale, weight_scale, gravity_scale)
+    scale_model(model, xyz_scale, mass_scale, time_scale, weight_scale, gravity_scale,
+                is_unit_conversion=False)
 
     if bdf_filename_out is not None:
         model.write_bdf(bdf_filename_out, size=16)
@@ -174,7 +176,8 @@ def scale_model(model: BDF,
                 convert_nodes: bool=True, convert_elements: bool=True,
                 convert_properties: bool=True, convert_materials: bool=True,
                 convert_aero: bool=True, convert_constraints: bool=True,
-                convert_loads: bool=True, convert_optimization: bool=True):
+                convert_loads: bool=True, convert_optimization: bool=True,
+                is_unit_conversion: bool=True):
     """Performs the model scaling"""
     model.log.debug('L, xyz_scale = %g' % xyz_scale)
     model.log.debug('M, mass_scale = %g' % mass_scale)
@@ -197,7 +200,8 @@ def scale_model(model: BDF,
         _convert_materials(model, xyz_scale, mass_scale, force_scale, temperature_scale)
 
     if convert_aero:
-        _convert_aero(model, xyz_scale, time_scale, force_scale)
+        _convert_aero(model, xyz_scale, time_scale, force_scale,
+                      is_unit_conversion=is_unit_conversion)
     if convert_constraints:
         _convert_constraints(model, xyz_scale)
     if convert_loads:
@@ -594,7 +598,7 @@ def _convert_properties(model: BDF,
         'PPLANE', 'PGPLSN',
 
         # acoustic
-        'PACABS', 'PMIC',
+        'PACABS', 'PMIC', 'PAABSF', 'PAABSF1',
     }
     damper_tables = set()
     spring_tables = set()
@@ -1281,7 +1285,7 @@ def _convert_materials(model: BDF,
             #mat.a3 = a3
             mat.tref *= temperature_scale
             #mat.ge = ge
-        elif mat.type in {'MAT10', 'MATPOR'}:
+        elif mat.type in {'MAT10', 'MAT10C', 'MATPOR'}:
             model.log.warning('skipping %s convert' % mat.type)
         else:  # pragma: no cover
             raise NotImplementedError(mat)
@@ -1469,8 +1473,11 @@ def _convert_loads(model: BDF,
                 if isinstance(dload.delay, float):
                     dload.delay *= time_scale
                     scales.add('time')
-                dload.us0 *= xyz_scale
-                dload.vs0 *= velocity_scale
+                # us0/vs0 may be blank (None); blank != 0.0, so leave it blank
+                if dload.us0 is not None:
+                    dload.us0 *= xyz_scale
+                if dload.vs0 is not None:
+                    dload.vs0 *= velocity_scale
                 scales.update(['length', 'velocity'])
                 # {P(t)} = {A} ⋅F(t – τ)
 
@@ -1613,7 +1620,8 @@ def _convert_loads(model: BDF,
 def _convert_aero(model: BDF,
                   xyz_scale: float,
                   time_scale: float,
-                  force_scale: float) -> None:
+                  force_scale: float,
+                  is_unit_conversion: bool=True) -> None:
     """
     Converts the aero cards
       - CAEROx, PAEROx, SPLINEx, AECOMP, AELIST, AEPARM, AESURF
@@ -1699,19 +1707,35 @@ def _convert_aero(model: BDF,
         aefact.fractions *= xyz_scale
         scales.add('length')
 
+    aunits_param = model.params.get('AUNITS', None)
+    has_aunits = aunits_param is not None and not np.isclose(aunits_param.values[0], 1.0)
+    if is_unit_conversion and has_aunits:
+        # PARAM,AUNITS converts TRIM translational accelerations (URDD1-3) from Gs
+        # to model acceleration units: a_model = URDDi / AUNITS.
+        # For unit conversion, keep URDD1-3 in Gs and convert AUNITS instead.
+        aunits_param.values = [aunits_param.values[0] / acceleration_scale]
+        scales.add('accel')
+
     for trim in model.trims.values():
         trim.q *= pressure_scale
+        scales.add('pressure')
         uxs2 = []
         for label, ux in zip(trim.labels, trim.uxs):
-            if label in ['URDD1', 'URDD2', 'URDD3']:
-                ux *= acceleration_scale
-                scales.add('accel')
-            elif label in ['URDD4', 'URDD5', 'URDD6']:
+            if label in {'URDD1', 'URDD2', 'URDD3'}:
+                # Do not scale Gs:
+                # - In model scaling (scale_by_terms), units do not change so neither
+                #   URDD1-3 nor PARAM,AUNITS should be scaled.
+                # - In unit conversion (convert), scale URDD1-3 only when PARAM,AUNITS
+                #   is not used (or is 1.0), since URDD1-3 are in L/T^2 rather than Gs.
+                if is_unit_conversion and not has_aunits:
+                    ux *= acceleration_scale
+                    scales.add('accel')
+            elif label in {'URDD4', 'URDD5', 'URDD6'}:
                 ux *= angular_acceleration_scale
                 scales.add('angular_accel')
-            elif label in ['PITCH', 'ROLL', 'YAW']:
-                ux *= angular_velocity_scale
-                scales.add('angular_velocity')
+            elif label in {'PITCH', 'ROLL', 'YAW'}:
+                # PITCH = q*c/(2*V), ROLL = p*b/(2*V), YAW = r*b/(2*V) are nondimensional
+                pass
             uxs2.append(ux)
         trim.uxs = uxs2
 

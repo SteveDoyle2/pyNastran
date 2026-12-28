@@ -6,6 +6,7 @@ from io import StringIO
 from pathlib import Path
 from collections import defaultdict
 import unittest
+from importlib.util import find_spec
 from typing import Any
 
 import numpy as np
@@ -32,8 +33,12 @@ from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.aero.export_caero_mesh import export_caero_mesh  # build_structure_from_caero
 from pyNastran.bdf.mesh_utils.mirror_mesh import bdf_mirror
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 IS_MATPLOTLIB = False
+IS_SCIPY = find_spec('scipy') is not None
 if IS_MATPLOTLIB:
     import matplotlib.pyplot as plt
 
@@ -66,6 +71,7 @@ class TestAero(unittest.TestCase):
      * SPLINE1 / SPLINE2 / SPLINE4 / SPLINE5
     """
 
+    @unittest.skipUnless(IS_SCIPY, 'SPLINE1 verification requires scipy')
     def test_aero_op2(self):
         model = BDF(debug=False)
         model.bdf_filename = 'aero_op2.bdf'
@@ -242,7 +248,7 @@ class TestAero(unittest.TestCase):
         assert dmi2.nrows == 14, dmi2
 
     def test_aestat_1(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = ['AESTAT  502     PITCH']
         card = model._process_card(lines)
@@ -296,7 +302,7 @@ class TestAero(unittest.TestCase):
         #Di = [0., 15., 30., 45.]
         #aefact_delta = AEFACT(aefact_sid, Di)
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         data = ['AELIST', 75, 1001, 'THRU', 1075, 1101, 'THRU', 1109, 1201, 1202]
         model.add_card(data, data[0], COMMENT_BAD, is_list=True)
@@ -342,7 +348,7 @@ class TestAero(unittest.TestCase):
 
     def test_aefact_1(self):
         """checks the AEFACT card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         #log = SimpleLogger(level='debug')
         model = BDF(log=log)
         model.add_aero(1.0, 1.0, 1.0)
@@ -406,7 +412,7 @@ class TestAero(unittest.TestCase):
         save_load_deck(model)
 
     def test_aelink_1(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         idi = 10
         label = 'CS'
@@ -490,7 +496,7 @@ class TestAero(unittest.TestCase):
         #save_load_deck(model, run_test_bdf=False)
 
     def test_aelink_2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         idi = 31
@@ -525,7 +531,7 @@ class TestAero(unittest.TestCase):
         save_load_deck(model, run_renumber=False, run_test_bdf=False)
 
     def test_aelink_aeparm(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         #AELINK ,ALWAYS,CS1,ASYM,1.0,SYM,-1.0
         idi = 'ALWAYS'
@@ -563,7 +569,7 @@ class TestAero(unittest.TestCase):
 
     def test_aelist_1(self):
         """checks the AELIST card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         data = ['AELIST', 75, 1001, 'THRU', 1075, 1101, 'THRU', 1109, 1201, 1202]
         model.add_card(data, data[0], COMMENT_BAD, is_list=True)
@@ -640,7 +646,7 @@ class TestAero(unittest.TestCase):
         card = ['AESURFS', aesid, label, None, list1, None, list2]
         bdf_card = BDFCard(card, has_none=True)
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         AESURFS.add_card(bdf_card, comment='')
         AESURFS.add_card(bdf_card, comment='aesurfs')
@@ -787,7 +793,7 @@ class TestAero(unittest.TestCase):
 
     def test_caero1_split(self):
         """checks the CAERO1/PAERO1/AEFACT card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -829,7 +835,7 @@ class TestAero(unittest.TestCase):
 
     def test_caero1_paneling_nspan_nchord_1(self):
         """checks the CAERO1/PAERO1/AEFACT card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -864,7 +870,7 @@ class TestAero(unittest.TestCase):
         """checks the CAERO1/PAERO1/AEFACT card"""
         fig, ax = _setup_aero_plot()
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -910,7 +916,7 @@ class TestAero(unittest.TestCase):
     def test_caero1_paneling_transpose(self):
         fig, ax = _setup_aero_plot()
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -974,7 +980,7 @@ class TestAero(unittest.TestCase):
         """checks the CAERO1/PAERO1/AEFACT card"""
         fig, ax = _setup_aero_plot()
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -1029,7 +1035,7 @@ class TestAero(unittest.TestCase):
 
     def test_caero1_paneling_nspan_nchord_2(self):
         """checks the CAERO1/PAERO1/AEFACT card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -1082,7 +1088,7 @@ class TestAero(unittest.TestCase):
         swapped ispan/ichord from get_box_index, producing y-coordinates
         outside the panel bounds.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         pid = 1
@@ -1143,7 +1149,7 @@ class TestAero(unittest.TestCase):
     def test_caero3_paneling(self):
         """checks the CAERO3/PAERO1/AEFACT card"""
         fig, ax = _setup_aero_plot()
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -1192,7 +1198,7 @@ class TestAero(unittest.TestCase):
     def test_caero4_paneling(self):
         """checks the CAERO4/PAERO4 card"""
         fig, ax = _setup_aero_plot()
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -1237,7 +1243,7 @@ class TestAero(unittest.TestCase):
     def test_caero5_paneling(self):
         """checks the CAERO4/PAERO4 card"""
         fig, ax = _setup_aero_plot()
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -1303,7 +1309,7 @@ class TestAero(unittest.TestCase):
         """checks the CAERO7/PAERO7T card"""
         fig, ax = _setup_aero_plot()
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         cref = 1.0
         bref = 1.0
@@ -1375,7 +1381,7 @@ class TestAero(unittest.TestCase):
 
     def test_caero1_1(self):
         """checks the CAERO1/PAERO1/AEROS/AEFACT card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_caero1_1.bdf'
         model.set_error_storage(nparse_errors=0, stop_on_parsing_error=True,
@@ -1619,9 +1625,10 @@ class TestAero(unittest.TestCase):
         assert len(points) == 4
         save_load_deck(model)
 
+    @unittest.skipUnless(IS_SCIPY, 'SPLINE1 verification requires scipy')
     def test_spline1(self):
         """checks the SPLINE1 card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_spline1.bdf'
 
@@ -1706,9 +1713,37 @@ class TestAero(unittest.TestCase):
         save_load_deck(model)
 
 
+    def test_spline1_box_rectangle(self):
+        """
+        SPLINE1/SPLINE2 BOX1/BOX2 select a box rectangle (QRG SPLINE1 remark 3).
+
+        Tests (exact):
+        - CAERO1 111 with 3 chordwise x 4 spanwise boxes (111-122),
+          BOX1=115, BOX2=122 -> 115, 116, 118, 119, 121, 122 (117 and 120 are
+          the leading-edge boxes outside the rectangle)
+        - same for a SPLINE2 on that CAERO1
+        - before cross-referencing, the id range 115-122
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_caero1(111, 1, 1, [0., 0., 0.], 3., [0., 4., 0.], 3.,
+                         nspan=4, nchord=3)
+        model.add_paero1(1)
+        model.add_aero(0.0, 1.0, 1.225)
+        model.add_set1(42, [100, 101, 102])
+        for nid, xyz in ((100, [0., 0., 0.]), (101, [3., 0., 0.]), (102, [0., 4., 0.])):
+            model.add_grid(nid, xyz)
+        spline1 = model.add_spline1(1, 111, 115, 122, 42)
+        spline2 = model.add_spline2(2, 111, 115, 122, 42, cid=0)
+        expected = [115, 116, 118, 119, 121, 122]
+        np.testing.assert_array_equal(spline1.aero_element_ids, np.arange(115, 123))
+        model.cross_reference()
+        np.testing.assert_array_equal(spline1.aero_element_ids, expected)
+        np.testing.assert_array_equal(spline2.aero_element_ids, expected)
+
     def test_spline2(self):
         """checks the SPLINE2 card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_spline2.bdf'
         #+---------+------+-------+-------+-------+------+----+------+-----+
@@ -1789,9 +1824,83 @@ class TestAero(unittest.TestCase):
         save_load_deck(model, run_test_bdf=False, run_save_load=False, xref=False,
                        run_renumber=False, run_export_caero=False)
 
+    def test_caero2_interference_tube(self):
+        """
+        CAERO2 slender body skin + interference tube geometry (exact checks).
+
+        Model: AERO ACSID=2 flipped (x_aero = -x_basic, z_aero = -z_basic),
+        nose at aero (-8, 1, 0), X12=24, LSB/LINT AEFACTs as fractions of
+        X12 (0.25 to 1.0: not starting at 0, so a range normalization would
+        fail), WIDTH=0.6, AR=1.5, theta-1 = 45/135/225/315 on interference
+        elements 1-2, theta-2 = 0/90/180/270 on element 3.
+
+        Tests:
+        - skin/tube stations at X1 + fraction*X12 along the aero x axis
+        - skin half-widths from LRSB, height = AR * half-width
+        - tube: constant WIDTH / AR*WIDTH, one theta cell per (element, theta),
+          cells centered on the theta points, outward normals
+        - PAERO2 LTH1/LTH2 cross-reference and uncross-reference
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_cord2r(2, [0., 0., 0.], [0., 0., -1.], [-1., 0., -1.])
+        model.add_aero(velocity=1., cref=1., rho_ref=1., acsid=2)
+        model.add_caero2(1001, 801, 1, [-8., 1., 0.], 24., cp=2,
+                         nsb=0, nint=0, lsb=811, lint=813)
+        model.add_paero2(801, 'Z', 0.6, 1.5, [1], [2], lrsb=812, lrib=None,
+                         lth=[814, 815])
+        model.add_aefact(811, [0.25, 0.5, 1.0])
+        model.add_aefact(812, [0.2, 0.4, 0.6])
+        model.add_aefact(813, [0.25, 0.5, 0.75, 1.0])
+        model.add_aefact(814, [45., 135., 225., 315.])
+        model.add_aefact(815, [0., 90., 180., 270.])
+        model.cross_reference()
+        caero2 = model.caeros[1001]
+        paero2 = model.paeros[801]
+        assert paero2.lth_ref[0].sid == 814 and paero2.lth_ref[1].sid == 815
+
+        # aero (x, y, z) -> basic (-x, y, -z)
+        xyz, elems = caero2.get_points_elements_3d()
+        thetas = np.radians(np.linspace(0., 360., 17))
+        assert xyz.shape == (3 * 17, 3) and elems.shape == (2 * 16, 4)
+        x_expected = -(-8. + 24. * np.array([0.25, 0.5, 1.0]))
+        assert np.allclose(xyz[::17, 0], x_expected)
+        for i, radius in enumerate([0.2, 0.4, 0.6]):
+            yz = xyz[17 * i:17 * (i + 1), 1:]
+            assert np.allclose(yz[:, 0], 1. + radius * np.cos(thetas) *
+                               1.5 / np.sqrt((1.5 * np.cos(thetas))**2 + np.sin(thetas)**2))
+        assert np.allclose(np.abs(xyz[:, 2]).max(), 1.5 * 0.6)
+
+        xyz, elems, ielement, theta = caero2.get_interference_points_elements_3d()
+        assert sorted(set(ielement)) == [1, 2, 3]
+        assert set(theta[ielement <= 2]) == {45., 135., 225., 315.}
+        assert set(theta[ielement == 3]) == {0., 90., 180., 270.}
+        xs = np.unique(np.round(xyz[:, 0], 12))
+        assert np.allclose(np.sort(xs), np.sort(-(-8. + 24. * np.array([0.25, 0.5, 0.75, 1.0]))))
+        y_aero = xyz[:, 1] - 1.
+        z_aero = -xyz[:, 2]
+        assert np.allclose((y_aero / 0.6)**2 + (z_aero / 0.9)**2, 1.)
+        # each cell is centered on its theta point
+        pts = xyz[elems]
+        for i in range(len(elems)):
+            if ielement[i] != 3 or theta[i] != 90.:
+                continue
+            ang = np.degrees(np.arctan2(-pts[i, :, 2] / 0.9, (pts[i, :, 1] - 1.) / 0.6)) % 360.
+            assert 45. - 1e-9 <= ang.min() and ang.max() <= 135. + 1e-9, ang
+        # outward normals
+        normal = np.cross(pts[:, 1] - pts[:, 0], pts[:, 3] - pts[:, 0])
+        radial = pts.mean(axis=1) - np.array([0., 1., 0.])
+        radial[:, 0] = 0.
+        assert (np.einsum('ij,ij->i', normal, radial) > 0).all()
+
+        model.uncross_reference()
+        assert paero2.lth_ref == [None, None] and paero2.lth == [814, 815]
+        model.safe_cross_reference()
+        assert paero2.lth_ref[1].sid == 815
+
     def test_caero2_1(self):
         """checks the CAERO2/PAERO2/AERO/AEFACT card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_caero2_1.bdf'
         eid = 1
@@ -1974,7 +2083,7 @@ class TestAero(unittest.TestCase):
         x = []
         y = []
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_caero3_1.bdf'
         coord = CORD2R.add_card(BDFCard(['CORD2R', cp, 0,
@@ -2071,7 +2180,7 @@ class TestAero(unittest.TestCase):
         fields = ['PAERO3', 2001, 15, 1, None, 0., 65., None, None,
                   78., 65., 108., 65., 82., 97.5, 112., 97.5,
                   86., 130., 116., 130.]
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_card(fields, fields[0])
         paero = model.paeros[2001]
@@ -2108,7 +2217,7 @@ class TestAero(unittest.TestCase):
 
     def test_caero4_1(self):
         """checks the CAERO4/PAERO4"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_caero4_1.bdf'
         pid = 1001
@@ -2189,7 +2298,7 @@ class TestAero(unittest.TestCase):
 
     def test_caero5_1(self):
         """checks the CAERO5/PAERO5"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         pid = 6001
         caoci = [0., 0.5, 1.0]
@@ -2285,7 +2394,7 @@ class TestAero(unittest.TestCase):
    # def test_spline2_1(self):
     def test_spline3(self):
         """checks the SPLINE3 card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_spline3.bdf'
         eid = 100
@@ -2392,7 +2501,7 @@ class TestAero(unittest.TestCase):
 
     def test_spline4(self):
         """checks the SPLINE4 card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_spline4.bdf'
         eid = 1
@@ -2450,7 +2559,7 @@ class TestAero(unittest.TestCase):
 
     def test_spline5(self):
         """checks the SPLINE5 card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.bdf_filename = TEST_PATH / 'test_spline5.bdf'
         eid = 1
@@ -2541,7 +2650,7 @@ class TestAero(unittest.TestCase):
 
         aesurf1.validate()
         aesurf2.validate()
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         add_methods = model._add_methods
         add_methods.add_coord_object(coord)
@@ -2617,7 +2726,7 @@ class TestAero(unittest.TestCase):
 
     def test_flutter(self):
         """checks the FLUTTER/FLFACT cards"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         sid = 75
         method = 'PKNL'
@@ -2741,7 +2850,7 @@ class TestAero(unittest.TestCase):
         """tests the flutter sweeps"""
         alts = np.linspace(-10000., 50000.)[::-1]
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         sid = 70
         method = 'PKNL'
@@ -2856,7 +2965,7 @@ class TestAero(unittest.TestCase):
 
     def test_mkaero2(self):
         """checks the MKAERO2 card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         machs = [0.5, 0.75, 0.8]
         reduced_freqs = [0.1, 0.2, 0.3]
@@ -2925,7 +3034,7 @@ class TestAero(unittest.TestCase):
 
     def test_diverg(self):
         """checks the DIVERG card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         sid = 100
@@ -2943,7 +3052,7 @@ class TestAero(unittest.TestCase):
 
     def test_trim_01(self):
         """checks the TRIM card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         #model.add_aecompl
 
@@ -3101,7 +3210,7 @@ class TestAero(unittest.TestCase):
         Tests: continuation marker stripping in fixed-field format, field 9 data
         appears on continuation line.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         card_lines = [
             'TRIM    1       0.789   1.5     PITCH   0.0     URDD3   2.5     +',
@@ -3172,7 +3281,7 @@ class TestAero(unittest.TestCase):
         wg = 50.
         x0 = 3.
         V = 42.
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         gust = model.add_gust(sid, dload, wg, x0, V=V, comment='gust load')
         gust.validate()
@@ -3181,11 +3290,15 @@ class TestAero(unittest.TestCase):
         gust2 = GUST.add_card(BDFCard(['GUST', sid, dload, wg, x0, V]), comment='gust load')
         gust2.validate()
         gust2.write_card()
+
+        # GUST has no large-field form: size=16 still writes small field
+        gust3 = model.add_gust(sid + 1, dload, 1.0 / 6000., x0, V=6000.)
+        assert gust3.write_card(size=16).startswith('GUST '), gust3.write_card(size=16)
         save_load_deck(model)
 
     def test_csschd(self):
         """checks the CSSCHD card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         sid = 5
         aesid = 50
@@ -3209,8 +3322,19 @@ class TestAero(unittest.TestCase):
         card = ['CSSCHD', sid, aesid, lalpha, lmach, lschd]
         bdf_card = BDFCard(card, has_none=True)
         csshcd1 = CSSCHD.add_card(bdf_card, comment='csschd card')
+        assert csshcd1.lalpha == lalpha
+        assert csshcd1.lmach == lmach
+        assert csshcd1.lschd == lschd
         csshcd1.validate()
         csshcd1.write_card()
+
+        # Blank LMACH / LALPHA round-trip via add_card
+        csshcd_alpha_only = CSSCHD.add_card(
+            BDFCard(['CSSCHD', sid, aesid, lalpha, None, lschd], has_none=True))
+        assert csshcd_alpha_only.lalpha == lalpha
+        assert csshcd_alpha_only.lmach is None
+        assert csshcd_alpha_only.lschd == lschd
+        csshcd_alpha_only.validate()
 
         sid = 6
         csshcd2 = model.add_csschd(
@@ -3273,7 +3397,7 @@ class TestAero(unittest.TestCase):
         save_load_deck(model)
 
     def test_monpnt(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, mode='msc')
         name = 'test'
         label = 'test2'
@@ -3409,6 +3533,53 @@ class TestAero(unittest.TestCase):
         #model.add_monpnt3()
         save_load_deck(model, punch=True)
 
+    def test_group_rows_nx(self):
+        """
+        GROUP ids are stored as rows (exact checks)
+         - add_group with a flat list -> one row; rows are kept
+         - a GROUP card with THRU/BY/ALL rows keeps its rows
+         - get_node_ids/get_element_ids/get_property_ids expand THRU/BY and
+           flag ALL
+         - the description and each META line are read (META used to keep
+           the META keyword and only the last line)
+         - save_load_deck (remove_unused, op2 writer/reader, hdf5) works with
+           a MONPNT3 that references THRU rows (the op2 writer and
+           remove_unused used to assume flat/nested lists)
+        """
+        model = BDF(debug=None, mode='nx')
+        group = model.add_group(1, nodes=[1, 2, 3], elements=[[10, 'THRU', 12]])
+        assert group.nodes == [[1, 2, 3]], group.nodes
+        assert group.elements == [[10, 'THRU', 12]], group.elements
+        assert group.properties == [], group.properties
+
+        card_lines = [
+            'GROUP          2Assembly AA4',
+            '        META    100 RPM',
+            '        META    2nd line',
+            '        GRID           1       2       3',
+            '        GRID           4    THRU       6',
+            '        ELEM          10    THRU      14      BY       2',
+            '        PROP         ALL',
+        ]
+        model.add_card_lines(card_lines, 'GROUP', comment='', has_none=True)
+        group2 = model.group[2]
+        # TODO: the blank at the field boundary is lost (Assembly AA4)
+        assert group2.description == 'AssemblyAA4', group2.description
+        assert group2.meta == ['100 RPM', '2nd line'], group2.meta
+        assert group2.nodes == [[1, 2, 3], [4, 'THRU', 6]], group2.nodes
+        assert group2.get_node_ids() == ([1, 2, 3, 4, 5, 6], False)
+        eids, is_all = group2.get_element_ids()
+        assert eids[:3] == [10, 12, 14] and not is_all, eids
+        assert group2.get_property_ids() == ([], True)
+
+        for nid in range(1, 7):
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_monpnt3('CAT', 'LABEL x=1', 123, [0., 0., 0.], 2, 1, cp=0, cd=0)
+        model.cross_reference()
+        model2 = save_load_deck(model, punch=True)
+        assert model2.group[2].nodes == [[1, 2, 3], [4, 'THRU', 6]], model2.group[2].nodes
+        assert model2.group[2].meta == ['100 RPM', '2nd line'], model2.group[2].meta
+
     def test_bah_plane_bdf(self):
         """tests the bah_plane"""
         bdf_filename = AERO_PATH / 'bah_plane' / 'bah_plane.bdf'
@@ -3425,7 +3596,7 @@ class TestAero(unittest.TestCase):
 
     def test_rotord(self):
         """tests the ROTORD"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         sid = 42

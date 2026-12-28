@@ -9,6 +9,8 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, slice_eids_by_index,)
 
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
+from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows
 
 
 class RealBar10NodesArray(OES_Object):
@@ -185,6 +187,44 @@ class RealBar10NodesArray(OES_Object):
         self.data[self.itime, self.itotal, :] = [sd, sxc, sxd, sxe, sxf, axial, smax, smin, MS]
         self.itotal += 1
         self.ielement += 1
+
+    def slice_by_element_id(self, eids: np.ndarray,
+                            assume_exists: bool=False, inplace: bool=False):
+        # 2 rows per element (the ids are repeated)
+        eids, ieid, neid2 = slice_eids_by_index(np.unique(self.element), eids, assume_exists)
+        irow = np.where(np.isin(self.element, eids))[0]
+        obj = self if inplace else copy.deepcopy(self)
+        obj.element = obj.element[irow]
+        obj.data = obj.data[:, irow, :]
+        obj.nelements = neid2
+        return obj
+
+    def finalize(self):
+        """Calls any OP2 objects that need to do any post matrix calcs"""
+        # after build(), nelements is a row count (rows per element and/or
+        # summed over the times); nelements is the *actual* number of elements
+        self.nelements = len(np.unique(self.element))
+        self.set_as_sort1()
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (CBAR-100)
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record (num_wide=10) per station:
+          [eid_device, sd, sxc, sxd, sxe, sxf, axial, smax, smin, MS]
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element, self.data, size=size)
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
