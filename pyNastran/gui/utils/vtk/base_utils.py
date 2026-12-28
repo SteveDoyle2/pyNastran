@@ -20,11 +20,14 @@ else:  # pragma: no cover
     raise NotImplementedError(_VTK_ERROR_MESSAGE)
 
 
-def numpy_to_vtk_idtype(ids: np.ndarray) -> vtkIdTypeArray:
+def numpy_to_vtk_idtype(ids: np.ndarray, deep: int=1) -> vtkIdTypeArray:
     #self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
     dtype = get_numpy_idtype_for_vtk()
     ids = np.asarray(ids, dtype=dtype)
-    vtk_ids = numpy_to_vtkIdTypeArray(ids, deep=0)
+    # deep=1 by default: callers pass the returned vtkIdTypeArray directly into
+    # VTK C++ setters (SetData / SetSelectionList) without retaining the numpy
+    # buffer, so deep=0 leaves VTK pointing at freed memory (use-after-free).
+    vtk_ids = numpy_to_vtkIdTypeArray(ids, deep=deep)
     return vtk_ids
 
 def get_numpy_idtype_for_vtk() -> str:
