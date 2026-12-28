@@ -156,13 +156,13 @@ jobs:
 
       - name: Run no-SciPy tests
         if: matrix.mode == 'no_scipy'
-        run: coverage run pyNastran/all_tests_no_scipy.py
+        run: python -u -X faulthandler -m coverage run pyNastran/all_tests_no_scipy.py
 
       - name: Run non-GUI tests
         id: non_gui_tests
         if: matrix.mode == 'latest' || matrix.mode == 'basic'
         continue-on-error: ${{ matrix.allow-failure == true }}
-        run: coverage run pyNastran/all_tests_no_gui.py
+        run: python -u -X faulthandler -m coverage run pyNastran/all_tests_no_gui.py
 
       - name: Warn on allowed test failure
         if: steps.non_gui_tests.outcome == 'failure'
@@ -175,8 +175,11 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
           QT_QPA_PLATFORM: xcb
+          PYTHONFAULTHANDLER: '1'
         # xcb needs a running X server, even with software OpenGL rendering.
-        run: xvfb-run --auto-servernum coverage run pyNastran/all_tests.py
+        # -u + -X faulthandler (and PYTHONFAULTHANDLER=1 for subprocesses) flush
+        # stdout/stderr and print the Python stack trace on SIGSEGV/fatal signals.
+        run: xvfb-run --auto-servernum python -u -X faulthandler -m coverage run pyNastran/all_tests.py
 
       - name: Upload coverage
         if: steps.non_gui_tests.outcome != 'failure'
