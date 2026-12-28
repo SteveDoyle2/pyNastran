@@ -109,7 +109,7 @@ class HyperelasticQuadArray(OES_Object):
 
         #[oxx, oyy, txy, angle, majorp, minorp]
         self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype=fdtype)
-        assert self.is_stress, self.code_information()
+        assert self.is_stress or self.is_strain, self.code_information()
 
     def build_dataframe(self):
         """creates a pandas dataframe"""

@@ -2016,7 +2016,7 @@ class DYNAMICS(GeomCommon):
         """
         op2: OP2Geom = self.op2
         nentries = 0
-        ints = np.frombuffer(data[12:], dtype=op2.idtype)
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
         izero = np.where(ints==-1)[0]
         istart = 0
         for iend in izero:
@@ -2616,7 +2616,7 @@ class DYNAMICS(GeomCommon):
             no = []
             sid = ints[i]
             ntimesi = ints[i + 1]
-            dti = ints[i + 1]
+            dti = ints[i + 2]
             noi = ints[i + 3]
             dtf = floats[i + 2]
             i += 4

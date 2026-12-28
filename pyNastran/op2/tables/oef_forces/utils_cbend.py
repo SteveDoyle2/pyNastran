@@ -194,7 +194,7 @@ def oef_cbend_imag_27(op2: OP2, data: bytes,
     structi = Struct(op2._endian + fmt)
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     for unused_i in range(nelements):
-        edata = data[n:n + 108]
+        edata = data[n:n + ntotal]
         n += ntotal
         out = structi.unpack(edata)
         if op2.is_debug_file:

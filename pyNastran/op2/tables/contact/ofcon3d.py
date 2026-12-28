@@ -350,7 +350,7 @@ class OFCON3D:
                 datai = floats[:, 1:]
                 obj = op2.obj
                 if op2.analysis_code not in {1}:
-                    obj._times[obj.itime] = obj.nonlinear_factor
+                    obj._times[obj.itime] = op2.nonlinear_factor
                 obj.node_gridtype[:, 0] = node_id
                 obj.data[obj.itime, :, :] = datai
             else:

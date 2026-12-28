@@ -1760,8 +1760,11 @@ class OP2Common(Op2Codes, F06Writer):
         self.data_code['size'] = self.size
         self.data_code['is_msc'] = self.is_msc
 
-        if not hasattr(self, 'subtable_name'):
-            self.data_code['subtable_name'] = self.subtable_name
+        if hasattr(self, 'subtable_name'):
+            subtable_name = self.subtable_name
+            if isinstance(subtable_name, bytes):
+                subtable_name = subtable_name.decode(self.encoding)
+            self.data_code['subtable_name'] = subtable_name
 
         self.data_code['table_name'] = self.table_name
         self.data_code['approach_code'] = approach_code
@@ -2019,7 +2022,7 @@ class OP2Common(Op2Codes, F06Writer):
         else:
             # strain only
             curvature_flag = self.stress_bits[2] == 0
-        if self.s_code in [10, 11, 20, 27]:
+        if self.s_code in [10, 11, 26, 27]:
             assert curvature_flag, curvature_flag
             return True
         assert not curvature_flag, curvature_flag

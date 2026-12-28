@@ -233,13 +233,13 @@ class OUG:
             #op2.mode = op2.add_data_parameter(data, 'mode', b'i', 5)
             op2._analysis_code_fmt = b'i'
             # real eigenvalue
-            op2.eigr = op2.add_data_parameter(data, 'eign', b'f', 6, False)
+            op2.eign = op2.add_data_parameter(data, 'eign', b'f', 6, False)
             ## mode or cycle .. todo:: confused on the type - F1???
             # float - C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\mftank.op2
              # mode or cycle .. todo:: confused on the type - F1???
             op2.mode_cycle = op2.add_data_parameter(data, 'mode_cycle', b'i', 7, False)
             #op2.mode_cycle = op2.add_data_parameter(data, 'mode_cycle', b'f', 7, False)
-            op2.update_mode_cycle('mode_cycle')
+            self.update_mode_cycle('mode_cycle')
             op2.data_names = op2.apply_data_code_value('data_names', ['node_id', 'eign', 'mode_cycle'])
             op2.apply_data_code_value('analysis_method', 'mode')
         #elif op2.analysis_code == 3: # differential stiffness
@@ -609,7 +609,7 @@ class OUG:
             assert op2.thermal == 0, op2.code_information()
         elif op2.table_name in [b'OAGPSD1', b'OAGPSD2',
                                 b'OAGRMS1', b'OAGRMS2',
-                                b'OACRM1', b'OAGCRM2',
+                                b'OAGCRM1', b'OAGCRM2',
                                 b'OAGNO1', b'OAGNO2']:
             assert op2.thermal == 0, op2.code_information()
             pass
@@ -636,7 +636,7 @@ class OUG:
                 n = self._read_oug_psd(data, ndata)
             elif op2.table_name in [b'OAGRMS1', b'OAGRMS2']:
                 n = self._read_oug_rms(data, ndata)
-            elif op2.table_name in [b'OACRM1', b'OAGCRM2']:
+            elif op2.table_name in [b'OAGCRM1', b'OAGCRM2']:
                 n = self._read_oug_crm(data, ndata)
             elif op2.table_name in [b'OAGNO1', b'OAGNO2']:
                 n = self._read_oug_no(data, ndata)
@@ -711,7 +711,7 @@ class OUG:
             op2.to_nx(f' because table_name={op2.table_name} was found')
             op2._setup_op2_subcase('VECTOR')
             result_name = 'RADEATC.eigenvectors'
-        elif op2.table_name in [b'ROUGV1', 'ROUGV2']:
+        elif op2.table_name in [b'ROUGV1', b'ROUGV2']:
             op2.to_nx(f' because table_name={op2.table_name} was found')
             op2._setup_op2_subcase('VECTOR')
             result_name = 'ROUGV1.eigenvectors'
@@ -884,10 +884,10 @@ class OUG:
                 obj = RealAccelerationArray
             elif op2.table_code == 801:
                 result_name = 'rms.displacements'
-                assert op2.table_name in [b'OUGRMS1', b'OUGRM2'], 'op2.table_name=%r' % op2.table_name
+                assert op2.table_name in [b'OUGRMS1', b'OUGRMS2'], 'op2.table_name=%r' % op2.table_name
                 obj = RealDisplacementArray
             elif op2.table_code == 810:
-                assert op2.table_name in [b'OUGRMS1', b'OUGRM2'], 'op2.table_name=%r' % op2.table_name
+                assert op2.table_name in [b'OUGRMS1', b'OUGRMS2'], 'op2.table_name=%r' % op2.table_name
                 result_name = 'rms.velocities'
                 obj = RealVelocityArray
             elif op2.table_code == 811:

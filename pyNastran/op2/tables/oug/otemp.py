@@ -70,7 +70,7 @@ class OTEMP:
     def _read_otemp1_4(self, data: bytes, ndata: int):
         """SOL 401 table"""
         op2 = self.op2
-        nfields = ndata // 4
+        nfields = ndata // op2.size
         nnodes = nfields // 2
         result_name = 'temperatures'
         real_vector = RealTemperatureArray
@@ -92,6 +92,7 @@ class OTEMP:
         #print(op2.obj.get_stats())
         nids = ints[:, 0]
         temps = floats[:, 1]
+        op2.obj._times[op2.obj.itime] = op2.nonlinear_factor
         op2.obj.node_gridtype[:, 0] = nids
         op2.obj.data[op2.obj.itime, :, 0] = temps
         return ndata

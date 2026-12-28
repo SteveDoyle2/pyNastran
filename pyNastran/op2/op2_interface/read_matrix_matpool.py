@@ -109,12 +109,6 @@ def read_matrix_matpool(op2_reader: OP2Reader) -> None:
             #op2_reader.log.debug(f'  read [{itable},1,0]')
             op2_reader.read_3_markers([itable, 1, 0])
             break
-        elif op2.read_mode == 1 and read_matpool:
-            #op2_reader.show_data(data, types='ifs', endian=None, force=False)
-            code = struct_3i.unpack(data[:12*op2_reader.factor])
-            read_matpool_result(op2_reader, code, op2, data, utable_name)
-            #op2_reader.log.info('showing data...')
-            #data, ndatas = op2_reader.read_long_block(expected_marker)
         itable -= 1
 
     #op2_reader.show(100, types='ifsqd')

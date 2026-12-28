@@ -180,9 +180,9 @@ def read_gpdt(op2_reader: OP2Reader) -> None:
             #print('read_mode=%s freqs=%s' % (read_mode, freqs.tolist()))
 
         markers = op2_reader.get_nmarkers(1, rewind=True)
+        isubtable -= 1
         op2_reader.read_3_markers([isubtable, 1, 0])
         markers = op2_reader.get_nmarkers(1, rewind=True)
-        isubtable -= 1
     del isubtable
     op2_reader.read_markers([0])
 
@@ -495,9 +495,9 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                         out = structi.unpack(data[i:i+ntotal])
                         #op2_reader.show_data(data[i:i+ntotal], types='qd')
                         #print(out)
-                        cdi, sil, nid, sixtyone, ps, zero_c, x, y, z = out
-                        outs = f'cd={cdi} sil={sil} nid={nid} sixtyone={sixtyone} ps={ps} zero_c={zero_c} xyz=({x:g},{y:g},{z:g})'
-                        assert nid > 0, outs
+                        cdi, sil, nidi, sixtyone, psi, zero_c, x, y, z = out
+                        outs = f'cd={cdi} sil={sil} nid={nidi} sixtyone={sixtyone} ps={psi} zero_c={zero_c} xyz=({x:g},{y:g},{z:g})'
+                        assert nidi > 0, outs
 
                         assert zero_c == 0, outs
                         #11: C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\gluedg01f.op2
@@ -779,7 +779,7 @@ def _get_gpdt_nnodes2(ndata: int, header_ints: list[int],
         # calculate the bytes
         if size == 4:
             numwide = 7
-        elif numwide == 8:
+        elif size == 8:
             numwide = 14
         nnodes = nvalues // numwide
     assert ndata == nnodes * numwide * 4

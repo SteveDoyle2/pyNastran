@@ -1201,20 +1201,20 @@ class EDOM(GeomCommon):
         for (i0, i1) in zip(istart, iend):
             #print(self.show_data(data[n+i0*4:n+i1*4]))
             assert ints[i1] == -1, ints[i1]
-            dvprel_id = ints[i0]
+            dvprel_id = int(ints[i0])
             type_bytes = data[n+size:n+3*size]
             prop_type = reshape_bytes_block_size(type_bytes, size=size)
 
-            pid, fid = ints[i0+3:i0+5]
-            pmin, pmax, c0 = floats[i0+5:i0+8]
+            pid, fid = ints[i0+3:i0+5].tolist()
+            pmin, pmax, c0 = floats[i0+5:i0+8].tolist()
             property_name_bytes = data[n+8*size:n+10*size]
             if fid == 0:
                 fid = reshape_bytes_block_size(property_name_bytes, size=size)
 
             # fid = fidi
             #print(f'dvprel_id={dvprel_id} prop_type={prop_type} pid={pid} fid={fid} (pmin, pmax, c0)=({pmin,pmax,c0})')
-            desvar_ids = ints[i0+10:i1:2]
-            coeffs = floats[i0+11:i1:2]
+            desvar_ids = ints[i0+10:i1:2].tolist()
+            coeffs = floats[i0+11:i1:2].tolist()
             # 2 TYPE(2) CHAR4 Name of a property entry
             # 4 PID         I Property entry identification number
             # 5 FID         I FID number input. Otherwise, either 0 if property
@@ -1234,6 +1234,9 @@ class EDOM(GeomCommon):
                 else:
                     op2._add_methods.add_dvprel_object(dvprel)
                     ncards += 1
+            else:
+                op2._add_methods.add_dvprel_object(dvprel)
+                ncards += 1
             dvprel.write_card_16()
             n += (i1 - i0 + 1) * size
         op2.card_count['DVPREL1'] = ncards

@@ -1,6 +1,7 @@
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, OES_Object
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, _eigenvalue_header
@@ -8,7 +9,6 @@ from pyNastran.f06.f06_formatting import write_imag_floats_13e, _eigenvalue_head
 
 class ComplexCBush1DArray(OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
-        aaa
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)
         #self.code = [self.format_code, self.sort_code, self.s_code]
 
@@ -44,8 +44,8 @@ class ComplexCBush1DArray(OES_Object):
         self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
         self.element = np.zeros(self.nelements, dtype=idtype)
 
-        #[tx, ty, tz, rx, ry, rz]
-        self.data = np.zeros((self.ntimes, self.nelements, 6), dtype=('complex128' if self.size == 8 else 'complex64'))
+        #[fe, ue, ao, ae]
+        self.data = np.zeros((self.ntimes, self.nelements, 4), dtype=('complex128' if self.size == 8 else 'complex64'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -191,13 +191,12 @@ class ComplexCBush1DArray(OES_Object):
 
 class ComplexCBush1DStressArray(ComplexCBush1DArray, StressObject):
     def __init__(self, data_code, is_sort1, isubcase, dt):
-        aaa
         ComplexCBush1DArray.__init__(self, data_code, is_sort1, isubcase, dt)
         StressObject.__init__(self, data_code, isubcase)
 
     @property
     def headers(self) -> list[str]:
-        headers = ['tx', 'ty', 'tz', 'rx', 'ry', 'rz']
+        headers = ['fe', 'ue', 'ao', 'ae']
         return headers
 
     def get_f06_header(self, is_mag_phase=True):

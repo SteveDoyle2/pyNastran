@@ -134,7 +134,7 @@ class _BinaryScanner:
         three_words = 3 * self.word_size
         words_in_record = self.read_marker()
 
-        while words_in_record > 0:
+        while words_in_record != 0:
             while words_in_record > 0:
                 reclen = self.read_record_length()
                 if words_in_record >= 3 and reclen >= three_words:

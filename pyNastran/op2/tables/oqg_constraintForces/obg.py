@@ -152,8 +152,8 @@ class OBG:
         if not is_saved:
             return ndata
 
-        assert self.num_wide == 5, op2.code_information()
-        ntotal = 20 * self.factor
+        assert op2.num_wide == 5, op2.code_information()
+        ntotal = 20 * op2.factor
         nnodes = ndata // ntotal
 
         op2.data_code['_times_dtype'] = 'float32'
@@ -190,7 +190,7 @@ class OBG:
             obj.itotal = itotal2
         else:
             n = 0
-            struct1 = Struct(mapfmt(op2._endian + b'i fff f', self.size))
+            struct1 = Struct(mapfmt(op2._endian + b'i fff f', op2.size))
             for unused_i in range(nnodes):
                 edata = data[n:n+ntotal]
                 nid_device, pressure, s1, s2, s3 = struct1.unpack(edata)

@@ -2067,17 +2067,17 @@ class EPT:
                 #+pb4, shocka, table, 1000., , 1., , 214, , +pb41
                 #+pb41, spring, table, 205
 
-                idts = idtsu # if typea_str == 'TABLE' else 0
+                shock_idts = idtsu # if typea_str == 'TABLE' else 0
                 idets = idtsu # if typea_str == 'EQUAT' else 0
                 optional_vars['SHOCKA'] = [typea_str, cvt, cvc, expvt, expvc,
-                                           idts, idets, idtcu, idtsud, idcsud]
+                                           shock_idts, idets, idtcu, idtsud, idcsud]
                 #(shock_type, shock_cvt, shock_cvc, shock_exp_vt, shock_exp_vc,
                  #shock_idts, shock_idets, shock_idecs, shock_idetsd, shock_idecsd
                 #)
                 #print('shock_idts, shock_idets', typea_str, idtsu, idtsu)
                 msg += (
                     f'  SHOCKA type={typea} cvt={cvt} cvc={cvc} expvt={expvt} expvc={expvc}\n'
-                    f'    idtsu={idtsu} (idts={idts} idets={idets}) idtcu={idtcu} idtsud={idtsud} idcsud={idcsud}')
+                    f'    idtsu={idtsu} (idts={shock_idts} idets={idets}) idtcu={idtcu} idtsud={idtsud} idcsud={idcsud}')
             if types in [1, 2]: # SPRING: Spring data type: 0=Null, 1=Table, 2=Equation
                 #(spring_type, spring_idt, spring_idc, spring_idtdu, spring_idcdu) = values
                 # SPRING, TYPE IDT IDC IDTDU IDCDU
@@ -3005,7 +3005,6 @@ class EPT:
             pid, mid, b = struct_if.unpack(data[n:n+ntotal])
             #(pid, b) = out
             prop = op2.add_pdamp5(pid, mid, b)
-            self._add_op2_property(prop)
             n += ntotal
         op2.card_count['PDAMP5'] = nentries
         return len(data)

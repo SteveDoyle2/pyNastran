@@ -741,6 +741,8 @@ class ScalarObject(BaseScalarObject):
             #print('attrs =', self.object_attributes())
             #raise
             pass
+        if isinstance(subtable_name, str):
+            subtable_name = subtable_name.encode('latin1')
         _write_table_header(op2_file, fascii, date, self.table_name, subtable_name,
                             include_date=include_date, size=size)
 
@@ -772,6 +774,8 @@ def _write_table_header(op2_file, fascii,
                         include_date: bool=True,
                         size: int=4) -> None:
     endian = b'<'
+    if isinstance(subtable_name, str):
+        subtable_name = subtable_name.encode('latin1')
     table_name = '%-8s' % table_name  # 'BOUGV1  '
     fascii.write(f'{table_name}._write_table_header\n')
     if size == 8:

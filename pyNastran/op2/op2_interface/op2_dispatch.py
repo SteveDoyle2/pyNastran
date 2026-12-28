@@ -168,8 +168,8 @@ def dispatch_unregistered_block(
         tcode = int(ident[1])
         sort_bits_code = tcode // 1000
         table_code = tcode % 1000
-        # Only auto-dispatch SORT1 (tcode // 1000 in (0, 2))
-        if sort_bits_code in (0, 2):
+        # Only auto-dispatch SORT1 (tcode // 1000 in (0, 1, 4): Real, Complex, Random)
+        if sort_bits_code in (0, 1, 4):
             reader_entry = _get_ofp_reader_pair(op2, table_code)
             if reader_entry is not None:
                 op2.log.warning(

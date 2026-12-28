@@ -3506,7 +3506,6 @@ class GEOM2:
             #data_init = [eid,pid,n1,n2,n3,n4,theta,zoffs,tflag,t1,t2,t3,t4]
             elem = CQUAD8.add_op2_data(out)
             elements.append(elem)
-            self.add_op2_element(elem)
             n += ntotal
         return n, elements
 
@@ -3559,7 +3558,6 @@ class GEOM2:
                 #data_init = [eid,pid,n1,n2,n3,n4,theta,zoffs,tflag,t1,t2,t3,t4]
                 elem = CQUAD8.add_op2_data(out)
                 elements.append(elem)
-                self.add_op2_element(elem)
                 n += ntotal
         else:
             for unused_i in range(nelements):
@@ -3580,7 +3578,6 @@ class GEOM2:
                 #data_init = [eid,pid,n1,n2,n3,n4,theta,zoffs,tflag,t1,t2,t3,t4]
                 elem = CQUAD8.add_op2_data(out)
                 elements.append(elem)
-                self.add_op2_element(elem)
                 n += ntotal
         return n, elements
 
@@ -3671,7 +3668,7 @@ class GEOM2:
                 cnb = ''
             if cma == '0':
                 cma = ''
-            if cna == '0':
+            if cmb == '0':
                 cmb = ''
             elem = op2.add_rbar(eid, nidsi, cna, cnb, cma, cmb, alpha=alpha, comment='')
             str(elem)
@@ -3781,7 +3778,7 @@ class GEOM2:
                 #cma = ''
             #if cna == '0':
                 #cmb = ''
-            elem = op2.add_rbe1(eid, Gni, Cni, Gmi, Cmi, alpha=alpha, comment='')
+            elem = op2.add_rbe1(eid, Gni, Cni, Gmi, Cmi, alpha=alphas[0], comment='')
             str(elem)
         return len(data)
 
@@ -4509,7 +4506,6 @@ class GEOM2:
             #print(minus1)
             data_in = [eid, pid, n1, n2, n3, n4, n5, n6, theta, zoffs, t1, t2, t3, tflag]
             elem = CTRIA6.add_op2_data(data_in)
-            self.add_op2_element(elem)
             assert tflag in [-1, 0, 1], tflag
             elements.append(elem)
             n += ntotal
@@ -4548,7 +4544,6 @@ class GEOM2:
             tflag = out[-1]
             #op2.log.info('ctria6 tflag = %s' % tflag)
             elem = CTRIA6.add_op2_data(out)
-            self.add_op2_element(elem)
             assert tflag in [-1, 0, 1], tflag
             elements.append(elem)
             n += ntotal

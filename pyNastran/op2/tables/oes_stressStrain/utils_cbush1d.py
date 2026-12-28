@@ -97,9 +97,9 @@ def oes_cbush1d(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
             floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9).copy()
             # [fer, uer, aor, aer,
-            # fei, uei, aoi, aei]
-            isave1 = [1, 3, 5, 7]
-            isave2 = [2, 4, 6, 8]
+            #  fei, uei, aoi, aei]
+            isave1 = [1, 2, 3, 4]
+            isave2 = [5, 6, 7, 8]
             real_imag = apply_mag_phase(floats, is_magnitude_phase, isave1, isave2)
             obj.data[obj.itime, itotal:itotal2, :] = real_imag
 
@@ -159,4 +159,5 @@ def oes_cbush1d_complex_9(op2: OP2, data: bytes,
             fer, uer, aor, aer,
             fei, uei, aoi, aei], is_magnitude_phase)
         obj.add_new_eid(op2.element_type, dt, eid, fe, ue, ao, ae)
+        n += ntotal
     return n

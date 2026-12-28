@@ -69,10 +69,10 @@ class OGPWG:
 
         #print('  num_wide = %r' % self.num_wide)
         size = op2.size
-        fmt_mo = mapfmt(b'36f', size)
-        fmt_s = mapfmt(b'9f', size)
-        fmt_mxyz = mapfmt(b'12f', size)
-        fmt_iq = mapfmt(b'3f', size)
+        fmt_mo = mapfmt(op2._endian + b'36f', size)
+        fmt_s = mapfmt(op2._endian + b'9f', size)
+        fmt_mxyz = mapfmt(op2._endian + b'12f', size)
+        fmt_iq = mapfmt(op2._endian + b'3f', size)
         assert ndata == 78 * size, ndata
 
         MO = array(unpack(fmt_mo, data[:36*size]))

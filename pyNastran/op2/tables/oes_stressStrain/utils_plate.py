@@ -1073,7 +1073,7 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         obj = op2.obj
         if op2.use_vector and is_vectorized and sort_method == 1:
             nfields = 17 * nelements
-            nbytes = nfields * 4
+            nbytes = nfields * 4 * factor
             itotal = obj.itotal
             iend = obj.itotal + nlayers
 

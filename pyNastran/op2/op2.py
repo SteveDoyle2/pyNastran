@@ -427,6 +427,7 @@ class OP2(OP2_Scalar, OP2Writer):
         except ValueError:
             if stop_on_failure:
                 raise
+            is_not_equal = True
 
         if is_not_equal:
             self.log.warning(f'key={key} table_type={table_type!r} are not equal; class_name={aname!r}')
@@ -1322,8 +1323,8 @@ class OP2(OP2_Scalar, OP2Writer):
                 raise
             if len(key) == 6:
                 isubcase, analysis_code, sort_method, count, superelement_adaptivity_index, pval_step = key
-                used_key = (isubcase, analysis_code, sort_method, count, ogs, superelement_adaptivity_index, pval_step)
                 ogs = 0
+                used_key = (isubcase, analysis_code, sort_method, count, ogs, superelement_adaptivity_index, pval_step)
             elif len(key) == 7:
                 isubcase, analysis_code, sort_method, count, ogs, superelement_adaptivity_index, pval_step = key
                 used_key = key

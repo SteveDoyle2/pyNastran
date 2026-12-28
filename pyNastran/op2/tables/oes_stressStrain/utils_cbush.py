@@ -196,4 +196,4 @@ def oes_cbush_complex_13(op2: OP2,
             txi, tyi, tzi, rxi, ryi, rzi], is_magnitude_phase)
         add_sort_x(dt, eid, tx, ty, tz, rx, ry, rz)
         n += ntotal
-    return ntotal
+    return n

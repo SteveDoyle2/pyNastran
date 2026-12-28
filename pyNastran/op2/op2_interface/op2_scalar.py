@@ -634,7 +634,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         """
         expected_times = {}
         for (isubcase, etimes) in times.items():
-            etimes = list(times)
+            etimes = list(etimes)
             etimes.sort()
             expected_times[isubcase] = array(etimes)
         self.expected_times = expected_times
@@ -1702,18 +1702,18 @@ class OP2_Scalar(OP2Common, FortranFormat):
 
         if self.size == 4:
             structi = self.struct_i
-            structf = Struct(b'f')
+            structf = Struct(self._endian + b'f')
             structs8 = self.struct_8s
             #struct2s8 = Struct(b'4s8s')
             #struct2i = self.struct_2i
-            struct2f = Struct(b'ff')
+            struct2f = Struct(self._endian + b'ff')
             #struct2d = Struct(b'dd')
         else:
             structi = self.struct_q
-            structf = Struct(b'd')
+            structf = Struct(self._endian + b'd')
             #struct2i = self.struct_2q
             structs8 = self.struct_16s
-            struct2f = Struct(b'dd')
+            struct2f = Struct(self._endian + b'dd')
 
         i = 0
         if debug_param:  # pragma: no cover
@@ -1903,7 +1903,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         if self.is_debug_file:
             self.binary_debug.write(f'  skipping table = {self.table_name}\n')
         if self.table_name not in GEOM_TABLES and self.isubtable > -4:
-            desc = self.op2_reader.desc_map[self.table_name]
+            desc = self.op2_reader.desc_map.get(self.table_name, '???')
             self.log.warning(f'    skipping {self.table_name_str:<8} ({desc})')
             #raise NotImplementedError((self.table_name, desc))
 

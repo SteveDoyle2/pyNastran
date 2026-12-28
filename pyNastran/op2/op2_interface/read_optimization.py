@@ -856,7 +856,7 @@ def read_hisadd(op2_reader: OP2Reader) -> None:
 
         if is_saved_result and responses.convergence_data is None:
             data = op2_reader._read_record()
-            ndvs = len(data) // 4 - 7
+            ndvs = len(data) // size - 7
             responses.convergence_data = Convergence(ndvs)
         #elif is_not_saved_result:
             #self._skip_record()
@@ -928,8 +928,9 @@ def read_hisadd(op2_reader: OP2Reader) -> None:
                   #design_iter, iconvergence, conv_result, obj_intial,
                   #obj_final, constraint_max, row_constraint_max))
 
-    ndvs = len(data) // 4 - 7
-    desvar_values = unpack('%sf' % ndvs, data[28:])
+    ndvs = len(data) // size - 7
+    desvar_fmt = mapfmt(endian + (b'%if' % ndvs), size)
+    desvar_values = unpack(desvar_fmt, data[28 * factor:])
 
     responses.convergence_data.append(
         design_iter, iconvergence, conv_result, obj_intial,
@@ -1049,7 +1050,7 @@ def _read_r1tabrg(op2_reader: OP2Reader, data: bytes, ndata: int) -> int:
             #9 ICODE I 1: Real component or 2: Imaginary component
             pass
         elif response_type == 23:
-            if responses.flutter_response is None:
+            if responses.fractional_mass_response is None:
                 responses.fractional_mass_response = FractionalMassResponse()
             else:
                 responses.fractional_mass_response.n += 1

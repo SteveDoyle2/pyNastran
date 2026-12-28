@@ -535,9 +535,9 @@ def _cast_matrix_mat(GCi: np.ndarray, GCj: np.ndarray,
                 str(real_array.shape), mrows, ncols))
             if len(reals) == mrows * ncols:
                 real_array = real_array.reshape(mrows, ncols)
-                log.info(f'created {op2.table_name}')
+                log.info(f'created dense matrix shape=({mrows}, {ncols})')
             else:
-                log.warning(f'cant reshape because invalid sizes : created {op2.table_name}')
+                log.warning(f'cant reshape because invalid sizes : shape={real_array.shape} expected=({mrows}, {ncols})')
 
             matrix = real_array
     return matrix

@@ -692,9 +692,9 @@ class OP2Reader:
             assert ncomplex == 1
             itable -= 1
 
-            markers = self.get_marker1(1, True)
+            markers = self.get_marker1(rewind=True)
             if markers == -10:
-                markers = self.get_marker1(1, False)
+                markers = self.get_marker1(rewind=False)
 
         markers_check = self.get_nmarkers(1, rewind=False)[0]
 
@@ -1714,7 +1714,7 @@ class OP2Reader:
         #floats = np.frombuffer(data, op2.fdtype8).tolist()
 
         #self.show_data(data, types='qds', endian=None, force=False)
-        self.read_3_markers([-5, 1, 0, 0])
+        self.read_markers([-5, 1, 0, 0])
 
         #self.show(32, types='ifqds', endian=None, force=False)
         #asdf
@@ -2089,7 +2089,7 @@ class OP2Reader:
                 word4 = reshape_bytes_block(data[518*size:519*size])
                 #print('word4 =', word4)
 
-        self.read_3_markers([-4, 1, 0, 0])
+        self.read_markers([-4, 1, 0, 0])
 
     def read_cddata(self):
         """Cambell diagram summary"""
@@ -2582,7 +2582,9 @@ class OP2Reader:
             marker1 = self.get_marker1(rewind=True, macro_rewind=False)
             #self.log.info(f'marker1 = {marker1}')
 
-        if len(datas) != 1:
+        if len(datas) == 1:
+            data = datas[0]
+        else:
             #print('ndatas =', len(datas))
             data = b''.join(datas)
         #self.show(200, types='ifsq')
@@ -3756,10 +3758,7 @@ class OP2Reader:
             self.binary_debug.write('---markers = [-2, 1, 0]---\n')
         data, ndata = self._read_record_ndata8()
 
-        is_interlaced_block = self.op2.is_interlaced  # is_nx
         subtable_name = self.get_subtable_name8(op2, data, ndata)
-        subtable_name = reshape_bytes_block(
-            subtable_name, is_interlaced_block=is_interlaced_block)
         op2.subtable_name = subtable_name
         try:
             self._read_subtables()
@@ -3801,7 +3800,7 @@ class OP2Reader:
 
     def get_subtable_name4(self, op2, data: bytes, ndata: int) -> bytes:
         if ndata == 8:
-            subtable_name = op2.struct_8s.unpack(data)
+            subtable_name, = op2.struct_8s.unpack(data)
             if self.is_debug_file:
                 self.binary_debug.write(f'  recordi = [{subtable_name!r}]\n')
                 self.binary_debug.write(f'  subtable_name={subtable_name!r}\n')
@@ -4493,7 +4492,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
             imode_old = imode
             dataf = []
 
-        if nvalues == 4:
+        if nvalues == 1:
             velocity, is_complexf, damping, freq = fdata
             is_complex = idata[1]
             assert is_complex in {0, 1}, f'fdata={fdata} idata={idata} is_complex={is_complex}'
@@ -5176,7 +5175,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
                 box_labels=labels,
                 configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
 
-            assert subcase_key not in op2.op2_results.trim.aero_force
+            assert subcase_key not in op2.op2_results.trim.aero_pressure
             # log.debug(f'trim.aero_pressure: {subcase_key}')
             op2.op2_results.trim.aero_pressure[subcase_key] = apress
         else:

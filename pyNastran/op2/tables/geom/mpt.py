@@ -1273,9 +1273,6 @@ class MPT:
                 #g66_table=None, rho_table=None,
                 #a1_table=None, a2_table=None, a3_table=None,
                 #a4_table=None, a5_table=None, a6_table=None, ge_table=None,  comment='')
-            tc_tables = [
-                g11, g12, g13, g14, g15, g16,
-                g22, g23, g24, g25, g26, g33]
             assert mid > 0, (mid, tc_tables, *other)
             trho = 0
             ta1 = 0
@@ -1544,6 +1541,7 @@ class MPT:
 
             if op2.is_debug_file:
                 op2.binary_debug.write('  MATPOR=%s\n' % str(out))
+            n += ntotal
             #print(mid, te1, te2, te3, tnu12, tnu13, tnu23, trho, tg12, tg13, tg23, ta1, ta2, ta3, blank, tge)
 
         op2.card_count['MATPOR'] = nmaterials

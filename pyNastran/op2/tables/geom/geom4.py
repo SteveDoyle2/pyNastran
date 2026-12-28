@@ -1144,9 +1144,9 @@ class GEOM4(GeomCommon):
         constraint = SPCOFF1.add_op2_data(in_data)
         op2._add_methods.add_constraint_spcoff_object(constraint)
         op2.increase_card_count('SPCOFF1', 1)
-        if thru_check and len(out) > 5:
-            #card = out[5:]
-            self._add_spcoff1_card(out[5:])
+        if thru_check and len(out) > 4:
+            #card = out[4:]
+            self._add_spcoff1_card(out[4:])
 
     def read_spc1(self, data: bytes, n: int) -> int:
         r"""

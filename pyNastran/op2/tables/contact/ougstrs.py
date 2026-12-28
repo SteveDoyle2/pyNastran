@@ -322,7 +322,7 @@ class OUGSTRS:
         #ndata = len(data)
         if op2.num_wide == 8:
             factor = op2.factor
-            ntotal = 28 * factor
+            ntotal = 32 * factor
             nnodes = ndata // ntotal  # 8*4
             auto_return = op2._create_table_vector(
                 result_name, nnodes, slot, RealDisplacementArray, is_cid=False)
@@ -352,7 +352,7 @@ class OUGSTRS:
                 datai = floats[:, 2:]
                 obj = op2.obj
                 if op2.analysis_code not in {1}:
-                    obj._times[obj.itime] = obj.nonlinear_factor
+                    obj._times[obj.itime] = op2.nonlinear_factor
                 obj.node_gridtype[:, 0] = node_id
                 obj.node_gridtype[:, 1] = gridtype
                 obj.data[obj.itime, :, :] = datai
