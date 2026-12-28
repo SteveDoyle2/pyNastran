@@ -22,7 +22,9 @@ from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
-    get_print_card_size)
+    get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
@@ -229,10 +231,9 @@ class RBAR(RigidElement):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         nid = self.model.grid.node_id
-        #all_nodes = np.intersect1d(self.independent_node, self.dependent_nodes, assume_unique=False)
-        #geom_check(self,
-                   #missing,
-                   #node=(nid, all_nodes))
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes))
 
 
 class RROD(RigidElement):
@@ -315,19 +316,22 @@ class RROD(RigidElement):
         self.cards = []
 
     def _save(self, element_id, nodes, cm, alpha) -> None:
-        if len(self.element_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
         nelements = len(element_id)
         assert element_id.min() > 0, element_id
         assert nodes.min() > 0, nodes
         if alpha is None:
             alpha = np.zeros(nelements, dtype='float64')
+        if len(self.element_id):
+            element_id = np.hstack([self.element_id, element_id])
+            nodes = np.vstack([self.nodes, nodes])
+            cm = np.hstack([self.dependent_dof, cm])
+            alpha = np.hstack([self.alpha, alpha])
 
         self.element_id = element_id
         self.nodes = nodes
         self.dependent_dof = cm
         self.alpha = alpha
-        self.n = nelements
+        self.n = len(element_id)
 
     def __apply_slice__(self, element: RROD, i: np.ndarray):
         element.element_id = self.element_id[i]
@@ -373,10 +377,9 @@ class RROD(RigidElement):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         nid = self.model.grid.node_id
-        #all_nodes = np.intersect1d(self.independent_node, self.dependent_nodes, assume_unique=False)
-        #geom_check(self,
-                   #missing,
-                   #node=(nid, all_nodes))
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes))
 
 
 class RBAR1(RigidElement):
@@ -456,19 +459,22 @@ class RBAR1(RigidElement):
         self.cards = []
 
     def _save(self, element_id, nodes, cb, alpha) -> None:
-        if len(self.element_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
         ncards = len(element_id)
         assert element_id.min() > 0, element_id
         assert nodes.min() > 0, nodes
         if alpha is None:
             alpha = np.zeros(ncards, dtype='float64')
+        if len(self.element_id):
+            element_id = np.hstack([self.element_id, element_id])
+            nodes = np.vstack([self.nodes, nodes])
+            cb = np.hstack([self.dependent_dof, cb])
+            alpha = np.hstack([self.alpha, alpha])
 
         self.element_id = element_id
         self.nodes = nodes
         self.dependent_dof = cb
         self.alpha = alpha
-        self.n = ncards
+        self.n = len(element_id)
 
     def __apply_slice__(self, element: RBAR1, i: np.ndarray):
         element.element_id = self.element_id[i]
@@ -510,10 +516,9 @@ class RBAR1(RigidElement):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         nid = self.model.grid.node_id
-        #all_nodes = np.intersect1d(self.independent_node, self.dependent_nodes, assume_unique=False)
-        #geom_check(self,
-                   #missing,
-                   #node=(nid, all_nodes))
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes))
 
 
 class RBE1(RigidElement):
@@ -756,10 +761,10 @@ class RBE1(RigidElement):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         nid = self.model.grid.node_id
-        #all_nodes = np.intersect1d(self.independent_node, self.dependent_nodes, assume_unique=False)
-        #geom_check(self,
-                   #missing,
-                   #node=(nid, all_nodes))
+        all_nodes = np.union1d(self.independent_node, self.dependent_node)
+        geom_check(self,
+                   missing,
+                   node=(nid, all_nodes))
 
 
 class RBE2(RigidElement):
@@ -935,23 +940,98 @@ class RBE2(RigidElement):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
-
-        eid_str = array_default_int(self.element_id, default=0, size=size)
-        ind_node_str = array_default_int(self.independent_node, default=0, size=size)
-        ind_components_str = array_default_int(self.independent_dof, default=0, size=size)
-
-        dep_node_str = array_str(self.dependent_nodes, size=size).tolist()
 
         no_alpha = self.alpha.max() == 0. and self.alpha.min() == 0.
         no_tref = self.tref.max() == 0. and self.tref.min() == 0.
         if no_tref and no_alpha:
-            for eid, ind_node, ind_component, idim in zip_longest(eid_str, ind_node_str, ind_components_str, self.idim):
-                idim0, idim1 = idim
-                dep_nodes = dep_node_str[idim0:idim1]  # Gmi
-                list_fields = ['RBE2', eid, ind_node, ind_component] + dep_nodes
-                bdf_file.write(print_card(list_fields))
-        elif no_tref:
+            n = len(self.element_id)
+            if n == 0:
+                return
+            if size == 8:
+                eid_a = array_int_8_ascii(self.element_id, default=0)
+                gn_a = array_int_8_ascii(self.independent_node, default=0)
+                cm_a = array_int_8_ascii(self.independent_dof, default=0)
+                dep_a = array_int_8_ascii(self.dependent_nodes)
+                hdr = np.full((n, 32), 32, dtype=np.uint8)
+                hdr[:, 0:4] = np.frombuffer(b'RBE2', dtype=np.uint8)
+                hdr[:, 8:16] = eid_a
+                hdr[:, 16:24] = gn_a
+                hdr[:, 24:32] = cm_a
+
+                parts = []
+                pad8 = b'        '
+                nl = b'\n'
+                for i, (i0, i1) in enumerate(self.idim.tolist()):
+                    k = i1 - i0
+                    first = min(k, 5)
+                    parts.append(hdr[i].tobytes() + dep_a[i0:i0 + first].tobytes() + nl)
+                    rem = k - first
+                    if rem > 0:
+                        j = i0 + first
+                        nfull = rem // 8
+                        if nfull > 0:
+                            c_buf = np.full((nfull, 73), 32, dtype=np.uint8)
+                            c_buf[:, 8:72] = dep_a[j:j + nfull * 8].reshape(nfull, 64)
+                            c_buf[:, 72] = 10
+                            parts.append(c_buf.tobytes())
+                            j += nfull * 8
+                        if j < i1:
+                            parts.append(pad8 + dep_a[j:i1].tobytes() + nl)
+                bdf_file.write(b''.join(parts).decode('ascii'))
+                return
+            else:
+                eid_a = array_int_16_ascii(self.element_id, default=0)
+                gn_a = array_int_16_ascii(self.independent_node, default=0)
+                cm_a = array_int_16_ascii(self.independent_dof, default=0)
+                dep_a = array_int_16_ascii(self.dependent_nodes)
+                hdr = np.full((n, 56), 32, dtype=np.uint8)
+                hdr[:, 0:5] = np.frombuffer(b'RBE2*', dtype=np.uint8)
+                hdr[:, 8:24] = eid_a
+                hdr[:, 24:40] = gn_a
+                hdr[:, 40:56] = cm_a
+
+                parts = []
+                star8 = b'*       '
+                nl = b'\n'
+                star_nl = b'*\n'
+                for i, (i0, i1) in enumerate(self.idim.tolist()):
+                    k = i1 - i0
+                    nlines = 1
+                    if k >= 1:
+                        parts.append(hdr[i].tobytes() + dep_a[i0].tobytes() + nl)
+                        j = i0 + 1
+                    else:
+                        parts.append(hdr[i].tobytes() + nl)
+                        j = i0
+                    rem = i1 - j
+                    if rem > 0:
+                        nfull = rem // 4
+                        if nfull > 0:
+                            c_buf = np.full((nfull, 73), 32, dtype=np.uint8)
+                            c_buf[:, 0] = 42
+                            c_buf[:, 8:72] = dep_a[j:j + nfull * 4].reshape(nfull, 64)
+                            c_buf[:, 72] = 10
+                            parts.append(c_buf.tobytes())
+                            j += nfull * 4
+                            nlines += nfull
+                        if j < i1:
+                            parts.append(star8 + dep_a[j:i1].tobytes() + nl)
+                            nlines += 1
+                    if nlines % 2 == 1:
+                        parts.append(star_nl)
+                bdf_file.write(b''.join(parts).decode('ascii'))
+                return
+
+        eid_str = array_default_int(self.element_id, default=0, size=size)
+        ind_node_str = array_default_int(self.independent_node, default=0, size=size)
+        ind_components_str = array_default_int(self.independent_dof, default=0, size=size)
+        dep_node_str = array_str(self.dependent_nodes, size=size).tolist()
+
+        if no_tref:
             alphas = array_default_float(self.alpha, default=0., size=size, is_double=is_double)
             for eid, ind_node, ind_component, idim, alpha in zip_longest(eid_str, ind_node_str, ind_components_str,
                                                                          self.idim, alphas):
@@ -1215,7 +1295,19 @@ class RBE3(RigidElement):
               weight, independent_nodes, independent_dofs,
               ngrid_per_weight, dependent_nodes, dependent_dofs) -> None:
         if len(self.element_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+            element_id = np.hstack([self.element_id, element_id])
+            ref_grid = np.hstack([self.ref_grid, ref_grid])
+            ref_component = np.hstack([self.ref_component, ref_component])
+            tref = np.hstack([self.tref, tref])
+            alpha = np.hstack([self.alpha, alpha])
+            nweight = np.hstack([self.nweight, nweight])
+            weight = np.hstack([self.weight, weight])
+            independent_nodes = np.hstack([self.independent_nodes, independent_nodes])
+            independent_dofs = np.hstack([self.independent_dofs, independent_dofs])
+            ngrid_per_weight = np.hstack([self.ngrid_per_weight, ngrid_per_weight])
+            ndependent = np.hstack([self.ndependent, ndependent])
+            dependent_nodes = np.hstack([self.dependent_nodes, dependent_nodes])
+            dependent_dofs = np.hstack([self.dependent_dofs, dependent_dofs])
 
         self.element_id = element_id
         self.ref_grid = ref_grid
@@ -1233,6 +1325,7 @@ class RBE3(RigidElement):
         self.ndependent = ndependent
         self.dependent_nodes = dependent_nodes
         self.dependent_dofs = dependent_dofs
+        self.n = len(element_id)
 
     def __apply_slice__(self, element: RBE3, i: np.ndarray):
         element.element_id = self.element_id[i]
@@ -1548,7 +1641,96 @@ class RBE3(RigidElement):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        # Fast vectorized ASCII path for single-weight RBE3s with no UM/alpha/tref
+        is_simple = (
+            bool(np.all(self.nweight == 1)) and
+            bool(np.all(self.ndependent == 0)) and
+            bool(np.all(self.alpha == 0.0)) and
+            bool(np.all(self.tref == 0.0))
+        )
+        if is_simple:
+            igrid_end = np.cumsum(self.ngrid_per_weight)
+            igrid_start = np.empty_like(igrid_end)
+            igrid_start[0] = 0
+            igrid_start[1:] = igrid_end[:-1]
+            if size == 8:
+                hdr = np.full((n, 56), 32, dtype=np.uint8)
+                hdr[:, 0:4] = np.frombuffer(b'RBE3', dtype=np.uint8)
+                hdr[:, 8:16] = array_int_8_ascii(self.element_id, default=0)
+                hdr[:, 24:32] = array_int_8_ascii(self.ref_grid)
+                hdr[:, 32:40] = array_int_8_ascii(self.ref_component)
+                hdr[:, 40:48] = array_float_8_ascii(self.weight)
+                hdr[:, 48:56] = array_int_8_ascii(self.independent_dofs)
+                g_a = array_int_8_ascii(self.independent_nodes)
+
+                parts = []
+                pad8 = b'        '
+                nl = b'\n'
+                for i, (i0, i1) in enumerate(zip(igrid_start.tolist(), igrid_end.tolist())):
+                    k = i1 - i0
+                    first = min(k, 2)
+                    parts.append(hdr[i].tobytes() + g_a[i0:i0 + first].tobytes() + nl)
+                    j = i0 + first
+                    rem = i1 - j
+                    if rem > 0:
+                        nfull = rem // 8
+                        if nfull > 0:
+                            c_buf = np.full((nfull, 73), 32, dtype=np.uint8)
+                            c_buf[:, 8:72] = g_a[j:j + nfull * 8].reshape(nfull, 64)
+                            c_buf[:, 72] = 10
+                            parts.append(c_buf.tobytes())
+                            j += nfull * 8
+                        if j < i1:
+                            parts.append(pad8 + g_a[j:i1].tobytes() + nl)
+                bdf_file.write(b''.join(parts).decode('ascii'))
+                return
+            else:
+                # Line 1: 'RBE3*   '(8)+eid(16)+blank(16)+refgrid(16)+refc(16)+'\n'(1) = 73
+                # Line 2 prefix: '*       '(8)+wt(16)+c(16) = 40  (+ up to 2 gij)
+                hdr = np.full((n, 113), 32, dtype=np.uint8)
+                hdr[:, 0:5] = np.frombuffer(b'RBE3*', dtype=np.uint8)
+                hdr[:, 8:24] = array_int_16_ascii(self.element_id, default=0)
+                hdr[:, 40:56] = array_int_16_ascii(self.ref_grid)
+                hdr[:, 56:72] = array_int_16_ascii(self.ref_component)
+                hdr[:, 72] = 10
+                hdr[:, 73] = 42
+                hdr[:, 81:97] = array_float_16_ascii(self.weight, is_double=is_double)
+                hdr[:, 97:113] = array_int_16_ascii(self.independent_dofs)
+                g_a = array_int_16_ascii(self.independent_nodes)
+
+                parts = []
+                star8 = b'*       '
+                nl = b'\n'
+                star_nl = b'*\n'
+                for i, (i0, i1) in enumerate(zip(igrid_start.tolist(), igrid_end.tolist())):
+                    k = i1 - i0
+                    first = min(k, 2)
+                    parts.append(hdr[i].tobytes() + g_a[i0:i0 + first].tobytes() + nl)
+                    nlines = 2
+                    j = i0 + first
+                    rem = i1 - j
+                    if rem > 0:
+                        nfull = rem // 4
+                        if nfull > 0:
+                            c_buf = np.full((nfull, 73), 32, dtype=np.uint8)
+                            c_buf[:, 0] = 42
+                            c_buf[:, 8:72] = g_a[j:j + nfull * 4].reshape(nfull, 64)
+                            c_buf[:, 72] = 10
+                            parts.append(c_buf.tobytes())
+                            j += nfull * 4
+                            nlines += nfull
+                        if j < i1:
+                            parts.append(star8 + g_a[j:i1].tobytes() + nl)
+                            nlines += 1
+                    if nlines % 2 == 1:
+                        parts.append(star_nl)
+                bdf_file.write(b''.join(parts).decode('ascii'))
+                return
 
         eid_str = array_default_int(self.element_id, default=0, size=size)
         #ind_node_str = array_default_int(self.independent_node, default=0, size=size)

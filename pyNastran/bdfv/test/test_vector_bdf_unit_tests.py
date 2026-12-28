@@ -567,6 +567,176 @@ class TestBdfVectorized3(unittest.TestCase):
                 model.grid.xyz[0, 0] = 1.0
         self.assertTrue(model.grid.xyz.flags.writeable)
 
+class TestVectorComments(unittest.TestCase):
+    def _roundtrip(self, bdf_text: str, cls=BDFv) -> str:
+        model = cls(debug=False)
+        model.read_bdf(StringIO(bdf_text), punch=True, xref=False)
+        out = StringIO()
+        model.write_bdf(out, close=False)
+        return out.getvalue()
+
+    def test_comments_non_int_and_custom_add_cards(self):
+        bdf_text = (
+            '$ grid 1 comment\n'
+            'GRID,1,,0.,0.,0.\n'
+            '$ grid 2 comment\n'
+            'GRID,2,,0.,0.,1.\n'
+            '$ grid 3 comment\n'
+            'GRID,3,,1.,0.,0.\n'
+            '$ cord2r comment\n'
+            'CORD2R,10,0,0.,0.,0.,0.,0.,1.\n'
+            ',1.,0.,0.\n'
+            '$ cord1r comment\n'
+            'CORD1R,20,1,2,3\n'
+            '$ aecomp comment\n'
+            'AECOMP,WING,SET1,1\n'
+            '$ monpnt1 comment\n'
+            'MONPNT1,WING1,MyLabel\n'
+            ',123,WING,0,0.,0.,0.\n'
+            '$ aelink comment\n'
+            'AELINK,ALWAYS,FLAP,AIL,1.0\n'
+            '$ dscreen comment\n'
+            'DSCREEN,DISP,-1000.,20\n'
+            '$ aset comment\n'
+            'ASET,1,123\n'
+            '$ suport comment\n'
+            'SUPORT,1,123\n'
+            '$ uset comment\n'
+            'USET,U1,1,123\n'
+            '$ sebset comment\n'
+            'SEBSET,10,1,123\n'
+            '$ seuset comment\n'
+            'SEUSET,10,U1,1,123\n'
+            '$ bndfix comment\n'
+            'BNDFIX,1,123\n'
+            '$ deqatn comment\n'
+            'DEQATN  100     f(x) = x + 1.\n'
+            '$ acmodl comment\n'
+            'ACMODL,IDENT,NONE,1,2\n'
+        )
+        out = self._roundtrip(bdf_text, BDFv)
+        for expected in [
+            '$ grid 1 comment',
+            '$ grid 2 comment',
+            '$ grid 3 comment',
+            '$ cord2r comment',
+            '$ cord1r comment',
+            '$ aecomp comment',
+            '$ monpnt1 comment',
+            '$ aelink comment',
+            '$ dscreen comment',
+            '$ aset comment',
+            '$ suport comment',
+            '$ uset comment',
+            '$ sebset comment',
+            '$ seuset comment',
+            '$ bndfix comment',
+            '$ deqatn comment',
+            '$ acmodl comment',
+        ]:
+            self.assertIn(expected, out)
+        # ACMODL writes its own comment; ensure it is not duplicated
+        self.assertEqual(out.count('$ acmodl comment'), 1)
+
+    def test_comments_three_cards_same_type_match_bdf(self):
+        from pyNastran.bdf.bdf import BDF as BDF1
+        # 3 cards with distinct IDs (read out of order) + 3 duplicate-ID cards
+        bdf_text = (
+            '$ grid 3 comment\n'
+            'GRID,3,,2.,0.,0.\n'
+            '$ grid 1 comment\n'
+            'GRID,1,,0.,0.,0.\n'
+            '$ grid 2 comment\n'
+            'GRID,2,,1.,0.,0.\n'
+            '$ spc1 first\n'
+            'SPC1,1,123,1\n'
+            '$ spc1 second\n'
+            'SPC1,1,456,2\n'
+            '$ spc1 third\n'
+            'SPC1,1,123456,3\n'
+            '$ force first\n'
+            'FORCE,10,1,0,1.0,1.,0.,0.\n'
+            'FORCE,10,2,0,2.0,0.,1.,0.\n'
+            '$ force third\n'
+            'FORCE,10,3,0,3.0,0.,0.,1.\n'
+        )
+        out_bdf = self._roundtrip(bdf_text, BDF1)
+        out_bdfv = self._roundtrip(bdf_text, BDFv)
+        self.assertEqual(out_bdfv, out_bdf)
+
+    def test_comments_programmatic_coord_and_slice(self):
+        model = BDFv(debug=False)
+        model.add_cord2r(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.],
+                         comment='coord 20 comment')
+        model.add_cord2r(10, [1., 0., 0.], [1., 0., 1.], [2., 0., 0.],
+                         comment='coord 10 comment')
+        out = StringIO()
+        model.write_bdf(out, close=False)
+        text = out.getvalue()
+        self.assertIn('$coord 10 comment', text)
+        self.assertIn('$coord 20 comment', text)
+        self.assertLess(text.index('$coord 10 comment'), text.index('CORD2R        10'))
+        self.assertLess(text.index('$coord 20 comment'), text.index('CORD2R        20'))
+
+        sliced = model.coord.slice_card_by_id(np.array([10]))
+        self.assertIn(10, sliced.comment)
+        self.assertNotIn(20, sliced.comment)
+
+    def test_comments_large_field_grid_and_elements(self):
+        bdf_text = (
+            '$ grid 1 comment\n'
+            'GRID,1,,0.,0.,0.\n'
+            '$ grid 2 comment\n'
+            'GRID,2,,1.,0.,0.\n'
+            'GRID,3,,1.,1.,0.\n'
+            'GRID,4,,0.,1.,0.\n'
+            'GRID,5,,0.,0.,1.\n'
+            'GRID,6,,1.,0.,1.\n'
+            'GRID,7,,1.,1.,1.\n'
+            'GRID,8,,0.,1.,1.\n'
+            '$ quad comment\n'
+            'CQUAD4,10,1,1,2,3,4\n'
+            '$ tria comment\n'
+            'CTRIA3,11,1,1,2,3\n'
+            '$ tetra comment\n'
+            'CTETRA,20,2,1,2,3,5\n'
+            '$ pyram comment\n'
+            'CPYRAM,21,2,1,2,3,4,5\n'
+            '$ penta comment\n'
+            'CPENTA,22,2,1,2,3,5,6,7\n'
+            '$ hexa comment\n'
+            'CHEXA,23,2,1,2,3,4,5,6\n'
+            ',7,8\n'
+        )
+        for is_double in (False, True):
+            model = BDFv(debug=False)
+            model.read_bdf(StringIO(bdf_text), punch=True, xref=False)
+            out = StringIO()
+            model.write_bdf(out, size=16, is_double=is_double, close=False)
+            text = out.getvalue()
+            for expected in [
+                '$ grid 1 comment', 'GRID*                  1',
+                '$ grid 2 comment', 'GRID*                  2',
+                '$ quad comment', 'CQUAD4*               10',
+                '$ tria comment', 'CTRIA3*               11',
+                '$ tetra comment', 'CTETRA*               20',
+                '$ pyram comment', 'CPYRAM*               21',
+                '$ penta comment', 'CPENTA*               22',
+                '$ hexa comment', 'CHEXA*                23',
+            ]:
+                self.assertIn(expected, text)
+            # Round-trip re-read of the large-field BDF must succeed cleanly
+            model2 = BDFv(debug=False)
+            model2.read_bdf(StringIO(text), punch=True, xref=False)
+            self.assertEqual(model2.grid.n, 8)
+            self.assertEqual(model2.cquad4.n, 1)
+            self.assertEqual(model2.ctria3.n, 1)
+            self.assertEqual(model2.ctetra.n, 1)
+            self.assertEqual(model2.cpyram.n, 1)
+            self.assertEqual(model2.cpenta.n, 1)
+            self.assertEqual(model2.chexa.n, 1)
+
+
 def get_compare_model_vectorized(model, modelv):
     area = defaultdict(list)
     mass = defaultdict(list)

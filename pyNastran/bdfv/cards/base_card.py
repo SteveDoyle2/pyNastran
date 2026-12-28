@@ -1,5 +1,6 @@
 from __future__ import annotations
 from abc import abstractmethod
+from collections import deque
 from functools import wraps
 from io import StringIO
 from typing import Callable, Optional, Any, TYPE_CHECKING
@@ -100,38 +101,90 @@ def searchsorted_filter(all_ids: np.ndarray,
     return i_lookup2, i_all2
 
 
+def _normalize_comment_key(raw: Any) -> int | float | str:
+    """
+    Normalizes a card's field-1 value to a hashable comment key.
+
+    Integer strings/values become ``int``, float strings/values become
+    ``float``, non-empty strings become uppercase ``str``, and blank/None
+    becomes ``''``.
+    """
+    if raw is None:
+        return ''
+    if isinstance(raw, (int, np.integer)) and not isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, (float, np.floating)):
+        return float(raw)
+    s = str(raw).strip()
+    if not s:
+        return ''
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    try:
+        return float(s)
+    except ValueError:
+        return s.upper()
+
+
+def _record_comment(obj: Any, raw_key: Any, comment: str) -> None:
+    """
+    Stores ``comment`` on ``obj`` keyed by ``_normalize_comment_key(raw_key)``.
+
+    Keeps both ``obj.comment[key]`` (concatenated string, for backward
+    compatibility) and ``obj._comment_list[key]`` (per-card queue so duplicate
+    IDs like SPC1/FORCE/LOAD write each card's comment above its own card).
+    """
+    if getattr(obj, '_writes_own_comments', False):
+        return
+    if not isinstance(getattr(obj, 'comment', None), dict):
+        return
+    key = _normalize_comment_key(raw_key)
+    comment_list = getattr(obj, '_comment_list', None)
+    if not comment:
+        if comment_list and key in comment_list:
+            comment_list[key].append('')
+        return
+    if comment_list is None:
+        comment_list = obj._comment_list = {}
+    comment_list.setdefault(key, []).append(comment)
+    old_comment = obj.comment.get(key, '')
+    if comment not in old_comment:
+        obj.comment[key] = old_comment + comment
+
+
 def _store_add_card_comment(add_card: Callable) -> Callable:
     """
     Wraps ``add_card`` so every card keeps its comment in ``self.comment``.
 
     Notes
     -----
-    The comment is keyed by the card's id (field 1).  Many ``parse_cards``
-    methods drop the comment they stored in ``self.cards``, so it's saved here
-    instead of in each card class.  Cards without an integer field 1 (e.g.,
-    AECOMP names, raw-line cards) don't keep their comment.
+    The comment is keyed by the card's field 1 (int, float, uppercase string,
+    or '' for blank field 1).  Many ``parse_cards`` methods drop the comment
+    they stored in ``self.cards``, so it's saved here instead of in each card
+    class.
     """
     @wraps(add_card)
     def wrapper(self, card, *args, **kwargs):
         out = add_card(self, card, *args, **kwargs)
         comment = kwargs.get('comment', args[1] if len(args) > 1 else '')
-        if comment and isinstance(getattr(self, 'comment', None), dict) and hasattr(card, 'field'):
-            try:
-                idi = int(card.field(1))
-            except (TypeError, ValueError):  # no integer id to key the comment on
-                return out
-            # a non-unique id (e.g., SPC1 sets) keeps every comment
-            old_comment = self.comment.get(idi, '')
-            if comment not in old_comment:
-                self.comment[idi] = old_comment + comment
+        if hasattr(card, 'field'):
+            raw_key = card.field(1)
+        elif isinstance(card, (list, tuple)) and card and isinstance(card[0], str):
+            raw_key = _get_card_id(card[0])
+        else:
+            return out
+        if raw_key is not None:
+            _record_comment(self, raw_key, comment)
         return out
     return wrapper
 
 
 def _store_add_comment(add: Callable) -> Callable:
     """
-    Wraps ``add`` (the ``model.add_*`` path) so the ``comment`` keyword is
-    kept in ``self.comment``, keyed by the first argument (the card's id).
+    Wraps ``add`` (and custom ID-first ``add_*`` methods) so the ``comment``
+    keyword is kept in ``self.comment``, keyed by the first argument.
 
     See ``_store_add_card_comment``.
     """
@@ -139,16 +192,17 @@ def _store_add_comment(add: Callable) -> Callable:
     def wrapper(self, *args, **kwargs):
         out = add(self, *args, **kwargs)
         comment = kwargs.get('comment', '')
-        if comment and args and isinstance(getattr(self, 'comment', None), dict):
-            try:
-                idi = int(args[0])
-            except (TypeError, ValueError):  # no integer id to key the comment on
-                return out
-            old_comment = self.comment.get(idi, '')
-            if comment not in old_comment:
-                self.comment[idi] = old_comment + comment
+        if args:
+            _record_comment(self, args[0], comment)
         return out
     return wrapper
+
+
+def _fast_format_comment(comment: str) -> str:
+    """Fast path around ``_format_comment`` for already-formatted single-line comments."""
+    if comment and comment[0] == '$' and comment[-1] == '\n' and '\n' not in comment[:-1]:
+        return comment
+    return _format_comment(comment)
 
 
 def _write_file_with_comments(write_file: Callable) -> Callable:
@@ -157,7 +211,7 @@ def _write_file_with_comments(write_file: Callable) -> Callable:
 
     Cards without comments are written directly, like before.  Otherwise, the
     cards are written to a buffer, split at each card's first line, and the
-    comment is put above the first card with that id (field 1).
+    comment is put above the matching card (by field 1).
 
     Notes
     -----
@@ -168,8 +222,11 @@ def _write_file_with_comments(write_file: Callable) -> Callable:
     """
     @wraps(write_file)
     def wrapper(self, bdf_file, *args, **kwargs):
+        if getattr(self, '_writes_own_comments', False):
+            return write_file(self, bdf_file, *args, **kwargs)
         comment_dict = getattr(self, 'comment', None)
-        if not comment_dict or getattr(self, '_is_writing_comments', False):
+        comment_list = getattr(self, '_comment_list', None)
+        if (not comment_dict and not comment_list) or getattr(self, '_is_writing_comments', False):
             return write_file(self, bdf_file, *args, **kwargs)
 
         stringio = StringIO()
@@ -179,28 +236,130 @@ def _write_file_with_comments(write_file: Callable) -> Callable:
         finally:
             self._is_writing_comments = False
 
-        comments = {}
-        for key, value in comment_dict.items():
-            try:
-                comments[int(key)] = value
-            except (TypeError, ValueError):  # e.g., AECOMP names; field 1 is checked as an int
-                continue
-        lines = stringio.getvalue().splitlines(keepends=True)
-        for line in lines:
-            idi = _get_card_id(line)
-            if idi is not None and idi in comments:
-                bdf_file.write(_format_comment(comments.pop(idi)))
-            bdf_file.write(line)
+        text = stringio.getvalue()
+        if not text:
+            return out
+
+        skip = '$+* \t\n\r,'
+
+        # Fast path when all comments are unique int-keyed single comments:
+        # avoids allocating per-key deque objects and _normalize_comment_key calls.
+        int_comments: Optional[dict[int, str]] = None
+        if not comment_list:
+            if comment_dict and all(type(k) is int for k in comment_dict):
+                int_comments = {k: v for k, v in comment_dict.items() if v}
+        elif all(type(k) is int and len(v) == 1 for k, v in comment_list.items()):
+            if not comment_dict or len(comment_dict) <= len(comment_list):
+                int_comments = {k: v[0] for k, v in comment_list.items() if v[0]}
+            elif all(type(k) is int for k in comment_dict):
+                int_comments = {k: v[0] for k, v in comment_list.items() if v[0]}
+                for k, v in comment_dict.items():
+                    if v and k not in int_comments:
+                        int_comments[k] = v
+
+        if int_comments is not None:
+            if not int_comments:
+                bdf_file.write(text)
+                return out
+
+            # Ultra-fast sparse path for large fixed-width blocks with <= 8 comments:
+            # avoids splitting all lines by searching directly in C with str.find.
+            if len(int_comments) <= 8 and len(text) > 100_000:
+                prefix = text[:8]
+                if len(prefix) == 8 and ',' not in prefix and prefix[0] not in skip:
+                    is_large = '*' in prefix
+                    hits = []
+                    matched_all = True
+                    for k, v in int_comments.items():
+                        needle = f'{prefix}{k:16d}' if is_large else f'{prefix}{k:8d}'
+                        if text.startswith(needle):
+                            pos = 0
+                        else:
+                            idx = text.find('\n' + needle)
+                            if idx < 0:
+                                matched_all = False
+                                break
+                            pos = idx + 1
+                        hits.append((pos, _fast_format_comment(v)))
+                    if matched_all:
+                        hits.sort()
+                        last = 0
+                        for pos, formatted in hits:
+                            if pos > last:
+                                bdf_file.write(text[last:pos])
+                            bdf_file.write(formatted)
+                            last = pos
+                        bdf_file.write(text[last:])
+                        return out
+
+            # Fast path for fixed-width integer-keyed cards (GRID, CQUAD4, CTRIA3,
+            # CHEXA, CTETRA, etc.): direct string-slice dict lookup avoids int()
+            # parsing and function-call overhead on every line.
+            if ',' not in text[:9]:
+                lines = text.splitlines(keepends=True)
+                is_large = '*' in text[:8]
+                if is_large:
+                    fmap = {f'{k:16d}': _fast_format_comment(v) for k, v in int_comments.items()}
+                    s1 = 24
+                else:
+                    fmap = {f'{k:8d}': _fast_format_comment(v) for k, v in int_comments.items()}
+                    s1 = 16
+                fmap_get = fmap.get
+                for i, line in enumerate(lines):
+                    key_str = line[8:s1]
+                    c = fmap_get(key_str)
+                    if c is not None and line[0] not in skip:
+                        del fmap[key_str]
+                        lines[i] = c + line
+                        if not fmap:
+                            break
+                if not fmap:
+                    bdf_file.writelines(lines)
+                    return out
+
+        # General path: handles duplicate IDs, non-int keys, mixed field widths,
+        # free-field cards, and left-justified IDs.
+        comment_queues: dict[int | float | str, deque[str]] = {}
+        if comment_list:
+            for key, values in comment_list.items():
+                norm_key = _normalize_comment_key(key)
+                comment_queues[norm_key] = deque(values)
+        if comment_dict:
+            for key, value in comment_dict.items():
+                if not value:
+                    continue
+                norm_key = _normalize_comment_key(key)
+                if norm_key not in comment_queues:
+                    comment_queues[norm_key] = deque([value])
+
+        if not comment_queues:
+            bdf_file.write(text)
+            return out
+
+        lines = text.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            key = _get_card_id(line)
+            if key is not None and key in comment_queues:
+                queue = comment_queues[key]
+                if queue:
+                    comment = queue.popleft()
+                    if comment:
+                        lines[i] = _fast_format_comment(comment) + line
+                if not queue:
+                    del comment_queues[key]
+                    if not comment_queues:
+                        break
+        bdf_file.writelines(lines)
         return out
     return wrapper
 
 
-def _get_card_id(line: str) -> Optional[int]:
+def _get_card_id(line: str) -> Optional[int | float | str]:
     """
-    Gets field 1 of a card's first line (None for continuations/comments).
+    Gets normalized field 1 of a card's first line (None for continuations/comments).
 
-    'PSHELL         2 ...' (small field), 'GRID*    1 ...' (large field) and
-    'PSHELL,2,...' (free field)
+    'PSHELL         2 ...' (small field), 'GRID*    1 ...' (large field),
+    'PSHELL,2,...' (free field), and string/float/blank field-1 cards.
     """
     if not line or line[0] in '$+* \t\n\r,':
         return None
@@ -211,34 +370,38 @@ def _get_card_id(line: str) -> Optional[int]:
         field1 = line[8:24]
     else:
         field1 = line[8:16]
-    try:
-        return int(field1)
-    except ValueError:  # not an integer id
-        return None
+    return _normalize_comment_key(field1)
+
+
+_CUSTOM_ADD_CARD_METHODS = ('add_card', 'add_card2')
+_CUSTOM_ADD_METHODS = ('add', 'add_nx', 'add_mooney', 'add_beam_type_1', 'add_beam_type_2')
 
 
 #DOUBLE_CARDS = {'GRID', 'DMIG', 'DMIK', 'DMIJ', 'DMIJI', 'DMIAX'}
 class VectorizedBaseCard:
     _skip_equality_check = True
+    _writes_own_comments = False
 
     def __init_subclass__(cls, **kwargs) -> None:
         """keeps the card comments (see ``_store_add_card_comment``, ``_store_add_comment`` and ``_write_file_with_comments``)"""
         super().__init_subclass__(**kwargs)
-        if 'add_card' in cls.__dict__ and callable(cls.__dict__['add_card']):
-            cls.add_card = _store_add_card_comment(cls.__dict__['add_card'])
-        if 'add' in cls.__dict__ and callable(cls.__dict__['add']):
-            cls.add = _store_add_comment(cls.__dict__['add'])
+        for meth_name in _CUSTOM_ADD_CARD_METHODS:
+            if meth_name in cls.__dict__ and callable(cls.__dict__[meth_name]):
+                setattr(cls, meth_name, _store_add_card_comment(cls.__dict__[meth_name]))
+        for meth_name in _CUSTOM_ADD_METHODS:
+            if meth_name in cls.__dict__ and callable(cls.__dict__[meth_name]):
+                setattr(cls, meth_name, _store_add_comment(cls.__dict__[meth_name]))
         if 'write_file' in cls.__dict__ and callable(cls.__dict__['write_file']):
             cls.write_file = _write_file_with_comments(cls.__dict__['write_file'])
     def __init__(self, model: BDF):
         self.model = model
         self.cards: list[tuple] = []
-        self.comment: dict[int, str] = {}
+        self.comment: dict[Any, str] = {}
+        self._comment_list: dict[Any, list[str]] = {}
         self.debug = False
         self.write_default_fields = True
         self.id = np.array([], dtype='int32')
         self.ifile = np.array([], dtype='int32')
-        self.comment: dict[int, str] = {}
         # True while write_file writes the comments (see _write_file_with_comments)
         self._is_writing_comments = False
         #self.n = 0
@@ -260,6 +423,7 @@ class VectorizedBaseCard:
             self.n = 0
             self.cards = []
             self.comment = {}
+            self._comment_list = {}
             return func(self)
         return wrapper
 
@@ -281,27 +445,27 @@ class VectorizedBaseCard:
          - no:  MPC, SPC, SPC1, ASET, FREQ
         """
         assert isinstance(self.comment, dict), self.comment
-        if not self.comment:
+        comment_list = getattr(self, '_comment_list', None)
+        if not self.comment and not comment_list:
             return
 
-        # new method
-        #new_ids = self.node_id[i]
-        try:
-            # intersect the ids we're slicing with the existing ones
-            if not i.max() <= self._ids.max():
-                raise RuntimeError(f'_slice_comment: i={i}; {self._id_name}={self._ids}')
-            new_ids = self._ids[i]
-            common_ids = np.intersect1d(list(self.comment.keys()), new_ids)
-            new_obj.comment = {nid: self.comment[nid] for nid in common_ids}
-        except:
-            print(self.comment)
-            raise
-        #----
-        #old method
-        #keys = list(self.comment.keys())
-        #ikeys = [ii for ii in i
-                 #if ii in keys]
-        #new_obj.comment = {self.comment[i] for i in ikeys}
+        if len(i) == 0:
+            new_obj.comment = {}
+            new_obj._comment_list = {}
+            return
+
+        new_ids = {_normalize_comment_key(x) for x in self._ids[i].tolist()}
+        new_obj.comment = {
+            key: value for key, value in self.comment.items()
+            if _normalize_comment_key(key) in new_ids
+        }
+        if comment_list:
+            new_obj._comment_list = {
+                key: list(values) for key, values in comment_list.items()
+                if _normalize_comment_key(key) in new_ids
+            }
+        else:
+            new_obj._comment_list = {}
 
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:

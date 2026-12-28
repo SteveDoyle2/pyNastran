@@ -24,7 +24,7 @@ GRID           1              0.      0.      0.
 GRID           2              1.      0.      0.
 GRID           3              1.      0.      0.
 CROD           1       2       1       2
-PROD           2       3      1.      2.
+PROD           2       3      1.      2.                
 $MATERIALS
 MAT1           3    3.+7              .3      .1
 $LOADS

@@ -13,7 +13,8 @@ from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header,
     build_pandas_transient_elements, build_pandas_transient_element_node)
 from pyNastran.op2.tables.oef_forces.oef_force_objects import (
-    ForceObject, oef_complex_data_code, strings_as_fdtype)
+    ForceObject, oef_complex_data_code, strings_as_fdtype,
+    write_op2_rows, write_op2_sort2_array)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     oes_complex_data_code, set_element_case, set_freq_case, set_complex_modes_case,
     slice_eids_by_index)
@@ -71,6 +72,17 @@ class ComplexForceObject(ForceObject):
     def nnodes_per_element(self) -> int:
         return 1
 
+    def _write_op2_complex_sort2(self, op2_file, op2_ascii, itable, new_result,
+                                 date, endian: bytes=b'>', size: int=4):
+        """writes SORT2 [time/freq, real..., imag...] per element using a numpy buffer"""
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        ntimes, nelements, ncomp = self.data.shape
+        rows_all = np.empty((ntimes, nelements, 1 + 2 * ncomp), dtype=fdtype)
+        rows_all[:, :, 1:1 + ncomp] = self.data.real
+        rows_all[:, :, 1 + ncomp:] = self.data.imag
+        return write_op2_sort2_array(self, op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, rows_all, endian=endian, size=size)
+
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
@@ -80,6 +92,9 @@ class ComplexForceObject(ForceObject):
         which is the inverse of apply_mag_phase(floats, ..., [1..n], [n+1..2n]).
         Used by CSHEAR and CVISC; classes with a different layout override this.
         """
+        if self.is_op2_sort2:
+            return self._write_op2_complex_sort2(
+                op2_file, op2_ascii, itable, new_result, date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
         if not self.is_sort1:  # pragma: no cover
             raise NotImplementedError('SORT2')
@@ -416,6 +431,9 @@ class ComplexRodForceArray(ComplexForceObject):
                   is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            return self._write_op2_complex_sort2(
+                op2_file, op2_ascii, itable, new_result, date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -1125,6 +1143,9 @@ class ComplexSpringDamperForceArray(ComplexForceObject):
                   date, is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            return self._write_op2_complex_sort2(
+                op2_file, op2_ascii, itable, new_result, date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -1813,6 +1834,9 @@ class ComplexPlateForceArray(ComplexForceObject):
                   date, is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            return self._write_op2_complex_sort2(
+                op2_file, op2_ascii, itable, new_result, date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -2376,6 +2400,27 @@ class ComplexPlate2ForceArray(ComplexForceObject):
                   date, is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            if self.element_type in [70, 75]:  # CTRIAR,CTRIA6
+                nnodes_all = 4
+            elif self.element_type in [64, 82, 144]:  # CQUAD8,CQUADR,CQUAD4-bilinear
+                nnodes_all = 5
+            else:  # pragma: no cover
+                raise NotImplementedError(self.code_information())
+            nelements = len(self.element)
+            ntimes = self.ntimes
+            fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+            rows_all = np.empty((ntimes, nelements, self.num_wide), dtype=fdtype)
+            rows_all[:, :, 1] = strings_as_fdtype(
+                np.full(nelements, b'CEN/', dtype='|S4'), 4, fdtype, size)[:, 0]
+            per_node = np.empty((ntimes, nelements, nnodes_all, 17), dtype=fdtype)
+            per_node[:, :, :, 0] = view_ints_as_fdtype(
+                self.element_node[:, 1].reshape(nelements, nnodes_all), fdtype, size)
+            per_node[:, :, :, 1:9] = self.data.real.reshape(ntimes, nelements, nnodes_all, 8)
+            per_node[:, :, :, 9:] = self.data.imag.reshape(ntimes, nelements, nnodes_all, 8)
+            rows_all[:, :, 2:] = per_node.reshape(ntimes, nelements, nnodes_all * 17)
+            return write_op2_sort2_array(self, op2_file, op2_ascii, itable, new_result, date,
+                                         self.element, rows_all, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -2849,6 +2894,9 @@ class ComplexCBarWeldForceArray(ComplexForceObject):
                   date, is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            return self._write_op2_complex_sort2(
+                op2_file, op2_ascii, itable, new_result, date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -3038,6 +3086,9 @@ class ComplexCBeamForceArray(ComplexForceObject):
         self.element = self.element[i]
         self.element_node = self.element_node[i, :]
         self.data = self.data[:, i, :]
+        self.nelements = len(np.unique(self.element))
+        if self.is_sort2:
+            self.set_as_sort1()
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -3272,6 +3323,30 @@ class ComplexCBeamForceArray(ComplexForceObject):
                   date, is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            eids = self.element_node[:, 0]
+            nids = self.element_node[:, 1]
+            ueids, starts, counts = np.unique(eids, return_index=True, return_counts=True)
+            nelements = len(ueids)
+            ntimes = self.ntimes
+            fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+            # 11 stations * 16 words + 1 time word = 177 words per element
+            stations = np.zeros((ntimes, nelements, 11, 16), dtype=fdtype)
+            row_idx = np.arange(len(eids))
+            ielem_of_row = np.repeat(np.arange(nelements), counts)
+            istation = row_idx - np.repeat(starts, counts)
+            # last station of each element (end B) always goes to slot 10
+            is_end_b = (istation == np.repeat(counts - 1, counts)) & (istation > 0)
+            istation[is_end_b] = 10
+            nid_words = view_ints_as_fdtype(nids, fdtype, size)
+            stations[:, ielem_of_row, istation, 0] = nid_words
+            stations[:, ielem_of_row, istation, 1] = self.data[:, :, 0].real
+            stations[:, ielem_of_row, istation, 2:9] = self.data[:, :, 1:].real
+            stations[:, ielem_of_row, istation, 9:] = self.data[:, :, 1:].imag
+            rows_all = np.empty((ntimes, nelements, self.num_wide), dtype=fdtype)
+            rows_all[:, :, 1:] = stations.reshape(ntimes, nelements, 176)
+            return write_op2_sort2_array(self, op2_file, op2_ascii, itable, new_result, date,
+                                         ueids, rows_all, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -3309,6 +3384,32 @@ class ComplexCBeamForceArray(ComplexForceObject):
         else:
             raise NotImplementedError('SORT2')
 
+        write_vectorized = True
+        if write_vectorized:
+            nrows = len(eids)
+            istart = np.flatnonzero(np.hstack([True, eids[1:] != eids[:-1]]))
+            counts = np.diff(np.hstack([istart, nrows]))
+            assert counts.max() <= 11, counts.max()
+            nelements = len(istart)
+            ntotal = ntotali * nelements
+            ueids = eids[istart]
+            ielement_row = np.repeat(np.arange(nelements), counts)
+            jrow = np.arange(nrows) - np.repeat(istart, counts)
+            is_end_b = (jrow == np.repeat(counts - 1, counts)) & (jrow > 0)
+            istation = np.where(is_end_b, 10, jrow)
+
+            ueids_device = ueids * 10 + self.device_code
+            if size == 4:
+                endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+                fdtype = np.dtype(endian_str + 'f4')
+                idtype = np.dtype(endian_str + 'i4')
+                eid_device_words = np.ascontiguousarray(ueids_device, dtype=idtype).view(fdtype)
+                nid_words = np.ascontiguousarray(nids, dtype=idtype).view(fdtype)
+            else:
+                fdtype = FDTYPE8
+                eid_device_words = view_ints_as_fdtype(ueids_device, fdtype, size)
+                nid_words = view_ints_as_fdtype(nids, fdtype, size)
+
         op2_ascii.write(f'nelements={nelements:d}\n')
         struct_13i = Struct(endian + b'13i')
         for itime in range(self.ntimes):
@@ -3329,74 +3430,86 @@ class ComplexCBeamForceArray(ComplexForceObject):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            sd = self.data[itime, :, 0]
-            bm1 = self.data[itime, :, 1]
-            bm2 = self.data[itime, :, 2]
-            ts1 = self.data[itime, :, 3]
-            ts2 = self.data[itime, :, 4]
-            af = self.data[itime, :, 5]
-            ttrq = self.data[itime, :, 6]
-            wtrq = self.data[itime, :, 7]
+            if write_vectorized:
+                stations = np.zeros((nelements, 11, 16), dtype=fdtype)
+                stations[ielement_row, istation, 0] = nid_words
+                stations[ielement_row, istation, 1] = self.data[itime, :, 0].real.astype(fdtype, copy=False)
+                stations[ielement_row, istation, 2:9] = self.data[itime, :, 1:].real.astype(fdtype, copy=False)
+                stations[ielement_row, istation, 9:] = self.data[itime, :, 1:].imag.astype(fdtype, copy=False)
+                rows = np.empty((nelements, 177), dtype=fdtype)
+                rows[:, 0] = eid_device_words
+                rows[:, 1:] = stations.reshape(nelements, 176)
+                op2_file.write(np.ascontiguousarray(rows, dtype=fdtype).tobytes())
+                nwide = rows.size
+            else:  # pragma: no cover
+                sd = self.data[itime, :, 0]
+                bm1 = self.data[itime, :, 1]
+                bm2 = self.data[itime, :, 2]
+                ts1 = self.data[itime, :, 3]
+                ts2 = self.data[itime, :, 4]
+                af = self.data[itime, :, 5]
+                ttrq = self.data[itime, :, 6]
+                wtrq = self.data[itime, :, 7]
 
-            icount = 0
-            nwide = 0
-            ielement = 0
-            assert len(eids) == len(sd)
-            for eid, sdi, bm1i, bm2i, ts1i, ts2i, afi, ttrqi, wtrqi in zip(eids, sd, bm1, bm2, ts1, ts2, af, ttrq, wtrq):
-                if icount == 0:
-                    eid_device = eids_device[ielement]
-                    nid = nids[ielement]
-                    data = [eid_device, nid, sdi.real,
-                            bm1i.real, bm2i.real, ts1i.real, ts2i.real, afi.real, ttrqi.real, wtrqi.real,
-                            bm1i.imag, bm2i.imag, ts1i.imag, ts2i.imag, afi.imag, ttrqi.imag, wtrqi.imag] # 17
-                    op2_file.write(struct1.pack(*data))
-                    ielement += 1
-                    icount = 1
-                elif nid > 0 and icount > 0:
-                    # 11 total nodes, with 1, 11 getting an nid; the other 9 being
-                    # xxb sections
-                    data = [0, 0.,
-                            0., 0., 0., 0., 0., 0., 0.,
-                            0., 0., 0., 0., 0., 0., 0.]
-                    #print('***adding %s\n' % (10-icount))
-                    for unused_i in range(10 - icount):
+                icount = 0
+                nwide = 0
+                ielement = 0
+                assert len(eids) == len(sd)
+                for eid, sdi, bm1i, bm2i, ts1i, ts2i, afi, ttrqi, wtrqi in zip(eids, sd, bm1, bm2, ts1, ts2, af, ttrq, wtrq):
+                    if icount == 0:
+                        eid_device = eids_device[ielement]
+                        nid = nids[ielement]
+                        data = [eid_device, nid, sdi.real,
+                                bm1i.real, bm2i.real, ts1i.real, ts2i.real, afi.real, ttrqi.real, wtrqi.real,
+                                bm1i.imag, bm2i.imag, ts1i.imag, ts2i.imag, afi.imag, ttrqi.imag, wtrqi.imag] # 17
+                        op2_file.write(struct1.pack(*data))
+                        ielement += 1
+                        icount = 1
+                    elif nid > 0 and icount > 0:
+                        # 11 total nodes, with 1, 11 getting an nid; the other 9 being
+                        # xxb sections
+                        data = [0, 0.,
+                                0., 0., 0., 0., 0., 0., 0.,
+                                0., 0., 0., 0., 0., 0., 0.]
+                        #print('***adding %s\n' % (10-icount))
+                        for unused_i in range(10 - icount):
+                            op2_file.write(struct2.pack(*data))
+                            nwide += len(data)
+
+                        eid_device2 = eids_device[ielement]
+                        #print(eids_device)
+                        assert eid_device == eid_device2, 'eid_device=%s eid_device2=%s' % (eid_device, eid_device2)
+                        nid = nids[ielement]
+                        data = [nid, sdi.real,
+                                bm1i.real, bm2i.real, ts1i.real, ts2i.real, afi.real, ttrqi.real, wtrqi.real,
+                                bm1i.imag, bm2i.imag, ts1i.imag, ts2i.imag, afi.imag, ttrqi.imag, wtrqi.imag] # 16
                         op2_file.write(struct2.pack(*data))
-                        nwide += len(data)
+                        ielement += 1
+                        icount = 0
+                    else:
+                        raise RuntimeError('CBEAM OEF op2 writer')
+                        #data = [0, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc]  # 10
+                        #op2_file.write(struct2.pack(*data))
+                        #icount += 1
 
-                    eid_device2 = eids_device[ielement]
-                    #print(eids_device)
-                    assert eid_device == eid_device2, 'eid_device=%s eid_device2=%s' % (eid_device, eid_device2)
-                    nid = nids[ielement]
-                    data = [nid, sdi.real,
-                            bm1i.real, bm2i.real, ts1i.real, ts2i.real, afi.real, ttrqi.real, wtrqi.real,
-                            bm1i.imag, bm2i.imag, ts1i.imag, ts2i.imag, afi.imag, ttrqi.imag, wtrqi.imag] # 16
-                    op2_file.write(struct2.pack(*data))
-                    ielement += 1
-                    icount = 0
-                else:
-                    raise RuntimeError('CBEAM OEF op2 writer')
-                    #data = [0, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc]  # 10
-                    #op2_file.write(struct2.pack(*data))
-                    #icount += 1
-
-                op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, op2_stringify(data)))
-                nwide += len(data)
+                    op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, op2_stringify(data)))
+                    nwide += len(data)
 
             assert ntotal == nwide, 'ntotal=%s nwide=%s' % (ntotal, nwide)
 
             itable -= 1
             header = [size * ntotal,]
-            op2_file.write(pack('i', *header))
+            op2_file.write(pack(endian + b'i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
 
 
-class ComplexCBendForceArray(BaseElement):  # 69-CBEND
+class ComplexCBendForceArray(ComplexForceObject):  # 69-CBEND
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
         self.element_name = None
-        BaseElement.__init__(self, data_code, isubcase)
+        ComplexForceObject.__init__(self, data_code, isubcase)
         #self.code = [self.format_code, self.sort_code, self.s_code]
 
         #self.ntimes = 0  # or frequency/mode
@@ -3692,6 +3805,32 @@ class ComplexCBendForceArray(BaseElement):  # 69-CBEND
         return page_num - 1
 
 
+    def write_op2(self, op2_file, op2_ascii, itable, new_result,
+                  date, is_mag_phase=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        Writes an OP2 (num_wide=27):
+          [eid_device,
+           nid_a, real_a(6), imag_a(6),
+           nid_b, real_b(6), imag_b(6)]
+        """
+        assert self.num_wide == 27, self.num_wide
+        eids = self.element_node[:, 0]
+        nids_a = self.element_node[:, 1]
+        nids_b = self.element_node[:, 2]
+
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            data_real = self.data[itime, :, :].real.astype(fdtype, copy=False)
+            data_imag = self.data[itime, :, :].imag.astype(fdtype, copy=False)
+            return np.column_stack([
+                eid_device_words,
+                view_ints_as_fdtype(nids_a, fdtype, size), data_real[:, :6], data_imag[:, :6],
+                view_ints_as_fdtype(nids_b, fdtype, size), data_real[:, 6:], data_imag[:, 6:],
+            ])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size, eids=eids)
+
+
 class ComplexSolidPressureForceArray(ComplexForceObject):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
@@ -3724,7 +3863,17 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+            ntotal = self.ntotal
+        else:
+            nelements = self.ntimes
+            ntimes = self.ntotal
+            ntotal = nelements
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = ntotal
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
@@ -3733,11 +3882,11 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element = np.zeros(self.nelements, dtype=idtype)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element = np.zeros(nelements, dtype=idtype)
 
         #[ax, ay, az, vx, vy, vz, pressure]
-        self.data = np.zeros((self.ntimes, self.ntotal, 7), dtype=cfdtype)
+        self.data = np.zeros((ntimes, ntotal, 7), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -3797,6 +3946,17 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
         self.element[self.ielement] = eid
         self.data[self.itime, self.ielement, :] = [ax, ay, az, vx, vy, vz, pressure]
         self.ielement += 1
+
+    def add_sort2(self, dt, eid, etype, ax, ay, az, vx, vy, vz, pressure):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime = self.itotal
+        ielement = self.itime
+        self._times[itime] = dt
+        self.element[ielement] = eid
+        self.data[itime, ielement, :] = [ax, ay, az, vx, vy, vz, pressure]
+        self.itotal += 1
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):
@@ -3934,6 +4094,26 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
                   is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            if self.element_type == 76:
+                ename = b'HEXPR'
+            elif self.element_type == 77:
+                ename = b'PENPR'
+            elif self.element_type == 78:
+                ename = b'TETPR'
+            elif self.element_type == 79:
+                ename = b'PYRPR'
+            else:  # pragma: no cover
+                raise NotImplementedError(self)
+            fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+            ntimes, nelements = self.data.shape[:2]
+            rows_all = np.empty((ntimes, nelements, self.num_wide), dtype=fdtype)
+            rows_all[:, :, 1:3] = strings_as_fdtype(
+                np.full(nelements, ename, dtype='|S8'), 8, fdtype, size)
+            rows_all[:, :, 3:10] = self.data.real
+            rows_all[:, :, 10:] = self.data.imag[:, :, :-1]
+            return write_op2_sort2_array(self, op2_file, op2_ascii, itable, new_result, date,
+                                         self.element, rows_all, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -3972,6 +4152,8 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
             ename = b'PENPR'
         elif etypei == 78:
             ename = b'TETPR'
+        elif etypei == 79:
+            ename = b'PYRPR'
         else:  # pragma: no cover
             raise NotImplementedError(self)
 
@@ -4102,12 +4284,18 @@ class ComplexForceMomentArray(ComplexForceObject):
 
         #self.names = []
         #self.nelements //= nnodes
-        self.nelements /= self.ntimes
+        self.nelements //= self.ntimes
         #self.ntotal //= self.ntimes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
         #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
+
+        # the number is messed up because of the offset for the element's properties
+        if self.nelements * nnodes != self.ntotal:
+            msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (
+                self.ntimes, self.nelements, nnodes, self.nelements * nnodes, self.ntotal)
+            raise RuntimeError(msg)
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         if self.is_sort1:
@@ -4118,15 +4306,13 @@ class ComplexForceMomentArray(ComplexForceObject):
             ntimes = self.ntotal
             ntotal = self.ntimes
             #print(f'CBUSH SORT2: ntimes={ntimes} ntotal={ntotal}')
+        self.ntimes = ntimes
+        self.nelements = ntotal
+        self.ntotal = ntotal
         idtype, cfdtype = get_complex_times_dtype(self.size)
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element = np.zeros(ntotal, dtype=idtype)
 
-        # the number is messed up because of the offset for the element's properties
-        if self.nelements * nnodes != self.ntotal:
-            msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (
-                self.ntimes, self.nelements, nnodes, self.nelements * nnodes, self.ntotal)
-            raise RuntimeError(msg)
         #[fx, fy, fz, mx, my, mz]
         self.data = np.zeros((ntimes, ntotal, 6), dtype=cfdtype)
 
@@ -4390,6 +4576,9 @@ class ComplexForceMomentArray(ComplexForceObject):
                   is_mag_phase=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.is_op2_sort2:
+            return self._write_op2_complex_sort2(
+                op2_file, op2_ascii, itable, new_result, date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:

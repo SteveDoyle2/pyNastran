@@ -981,7 +981,8 @@ class TestNastranGUI(unittest.TestCase):
         text = 'cat'
         test.mark_actions.mark_nodes(nids, icase, text)
 
-        with self.assertRaises(RuntimeError):  # icase_to_apply=166 doesn't exist
+        test.icase = 999999
+        with self.assertRaises(RuntimeError):  # icase_to_apply=999999 doesn't exist
             test.mark_elements(eids, stop_on_failure=True, show_command=True)
         #test.mark_elements_by_case(eids, stop_on_failure=True, show_command=True)
 

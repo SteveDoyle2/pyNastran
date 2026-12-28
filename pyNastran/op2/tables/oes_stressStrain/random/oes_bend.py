@@ -80,8 +80,18 @@ class RandomBendArray(RandomSort2Mixin, OES_Object):
             raise NotImplementedError(self.element_type)
 
         self.nnodes = nnodes_per_element
-        self.nelements //= self.ntimes
-        self.ntotal = self.nelements * nnodes * 2
+        if self.is_sort1:
+            self.nelements //= self.ntimes
+            self.ntotal = self.nelements * nnodes * 2
+            ntimes = self.ntimes
+            ntotal = self.ntotal
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // nelements
+            ntotal = nelements * 2
+            self.ntimes = ntimes
+            self.nelements = nelements
+            self.ntotal = ntotal
         #self.nelements //= nnodes_per_element
         self.itime = 0
         self.ielement = 0
@@ -93,14 +103,16 @@ class RandomBendArray(RandomSort2Mixin, OES_Object):
             #self.element_name, self.element_type, nnodes_per_element, self.ntimes,
             #self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element_node = np.zeros((self.ntotal, 2), dtype=idtype)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element_node = np.zeros((ntotal, 2), dtype=idtype)
 
         # sxc, sxd, sxe, sxf
-        self.angle = np.zeros(self.ntotal, dtype=fdtype)
-        self.data = np.zeros((self.ntimes, self.ntotal, 4), dtype=fdtype)
+        self.angle = np.zeros(ntotal, dtype=fdtype)
+        self.data = np.zeros((ntimes, ntotal, 4), dtype=fdtype)
 
     def finalize(self):
+        if self.is_sort2:
+            self.set_as_sort1()
         sd = self.data[0, :, 0].real
         i_sd_zero = np.where(sd != 0.0)[0]
         i_node_zero = np.where(self.element_node[:, 1] != 0)[0]
@@ -108,6 +120,7 @@ class RandomBendArray(RandomSort2Mixin, OES_Object):
         i = np.union1d(i_sd_zero, i_node_zero)
         #self.element = self.element[i]
         self.element_node = self.element_node[i, :]
+        self.angle = self.angle[i]
         self.data = self.data[:, i, :]
         self.nelements = len(np.unique(self.element_node[:, 0]))
 
@@ -187,6 +200,19 @@ class RandomBendArray(RandomSort2Mixin, OES_Object):
         self.element_node[self.itotal, :] = [eid, grid]
         self.angle[self.itotal] = angle
         self.data[self.itime, self.itotal, :] = [sxc, sxd, sxe, sxf]
+        self.itotal += 1
+
+    def add_sort2(self, dt, eid, grid, angle, sxc, sxd, sxe, sxf):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime, inode = divmod(self.itotal, 2)
+        ielem = self.itime
+        row = ielem * 2 + inode
+        self._times[itime] = dt
+        self.element_node[row, :] = [eid, grid]
+        self.angle[row] = angle
+        self.data[itime, row, :] = [sxc, sxd, sxe, sxf]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
@@ -293,15 +319,15 @@ class RandomBendArray(RandomSort2Mixin, OES_Object):
         #is_stress = True
         is_strain = 'OSTR' in self.table_name
         is_stress = not is_strain
-        if self.table_name in ['OESATO2', 'OSTRATO2']:
+        if self.table_name in ['OESATO1', 'OESATO2', 'OSTRATO1', 'OSTRATO2']:
             table_header = '                                                 ( AUTO-CORRELATION FUNCTION )'
-        elif self.table_name in ['OESCRM2', 'OSTRCRM2']:
+        elif self.table_name in ['OESCRM1', 'OESCRM2', 'OSTRCRM1', 'OSTRCRM2']:
             table_header = '                                               ( CUMULATIVE ROOT MEAN SQUARE )'
-        elif self.table_name in ['OESPSD2', 'OSTRPSD2']:
+        elif self.table_name in ['OESPSD1', 'OESPSD2', 'OSTRPSD1', 'OSTRPSD2']:
             table_header = '                                             ( POWER SPECTRAL DENSITY FUNCTION )'
-        elif self.table_name in ['OESRMS1', 'OSTRRMS1']:
+        elif self.table_name in ['OESRMS1', 'OESRMS2', 'OSTRRMS1', 'OSTRRMS2']:
             table_header = '                                                     ( ROOT MEAN SQUARE )'
-        elif self.table_name in ['OESNO1', 'OSTRNO1']:
+        elif self.table_name in ['OESNO1', 'OESNO2', 'OSTRNO1', 'OSTRNO2']:
             table_header = '                                                 ( NUMBER OF ZERO CROSSINGS )'
         else:
             raise NotImplementedError(self.table_name)

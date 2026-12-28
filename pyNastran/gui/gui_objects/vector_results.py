@@ -263,15 +263,17 @@ class VectorResultsCommon(GuiResultCommon):
             mins = self.mins[case_flag]
             maxs = self.maxs[case_flag]
             try:
-                # gold standard
-                mini1 = np.nanmin(fringe_result)
-                maxi1 = np.nanmax(fringe_result)
-
                 # solid_shell_bar -> node=13
+                # run nanargmin/nanargmax first so an all-NaN array raises ValueError
+                # without triggering RuntimeWarning from nanmin/nanmax
                 imin = np.nanargmin(fringe_result)
                 imax = np.nanargmax(fringe_result)
                 assert isinstance(imin, integer_types), imin
                 assert isinstance(imax, integer_types), imax
+
+                # gold standard
+                mini1 = np.nanmin(fringe_result)
+                maxi1 = np.nanmax(fringe_result)
 
                 mini2 = fringe_result[imin]
                 maxi2 = fringe_result[imax]

@@ -453,6 +453,10 @@ class TestOP2Writer(unittest.TestCase):
         model.add_mats1(1, 'PLASTIC', 1.5, 1, 1, 2.5, 3.5)
         model.add_matt1(1, e_table=1, g_table=2)
         model.add_matt2(20, g11_table=1, rho_table=2)
+        model.add_matt3(21, ex_table=1, eth_table=2, ez_table=3,
+                        nuth_table=5, nuxz_table=6, rho_table=7,
+                        gzx_table=8, ax_table=9, ath_table=10, az_table=11,
+                        ge_table=12, nuxth_table=4)
         model.add_matt4(22, k_table=1, cp_table=2, h_table=3, mu_table=4, hgen_table=5)
         model.add_matt5(23, 1, 2, 3, 4, 5, 6, 7, 8)
         model.add_matt8(24, e1_table=1, xt_table=2)
@@ -518,6 +522,7 @@ class TestOP2Writer(unittest.TestCase):
             cards = {
                 'materials': modeli.materials, 'thermal_materials': modeli.thermal_materials,
                 'MATS1': modeli.MATS1, 'MATT1': modeli.MATT1, 'MATT2': modeli.MATT2,
+                'MATT3': modeli.MATT3,
                 'MATT4': modeli.MATT4, 'MATT5': modeli.MATT5, 'MATT8': modeli.MATT8,
                 'MATT9': modeli.MATT9, 'nlparms': modeli.nlparms,
                 'tstepnls': modeli.tstepnls, 'bcs': modeli.bcs,
@@ -564,7 +569,7 @@ class TestOP2Writer(unittest.TestCase):
             assert actual8 == actuals[4][name], f'{name}:\nsize=4:\n{actuals[4][name]}\nsize=8:\n{actual8}'
 
         # the writer fills in blank NLPARM/TSTEPNL/EIGRL/MAT10 defaults
-        for name in ['MATS1', 'MATT1', 'MATT2', 'MATT4', 'MATT5', 'MATT8', 'MATT9',
+        for name in ['MATS1', 'MATT1', 'MATT2', 'MATT3', 'MATT4', 'MATT5', 'MATT8', 'MATT9',
                      'thermal_materials', 'bcs', 'tables', 'tables_d', 'tables_m',
                      'tables_sdamping', 'random_tables', 'gusts', 'darea', 'delays',
                      'dphases', 'dload', 'dload_entries', 'cmethods', 'frequencies',
@@ -1684,6 +1689,42 @@ class TestOP2StreamWriter(unittest.TestCase):
                 stream.write_geometry(bdfv)
             out64 = read_op2_geom(op2_out64, log=log)
             self.assertEqual(len(out64.nodes), len(bdfv.grid.node_id))
+
+    def test_stream_writer_lazy_and_write_result(self):
+        """Tests lazy=True (no empty file created) and OP2StreamWriter.write_result(result)."""
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        src = read_op2(
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+            include_results=['displacements'],
+            log=log,
+        )
+        disp1 = src.displacements[1]
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # 1. lazy=True with no writes leaves no file on disk
+            empty_path = Path(tmp_dir) / 'never_created.op2'
+            with OP2StreamWriter(empty_path, nastran_format='nx', size=4,
+                                 lazy=True, log=log) as stream:
+                self.assertFalse(stream.has_written)
+                self.assertIsNone(stream.op2_file)
+                self.assertEqual(stream.write_result(None), 0)
+                self.assertEqual(stream.write_results([]), 0)
+                self.assertEqual(stream.write_grid_point_weight({}), 0)
+                self.assertFalse(stream.has_written)
+            self.assertFalse(empty_path.exists())
+
+            # 2. lazy=True opens on first write_result(result) and round-trips
+            out_path = Path(tmp_dir) / 'lazy_single.op2'
+            with OP2StreamWriter(out_path, nastran_format='nx', size=4,
+                                 lazy=True, log=log) as stream:
+                self.assertFalse(stream.has_written)
+                self.assertFalse(out_path.exists())
+                self.assertEqual(stream.write_result(disp1), 1)
+                self.assertTrue(stream.has_written)
+                self.assertIsNotNone(stream.op2_file)
+            self.assertEqual(stream.table_names, ['OUGV1'])
+            out = read_op2(out_path, log=log)
+            np.testing.assert_allclose(out.displacements[1].data, disp1.data, rtol=1e-6)
 
 
 if __name__ == '__main__':   # pragma: no cover

@@ -14,8 +14,8 @@ SUBCASE 1
 BEGIN BULK
 $SPOINTS
 SPOINT         1    THRU       5
-CELAS1         4      20       4               5
-CELAS2         3   1000.       3               4
+CELAS1         4      20       4               5        
+CELAS2         3   1000.       3               4        
 CELAS3         2      10       2       3
 CELAS4         1   1000.       1       2
 PELAS         10   1000.

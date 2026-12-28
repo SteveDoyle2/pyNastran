@@ -1077,8 +1077,8 @@ class RealSolidArray(OES_Object):
         the table name to write (e.g., OES2 for a SORT2 table that's stored as
         SORT1), so it re-reads into the same result key
         """
-        if self.data_code.get('sort_method', 1) == 2:
-            return self.data_code['table_name']
+        if self.is_op2_sort2:
+            return super().op2_table_name
         return self.table_name_str
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
@@ -1089,7 +1089,8 @@ class RealSolidArray(OES_Object):
         calculate_directional_vectors = True
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1 and self.data_code.get('sort_method', 1) != 2:
+        is_op2_sort2 = self.is_op2_sort2
+        if itable == -1 and not is_op2_sort2:
             # a SORT2 table header is written by _write_sort2
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -1134,7 +1135,7 @@ class RealSolidArray(OES_Object):
         ntimes = self.ntimes
 
         #print('ntotal=%s' % (ntotal))
-        if not self.is_sort1:
+        if not self.is_sort1 and not is_op2_sort2:
             raise NotImplementedError('SORT2')
         #op2_format = endian + b'2i6f'
 
@@ -1219,7 +1220,6 @@ class RealSolidArray(OES_Object):
         op2_ascii.write(f'nelements={nelements:d}\n')
         # a SORT2 table (e.g., OES2 from STRESS(SORT2)) is stored as SORT1,
         # but is written back as SORT2, so it re-reads into the same key
-        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
         sort2_data = np.empty((ntimes, nelements, data_out.shape[1]), dtype=data_out.dtype) if is_op2_sort2 else None
         for itime in range(self.ntimes):
             vi = v[itime, :, :, :]
@@ -1297,10 +1297,10 @@ class RealSolidArray(OES_Object):
         ntimes, nelements, ntotali = sort2_data.shape
         if itable == -1:
             subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
-            _write_table_header(op2_file, op2_ascii, date, self.data_code['table_name'],
+            _write_table_header(op2_file, op2_ascii, date, self.op2_table_name,
                                 subtable_name, size=size)
             itable = -3
-        times = self._times
+        times = self.freqs if self.analysis_code == 5 else self._times
         if self.analysis_code == 1:
             # the static load set id is an int
             sort2_data[:, :, 0] = view_ints_as_fdtype(

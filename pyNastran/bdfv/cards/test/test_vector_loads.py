@@ -1939,5 +1939,26 @@ class TestVectorLoads(unittest.TestCase):
             assert np.allclose(loads_by_load_id[load_id], expectedi, atol=1e-10), (
                 load_id, loads_by_load_id[load_id], expectedi)
 
+    def test_pload2_pload4_cquad(self):
+        """tests PLOAD2 and PLOAD4 targeting a 9-node CQUAD element."""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log)
+        q9_grids = [
+            (1, [0., 0., 0.]), (2, [2., 0., 0.]), (3, [2., 1., 0.]), (4, [0., 1., 0.]),
+            (5, [1., 0., 0.]), (6, [2., 0.5, 0.]), (7, [1., 1., 0.]), (8, [0., 0.5, 0.]),
+            (9, [1., 0.5, 0.]),
+        ]
+        for nid, xyz in q9_grids:
+            model.add_grid(nid, xyz)
+        model.add_mat1(1, 1.0e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+        model.add_cquad(1, 1, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        model.add_pload2(10, 5.0, [1])
+        model.add_pload4(20, [1], [10.0, 20.0, 20.0, 10.0])
+        model.setup(run_geom_check=True)
+        assert model.cquad in model.pload2.shell_elements
+        assert model.cquad in model.pload4.shell_elements
+
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

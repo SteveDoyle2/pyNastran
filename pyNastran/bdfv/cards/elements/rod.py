@@ -12,7 +12,10 @@ from pyNastran.bdfv.cards.base_card import (
     Element, Property,
     slice_element_by_property_id,
     parse_check, searchsorted_filter, save_ifile_comment)
-from pyNastran.bdfv.cards.write_utils import array_str, array_float, get_print_card_size # , array_default_int
+from pyNastran.bdfv.cards.write_utils import (
+    array_str, array_float, get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii) # , array_default_int
 from .utils import get_density_from_material, basic_mass_material_id
 
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
@@ -188,7 +191,49 @@ class CONROD(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            no_jcnsm = bool(np.all(self.J == 0.) and np.all(self.c == 0.) and np.all(self.nsm == 0.))
+            # Line 1: 'CONROD* '(8)+eid(16)+n1(16)+n2(16)+mid(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+A(16)[+J(16)+C(16)+NSM(16)]+'\n'(1) = 25 or 73
+            width = 98 if no_jcnsm else 146
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CONROD*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:56] = array_int_16_ascii(self.nodes[i0:i1].ravel()).reshape(m, 32)
+                lb[:, 56:72] = array_int_16_ascii(self.material_id[i0:i1])
+                lb[:, 81:97] = array_float_16_ascii(self.A[i0:i1], is_double=is_double)
+                if not no_jcnsm:
+                    lb[:, 97:145] = 32
+                    jc = self.J[i0:i1]
+                    jnz = jc != 0.0
+                    if np.any(jnz):
+                        lb[jnz, 97:113] = array_float_16_ascii(jc[jnz], is_double=is_double)
+                    cc = self.c[i0:i1]
+                    cnz = cc != 0.0
+                    if np.any(cnz):
+                        lb[cnz, 113:129] = array_float_16_ascii(cc[cnz], is_double=is_double)
+                    nc = self.nsm[i0:i1]
+                    nnz = nc != 0.0
+                    if np.any(nnz):
+                        lb[nnz, 129:145] = array_float_16_ascii(nc[nnz], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         for eid, mid, nodes, A, j, c, nsm in zip_longest(self.element_id, self.material_id, self.nodes,
                                                          self.A, self.J, self.c, self.nsm):
@@ -203,34 +248,41 @@ class CONROD(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
-        if self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+        n = len(self.element_id)
+        if n == 0:
             return
-        no_jcnsm = (np.all(self.J == 0.) and np.all(self.c == 0.) and np.all(self.nsm == 0.))
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8)
-        mids = np.char.rjust(array_str(self.material_id, size=8), 8)
-        nodes_str = np.char.rjust(array_str(self.nodes, size=8), 8)
-        areas = np.char.rjust(array_float(self.A, size=8), 8)
-        n1_list = nodes_str[:, 0].tolist()
-        n2_list = nodes_str[:, 1].tolist()
-        eid_list = eids.tolist()
-        mid_list = mids.tolist()
-        a_list = areas.tolist()
-        if no_jcnsm:
-            lines = [f'CONROD  {eid}{n1}{n2}{mid}{a}\n'
-                     for eid, n1, n2, mid, a in
-                     zip(eid_list, n1_list, n2_list, mid_list, a_list)]
-        else:
-            js = np.char.rjust(array_float(self.J, size=8), 8)
-            cs = np.char.rjust(array_float(self.c, size=8), 8)
-            nsms = np.char.rjust(array_float(self.nsm, size=8), 8)
-            j_list = js.tolist()
-            c_list = cs.tolist()
-            nsm_list = nsms.tolist()
-            lines = [f'CONROD  {eid}{n1}{n2}{mid}{a}{j}{c}{nsm}\n'
-                     for eid, n1, n2, mid, a, j, c, nsm in
-                     zip(eid_list, n1_list, n2_list, mid_list, a_list, j_list, c_list, nsm_list)]
-        bdf_file.write(''.join(lines))
+        if self.max_id >= 100_000_000:
+            self.write_file(bdf_file, size=16, write_card_header=write_card_header)
+            return
+        chunk = 65_536
+        no_jcnsm = bool(np.all(self.J == 0.) and np.all(self.c == 0.) and np.all(self.nsm == 0.))
+        width = 49 if no_jcnsm else 73
+        line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+        line_buf[:, 0:6] = np.frombuffer(b'CONROD', dtype=np.uint8)
+        line_buf[:, width - 1] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:32] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+            lb[:, 32:40] = array_int_8_ascii(self.material_id[i0:i1])
+            lb[:, 40:48] = array_float_8_ascii(self.A[i0:i1])
+            if not no_jcnsm:
+                lb[:, 48:72] = 32
+                jc = self.J[i0:i1]
+                jnz = jc != 0.0
+                if np.any(jnz):
+                    lb[jnz, 48:56] = array_float_8_ascii(jc[jnz])
+                cc = self.c[i0:i1]
+                cnz = cc != 0.0
+                if np.any(cnz):
+                    lb[cnz, 56:64] = array_float_8_ascii(cc[cnz])
+                nc = self.nsm[i0:i1]
+                nnz = nc != 0.0
+                if np.any(nnz):
+                    lb[nnz, 64:72] = array_float_8_ascii(nc[nnz])
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     @property
     def allowed_materials(self) -> list[MAT1]:
@@ -409,7 +461,32 @@ class CROD(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            # Line 1: 'CROD*   '(8)+eid(16)+pid(16)+n1(16)+n2(16)+'\n'(1) = 73
+            # Line 2: '*\n' (2) -> 75
+            line_buf = np.full((min(n, chunk), 75), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'CROD*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 74] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:72] = array_int_16_ascii(self.nodes[i0:i1].ravel()).reshape(m, 32)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         for eid, pid, nodes in zip_longest(self.element_id, self.property_id, self.nodes):
             n1, n2 = nodes
@@ -420,19 +497,24 @@ class CROD(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
-        if self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+        n = len(self.element_id)
+        if n == 0:
             return
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8)
-        pids = np.char.rjust(array_str(self.property_id, size=8), 8)
-        nodes_str = np.char.rjust(array_str(self.nodes, size=8), 8)
-        eid_list = eids.tolist()
-        pid_list = pids.tolist()
-        n1_list = nodes_str[:, 0].tolist()
-        n2_list = nodes_str[:, 1].tolist()
-        lines = [f'CROD    {eid}{pid}{n1}{n2}\n'
-                 for eid, pid, n1, n2 in zip(eid_list, pid_list, n1_list, n2_list)]
-        bdf_file.write(''.join(lines))
+        if self.max_id >= 100_000_000:
+            self.write_file(bdf_file, size=16, write_card_header=write_card_header)
+            return
+        chunk = 65_536
+        line_buf = np.full((min(n, chunk), 41), 32, dtype=np.uint8)
+        line_buf[:, 0:4] = np.frombuffer(b'CROD', dtype=np.uint8)
+        line_buf[:, 40] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            lb[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     @property
     def allowed_properties(self):
@@ -684,7 +766,88 @@ class PROD(Property):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
+        no_jcnsm = bool(np.all(self.J == 0.) and np.all(self.c == 0.) and np.all(self.nsm == 0.))
+        if size == 8:
+            width = 33 if no_jcnsm else 57
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = np.frombuffer(b'PROD', dtype=np.uint8)
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.material_id[i0:i1])
+                lb[:, 24:32] = array_float_8_ascii(self.A[i0:i1])
+                if not no_jcnsm:
+                    lb[:, 32:56] = 32
+                    jc = self.J[i0:i1]
+                    jnz = jc != 0.0
+                    if np.any(jnz):
+                        lb[jnz, 32:40] = array_float_8_ascii(jc[jnz])
+                    cc = self.c[i0:i1]
+                    cnz = cc != 0.0
+                    if np.any(cnz):
+                        lb[cnz, 40:48] = array_float_8_ascii(cc[cnz])
+                    nc = self.nsm[i0:i1]
+                    nnz = nc != 0.0
+                    if np.any(nnz):
+                        lb[nnz, 48:56] = array_float_8_ascii(nc[nnz])
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+        if size == 16:
+            if no_jcnsm:
+                # Line 1: 'PROD*   '(8)+pid(16)+mid(16)+A(16)+'\n'(1) = 57
+                # Line 2: '*\n' (2) -> 59
+                line_buf = np.full((min(n, chunk), 59), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'PROD*', dtype=np.uint8)
+                line_buf[:, 56] = 10
+                line_buf[:, 57] = 42  # '*'
+                line_buf[:, 58] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.material_id[i0:i1])
+                    lb[:, 40:56] = array_float_16_ascii(self.A[i0:i1], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1: 'PROD*   '(8)+pid(16)+mid(16)+A(16)+J(16)+'\n'(1) = 73
+                # Line 2: '*       '(8)+C(16)+NSM(16)+'\n'(1) = 41 -> 114
+                line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'PROD*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42  # '*'
+                line_buf[:, 113] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.material_id[i0:i1])
+                    lb[:, 40:56] = array_float_16_ascii(self.A[i0:i1], is_double=is_double)
+                    lb[:, 56:72] = 32
+                    jc = self.J[i0:i1]
+                    jnz = jc != 0.0
+                    if np.any(jnz):
+                        lb[jnz, 56:72] = array_float_16_ascii(jc[jnz], is_double=is_double)
+                    lb[:, 81:113] = 32
+                    cc = self.c[i0:i1]
+                    cnz = cc != 0.0
+                    if np.any(cnz):
+                        lb[cnz, 81:97] = array_float_16_ascii(cc[cnz], is_double=is_double)
+                    nc = self.nsm[i0:i1]
+                    nnz = nc != 0.0
+                    if np.any(nnz):
+                        lb[nnz, 97:113] = array_float_16_ascii(nc[nnz], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         for pid, mid, A, j, nsm, c in zip_longest(self.property_id, self.material_id,
                                                   self.A, self.J, self.nsm, self.c):
@@ -821,7 +984,32 @@ class CTUBE(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            # Line 1: 'CTUBE*  '(8)+eid(16)+pid(16)+n1(16)+n2(16)+'\n'(1) = 73
+            # Line 2: '*\n' (2) -> 75
+            line_buf = np.full((min(n, chunk), 75), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'CTUBE*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 74] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:72] = array_int_16_ascii(self.nodes[i0:i1].ravel()).reshape(m, 32)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         for eid, pid, nodes in zip_longest(self.element_id, self.property_id, self.nodes):
             n1, n2 = nodes
@@ -832,19 +1020,24 @@ class CTUBE(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
-        if self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+        n = len(self.element_id)
+        if n == 0:
             return
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8)
-        pids = np.char.rjust(array_str(self.property_id, size=8), 8)
-        nodes_str = np.char.rjust(array_str(self.nodes, size=8), 8)
-        eid_list = eids.tolist()
-        pid_list = pids.tolist()
-        n1_list = nodes_str[:, 0].tolist()
-        n2_list = nodes_str[:, 1].tolist()
-        lines = [f'CTUBE   {eid}{pid}{n1}{n2}\n'
-                 for eid, pid, n1, n2 in zip(eid_list, pid_list, n1_list, n2_list)]
-        bdf_file.write(''.join(lines))
+        if self.max_id >= 100_000_000:
+            self.write_file(bdf_file, size=16, write_card_header=write_card_header)
+            return
+        chunk = 65_536
+        line_buf = np.full((min(n, chunk), 41), 32, dtype=np.uint8)
+        line_buf[:, 0:5] = np.frombuffer(b'CTUBE', dtype=np.uint8)
+        line_buf[:, 40] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            lb[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     @property
     def all_properties(self):
@@ -1167,7 +1360,7 @@ class PTUBE(Property):
     def all_materials(self):
         model = self.model
         if model.is_thermal:
-            materials = [self.model.mat4]
+            materials = [self.model.mat4, self.model.mat5]
         else:
             materials = [self.model.mat1]
         return materials

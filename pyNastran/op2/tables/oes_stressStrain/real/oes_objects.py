@@ -5,7 +5,7 @@ from pyNastran.utils.numpy_utils import float_types
 from pyNastran.op2.op2_interface.write_utils import (
     write_caller, pack_markers, pack_record, pack_table4_header, view_ints_as_fdtype)
 from pyNastran.op2.result_objects.op2_objects import (
-    BaseElement, set_as_sort1, _write_table_header)
+    BaseElement, set_as_sort1, _write_table_header, get_sort2_tcode)
 from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
 from pyNastran.op2.writer.utils import fix_table3_types
@@ -19,15 +19,39 @@ TABLE_NAME_TO_TABLE_CODE = {
     'OES2': 5,
     'OES2C': 5,
     'OESVM1': 5,  # NX complex with von Mises
+    'OESVM2': 5,
+    'OESVM1C': 5,
+    'OESVM2C': 5,
 
     # strain
     'OSTRVM1': 5,
+    'OSTRVM2': 5,
+    'OSTRVM1C': 5,
+    'OSTRVM2C': 5,
     'OSTR1': 5,
     'OSTR1X': 5,
     'OSTR2': 5,
     'OSTR2C': 5,
 
     'OSTR1C': 5,
+
+    # random stress
+    'OESATO1': 5, 'OESATO2': 5,
+    'OESCRM1': 5, 'OESCRM2': 5,
+    'OESNO1': 5, 'OESNO2': 5,
+    'OESPSD1': 5, 'OESPSD2': 5,
+    'OESRMS1': 5, 'OESRMS2': 5,
+    'OESXNO1': 5, 'OESXRMS1': 5, 'OESXRMS2': 5,
+    'OESXNO1C': 5, 'OESXRM1C': 5, 'OESPSD1C': 5, 'OESPSD2C': 5,
+
+    # random strain
+    'OSTRATO1': 5, 'OSTRATO2': 5,
+    'OSTRCRM1': 5, 'OSTRCRM2': 5,
+    'OSTRNO1': 5, 'OSTRNO2': 5,
+    'OSTRPSD1': 5, 'OSTRPSD2': 5,
+    'OSTRRMS1': 5, 'OSTRRMS2': 5,
+    'OSTRXNO1': 5, 'OSTRXRMS1': 5,
+    'OSTRMS1C': 5, 'OSTPSD1C': 5, 'OSTPSD2C': 5, 'OSTNO1C': 5,
 }
 
 class OES_Object(BaseElement):
@@ -251,7 +275,7 @@ class OES_Object(BaseElement):
             field7 = 0
             for ifield in (5, 6, 7):
                 ftable3 = set_table3_field(ftable3, ifield, b'i')
-            table_code = self.data_code['tCode']
+            table_code = get_sort2_tcode(self)
             assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
 
         table3 = [
@@ -301,15 +325,15 @@ class OES_Object(BaseElement):
         -----
         The table name is the one that was read (e.g., OES2/OSTR2/OES2C/OSTR2C).
         """
-        if self.analysis_code not in (1, 5, 6):
+        if self.analysis_code not in (1, 5, 6, 10):
             raise NotImplementedError(f'{self.class_name}: SORT2 analysis_code={self.analysis_code}')
         ntimes, nelements, ntotali = sort2_data.shape
         if itable == -1:
             subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
-            _write_table_header(op2_file, op2_ascii, date, self.data_code['table_name'],
+            _write_table_header(op2_file, op2_ascii, date, self.op2_table_name,
                                 subtable_name, size=size)
             itable = -3
-        times = self._times
+        times = self.freqs if self.analysis_code == 5 else self._times
         if self.analysis_code == 1:
             # the static load set id is an int
             sort2_data[:, :, 0] = view_ints_as_fdtype(
@@ -317,6 +341,7 @@ class OES_Object(BaseElement):
         else:
             sort2_data[:, :, 0] = np.asarray(times)[:, np.newaxis]
         ntotal = ntimes * ntotali
+        sort2_by_elem = np.ascontiguousarray(sort2_data.transpose(1, 0, 2))
         for ielement, eid in enumerate(element_ids.tolist()):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size,
                                 sort2_id=eid * 10 + self.device_code)
@@ -331,7 +356,7 @@ class OES_Object(BaseElement):
             else:
                 op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write(f'r4 [4, {itable:d}, 4]; SORT2 eid={eid}\n')
-            op2_file.write(np.ascontiguousarray(sort2_data[:, ielement, :]))
+            op2_file.write(sort2_by_elem[ielement].tobytes())
             itable -= 1
             op2_file.write(pack('i', size * ntotal))
             new_result = False
@@ -465,11 +490,12 @@ def _oes_data_code(table_name: str,
     #}
 
     table_code = TABLE_NAME_TO_TABLE_CODE[table_name]
-    sort_code = 1 # TODO: what should this be???
+    complex_sort_bit = 1 if dtype_code == 1 else 0
+    sort_code = complex_sort_bit + 2 * sort1_sort_bit + 4 * random_sort_bit
 
     #table_code = tCode % 1000
     #sort_code = tCode // 1000
-    tCode = table_code * 1000 + sort_code
+    tCode = sort_code * 1000 + table_code
 
     device_code = 2  # Plot
     #approach_code = analysis_code * 10 + device_code
@@ -478,7 +504,8 @@ def _oes_data_code(table_name: str,
         'nonlinear_factor': None,
         #'approach_code' : approach_code,
         #'analysis_code' : analysis_code,
-        'sort_bits': [dtype_code, sort1_sort_bit, random_sort_bit], # real, sort1, random
+        'sort_bits': [random_sort_bit, sort1_sort_bit, complex_sort_bit],
+        'sort_code': sort_code,
         'sort_method' : sort_method,
         'is_msc': is_msc,
         'format_code': 1, # real
@@ -511,6 +538,12 @@ def _check_num_wide(data_code: dict[str, Any]):
 
 def set_static_case(cls, is_sort1, isubcase,
                     data_code, func, args):
+    # static (SOL 101 / SOL 144) ignores SORT2
+    is_sort1 = True
+    data_code['sort_method'] = 1
+    if 'sort_bits' in data_code and len(data_code['sort_bits']) >= 2:
+        data_code['sort_bits'] = [data_code['sort_bits'][0], 0, *data_code['sort_bits'][2:]]
+    data_code['sort_code'] = 0
     data_code['lsdvmns'] = [0] # TODO: ???
     data_code['data_names'] = []
     data_code['load_set'] = 1

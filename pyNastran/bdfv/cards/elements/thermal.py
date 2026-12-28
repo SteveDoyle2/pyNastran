@@ -11,7 +11,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     blank,
     integer_or_blank, double_or_blank, string_or_blank,
 )
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 #from pyNastran.bdf.cards.properties.bars import _bar_areaL # PBARL as pbarl, A_I1_I2_I12
@@ -350,7 +350,7 @@ class CHBDYE(ThermalElement):
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
         eid2 = self.element_id[:, 1]
-        all_eids = model.shell_element_ids
+        all_eids = stack_ids(model.element_cards, 'element_id')
         iview_ids = self.iview[self.iview != 0].ravel()
         rad_mid_ids = self.rad_mid[self.rad_mid != 0].ravel()
         geom_check(self, missing,
@@ -482,12 +482,15 @@ class CONV(VectorizedBaseCard):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
-        node_id = np.unique(np.hstack([self.film_node, self.control_node]))
+        model = self.model
+        nid = model.grid.node_id
+        if model.spoint.n:
+            nid = np.union1d(nid, model.spoint.spoint_id)
+        node_id = np.unique(np.hstack([self.film_node, self.control_node, self.temp_ambient.ravel()]))
         geom_check(self,
                    missing,
                    node=(nid, node_id), filter_node0=True,
-                   pconv_id=(self.model.pconv.pconv_id, self.pconv_id),
+                   pconv_id=(model.pconv.pconv_id, self.pconv_id),
                    )
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
@@ -1398,9 +1401,15 @@ class PCONV(VectorizedBaseCard):
 
         """
         mid = 0 if mid is None else mid
+        form = 0 if form is None else form
+        exponent_free_convection = 0.0 if exponent_free_convection is None else exponent_free_convection
+        free_convection_type = 0 if free_convection_type is None else free_convection_type
         table_id = 0 if table_id is None else table_id
+        chlen = np.nan if chlen is None else chlen
         gidin = 0 if gidin is None else gidin
-        coord_e = ce
+        coord_e = 0 if ce is None else ce
+        if e is None:
+            e = [0.0, 0.0, 0.0]
         self.cards.append((pconv_id, mid, form, exponent_free_convection,
                            free_convection_type, table_id,
                            chlen, gidin, coord_e, e, comment))
@@ -1410,7 +1419,7 @@ class PCONV(VectorizedBaseCard):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
         pconv_id = integer(card, 1, 'pconv_id')
-        mid = integer_or_blank(card, 2, 'mid')
+        mid = integer_or_blank(card, 2, 'mid', default=0)
         form = integer_or_blank(card, 3, 'form', default=0)
         exponent_free_convection = fdouble_or_blank(card, 4, 'expf', default=0.0)
         free_convection_type = integer_or_blank(card, 5, 'ftype', default=0)
@@ -1488,8 +1497,7 @@ class PCONV(VectorizedBaseCard):
             characteristic_length[icard] = chleni
             grid_inlet[icard] = gidini
             coord_e[icard] = coord_ei
-            if e123i is not None:
-                e[icard] = e123i
+            e[icard] = e123i
         self._save(pconv_id, material_id, form,
                    exponent_free_convection,
                    free_convection_type,
@@ -1573,13 +1581,13 @@ class PCONV(VectorizedBaseCard):
         print_card, size = get_print_card_size(size, self.max_id)
 
         pconv_ids = array_str(self.pconv_id, size=size)
-        material_ids = array_str(self.material_id, size=size)
-        forms = array_default_int(self.form, default=0.0, size=size)
+        material_ids = array_default_int(self.material_id, default=0, size=size)
+        forms = array_default_int(self.form, default=0, size=size)
         exponent_free_convections = array_default_float(self.exponent_free_convection, default=0, size=size)
         free_convection_types = array_default_int(self.free_convection_type, default=0, size=size)
         coord_ids = array_default_int(self.coord_e, default=0, size=size)
-        grid_inlets = array_str(self.grid_inlet, size=size)
-        table_ids = array_str(self.table_id, size=size)
+        grid_inlets = array_default_int(self.grid_inlet, default=0, size=size)
+        table_ids = array_default_int(self.table_id, default=0, size=size)
         e1s = self.e[:, 0]
         e2s = self.e[:, 1]
         e3s = self.e[:, 2]
@@ -1600,13 +1608,17 @@ class PCONV(VectorizedBaseCard):
                 if mat.n > 0]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        model = self.model
+        nid = model.grid.node_id
+        if model.spoint.n:
+            nid = np.union1d(nid, model.spoint.spoint_id)
         mat_ids = self.material_id[self.material_id > 0]
         all_mat_ids = np.unique(np.hstack([
             mat.material_id for mat in self.allowed_materials])) if self.allowed_materials else np.array([], dtype='int32')
         geom_check(self, missing,
                    node=(nid, self.grid_inlet), filter_node0=True,
-                   material_id=(all_mat_ids, mat_ids) if len(all_mat_ids) else None)
+                   coord=(model.coord.coord_id, self.coord_e),
+                   material_id=(all_mat_ids, mat_ids) if len(mat_ids) else None)
 
 
 class CONVM(VectorizedBaseCard):
@@ -1808,7 +1820,9 @@ class CONVM(VectorizedBaseCard):
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
         nid = model.grid.node_id
-        node_ids = np.hstack([self.film_node, self.temp_ambient.ravel()])
+        if model.spoint.n:
+            nid = np.union1d(nid, model.spoint.spoint_id)
+        node_ids = np.hstack([self.film_node, self.control_node_mdot, self.temp_ambient.ravel()])
         geom_check(self, missing,
                    node=(nid, node_ids), filter_node0=True,
                    pconvm_id=(model.pconvm.pconvm_id, self.pconvm_id) if model.pconvm.n else None)

@@ -885,6 +885,7 @@ class ThermalLoad(Load):
         self.ctetra_thermal_load = {}
         self.chexa_thermal_load = {}
         self.cpenta_thermal_load = {}
+        self.cpyram_thermal_load = {}
 
         self.cquad4_thermal_load_flux = {}
         self.ctriax6_thermal_load_flux = {}
@@ -894,6 +895,7 @@ class ThermalLoad(Load):
         self.ctetra_thermal_load_flux = {}
         self.chexa_thermal_load_flux = {}
         self.cpenta_thermal_load_flux = {}
+        self.cpyram_thermal_load_flux = {}
         #self.temperatureForces = {}
 
     def get_table_types(self, include_class: bool=True) -> list[str]:
@@ -930,6 +932,7 @@ class ThermalLoad(Load):
             'ctetra_thermal_load',
             'chexa_thermal_load',
             'cpenta_thermal_load',
+            'cpyram_thermal_load',
 
             # 2d/3d
             'cquad4_thermal_load_flux',
@@ -940,6 +943,7 @@ class ThermalLoad(Load):
             'ctetra_thermal_load_flux',
             'chexa_thermal_load_flux',
             'cpenta_thermal_load_flux',
+            'cpyram_thermal_load_flux',
         ]
         if include_class:
             return ['thermal_load.' + table for table in tables]

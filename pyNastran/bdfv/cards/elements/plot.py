@@ -16,7 +16,8 @@ from pyNastran.bdfv.cards.base_card import (
     )
 from .rod import line_length, line_centroid
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, get_print_card_size) #, array_default_int
+    array_str, get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii) #, array_default_int
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 #from pyNastran.bdfv.utils import hstack_msg
 
@@ -81,7 +82,68 @@ class PlotElement(Element):
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        nnodes = self.nodes.shape[1]
+        if nnodes <= 7:
+            chunk = 65_536
+            if size == 8:
+                width = 16 + 8 * nnodes + 1
+                name_bytes = self.type.encode('ascii')
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:len(name_bytes)] = np.frombuffer(name_bytes, dtype=np.uint8)
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:16 + 8 * nnodes] = array_int_8_ascii(
+                        self.nodes[i0:i1].ravel()).reshape(m, 8 * nnodes)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                name_bytes = (self.type + '*').encode('ascii')
+                if nnodes <= 3:
+                    # 1 data line + trailing '*\n'
+                    w1 = 8 + 16 * (1 + nnodes) + 1
+                    width = w1 + 2
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:len(name_bytes)] = np.frombuffer(name_bytes, dtype=np.uint8)
+                    line_buf[:, w1 - 1] = 10
+                    line_buf[:, w1] = 42  # '*'
+                    line_buf[:, w1 + 1] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:24 + 16 * nnodes] = array_int_16_ascii(
+                            self.nodes[i0:i1].ravel()).reshape(m, 16 * nnodes)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                else:
+                    # 2 data lines (even): line1 has eid + 3 nodes, line2 has remaining nodes
+                    rem = nnodes - 3
+                    w2 = 8 + 16 * rem + 1
+                    width = 73 + w2
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:len(name_bytes)] = np.frombuffer(name_bytes, dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42  # '*'
+                    line_buf[:, width - 1] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        n_ascii = array_int_16_ascii(
+                            self.nodes[i0:i1].ravel()).reshape(m, nnodes, 16)
+                        lb[:, 24:72] = n_ascii[:, :3, :].reshape(m, 48)
+                        lb[:, 81:81 + 16 * rem] = n_ascii[:, 3:, :].reshape(m, 16 * rem)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         element_id = array_str(self.element_id, size=size)
         nodes = array_str(self.nodes, size=size).tolist()

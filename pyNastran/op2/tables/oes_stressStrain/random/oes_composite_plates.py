@@ -8,7 +8,8 @@ from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
 from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
     RandomSort2Mixin, words_dtype, write_random_rows)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, StrainObject, OES_Object, slice_eids_by_index)
+    StressObject, StrainObject, OES_Object, slice_eids_by_index,
+    oes_real_data_code, get_scode, set_freq_case, set_transient_case)
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.f06.f06_formatting import write_floats_12e, _eigenvalue_header
@@ -24,6 +25,36 @@ BASIC_TABLES = {
 VM_TABLES = {
     #'OESXRMS1', 'OESXNO1'
 }
+
+COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE = {
+    'CQUAD4': 95,
+    'CQUAD8': 96,
+    'CTRIA3': 97,
+    'CTRIA6': 98,
+    'CQUADR': 232,
+    'CTRIAR': 233,
+}
+
+
+def _set_random_composite_layer_case(cls, data_code, is_sort1, isubcase,
+                                     element_layer, data, times):
+    element_layer = np.asarray(element_layer, dtype='int32')
+    data = np.asarray(data)
+    assert element_layer.ndim == 2 and element_layer.shape[1] == 2, element_layer.shape
+    assert data.ndim == 3, data.shape
+    ntimes, nlayers = data.shape[:2]
+    assert element_layer.shape[0] == nlayers, (element_layer.shape, data.shape)
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.apply_data_code()
+    obj.element_layer = element_layer
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = nlayers
+    obj.nelements = len(np.unique(element_layer[:, 0]))
+    obj._times = np.asarray(times)
+    return obj
+
 
 class RandomCompositePlateArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
@@ -406,6 +437,82 @@ class RandomCompositePlateArray(RandomSort2Mixin, OES_Object):
         return write_random_rows(
             self, op2_file, op2_ascii, itable, new_result, date, eids, values, size=size)
 
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element_layer: np.ndarray, data: np.ndarray,
+                      isubcase: int, freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=True, is_msc: bool=False,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a 7-word random composite ply stress/strain result
+        (PSD/RMS/NO/CRM/ATO, without von Mises; num_wide=7).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (nfreqs, nlayers, 5) float ndarray
+            [o11, o22, t12, t1z, t2z]
+        freqs : (nfreqs, ) float ndarray
+            the frequencies (e.g., [0.0] for RMS/NO)
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 7
+        data_code = oes_real_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_freq_case(cls, is_sort1, isubcase, data_code,
+                             _set_random_composite_layer_case, (element_layer, data), freqs)
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element_layer: np.ndarray, data: np.ndarray,
+                           isubcase: int, times: np.ndarray,
+                           is_sort1: bool=True, is_random: bool=True, is_msc: bool=False,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a 7-word random composite ply autocorrelation (ATO) stress/strain
+        result (OESATO1/OESATO2/OSTRATO1/OSTRATO2; analysis_code=6, num_wide=7).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (ntimes, nlayers, 5) float ndarray
+            [o11, o22, t12, t1z, t2z]
+        times : (ntimes, ) float ndarray
+            the autocorrelation time lags (tau)
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 7
+        data_code = oes_real_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  _set_random_composite_layer_case, (element_layer, data), times)
+
 
 class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
@@ -636,6 +743,44 @@ class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
         return write_random_rows(
             self, op2_file, op2_ascii, itable, new_result, date, eids, values, size=size)
 
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element_layer: np.ndarray, data: np.ndarray,
+                      isubcase: int, freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=True, is_msc: bool=False,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a 7-word random composite ply stress/strain result
+        (PSD/RMS/NO/CRM/ATO, without von Mises; num_wide=7).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (nfreqs, nlayers, 5) float ndarray
+            [o11, o22, t12, t1z, t2z]
+        freqs : (nfreqs, ) float ndarray
+            the frequencies (e.g., [0.0] for RMS/NO)
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 7
+        data_code = oes_real_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_freq_case(cls, is_sort1, isubcase, data_code,
+                             _set_random_composite_layer_case, (element_layer, data), freqs)
+
     def add_sort1(self, dt, eid, layer, o11, o22, t12):
         """unvectorized method for adding SORT1 transient data"""
         assert self.sort_method == 1, self
@@ -787,6 +932,96 @@ class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>', size: int=4) -> int:
+        """writes an 8-word NX random composite VM table: [eid_device, ply, o11, o22, t12, t1z, t2z, ovm]"""
+        fdtype = words_dtype(size)
+        ntimes, nrows, ncol = self.data.shape
+        assert ncol == 6, self.data.shape
+        eids = np.ascontiguousarray(self.element_layer[:, 0])
+        plies = np.ascontiguousarray(self.element_layer[:, 1])
+        values = np.empty((ntimes, nrows, 1 + ncol), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(plies, fdtype, size)
+        values[:, :, 1:] = self.data
+        return write_random_rows(
+            self, op2_file, op2_ascii, itable, new_result, date, eids, values, size=size)
+
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element_layer: np.ndarray, data: np.ndarray,
+                      isubcase: int, freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=True, is_msc: bool=False,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates an 8-word NX random composite ply stress/strain result
+        with von Mises (OESXRMS1/OESXNO1/OSTRRMS1/OSTRNO1; num_wide=8).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (nfreqs, nlayers, 6) float ndarray
+            [o11, o22, t12, t1z, t2z, ovm]
+        freqs : (nfreqs, ) float ndarray
+            the frequencies (e.g., [0.0] for RMS/NO)
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 8
+        data_code = oes_real_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_freq_case(cls, is_sort1, isubcase, data_code,
+                             _set_random_composite_layer_case, (element_layer, data), freqs)
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element_layer: np.ndarray, data: np.ndarray,
+                           isubcase: int, times: np.ndarray,
+                           is_sort1: bool=True, is_random: bool=True, is_msc: bool=False,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates an 8-word NX random composite ply autocorrelation (ATO) result
+        with von Mises (OESATO1/OESATO2/OSTRATO1/OSTRATO2; analysis_code=6, num_wide=8).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (ntimes, nlayers, 6) float ndarray
+            [o11, o22, t12, t1z, t2z, ovm]
+        times : (ntimes, ) float ndarray
+            the autocorrelation time lags (tau)
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 8
+        data_code = oes_real_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  _set_random_composite_layer_case, (element_layer, data), times)
 
 
 class RandomCompositePlateStressArray(RandomCompositePlateArray, StressObject):

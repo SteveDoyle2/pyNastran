@@ -3,8 +3,8 @@ import numpy as np
 from numpy import zeros, allclose
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -352,6 +352,16 @@ class ComplexRodArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            fdtype = np.dtype('float32') if size == 4 else np.dtype('<f8')
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1] = self.data[:, :, 0].real
+            sort2_data[:, :, 2] = self.data[:, :, 0].imag
+            sort2_data[:, :, 3] = self.data[:, :, 1].real
+            sort2_data[:, :, 4] = self.data[:, :, 1].imag
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -374,10 +384,13 @@ class ComplexRodArray(OES_Object):
 
         eids_device = self.element * 10 + self.device_code
 
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i4f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = eid_device_floats
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
@@ -399,13 +412,14 @@ class ComplexRodArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            axial = self.data[itime, :, 0]
-            torsion = self.data[itime, :, 1]
-
-            for eid_device, axiali, torsioni in zip(eids_device, axial, torsion):
-                data = [eid_device, axiali.real, torsioni.real, axiali.imag, torsioni.imag]
-                op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, tuple(data)))
-                op2_file.write(struct1.pack(*data))
+            # OP2 CROD/CONROD/CTUBE layout: [eid_device, axial_r, axial_i, torsion_r, torsion_i]
+            datai = self.data[itime, :, :]
+            data_out[:, 1] = datai[:, 0].real
+            data_out[:, 2] = datai[:, 0].imag
+            data_out[:, 3] = datai[:, 1].real
+            data_out[:, 4] = datai[:, 1].imag
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

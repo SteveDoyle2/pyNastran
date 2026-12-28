@@ -858,8 +858,11 @@ class RealEnergyArray(BaseElement):
 
         apply_device_code = True
         eids_dtype_kind = self.element.dtype.kind
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
         if eids_dtype_kind == 'i':
-            struct1 = struct_size(endian + b'i 3f', size)
+            struct1 = None
         elif eids_dtype_kind == 'U':
             apply_device_code = False
             struct1 = struct_size(endian + b'4s 3f', size)
@@ -881,7 +884,7 @@ class RealEnergyArray(BaseElement):
             op2_ascii.write(f'nelements={nelements:d}\n')
 
             if apply_device_code:
-                eids_device = eids * 10 + self.device_code
+                eids_device = eids.astype(idtype) * 10 + self.device_code
             else:
                 eids_device = eids.view('|S4')
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
@@ -901,21 +904,19 @@ class RealEnergyArray(BaseElement):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            energy = self.data[itime, ivalid, 0]
-            percent = self.data[itime, ivalid, 1]
-            density = self.data[itime, ivalid, 2]
-            for (eid, eid_device, energyi, percenti, densityi) in zip(eids, eids_device, energy, percent, density):
-                data = [eid_device, energyi, percenti, densityi]
-
-                #vals = (fxi, fyi, fzi, mxi, myi, mzi)
-                #vals2 = write_imag_floats_13e(vals, is_mag_phase)
-                #(fxir, fyir, fzir, mxir, myir, mzir,
-                 #fxii, fyii, fzii, mxii, myii, mzii) = vals2
-                #op2_ascii.write('0%26i   %-13s  %-13s  %-13s  %-13s  %-13s  %s\n'
-                               #' %26s   %-13s  %-13s  %-13s  %-13s  %-13s  %s\n' % (
-                                   #eid, fxir, fyir, fzir, mxir, myir, mzir,
-                                   #'', fxii, fyii, fzii, mxii, myii, mzii))
-                op2_file.write(struct1.pack(*data))
+            if apply_device_code:
+                record = np.empty((nelements, 4), dtype=idtype)
+                recordf = record.view(fdtype)
+                record[:, 0] = eids_device
+                with np.errstate(under='ignore'):
+                    recordf[:, 1:4] = self.data[itime, ivalid, :3]
+                op2_file.write(record.tobytes())
+            else:
+                energy = self.data[itime, ivalid, 0]
+                percent = self.data[itime, ivalid, 1]
+                density = self.data[itime, ivalid, 2]
+                for (eid_device, energyi, percenti, densityi) in zip(eids_device, energy, percent, density):
+                    op2_file.write(struct1.pack(eid_device, energyi, percenti, densityi))
 
             itable -= 1
             header = [size * ntotal,]
@@ -1424,7 +1425,9 @@ class ComplexStrainEnergyArray(BaseElement):
 
         ntotali = self.num_wide
         assert ntotali == 5, f'{self.class_name}: num_wide={ntotali}'
-        struct1 = struct_size(endian + b'i 4f', size)
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
         for itime in range(self.ntimes):
             eids = self.element[itime, :]
@@ -1436,7 +1439,7 @@ class ComplexStrainEnergyArray(BaseElement):
                 raise SixtyFourBitError(f'max id={eids.max()} requires a 64-bit OP2 (size=8)')
             ntotal = ntotali * nelements
             op2_ascii.write(f'nelements={nelements:d}\n')
-            eids_device = eids * 10 + self.device_code
+            eids_device = eids.astype(idtype) * 10 + self.device_code
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
@@ -1452,9 +1455,12 @@ class ComplexStrainEnergyArray(BaseElement):
                 op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\nr4 [4, {4 * ntotal:d}, 4]\n')
 
-            data = self.data[itime, ivalid, :]
-            for eid_device, (energyr, energyi, percent, density) in zip(eids_device.tolist(), data.tolist()):
-                op2_file.write(struct1.pack(eid_device, energyr, energyi, percent, density))
+            record = np.empty((nelements, 5), dtype=idtype)
+            recordf = record.view(fdtype)
+            record[:, 0] = eids_device
+            with np.errstate(under='ignore'):
+                recordf[:, 1:5] = self.data[itime, ivalid, :4]
+            op2_file.write(record.tobytes())
 
             itable -= 1
             op2_file.write(pack('i', size * ntotal))

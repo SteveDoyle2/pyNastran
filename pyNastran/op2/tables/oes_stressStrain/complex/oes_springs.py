@@ -3,8 +3,8 @@ import numpy as np
 from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -324,6 +324,14 @@ class ComplexSpringDamperArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            fdtype = np.dtype('float32') if size == 4 else np.dtype('<f8')
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1] = self.data[:, :, 0].real
+            sort2_data[:, :, 2] = self.data[:, :, 0].imag
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -352,10 +360,14 @@ class ComplexSpringDamperArray(OES_Object):
         #print('ntotal=%s' % (ntotal))
         #assert ntotal == 193, ntotal
 
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i2f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
+
+        from pyNastran.op2.op2_interface.utils import to_mag_phase
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = eid_device_floats
 
         op2_ascii.write('%s-nelements=%i\n' % (self.element_name, nelements))
         for itime in range(self.ntimes):
@@ -376,14 +388,12 @@ class ComplexSpringDamperArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            from pyNastran.op2.op2_interface.utils import to_mag_phase
             stress = self.data[itime, :, 0]
             reals, imags = to_mag_phase(stress, is_mag_phase)
-
-            for eid, stress_real, stress_imag in zip(eids_device, reals, imags):
-                data = [eid, stress_real, stress_imag]
-                op2_ascii.write(f'  eid={eid} stress={[stress_real, stress_imag]}\n')
-                op2_file.write(struct1.pack(*data))
+            data_out[:, 1] = reals
+            data_out[:, 2] = imags
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

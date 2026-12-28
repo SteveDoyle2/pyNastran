@@ -18,6 +18,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer_or_string,
 )
 from pyNastran.bdfv.bdf_interface.breakdowns import NO_MASS
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     hslice_by_idim,
     make_idim,
@@ -872,7 +873,11 @@ class NSMADD(ADD):
     _id_name = "nsm_id"
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        return None
+        nsm_cards = [card for card in self.model.nsm_cards if card is not self]
+        all_nsm_ids = stack_ids(nsm_cards, 'nsm_id')
+        geom_check(self,
+                   missing,
+                   nsm_id=(all_nsm_ids, self.nsm_ids))
 
     @property
     def nsm_id(self) -> np.ndarray:

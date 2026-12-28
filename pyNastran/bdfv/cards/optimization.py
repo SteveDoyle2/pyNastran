@@ -31,9 +31,11 @@ from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int,
     array_default_float, array_default_str, array_float_nan,
     get_print_card_size,)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import (
+    geom_check, find_missing, stack_ids,
+    get_tabled_ids, get_deqatn_ids, check_dtable_labels,
+)
 from pyNastran.bdfv.cards.constraints import ADD
-from pyNastran.bdfv.bdf_interface.geom_check import find_missing
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.types import TextIOLike
@@ -338,7 +340,11 @@ class DESVAR(VectorizedBaseCard):
         desvar.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        used_ddval = self.ddval[self.ddval > 0]
+        if len(used_ddval):
+            geom_check(self,
+                       missing,
+                       ddval_id=(self.model.ddval.ddval_id, used_ddval))
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['ddval_id'].append(self.ddval[self.ddval > 0])
@@ -706,7 +712,10 @@ class DLINK(VectorizedBaseCard):
         used_dict['desvar_id'].append(self.independent_desvars)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        used_desvars = np.union1d(self.dependent_desvar, self.independent_desvars)
+        geom_check(self,
+                   missing,
+                   desvar_id=(self.model.desvar.desvar_id, used_desvars))
 
     @property
     def idesvar(self) -> np.ndarray:
@@ -874,6 +883,7 @@ class DVGRID(VectorizedBaseCard):
         cid = self.model.coord.coord_id
         geom_check(self,
                    missing,
+                   desvar_id=(self.model.desvar.desvar_id, self.desvar_id),
                    node=(nid, self.node_id),
                    coord=(cid, self.coord_id))
 
@@ -1143,7 +1153,7 @@ class DRESP1(VectorizedBaseCard):
                 #print(card)
                 x = 1
             iatti[icard, :] = [atti0, atti1]  # TODO: change this to natti
-            atti1 = atti0
+            atti0 = atti1
 
         #if isinstance(attbi, int):
             #atti_type[icard] = 'i'
@@ -1302,6 +1312,9 @@ class DRESP1(VectorizedBaseCard):
         elem_response_types = {'STRESS', 'STRAIN', 'FORCE', 'ESE',
                                'CSTRESS', 'CSTRAIN', 'CFAILURE'}
         nid = self.model.grid.node_id
+        used_nodes: list[np.ndarray] = []
+        used_elems: list[np.ndarray] = []
+        missing_props: list[np.ndarray] = []
         for response_type, property_type, atti_type, (iatti0, iatti1) in zip(
                 self.response_type, self.property_type,
                 self.atti_type, self.iatti):
@@ -1310,15 +1323,33 @@ class DRESP1(VectorizedBaseCard):
             if atti_type != 'i':
                 continue
             atti = self.atti_int[iatti0:iatti1]
+            atti = atti[atti > 0]
+            if len(atti) == 0:
+                continue
             if response_type in node_response_types:
-                geom_check(self, missing, node=(nid, atti))
-            elif property_type == 'ELEM' or response_type in elem_response_types:
-                pass
+                used_nodes.append(atti)
+            elif property_type == 'ELEM' or (
+                    response_type in elem_response_types and property_type == ''):
+                used_elems.append(atti)
+            elif property_type and hasattr(self.model, property_type.lower()):
+                prop = getattr(self.model, property_type.lower())
+                if hasattr(prop, 'property_id'):
+                    sub_missing: dict[str, np.ndarray] = {}
+                    geom_check(self, sub_missing, property_id=(prop.property_id, atti))
+                    if 'property_id' in sub_missing:
+                        missing_props.append(sub_missing['property_id'])
             elif response_type in {'WEIGHT', 'VOLUME', 'EIGN', 'FREQ',
                                    'LAMA', 'CEIG', 'STABDER', 'FLUTTER',
                                    'DIVERG', 'TOTSE', 'COMP', 'COMPLIAN',
                                    'DWEIGHT', 'TRIM', 'ERP'}:
                 pass
+        if used_nodes:
+            geom_check(self, missing, node=(nid, np.hstack(used_nodes)))
+        if used_elems:
+            all_eids = stack_ids(self.model.element_cards, 'element_id')
+            geom_check(self, missing, element_id=(all_eids, np.hstack(used_elems)))
+        if missing_props:
+            missing['property_id'] = np.unique(np.hstack(missing_props))
 
     @property
     def max_id(self) -> int:
@@ -1765,6 +1796,12 @@ class DRESP2(VectorizedBaseCard):
     def geom_check(self, missing: dict[str, np.ndarray]):
         desvar_ids = np.unique(self.model.desvar.desvar_id)
         dresp_ids = np.unique(self.model.dresp_ids)
+        deqatn_ids = get_deqatn_ids(self.model)
+
+        used_desvars: list[np.ndarray] = []
+        used_dresps: list[np.ndarray] = []
+        used_nodes: list[np.ndarray] = []
+        used_dtable: list[np.ndarray] = []
 
         iparam_value = 0
         for iparam in self.iparam:
@@ -1775,25 +1812,33 @@ class DRESP2(VectorizedBaseCard):
             for param_type, nvalues in zip(param_types, nparam_values):
                 values = self.param_values[iparam_value:iparam_value + nvalues]
                 if param_type == 'DESVAR':
-                    if len(desvar_ids) and len(values):
-                        _inode, umissing = find_missing(desvar_ids, values.astype('int64'), 'desvars')
-                        if len(umissing):
-                            missing['desvar_id'] = umissing
+                    if len(values):
+                        used_desvars.append(values.astype('int64'))
                 elif param_type in ('DRESP1', 'DRESP2'):
-                    if len(dresp_ids) and len(values):
-                        _inode, umissing = find_missing(dresp_ids, values.astype('int64'), 'dresps')
-                        if len(umissing):
-                            missing['dresp_id'] = umissing
+                    if len(values):
+                        used_dresps.append(values.astype('int64'))
                 elif param_type == 'DNODE':
-                    nid = self.model.grid.node_id
                     node_ids = values[::2].astype('int64')
-                    if len(nid) and len(node_ids):
-                        geom_check(self, missing, node=(nid, node_ids))
+                    if len(node_ids):
+                        used_nodes.append(node_ids)
                 elif param_type == 'DTABLE':
-                    pass
+                    if len(values):
+                        used_dtable.append(values.astype(str))
                 else:  # pragma: no cover
                     raise NotImplementedError(param_type)
                 iparam_value += nvalues
+
+        used_deqatns = self.dequation_id[self.dequation_id > 0]
+        geom_check(
+            self,
+            missing,
+            deqatn_id=(deqatn_ids, used_deqatns) if len(used_deqatns) else None,
+            desvar_id=(desvar_ids, np.hstack(used_desvars)) if used_desvars else None,
+            dresp_id=(dresp_ids, np.hstack(used_dresps)) if used_dresps else None,
+            node=(self.model.grid.node_id, np.hstack(used_nodes)) if used_nodes else None,
+        )
+        if used_dtable:
+            check_dtable_labels(self.model, np.hstack(used_dtable), missing)
 
     @property
     def max_id(self) -> int:
@@ -1971,10 +2016,14 @@ class DCONSTR(VectorizedBaseCard):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         dresp_ids = np.unique(self.model.dresp_ids)
-        if len(dresp_ids) and len(self.dresp_id):
-            _inode, umissing = find_missing(dresp_ids, self.dresp_id, 'dresps')
-            if len(umissing):
-                missing['dresp_id'] = umissing
+        used_tables = np.hstack([self.lower_table, self.upper_table])
+        used_tables = used_tables[used_tables > 0]
+        geom_check(
+            self,
+            missing,
+            dresp_id=(dresp_ids, self.dresp_id),
+            tabled_id=(get_tabled_ids(self.model), used_tables) if len(used_tables) else None,
+        )
 
     @property
     def max_id(self) -> int:
@@ -2260,19 +2309,26 @@ class DVPREL1(VectorizedBaseCard):
         used_dict['property_id'].append(self.property_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        #ptype_to_pids = {}
+        missing_pids: list[np.ndarray] = []
         for ptype in np.unique(self.property_type):
             ptype_lower = ptype.lower()
             prop = getattr(self.model, ptype_lower)
             iptype = np.where(ptype == self.property_type)[0]
-            #ptype_to_pids[ptype] = self.property_id[iptype]
-
-            # TODO: add desvars
+            sub_missing: dict[str, np.ndarray] = {}
             geom_check(
                 self,
-                missing,
+                sub_missing,
                 property_id=(prop.property_id, self.property_id[iptype]),
             )
+            if 'property_id' in sub_missing:
+                missing_pids.append(sub_missing['property_id'])
+        if missing_pids:
+            missing['property_id'] = np.unique(np.hstack(missing_pids))
+        geom_check(
+            self,
+            missing,
+            desvar_id=(self.model.desvar.desvar_id, self.desvar_id),
+        )
 
     @property
     def idesvar(self) -> np.ndarray:
@@ -2572,20 +2628,28 @@ class DVPREL2(VectorizedBaseCard):
         used_dict['property_id'].append(self.property_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        #ptype_to_pids = {}
+        missing_pids: list[np.ndarray] = []
         for ptype in np.unique(self.property_type):
             ptype_lower = ptype.lower()
             prop = getattr(self.model, ptype_lower)
-
             iptype = np.where(ptype == self.property_type)[0]
-            #ptype_to_pids[ptype] = self.property_id[iptype]
-
-            # TODO: add desvars, dtable, deqatn
+            sub_missing: dict[str, np.ndarray] = {}
             geom_check(
                 self,
-                missing,
+                sub_missing,
                 property_id=(prop.property_id, self.property_id[iptype]),
             )
+            if 'property_id' in sub_missing:
+                missing_pids.append(sub_missing['property_id'])
+        if missing_pids:
+            missing['property_id'] = np.unique(np.hstack(missing_pids))
+        geom_check(
+            self,
+            missing,
+            desvar_id=(self.model.desvar.desvar_id, self.desvar_ids),
+            deqatn_id=(get_deqatn_ids(self.model), self.deqatn_id),
+        )
+        check_dtable_labels(self.model, self.labels, missing)
 
     @property
     def idesvar(self) -> np.ndarray:
@@ -2842,19 +2906,26 @@ class DVMREL1(VectorizedBaseCard):
         used_dict['material_id'].append(self.material_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        #ptype_to_pids = {}
+        missing_mids: list[np.ndarray] = []
         for mtype in np.unique(self.material_type):
             mtype_lower = mtype.lower()
             mat = getattr(self.model, mtype_lower)
             imtype = np.where(mtype == self.material_type)[0]
-            #ptype_to_pids[ptype] = self.property_id[iptype]
-
-            # TODO: add desvars
+            sub_missing: dict[str, np.ndarray] = {}
             geom_check(
                 self,
-                missing,
+                sub_missing,
                 material_id=(mat.material_id, self.material_id[imtype]),
             )
+            if 'material_id' in sub_missing:
+                missing_mids.append(sub_missing['material_id'])
+        if missing_mids:
+            missing['material_id'] = np.unique(np.hstack(missing_mids))
+        geom_check(
+            self,
+            missing,
+            desvar_id=(self.model.desvar.desvar_id, self.desvar_id),
+        )
 
     @property
     def idesvar(self) -> np.ndarray:
@@ -3154,19 +3225,28 @@ class DVMREL2(VectorizedBaseCard):
         used_dict['material_id'].append(self.material_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        #ptype_to_pids = {}
+        missing_mids: list[np.ndarray] = []
         for mtype in np.unique(self.material_type):
             mtype_lower = mtype.lower()
             mat = getattr(self.model, mtype_lower)
             imtype = np.where(mtype == self.material_type)[0]
-            #ptype_to_pids[ptype] = self.property_id[iptype]
-
-            # TODO: add desvars, dtable, deqatn
+            sub_missing: dict[str, np.ndarray] = {}
             geom_check(
                 self,
-                missing,
+                sub_missing,
                 material_id=(mat.material_id, self.material_id[imtype]),
             )
+            if 'material_id' in sub_missing:
+                missing_mids.append(sub_missing['material_id'])
+        if missing_mids:
+            missing['material_id'] = np.unique(np.hstack(missing_mids))
+        geom_check(
+            self,
+            missing,
+            desvar_id=(self.model.desvar.desvar_id, self.desvar_ids),
+            deqatn_id=(get_deqatn_ids(self.model), self.deqatn_id),
+        )
+        check_dtable_labels(self.model, self.labels, missing)
 
     @property
     def idesvar(self) -> np.ndarray:
@@ -3422,19 +3502,26 @@ class DVCREL1(VectorizedBaseCard):
         used_dict['element_id'].append(self.element_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        #ptype_to_pids = {}
+        missing_eids: list[np.ndarray] = []
         for etype in np.unique(self.element_type):
             etype_lower = etype.lower()
             elem = getattr(self.model, etype_lower)
             ietype = np.where(etype == self.element_type)[0]
-            #ptype_to_pids[ptype] = self.property_id[iptype]
-
-            # TODO: add desvars
+            sub_missing: dict[str, np.ndarray] = {}
             geom_check(
                 self,
-                missing,
+                sub_missing,
                 element_id=(elem.element_id, self.element_id[ietype]),
             )
+            if 'element_id' in sub_missing:
+                missing_eids.append(sub_missing['element_id'])
+        if missing_eids:
+            missing['element_id'] = np.unique(np.hstack(missing_eids))
+        geom_check(
+            self,
+            missing,
+            desvar_id=(self.model.desvar.desvar_id, self.desvar_id),
+        )
 
     @property
     def idesvar(self) -> np.ndarray:
@@ -3723,19 +3810,28 @@ class DVCREL2(VectorizedBaseCard):
         opt.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        #ptype_to_pids = {}
+        missing_eids: list[np.ndarray] = []
         for etype in np.unique(self.element_type):
             etype_lower = etype.lower()
             elem = getattr(self.model, etype_lower)
             ietype = np.where(etype == self.element_type)[0]
-            #ptype_to_pids[ptype] = self.property_id[iptype]
-
-            # TODO: add desvars, dtable, deqatn
+            sub_missing: dict[str, np.ndarray] = {}
             geom_check(
                 self,
-                missing,
+                sub_missing,
                 element_id=(elem.element_id, self.element_id[ietype]),
             )
+            if 'element_id' in sub_missing:
+                missing_eids.append(sub_missing['element_id'])
+        if missing_eids:
+            missing['element_id'] = np.unique(np.hstack(missing_eids))
+        geom_check(
+            self,
+            missing,
+            desvar_id=(self.model.desvar.desvar_id, self.desvar_ids),
+            deqatn_id=(get_deqatn_ids(self.model), self.deqatn_id),
+        )
+        check_dtable_labels(self.model, self.labels, missing)
 
     @property
     def idesvar(self) -> np.ndarray:

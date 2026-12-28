@@ -353,6 +353,17 @@ class ComplexShearArray(OES_Object):
         from struct import Struct
         from pyNastran.op2.writer.utils import fdtype_from_data
         write_caller(op2_ascii, self, 'write_op2')
+
+        if self.is_op2_sort2:
+            fdtype = np.dtype('float32') if size == 4 else np.dtype('<f8')
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1] = self.data[:, :, 0].real
+            sort2_data[:, :, 2] = self.data[:, :, 0].imag
+            sort2_data[:, :, 3] = self.data[:, :, 1].real
+            sort2_data[:, :, 4] = self.data[:, :, 1].imag
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
+
         if not self.is_sort1:  # pragma: no cover
             raise NotImplementedError('SORT2')
 

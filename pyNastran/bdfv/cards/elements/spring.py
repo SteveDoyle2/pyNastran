@@ -17,7 +17,9 @@ from pyNastran.bdfv.cards.base_card import (
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
-    get_print_card_size)
+    get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.utils import hstack_msg
 if TYPE_CHECKING:  # pragma: no cover
@@ -143,9 +145,34 @@ class CELAS1(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            # Line 1: 'CELAS1* '(8)+eid(16)+pid(16)+g1(16)+c1(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+g2(16)+c2(16)+'\n'(1) = 41 -> 114
+            line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CELAS1*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 113] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0], default=0)
+                lb[:, 56:72] = array_int_16_ascii(self.components[i0:i1, 0], default=0)
+                lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                lb[:, 97:113] = array_int_16_ascii(self.components[i0:i1, 1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
             return
 
         element_id = array_str(self.element_id, size=size)
@@ -162,21 +189,28 @@ class CELAS1(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         if self.max_id >= 100_000_000:
             self.write_file(bdf_file, size=16, write_card_header=write_card_header)
             return
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8).tolist()
-        pids = np.char.rjust(array_str(self.property_id, size=8), 8).tolist()
-        nodes_ = np.char.rjust(array_default_int(self.nodes, default=0, size=8), 8)
-        comps_ = np.char.rjust(array_default_int(self.components, default=0, size=8), 8)
-        g1s = nodes_[:, 0].tolist()
-        c1s = comps_[:, 0].tolist()
-        g2s = nodes_[:, 1].tolist()
-        c2s = comps_[:, 1].tolist()
-        lines = [f'CELAS1  {eid}{pid}{g1}{c1}{g2}{c2}'.rstrip() + '\n'
-                 for eid, pid, g1, c1, g2, c2
-                 in zip(eids, pids, g1s, c1s, g2s, c2s)]
-        bdf_file.write(''.join(lines))
+        chunk = 65_536
+        # 'CELAS1  '(8)+eid(8)+pid(8)+g1(8)+c1(8)+g2(8)+c2(8)+'\n'(1) = 57
+        line_buf = np.full((min(n, chunk), 57), 32, dtype=np.uint8)
+        line_buf[:, 0:6] = np.frombuffer(b'CELAS1', dtype=np.uint8)
+        line_buf[:, 56] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            lb[:, 24:32] = array_int_8_ascii(self.nodes[i0:i1, 0], default=0)
+            lb[:, 32:40] = array_int_8_ascii(self.components[i0:i1, 0], default=0)
+            lb[:, 40:48] = array_int_8_ascii(self.nodes[i0:i1, 1], default=0)
+            lb[:, 48:56] = array_int_8_ascii(self.components[i0:i1, 1], default=0)
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     @property
     def allowed_properties(self):
@@ -325,9 +359,46 @@ class CELAS2(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            no_ge_s = bool(np.all(self.ge == 0.) and np.all(self.s == 0.))
+            # Line 1: 'CELAS2* '(8)+eid(16)+k(16)+g1(16)+c1(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+g2(16)+c2(16)[+ge(16)+s(16)]+'\n'(1) = 41 or 73
+            width = 114 if no_ge_s else 146
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CELAS2*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_float_16_ascii(self.k[i0:i1], is_double=is_double)
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0], default=0)
+                lb[:, 56:72] = array_int_16_ascii(self.components[i0:i1, 0], default=0)
+                lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                lb[:, 97:113] = array_int_16_ascii(self.components[i0:i1, 1], default=0)
+                if not no_ge_s:
+                    lb[:, 113:145] = 32
+                    gec = self.ge[i0:i1]
+                    genz = gec != 0.0
+                    if np.any(genz):
+                        lb[genz, 113:129] = array_float_16_ascii(gec[genz], is_double=is_double)
+                    sc = self.s[i0:i1]
+                    snz = sc != 0.0
+                    if np.any(snz):
+                        lb[snz, 129:145] = array_float_16_ascii(sc[snz], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
             return
 
         element_id = array_str(self.element_id, size=size)
@@ -347,38 +418,39 @@ class CELAS2(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         if self.max_id >= 100_000_000:
             self.write_file(bdf_file, size=16, write_card_header=write_card_header)
             return
-        has_ge_or_s = np.any(self.ge != 0.) or np.any(self.s != 0.)
-        if has_ge_or_s:
-            # per-element fallback for trailing blank trimming
-            from pyNastran.bdf.field_writer_8 import print_card_8
-            element_id = array_str(self.element_id, size=8)
-            nodes_ = array_default_int(self.nodes, default=0, size=8)
-            components_ = array_default_int(self.components, default=0, size=8)
-            ks = array_float(self.k, size=8, is_double=False)
-            ges = array_default_float(self.ge, size=8, is_double=False)
-            ss = array_default_float(self.s, size=8, is_double=False)
-            for eid, k, nodes, components, ge, s in zip(element_id, ks,
-                                                        nodes_, components_, ges, ss):
-                list_fields = ['CELAS2', eid, k,
-                               nodes[0], components[0],
-                               nodes[1], components[1], ge, s]
-                bdf_file.write(print_card_8(list_fields))
-            return
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8).tolist()
-        ks = np.char.rjust(array_float(self.k, size=8, is_double=False), 8).tolist()
-        nodes_ = np.char.rjust(array_default_int(self.nodes, default=0, size=8), 8)
-        comps_ = np.char.rjust(array_default_int(self.components, default=0, size=8), 8)
-        g1s = nodes_[:, 0].tolist()
-        c1s = comps_[:, 0].tolist()
-        g2s = nodes_[:, 1].tolist()
-        c2s = comps_[:, 1].tolist()
-        lines = [f'CELAS2  {eid}{k}{g1}{c1}{g2}{c2}'.rstrip() + '\n'
-                 for eid, k, g1, c1, g2, c2
-                 in zip(eids, ks, g1s, c1s, g2s, c2s)]
-        bdf_file.write(''.join(lines))
+        chunk = 65_536
+        no_ge_s = bool(np.all(self.ge == 0.) and np.all(self.s == 0.))
+        width = 57 if no_ge_s else 73
+        line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+        line_buf[:, 0:6] = np.frombuffer(b'CELAS2', dtype=np.uint8)
+        line_buf[:, width - 1] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:24] = array_float_8_ascii(self.k[i0:i1])
+            lb[:, 24:32] = array_int_8_ascii(self.nodes[i0:i1, 0], default=0)
+            lb[:, 32:40] = array_int_8_ascii(self.components[i0:i1, 0], default=0)
+            lb[:, 40:48] = array_int_8_ascii(self.nodes[i0:i1, 1], default=0)
+            lb[:, 48:56] = array_int_8_ascii(self.components[i0:i1, 1], default=0)
+            if not no_ge_s:
+                lb[:, 56:72] = 32
+                gec = self.ge[i0:i1]
+                genz = gec != 0.0
+                if np.any(genz):
+                    lb[genz, 56:64] = array_float_8_ascii(gec[genz])
+                sc = self.s[i0:i1]
+                snz = sc != 0.0
+                if np.any(snz):
+                    lb[snz, 64:72] = array_float_8_ascii(sc[snz])
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
 
 class CELAS3(Element):
@@ -734,7 +806,63 @@ class PELAS(Property):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
+        no_ge_s = bool(np.all(self.ge == 0.) and np.all(self.s == 0.))
+        if size == 8:
+            width = 25 if no_ge_s else 41
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'PELAS', dtype=np.uint8)
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 16:24] = array_float_8_ascii(self.k[i0:i1])
+                if not no_ge_s:
+                    lb[:, 24:40] = 32
+                    gec = self.ge[i0:i1]
+                    genz = gec != 0.0
+                    if np.any(genz):
+                        lb[genz, 24:32] = array_float_8_ascii(gec[genz])
+                    sc = self.s[i0:i1]
+                    snz = sc != 0.0
+                    if np.any(snz):
+                        lb[snz, 32:40] = array_float_8_ascii(sc[snz])
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+        if size == 16:
+            # Line 1: 'PELAS*  '(8)+pid(16)+k(16)[+ge(16)+s(16)]+'\n'(1) = 41 or 73
+            # Line 2: '*\n' (2) -> 43 or 75
+            w1 = 41 if no_ge_s else 73
+            width = w1 + 2
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'PELAS*', dtype=np.uint8)
+            line_buf[:, w1 - 1] = 10
+            line_buf[:, w1] = 42  # '*'
+            line_buf[:, w1 + 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 24:40] = array_float_16_ascii(self.k[i0:i1], is_double=is_double)
+                if not no_ge_s:
+                    lb[:, 40:72] = 32
+                    gec = self.ge[i0:i1]
+                    genz = gec != 0.0
+                    if np.any(genz):
+                        lb[genz, 40:56] = array_float_16_ascii(gec[genz], is_double=is_double)
+                    sc = self.s[i0:i1]
+                    snz = sc != 0.0
+                    if np.any(snz):
+                        lb[snz, 56:72] = array_float_16_ascii(sc[snz], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         property_id = array_str(self.property_id, size=size)
         ks = array_float(self.k, size=size, is_double=False)

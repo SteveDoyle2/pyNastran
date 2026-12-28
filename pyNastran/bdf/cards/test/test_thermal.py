@@ -202,6 +202,12 @@ class TestThermal(unittest.TestCase):
         emissivity = 0.8
         radm = model.add_radm(radmid, absorb, emissivity, comment='radm')
         radm.raw_fields()
+        radm.emissivity = 0.75
+        assert radm.emissivity == [0.75]
+        assert radm.raw_fields() == ['RADM', 42, 0.2, 0.75]
+        assert radm.repr_fields() == ['RADM', 42, 0.2, 0.75]
+        radm.validate()
+        radm.emissivity = 0.8
 
         famb = 100.
         nodamb = 33

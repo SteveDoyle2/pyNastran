@@ -361,7 +361,8 @@ class ComplexSolidArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1:
+        is_op2_sort2 = self.is_op2_sort2
+        if itable == -1 and not is_op2_sort2:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
@@ -392,7 +393,7 @@ class ComplexSolidArray(OES_Object):
         eids_device_nelements = eids[::nnodes_centroid] * 10 + self.device_code
         assert len(eids_device_nelements) == nelements, f'neids_device={len(eids_device_nelements)}; nelements={nelements}'
 
-        if not self.is_sort1:
+        if not self.is_sort1 and not is_op2_sort2:
             raise NotImplementedError('SORT2')
         # struct1 = struct_size(endian + b'2i 4s 2i 12f', size)
         # struct2 = struct_size(endian + b'i 12f', size)
@@ -446,24 +447,26 @@ class ComplexSolidArray(OES_Object):
                       ints_as_float64(nodes)).reshape(nelements_nodes, 1)
         #data_out[:, 4] = nodes_view.reshape(nelements_nodes, 1)
 
+        sort2_data = np.empty((self.ntimes, nelements, data_out.shape[1]), dtype=fdtype) if is_op2_sort2 else None
         # unused_msg_temp, nnodes = get_f06_header(self, is_mag_phase, is_sort1=True)
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+            if not is_op2_sort2:
+                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
-            # record 4
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4 * ntotal]
-            if size == 4:
-                op2_file.write(pack('%ii' % len(header), *header))
-            else:
-                op2_file.write(pack_table4_header(itable, ntotal, size))
-            op2_ascii.write('r4 [4, 0, 4]\n')
-            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+                # record 4
+                itable -= 1
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                if size == 4:
+                    op2_file.write(pack('%ii' % len(header), *header))
+                else:
+                    op2_file.write(pack_table4_header(itable, ntotal, size))
+                op2_ascii.write('r4 [4, 0, 4]\n')
+                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             #print(len(eids2), self.num_wide)
             #(eid_device, cid, ctype, nodef) = out
@@ -483,6 +486,9 @@ class ComplexSolidArray(OES_Object):
             # switch datai to element format and put it in the output buffer
             data_out[:, 4:] = datai2.reshape(nelements, 13*nnodes_centroid)
             assert data_out.size == ntotal, (data_out.shape, data_out.size, ntotal)
+            if is_op2_sort2:
+                sort2_data[itime] = data_out
+                continue
             op2_file.write(data_out)
 
             itable -= 1
@@ -490,6 +496,9 @@ class ComplexSolidArray(OES_Object):
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
+        if is_op2_sort2:
+            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                       self.element_cid[:, 0], sort2_data, size=size)
         return itable
 
 

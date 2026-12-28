@@ -1714,8 +1714,9 @@ class RealGridPointForcesArray(GridPointForces):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            # size=8: 2q 16s 6d with an interlaced element name
-            struct1 = Struct(endian + (b'2i 8s 6f' if size == 4 else b'2q 16s 6d'))
+            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+            idtype = np.dtype(f'{endian_str}i{size}')
+            fdtype = np.dtype(f'{endian_str}f{size}')
         else:
             raise NotImplementedError('SORT2')
 
@@ -1728,18 +1729,11 @@ class RealGridPointForcesArray(GridPointForces):
 
             nrows = self._ntotals[itime]
 
-            t1 = self.data[itime, :nrows, 0]
-            t2 = self.data[itime, :nrows, 1]
-            t3 = self.data[itime, :nrows, 2]
-            r1 = self.data[itime, :nrows, 3]
-            r2 = self.data[itime, :nrows, 4]
-            r3 = self.data[itime, :nrows, 5]
-
             nids = self.node_element[itime, :nrows, 0]
             eids = self.node_element[itime, :nrows, 1]
             enames = self.element_names[itime, :nrows]
 
-            nids_device = nids * 10 + self.device_code
+            nids_device = nids.astype(idtype) * 10 + self.device_code
             assert nids.min() > 0, nids.min()
             nnodes = len(nids)
 
@@ -1757,28 +1751,17 @@ class RealGridPointForcesArray(GridPointForces):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            #zero = ' '
-            #print(self._ntotals)
             assert len(eids) == len(nids)
             assert len(enames) == len(nids), 'enames=%s nnids=%s' % (len(enames), len(nids))
-            assert len(t1) == len(nids)
-            assert len(t2) == len(nids)
-            assert len(t3) == len(nids)
-            assert len(r1) == len(nids)
-            assert len(r2) == len(nids)
             assert len(nids) <= nrows, 'len(nids)=%s nrows=%s' % (len(nids), nrows)
 
-            for (i, nid, eid, ename, t1i, t2i, t3i, r1i, r2i, r3i) in zip(
-                 range(nrows), nids_device, eids, enames, t1, t2, t3, r1, r2, r3):
-
-                #print(nid, eid, ename, t1i)
-                ename_bytes = ename.encode('ascii')
-                if size == 8:
-                    ename_bytes = interlace_bytes(b'%-8s' % ename_bytes)
-                data = [nid, eid, ename_bytes, t1i, t2i, t3i, r1i, r2i, r3i]
-                #print('  nid=%s eid=%s data=%s' % (nid, eid, str(data[2:])))
-                op2_ascii.write('  nid=%-3s eid=%-3s data=%s\n' % (nid, eid, str(data[2:])))
-                op2_file.write(struct1.pack(*data))
+            record = np.empty((nnodes, 10), dtype=idtype)
+            recordf = record.view(fdtype)
+            record[:, 0] = nids_device
+            record[:, 1] = eids
+            record.view(np.uint8).reshape(nnodes, 10 * size)[:, 2 * size:4 * size] = _pack_element_names(enames, size)
+            recordf[:, 4:10] = self.data[itime, :nrows, :6]
+            op2_file.write(record.tobytes())
 
             itable -= 1
             header = [size * ntotal,]
@@ -2432,8 +2415,9 @@ class ComplexGridPointForcesArray(GridPointForces):
         #print('ntotal=%s' % (ntotal))
 
         if self.is_sort1:
-            # size=8: 2q 16s 12d with an interlaced element name
-            struct1 = Struct(endian + (b'2i 8s 12f' if size == 4 else b'2q 16s 12d'))
+            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+            idtype = np.dtype(f'{endian_str}i{size}')
+            fdtype = np.dtype(f'{endian_str}f{size}')
         else:
             raise NotImplementedError('SORT2')
 
@@ -2449,14 +2433,7 @@ class ComplexGridPointForcesArray(GridPointForces):
             eids = self.node_element[itime, inids, 1]
             enames = self.element_names[itime, inids]
 
-            t1 = self.data[itime, inids, 0]
-            t2 = self.data[itime, inids, 1]
-            t3 = self.data[itime, inids, 2]
-            r1 = self.data[itime, inids, 3]
-            r2 = self.data[itime, inids, 4]
-            r3 = self.data[itime, inids, 5]
-
-            nids_device = nids * 10 + self.device_code
+            nids_device = nids.astype(idtype) * 10 + self.device_code
             assert nids.min() > 0, nids.min()
             nnodes = len(nids)
             nrows = self._ntotals[itime]
@@ -2475,31 +2452,20 @@ class ComplexGridPointForcesArray(GridPointForces):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            #zero = ' '
-            #print(self._ntotals)
             assert len(eids) == len(nids)
             assert len(enames) == len(nids), 'enames=%s nnids=%s' % (len(enames), len(nids))
-            assert len(t1) == len(nids)
-            # assert len(t2) == len(nids)
-            # assert len(t3) == len(nids)
-            # assert len(r1) == len(nids)
-            # assert len(r2) == len(nids)
             assert len(nids) <= nrows, 'len(nids)=%s nrows=%s' % (len(nids), nrows)
+            assert num_wide == 16, num_wide
 
-            for (i, nid, eid, ename, t1i, t2i, t3i, r1i, r2i, r3i) in zip(
-                 range(nrows), nids_device, eids, enames, t1, t2, t3, r1, r2, r3):
-
-                #print(nid, eid, ename, t1i)
-                ename_bytes = ename.encode('ascii')
-                if size == 8:
-                    ename_bytes = interlace_bytes(b'%-8s' % ename_bytes)
-                data = [nid, eid, ename_bytes,
-                        t1i.real, t2i.real, t3i.real, r1i.real, r2i.real, r3i.real,
-                        t1i.imag, t2i.imag, t3i.imag, r1i.imag, r2i.imag, r3i.imag]
-                #print('  nid=%s eid=%s data=%s' % (nid, eid, str(data[2:])))
-                op2_ascii.write('  nid=%-3s eid=%-3s data=%s\n' % (nid, eid, str(data[2:])))
-                op2_file.write(struct1.pack(*data))
-                assert len(data) + 1 == num_wide
+            record = np.empty((nnodes, 16), dtype=idtype)
+            recordf = record.view(fdtype)
+            record[:, 0] = nids_device
+            record[:, 1] = eids
+            record.view(np.uint8).reshape(nnodes, 16 * size)[:, 2 * size:4 * size] = _pack_element_names(enames, size)
+            data_i = self.data[itime, inids, :6]
+            recordf[:, 4:10] = data_i.real
+            recordf[:, 10:16] = data_i.imag
+            op2_file.write(record.tobytes())
 
             itable -= 1
             header = [size * ntotal,]
@@ -2507,6 +2473,21 @@ class ComplexGridPointForcesArray(GridPointForces):
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
+
+def _pack_element_names(enames: np.ndarray, size: int) -> np.ndarray:
+    """Packs (n,) ASCII element names into (n, 8) uint8 (size=4) or (n, 16) NX-interlaced uint8 (size=8)."""
+    n = len(enames)
+    if enames.dtype.kind in ('U', 'S'):
+        raw8 = np.char.ljust(enames, 8).astype('S8')
+    else:
+        raw8 = np.array([b'%-8s' % str(e).encode('ascii') for e in enames], dtype='S8')
+    u8 = np.ascontiguousarray(raw8).view(np.uint8).reshape(n, 8)
+    if size == 4:
+        return u8
+    out = np.full((n, 16), ord(' '), dtype=np.uint8)
+    out[:, 0:4] = u8[:, 0:4]
+    out[:, 8:12] = u8[:, 4:8]
+    return out
 
 def _get_nid_cd_from_nid_cp_cd(nid_cd: np.ndarray) -> np.ndarray:
     if nid_cd.shape[1] == 3:

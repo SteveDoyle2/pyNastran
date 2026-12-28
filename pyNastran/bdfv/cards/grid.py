@@ -19,7 +19,8 @@ from pyNastran.bdf.bdf_interface.assign_type_force import (
 
 #from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, array_float, array_default_int, array_int_8_ascii)
+    array_str, array_float, array_default_int, array_int_8_ascii,
+    array_int_16_ascii, array_float_16_ascii)
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check, sort_duplicates, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import get_print_card_size, update_field_size
@@ -289,7 +290,7 @@ class GRDSET(BaseCard):
         ps = set_blank_if_default(self.ps, 0)
         seid = set_blank_if_default(self.SEid(), 0)
         list_fields = ['GRDSET', None, cp, None, None, None, cd, ps, seid]
-        return print_card_8(list_fields)
+        return self.comment + print_card_8(list_fields)
 
 
 class GRID(VectorizedBaseCard):
@@ -652,7 +653,7 @@ class GRID(VectorizedBaseCard):
         if np.any(np.isnan(self.xyz)):
             raise RuntimeError('nans found')
 
-        if not has_comments:
+        if not has_comments or self._is_writing_comments:
             chunk = 65_536
             width = 49 if is_basic else (57 if extra_basic else 73)
             line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
@@ -959,7 +960,11 @@ class POINT(VectorizedBaseCard):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.point_id) > 0:
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+            ifile = np.hstack([self.ifile, ifile])
+            point_id = np.hstack([self.point_id, point_id])
+            cp = np.hstack([self.cp, cp])
+            xyz = np.vstack([self.xyz, xyz])
+            _xyz_cid0 = np.vstack([self._xyz_cid0, _xyz_cid0])
         save_ifile_comment(self, ifile, comment)
         self.point_id = point_id
         self.cp = cp
@@ -1027,37 +1032,37 @@ def _write_grid_large(grid: GRID, bdf_file: TextIOLike,
                       is_double: bool=False,
                       write_card_header: bool=False) -> None:
     coord_basic, extra_basic, is_basic = grid._write_flags()
-    node_id = array_str(grid.node_id, size=16)
-    xyzs = array_float(grid.xyz, size=16, is_double=is_double)
-    if is_basic:
-        for nid, xyz in zip_longest(node_id, xyzs):
-            comment = grid.comment.get(nid, '')
-            msg = ('GRID*   %16s                %16s%16s\n'
-                   '*       %16s\n' % (
-                       nid, xyz[0], xyz[1], xyz[2]))
-            bdf_file.write(comment)
-            bdf_file.write(msg)
-    elif extra_basic: # cp=cd != 0, but seid=ps=0
-        cps = array_default_int(grid.cp, size=16, default=0)
-        cds = array_default_int(grid.cd, size=16, default=0)
-        for nid, cp, cd, xyz in zip_longest(node_id, cps, cds, xyzs):
-            comment = grid.comment.get(nid, '')
-            msg = ('GRID*   %16s%16s%16s%16s\n'
-                   '*       %16s%16s\n' % (
-                       nid, cp, xyz[0], xyz[1], xyz[2], cd))
-            bdf_file.write(comment)
-            bdf_file.write(msg)
-    else:
-        # seid=ps != 0
-        cps = array_default_int(grid.cp, size=16, default=0)
-        cds = array_default_int(grid.cd, size=16, default=0)
-        pss = array_default_int(grid.ps, size=16, default=0)
-        seids = array_default_int(grid.seid, size=16, default=0)
-        for nid, cp, cd, xyz, ps, seid in zip_longest(node_id, cps, cds, xyzs, pss, seids):
-            comment = grid.comment.get(nid, '')
-            msg = ('GRID*   %16s%16s%16s%16s\n'
-                   '*       %16s%16s%16s%16s\n' % (
-                       nid, cp, xyz[0], xyz[1], xyz[2], cd, ps, seid))
-            bdf_file.write(comment)
-            bdf_file.write(msg)
+    n = len(grid.node_id)
+    if n == 0:
+        return
+    if np.any(np.isnan(grid.xyz)):
+        raise RuntimeError('nans found')
+
+    # Vectorized ASCII buffer path (comments are handled by _write_file_with_comments)
+    chunk = 65_536
+    # Line 1: 'GRID*   '(8) + nid(16) + cp(16) + x(16) + y(16) + '\n'(1) = 73
+    # Line 2: '*       '(8) + z(16) + [cd(16) [+ ps(16) + seid(16)]] + '\n'(1)
+    width = 98 if is_basic else (114 if extra_basic else 146)
+    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+    line_buf[:, 0:5] = np.frombuffer(b'GRID*', dtype=np.uint8)
+    line_buf[:, 72] = 10  # '\n'
+    line_buf[:, 73] = 42  # '*'
+    line_buf[:, width - 1] = 10  # '\n'
+
+    for i0 in range(0, n, chunk):
+        i1 = min(i0 + chunk, n)
+        m = i1 - i0
+        lb = line_buf[:m]
+        lb[:, 8:24] = array_int_16_ascii(grid.node_id[i0:i1])
+        xyz_ascii = array_float_16_ascii(grid.xyz[i0:i1], is_double=is_double, nan_check=False)
+        lb[:, 40:56] = xyz_ascii[:, 0, :]
+        lb[:, 56:72] = xyz_ascii[:, 1, :]
+        lb[:, 81:97] = xyz_ascii[:, 2, :]
+        if not is_basic:
+            lb[:, 24:40] = array_int_16_ascii(grid.cp[i0:i1], default=0)
+            lb[:, 97:113] = array_int_16_ascii(grid.cd[i0:i1], default=0)
+            if not extra_basic:
+                lb[:, 113:129] = array_int_16_ascii(grid.ps[i0:i1], default=0)
+                lb[:, 129:145] = array_int_16_ascii(grid.seid[i0:i1], default=0)
+        bdf_file.write(lb.tobytes().decode('ascii'))
     return

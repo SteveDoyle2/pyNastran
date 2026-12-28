@@ -4,8 +4,8 @@ from struct import Struct, pack
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -549,75 +549,69 @@ class ComplexBeamArray(OES_Object):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
+        is_op2_sort2 = self.is_op2_sort2
+        if not (self.is_sort1 or is_op2_sort2):
+            raise NotImplementedError('SORT2')
+
+        eids = self.element_node[:, 0]
+        nids = self.element_node[:, 1]
+        n_rows = len(eids)
+
+        # Identify contiguous element blocks (preserving record order) and map
+        # each active station into its 0..10 OP2 station slot.
+        change = np.empty(n_rows, dtype=bool)
+        change[0] = True
+        change[1:] = eids[1:] != eids[:-1]
+        starts = np.flatnonzero(change)
+        element_ids = eids[starts]
+        nelements = len(element_ids)
+
+        ends = np.empty(nelements, dtype=np.intp)
+        ends[:-1] = starts[1:]
+        ends[-1] = n_rows
+        counts = ends - starts
+        assert counts.max() <= 11, f'CBEAM has >11 stations per element: max={counts.max()}'
+
+        elem_idx = np.repeat(np.arange(nelements, dtype=np.intp), counts)
+        local_idx = np.arange(n_rows, dtype=np.intp) - np.repeat(starts, counts)
+        counts_per_row = np.repeat(counts, counts)
+        slot_idx = local_idx.copy()
+        # End-B station (last row of an element with nid > 0) always occupies slot 10
+        is_end_b = (local_idx > 0) & (local_idx == counts_per_row - 1) & (nids > 0)
+        slot_idx[is_end_b] = 10
+
+        ntotali = self.num_wide
+        assert ntotali == 111, ntotali
+        ntotal = ntotali * nelements
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        nids_floats = view_ints_as_fdtype(np.ascontiguousarray(nids), fdtype, size)
+
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        op2_ascii.write(f'nelements={nelements:d}\n')
+
+        if is_op2_sort2:
+            stations = np.zeros((self.ntimes, nelements, 11, 10), dtype=fdtype)
+            stations[:, elem_idx, slot_idx, 0] = nids_floats
+            stations[:, elem_idx, slot_idx, 1] = self.sd.real
+            stations[:, elem_idx, slot_idx, 2:6] = self.data.real
+            stations[:, elem_idx, slot_idx, 6:10] = self.data.imag
+            sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype)
+            sort2_data[:, :, 1:] = stations.reshape(self.ntimes, nelements, 110)
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     element_ids, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
-        eids = self.element_node[:, 0]
-        nids = self.element_node[:, 1]
-        #long_form = False
-        #if nids.min() == 0:
-            #long_form = True
+        eids_device = element_ids * 10 + self.device_code
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
 
-        eids_device = eids * 10 + self.device_code
-        ueids = np.unique(eids)
-        #ieid = np.searchsorted(eids, ueids)
-        # table 4 info
-        #ntimes = self.data.shape[0]
-        #nnodes = self.data.shape[1]
-        nelements = len(ueids)
-
-        # 21 = 1 node, 3 principal, 6 components, 9 vectors, 2 p/ovm
-        #ntotal = ((nnodes * 21) + 1) + (nelements * 4)
-
-        ntotali = self.num_wide
-        ntotal = ntotali * nelements
-
-        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
-
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'2i 9f', size)
-            struct2 = struct_size(endian + b'i 9f', size)
-        else:
-            raise NotImplementedError('SORT2')
-
-        op2_ascii.write(f'nelements={nelements:d}\n')
-
-        eids = self.element_node[:, 0]
-        nids = self.element_node[:, 1]
-        ueids = np.unique(eids)
-        neids = len(eids)
-
-        #print('eids', eids)
-        #print('nids', nids)
-        #print('sd', self.sd)
-        # C:\MSC.Software\msc_nastran_runs\cc145.op2
-        #inid  0        2  3    4
-        #eids [201 201 201 202 202]
-        #nids [60000     0 60001 60001 60002]
-        #sd [0.  0.5 1.  0.  1. ]
-        i_sd_zero = np.searchsorted(eids, ueids, side='left')  # first location of x/xb=0.0 (sd)
-        i_sd_one = np.searchsorted(eids, ueids, side='right')  # location of x/xb=1.0 (sd)
-
-        #print('i_sd_zero', i_sd_zero)
-        #print('i_sd_one', i_sd_one)
-        #i_sd_zero [0 3]
-        #i_sd_one [3 5]
-
-        # we want to make the union [0, 3] between i_sd_zero and i_sd_one
-        # but that [5] index is bad (it's the length of the array); so let's get rid of it
-
-        i_sd_one -= 1
-        #print('i_sd_one', i_sd_one)
-        inid = np.union1d(i_sd_zero, i_sd_one)  # the indices of nid 1/2
-
-        #print('inid', inid)
-        #inid [0 2 3]
-
-        is_nid = np.zeros(neids, dtype='bool')
-        i_sd_zero_all = np.zeros(neids, dtype='bool')
-        is_nid[inid] = 1
-        i_sd_zero_all[i_sd_zero] = 1
+        data_out = np.zeros((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = eid_device_floats
+        stations = np.zeros((nelements, 11, 10), dtype=fdtype)
+        stations[elem_idx, slot_idx, 0] = nids_floats
+        stations[elem_idx, slot_idx, 1] = self.sd.real
 
         for itime in range(self.ntimes):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
@@ -637,68 +631,12 @@ class ComplexBeamArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            sxc = self.data[itime, :, 0]
-            sxd = self.data[itime, :, 1]
-            sxe = self.data[itime, :, 2]
-            sxf = self.data[itime, :, 3]
-            #[sxc, sxd, sxe, sxf]
-
-            nwide = 0
-            icount = 0
-            ielement = 0
-            #print('eids_device =', eids_device)
-            for eid, nid, i_sd_zeroi, is_nidi, sd, sxc, sxd, sxe, sxf in zip(eids, nids, i_sd_zero_all, is_nid, self.sd, sxc, sxd, sxe, sxf):
-                if icount == 0:
-                    # write eid and node 1
-                    # xxb = 0.0
-                    eid_device = eids_device[ielement]
-                    nid = nids[ielement]
-                    data = [eid_device, nid, sd.real,
-                            sxc.real, sxd.real, sxe.real, sxf.real,
-                            sxc.imag, sxd.imag, sxe.imag, sxf.imag,] # 10
-                    #print(data)
-                    op2_file.write(struct1.pack(*data))
-                    ielement += 1
-                    icount = 1
-                elif nid > 0 and icount > 0:
-                    # final line (sd=1.0)
-                    #
-                    # 11 total nodes, with 1, 11 getting an nid; the other 9 being
-                    # xxb sections
-                    data = [0, 0.,
-                            0., 0., 0., 0.,
-                            0., 0., 0., 0.,]
-                    #print('***adding %s\n' % (10-icount))
-                    for unused_i in range(10 - icount):
-                        op2_file.write(struct2.pack(*data))
-                        nwide += len(data)
-
-                    eid_device2 = eids_device[ielement]
-                    assert eid_device == eid_device2
-                    nid = nids[ielement]
-                    data = [nid, sd.real,
-                            sxc.real, sxd.real, sxe.real, sxf.real,
-                            sxc.imag, sxd.imag, sxe.imag, sxf.imag,] # 10
-                    #print(data)
-                    op2_file.write(struct2.pack(*data))
-                    ielement += 1
-                    icount = 0
-                else:
-                    # intermediate stations
-                    data = [0, sd.real,
-                            sxc.real, sxd.real, sxe.real, sxf.real,
-                            sxc.imag, sxd.imag, sxe.imag, sxf.imag,]  # 10
-                    #print(data)
-                    op2_file.write(struct2.pack(*data))
-                    #raise RuntimeError(f'CBEAM OES op2 writer; nid={nid} icount={icount}')
-                    #op2_file.write(struct2.pack(*data))
-                    ielement += 1
-                    icount += 1
-
-                op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, op2_stringify(data)))
-                nwide += len(data)
-
-            assert ntotal == nwide, 'ntotal=%s nwide=%s' % (ntotal, nwide)
+            datai = self.data[itime, :, :]
+            stations[elem_idx, slot_idx, 2:6] = datai.real
+            stations[elem_idx, slot_idx, 6:10] = datai.imag
+            data_out[:, 1:] = stations.reshape(nelements, 110)
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

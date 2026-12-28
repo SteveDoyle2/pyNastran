@@ -7,7 +7,8 @@ from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    struct_size, pack_table4_header, view_ints_as_fdtype, strings_as_float64, FDTYPE8)
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -475,6 +476,74 @@ class ComplexPlateVMArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            nnodes = self.nnodes_per_element
+            eids = self.element_node[:, 0]
+            ntimes = self.ntimes
+            fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+            if nnodes == 1:
+                element_ids = eids[::2]
+                nelements = len(element_ids)
+                sort2_data = np.empty((ntimes, nelements, self.num_wide), dtype=fdtype)
+                fds = self.fiber_distance.reshape(nelements, 2)
+                oxx = self.data[:, :, 0].reshape(ntimes, nelements, 2)
+                oyy = self.data[:, :, 1].reshape(ntimes, nelements, 2)
+                txy = self.data[:, :, 2].reshape(ntimes, nelements, 2)
+                ovm = self.data[:, :, 3].reshape(ntimes, nelements, 2)
+                sort2_data[:, :, 1] = fds[:, 0]
+                sort2_data[:, :, 2] = oxx[:, :, 0].real
+                sort2_data[:, :, 3] = oxx[:, :, 0].imag
+                sort2_data[:, :, 4] = oyy[:, :, 0].real
+                sort2_data[:, :, 5] = oyy[:, :, 0].imag
+                sort2_data[:, :, 6] = txy[:, :, 0].real
+                sort2_data[:, :, 7] = txy[:, :, 0].imag
+                sort2_data[:, :, 8] = ovm[:, :, 0].real
+                sort2_data[:, :, 9] = fds[:, 1]
+                sort2_data[:, :, 10] = oxx[:, :, 1].real
+                sort2_data[:, :, 11] = oxx[:, :, 1].imag
+                sort2_data[:, :, 12] = oyy[:, :, 1].real
+                sort2_data[:, :, 13] = oyy[:, :, 1].imag
+                sort2_data[:, :, 14] = txy[:, :, 1].real
+                sort2_data[:, :, 15] = txy[:, :, 1].imag
+                sort2_data[:, :, 16] = ovm[:, :, 1].real
+            else:
+                element_ids = eids[::2 * nnodes]
+                nelements = len(element_ids)
+                sort2_data = np.empty((ntimes, nelements, self.num_wide), dtype=fdtype)
+                if size == 4:
+                    cen_word = np.full(nelements, b'CEN/', dtype='|S4').view(fdtype)
+                else:
+                    cen_word = strings_as_float64(np.full(nelements, b'CEN/', dtype='|S4'), 4)[:, 0]
+                sort2_data[:, :, 1] = cen_word
+                nodes_w = view_ints_as_fdtype(
+                    self.element_node[:, 1].reshape(nelements, nnodes, 2)[:, :, 0], fdtype, size)
+                fds = self.fiber_distance.reshape(nelements, nnodes, 2)
+                oxx = self.data[:, :, 0].reshape(ntimes, nelements, nnodes, 2)
+                oyy = self.data[:, :, 1].reshape(ntimes, nelements, nnodes, 2)
+                txy = self.data[:, :, 2].reshape(ntimes, nelements, nnodes, 2)
+                ovm = self.data[:, :, 3].reshape(ntimes, nelements, nnodes, 2)
+                per_node = np.empty((ntimes, nelements, nnodes, 17), dtype=fdtype)
+                per_node[:, :, :, 0] = nodes_w
+                per_node[:, :, :, 1] = fds[:, :, 0]
+                per_node[:, :, :, 2] = oxx[:, :, :, 0].real
+                per_node[:, :, :, 3] = oxx[:, :, :, 0].imag
+                per_node[:, :, :, 4] = oyy[:, :, :, 0].real
+                per_node[:, :, :, 5] = oyy[:, :, :, 0].imag
+                per_node[:, :, :, 6] = txy[:, :, :, 0].real
+                per_node[:, :, :, 7] = txy[:, :, :, 0].imag
+                per_node[:, :, :, 8] = ovm[:, :, :, 0].real
+                per_node[:, :, :, 9] = fds[:, :, 1]
+                per_node[:, :, :, 10] = oxx[:, :, :, 1].real
+                per_node[:, :, :, 11] = oxx[:, :, :, 1].imag
+                per_node[:, :, :, 12] = oyy[:, :, :, 1].real
+                per_node[:, :, :, 13] = oyy[:, :, :, 1].imag
+                per_node[:, :, :, 14] = txy[:, :, :, 1].real
+                per_node[:, :, :, 15] = txy[:, :, :, 1].imag
+                per_node[:, :, :, 16] = ovm[:, :, :, 1].real
+                sort2_data[:, :, 2:] = per_node.reshape(ntimes, nelements, nnodes * 17)
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     element_ids, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -514,11 +583,7 @@ class ComplexPlateVMArray(OES_Object):
         #[fiber_dist, oxx, oyy, txy, angle, majorP, minorP, ovm]
         op2_ascii.write('  #elementi = [eid_device, node, fds, oxx, oyy, txy...\n')
 
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i 4s i 8f', size)
-            struct2 = struct_size(endian + b'i 8f', size)
-            struct3 = struct_size(endian + b'8f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
 
         op2_ascii.write(f'nelements={nelements:d}\n')
@@ -527,6 +592,28 @@ class ComplexPlateVMArray(OES_Object):
                 op2_file, op2_ascii, new_result, itable,
                 ntotal, eids_device, size=size)
             return itable
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        element_ids = eids[::2 * nnodes]
+        assert len(element_ids) == nelements, (len(element_ids), nelements)
+        eids_device_elem = element_ids * 10 + self.device_code
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device_elem, fdtype, size)
+        if size == 4:
+            cen_word = np.full(nelements, b'CEN/', dtype='|S4').view(fdtype)
+        else:
+            cen_word = strings_as_float64(np.full(nelements, b'CEN/', dtype='|S4'), 4)[:, 0]
+        data_out[:, 1] = cen_word
+
+        nodes_w = view_ints_as_fdtype(
+            np.ascontiguousarray(self.element_node[:, 1].reshape(nelements, nnodes, 2)[:, :, 0]),
+            fdtype, size)
+        fds = self.fiber_distance.reshape(nelements, nnodes, 2)
+        per_node = np.empty((nelements, nnodes, 17), dtype=fdtype)
+        per_node[:, :, 0] = nodes_w
+        per_node[:, :, 1] = fds[:, :, 0]
+        per_node[:, :, 9] = fds[:, :, 1]
+
         for itime in range(self.ntimes):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
@@ -545,47 +632,25 @@ class ComplexPlateVMArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            fds = self.fiber_distance
-            oxx = self.data[itime, :, 0]
-            oyy = self.data[itime, :, 1]
-            txy = self.data[itime, :, 2]
-            ovm = self.data[itime, :, 3]
+            datai = self.data[itime].reshape(nelements, nnodes, 2, 4)
+            per_node[:, :, 2] = datai[:, :, 0, 0].real
+            per_node[:, :, 3] = datai[:, :, 0, 0].imag
+            per_node[:, :, 4] = datai[:, :, 0, 1].real
+            per_node[:, :, 5] = datai[:, :, 0, 1].imag
+            per_node[:, :, 6] = datai[:, :, 0, 2].real
+            per_node[:, :, 7] = datai[:, :, 0, 2].imag
+            per_node[:, :, 8] = datai[:, :, 0, 3].real
+            per_node[:, :, 10] = datai[:, :, 1, 0].real
+            per_node[:, :, 11] = datai[:, :, 1, 0].imag
+            per_node[:, :, 12] = datai[:, :, 1, 1].real
+            per_node[:, :, 13] = datai[:, :, 1, 1].imag
+            per_node[:, :, 14] = datai[:, :, 1, 2].real
+            per_node[:, :, 15] = datai[:, :, 1, 2].imag
+            per_node[:, :, 16] = datai[:, :, 1, 3].real
+            data_out[:, 2:] = per_node.reshape(nelements, nnodes * 17)
+            assert data_out.size == ntotal, f'data_out.size={data_out.size} ntotal={ntotal}'
+            op2_file.write(data_out.tobytes())
 
-            eids = self.element_node[:, 0]
-            nodes = self.element_node[:, 1]
-
-            ilayer0 = True
-            nwide = 0
-
-            for eid_device, eid, node, fd, doxx, doyy, dtxy, dovm in zip(eids_device, eids, nodes, fds, oxx, oyy, txy, ovm):
-                if node == 0 and ilayer0:
-                    data = [eid_device, b'CEN/', node, fd,
-                            doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag,
-                            dovm.real]
-                    op2_file.write(struct1.pack(*data))
-                    op2_ascii.write('eid=%s node=%s data=%s' % (eid, node, str(data[2:])))
-                    #f06_file.write('0  %8i %8s  %-13s   %-13s / %-13s   %-13s / %-13s   %-13s / %s\n' % (
-                        #eid, cen, fdr, oxxr, oxxi, oyyr, oyyi, txyr, txyi))
-                elif ilayer0:    # TODO: assuming 2 layers?
-                    data = [node, fd,
-                            doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag,
-                            dovm.real]
-                    op2_file.write(struct2.pack(*data))
-                    op2_ascii.write('  node=%s data=%s' % (node, str(data[2:])))
-                    #f06_file.write('   %8s %8i  %-13s   %-13s / %-13s   %-13s / %-13s   %-13s / %s\n' % (
-                        #'', node, fdr, oxxr, oxxi, oyyr, oyyi, txyr, txyi))
-                else:
-                    data = [fd,
-                            doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag,
-                            dovm.real]
-                    op2_file.write(struct3.pack(*data))
-                    op2_ascii.write('    data=%s' % (str(data[2:])))
-                    #f06_file.write('   %8s %8s  %-13s   %-13s / %-13s   %-13s / %-13s   %-13s / %s\n\n' % (
-                        #'', '', fdr, oxxr, oxxi, oyyr, oyyi, txyr, txyi))
-                ilayer0 = not ilayer0
-                nwide += len(data)
-
-            assert nwide == ntotal, f'nwide={nwide} ntotal={ntotal}'
             itable -= 1
             header = [size * ntotal,]
             op2_file.write(pack('i', *header))
@@ -595,8 +660,15 @@ class ComplexPlateVMArray(OES_Object):
 
     def _write_op2_ctria3(self, op2_file, op2_ascii, new_result, itable,
                           ntotal, eids_device, size: int=4) -> int:
-        struct1 = struct_size(b'<i 8f', size)
-        struct2 = struct_size(b'<8f', size)
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eids_device_elem = np.ascontiguousarray(eids_device[::2])
+        nelements = len(eids_device_elem)
+        data_out = np.empty((nelements, self.num_wide), dtype=fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device_elem, fdtype, size)
+        fds = self.fiber_distance.reshape(nelements, 2)
+        data_out[:, 1] = fds[:, 0]
+        data_out[:, 9] = fds[:, 1]
+
         for itime in range(self.ntimes):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
             # record 4
@@ -614,42 +686,23 @@ class ComplexPlateVMArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            fds = self.fiber_distance
-            oxx = self.data[itime, :, 0]
-            oyy = self.data[itime, :, 1]
-            txy = self.data[itime, :, 2]
-            ovm = self.data[itime, :, 3]
-
-            eids = self.element_node[:, 0]
-            #nodes = self.element_node[:, 1]
-
-            ilayer0 = True
-            nwide = 0
-
-            ovm = self.data[itime, :, 3]
-            for eid_device, eid, fd, doxx, doyy, dtxy, dovm in zip(eids_device, eids, fds, oxx, oyy, txy, ovm):
-                #ilyaer0 = True
-                if ilayer0:
-                    ndatai = 0
-                    data = [eid_device, fd,
-                            doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag,
-                            dovm.real]
-                    op2_file.write(struct1.pack(*data))
-                    #op2_ascii.write('eid=%s node=%s data=%s' % (eid, node, str(data[2:])))
-                    op2_ascii.write('0  %6i   %-13s     %-13s / %-13s     %-13s / %-13s     %-13s / %s\n' % (
-                        eid, fd, doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag, ))
-                else:
-                    data = [fd,
-                            doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag,
-                            dovm.real]
-                    op2_file.write(struct2.pack(*data))
-                    #op2_ascii.write('    data=%s' % (str(data[2:])))
-                    op2_ascii.write('   %6s   %-13s     %-13s / %-13s     %-13s / %-13s     %-13s / %s\n' % (
-                        '', fd, doxx.real, doxx.imag, doyy.real, doyy.imag, dtxy.real, dtxy.imag))
-                ndatai += len(data)
-                ilayer0 = not ilayer0
-                nwide += len(data)
-            assert nwide == ntotal, f"numwide={self.num_wide} ndatai={ndatai} nwide={nwide} ntotal={ntotal} headers={self.get_headers()}"
+            datai = self.data[itime].reshape(nelements, 2, 4)
+            data_out[:, 2] = datai[:, 0, 0].real
+            data_out[:, 3] = datai[:, 0, 0].imag
+            data_out[:, 4] = datai[:, 0, 1].real
+            data_out[:, 5] = datai[:, 0, 1].imag
+            data_out[:, 6] = datai[:, 0, 2].real
+            data_out[:, 7] = datai[:, 0, 2].imag
+            data_out[:, 8] = datai[:, 0, 3].real
+            data_out[:, 10] = datai[:, 1, 0].real
+            data_out[:, 11] = datai[:, 1, 0].imag
+            data_out[:, 12] = datai[:, 1, 1].real
+            data_out[:, 13] = datai[:, 1, 1].imag
+            data_out[:, 14] = datai[:, 1, 2].real
+            data_out[:, 15] = datai[:, 1, 2].imag
+            data_out[:, 16] = datai[:, 1, 3].real
+            assert data_out.size == ntotal, f"numwide={self.num_wide} data_out.size={data_out.size} ntotal={ntotal} headers={self.get_headers()}"
+            op2_file.write(data_out.tobytes())
             itable -= 1
             header = [size * ntotal,]
             op2_file.write(pack('i', *header))

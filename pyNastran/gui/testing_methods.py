@@ -311,6 +311,7 @@ class FakeGUIMethods(GuiVTKCommon):
             unused_imin_value, unused_imax_value = obj.get_imin_imax(i, name)
 
         self.model_data.result_cases = cases
+        self.reset_labels(reset_minus1=reset_labels)
 
         if len(self.case_keys) > 1:
             self.icase = -1

@@ -34,7 +34,9 @@ from pyNastran.bdfv.cards.elements.utils import (
     get_density_from_material, basic_mass_material_id)
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int, array_default_str, array_default_float,
-    array_default_float_nan, get_print_card_size)
+    array_default_float_nan, get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 from pyNastran.bdfv.utils import hstack_msg
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 if TYPE_CHECKING:  # pragma: no cover
@@ -539,7 +541,117 @@ class CBAR(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            no_pa_pb = bool(np.all(self.pa == 0) and np.all(self.pb == 0))
+            no_wa_wb = bool(np.all(self.wa == 0.) and np.all(self.wb == 0.))
+            no_line2 = no_pa_pb and no_wa_wb
+            all_offt_ggg = bool(np.all(self.offt == 'GGG'))
+            cbar_prefix = np.frombuffer(b'CBAR*', dtype=np.uint8)
+
+            # Line 1: 'CBAR*   '(8)+eid(16)+pid(16)+ga(16)+gb(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+x1/g0(16)+x2(16)+x3(16)+offt(16)+'\n'(1) = 73 -> 146
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                l12 = np.full((m, 146), 32, dtype=np.uint8)
+                l12[:, 0:5] = cbar_prefix
+                l12[:, 72] = 10
+                l12[:, 73] = 42  # '*'
+                l12[:, 145] = 10
+                l12[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                l12[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                l12[:, 40:72] = array_int_16_ascii(self.nodes[i0:i1].ravel()).reshape(m, 32)
+                g0_c = self.g0[i0:i1]
+                pos_g0 = g0_c > 0
+                use_x = ~pos_g0
+                if np.any(pos_g0):
+                    l12[pos_g0, 81:97] = array_int_16_ascii(g0_c[pos_g0])
+                if np.any(use_x):
+                    xc = self.x[i0:i1][use_x]
+                    fin = ~np.isnan(xc)
+                    if np.all(fin):
+                        l12[use_x, 81:129] = array_float_16_ascii(xc, is_double=is_double).reshape(-1, 48)
+                    elif np.any(fin):
+                        nx = int(np.count_nonzero(use_x))
+                        xb = np.full((nx, 3, 16), 32, dtype=np.uint8)
+                        xb[fin] = array_float_16_ascii(xc[fin], is_double=is_double)
+                        l12[use_x, 81:129] = xb.reshape(nx, 48)
+                if not all_offt_ggg:
+                    offt_c = self.offt[i0:i1]
+                    offt_nd = offt_c != 'GGG'
+                    if np.any(offt_nd):
+                        ot = np.char.rjust(offt_c[offt_nd], 16).astype('S16').view(np.uint8).reshape(-1, 16)
+                        l12[offt_nd, 129:145] = np.where(ot == 0, 32, ot)
+
+                if no_line2:
+                    bdf_file.write(l12.tobytes().decode('ascii'))
+                    continue
+
+                pa_c = self.pa[i0:i1]
+                pb_c = self.pb[i0:i1]
+                wa_c = self.wa[i0:i1]
+                wb_c = self.wb[i0:i1]
+                has_l2 = (pa_c != 0) | (pb_c != 0) | np.any(wa_c != 0., axis=1) | np.any(wb_c != 0., axis=1)
+                n_l2 = int(np.count_nonzero(has_l2))
+                if n_l2 == 0:
+                    bdf_file.write(l12.tobytes().decode('ascii'))
+                    continue
+
+                # Line 3: '*       '(8)+pa(16)+pb(16)+w1a(16)+w2a(16)+'\n'(1) = 73
+                # Line 4: '*       '(8)+w3a(16)+w1b(16)+w2b(16)+w3b(16)+'\n'(1) = 73 -> 146
+                l34 = np.full((n_l2, 146), 32, dtype=np.uint8)
+                l34[:, 0] = 42
+                l34[:, 72] = 10
+                l34[:, 73] = 42
+                l34[:, 145] = 10
+                l34[:, 8:24] = array_int_16_ascii(pa_c[has_l2], default=0)
+                l34[:, 24:40] = array_int_16_ascii(pb_c[has_l2], default=0)
+                wa_sub = wa_c[has_l2]
+                wb_sub = wb_c[has_l2]
+                wa_nz = wa_sub != 0.0
+                if np.any(wa_nz):
+                    wa_buf = np.full((n_l2, 3, 16), 32, dtype=np.uint8)
+                    wa_buf[wa_nz] = array_float_16_ascii(wa_sub[wa_nz], is_double=is_double)
+                    l34[:, 40:72] = wa_buf[:, 0:2, :].reshape(n_l2, 32)
+                    l34[:, 81:97] = wa_buf[:, 2, :]
+                wb_nz = wb_sub != 0.0
+                if np.any(wb_nz):
+                    wb_buf = np.full((n_l2, 3, 16), 32, dtype=np.uint8)
+                    wb_buf[wb_nz] = array_float_16_ascii(wb_sub[wb_nz], is_double=is_double)
+                    l34[:, 97:145] = wb_buf.reshape(n_l2, 48)
+
+                if n_l2 == m:
+                    buf4 = np.empty((m, 292), dtype=np.uint8)
+                    buf4[:, :146] = l12
+                    buf4[:, 146:] = l34
+                    bdf_file.write(buf4.tobytes().decode('ascii'))
+                else:
+                    splits = np.flatnonzero(has_l2[1:] != has_l2[:-1]) + 1
+                    starts = np.concatenate(([0], splits))
+                    ends = np.concatenate((splits, [m]))
+                    parts = []
+                    l2_pos = 0
+                    for s_i, e_i in zip(starts.tolist(), ends.tolist()):
+                        if has_l2[s_i]:
+                            k = e_i - s_i
+                            pair = np.empty((k, 292), dtype=np.uint8)
+                            pair[:, :146] = l12[s_i:e_i]
+                            pair[:, 146:] = l34[l2_pos:l2_pos + k]
+                            parts.append(pair.tobytes())
+                            l2_pos += k
+                        else:
+                            parts.append(l12[s_i:e_i].tobytes())
+                    bdf_file.write(b''.join(parts).decode('ascii'))
+            return
 
         element_ids = array_str(self.element_id, size=size)
         property_ids = array_str(self.property_id, size=size)
@@ -579,49 +691,151 @@ class CBAR(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         if self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+            self.write_file(bdf_file, size=16, write_card_header=write_card_header)
             return
 
-        no_pa_pb = np.all(self.pa == 0) and np.all(self.pb == 0)
-        no_wa_wb = np.all(self.wa == 0.) and np.all(self.wb == 0.)
-        all_g0 = np.all(self.g0 > 0)
-        all_offt_ggg = np.all(self.offt == 'GGG')
-        is_basic = no_pa_pb and no_wa_wb and all_offt_ggg
+        no_pa_pb = bool(np.all(self.pa == 0) and np.all(self.pb == 0))
+        no_wa_wb = bool(np.all(self.wa == 0.) and np.all(self.wb == 0.))
+        no_line2 = no_pa_pb and no_wa_wb
+        all_g0 = bool(np.all(self.g0 > 0))
+        all_offt_ggg = bool(np.all(self.offt == 'GGG'))
+        chunk = 65_536
+        cbar_prefix = np.frombuffer(b'CBAR', dtype=np.uint8)
 
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8)
-        pids = np.char.rjust(array_str(self.property_id, size=8), 8)
-        nodes_str = np.char.rjust(array_str(self.nodes, size=8), 8)
-
-        if is_basic and all_g0:
-            g0s = np.char.rjust(array_str(self.g0, size=8), 8)
-            eid_list = eids.tolist()
-            pid_list = pids.tolist()
-            n1_list = nodes_str[:, 0].tolist()
-            n2_list = nodes_str[:, 1].tolist()
-            g0_list = g0s.tolist()
-            lines = [f'CBAR    {eid}{pid}{n1}{n2}{g0}\n'
-                     for eid, pid, n1, n2, g0 in
-                     zip(eid_list, pid_list, n1_list, n2_list, g0_list)]
-            bdf_file.write(''.join(lines))
-        elif is_basic:
-            g0s = np.char.rjust(array_str(self.g0, size=8), 8)
-            xs = np.char.rjust(array_float(self.x, size=8, nan_check=False), 8)
-            eid_list = eids.tolist()
-            pid_list = pids.tolist()
-            n1_list = nodes_str[:, 0].tolist()
-            n2_list = nodes_str[:, 1].tolist()
-            lines = []
-            for eid, pid, n1, n2, g0, x, g0_val in zip(
-                    eid_list, pid_list, n1_list, n2_list,
-                    g0s.tolist(), xs.tolist(), self.g0):
-                if g0_val > 0:
-                    lines.append(f'CBAR    {eid}{pid}{n1}{n2}{g0}\n')
+        if no_line2:
+            if not all_offt_ggg:
+                width = 73
+            elif all_g0:
+                width = 49
+            else:
+                width = 65
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = cbar_prefix
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+                g0_c = self.g0[i0:i1]
+                if all_g0:
+                    lb[:, 40:48] = array_int_8_ascii(g0_c)
                 else:
-                    lines.append(f'CBAR    {eid}{pid}{n1}{n2}{x[0]}{x[1]}{x[2]}\n')
-            bdf_file.write(''.join(lines))
-        else:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+                    lb[:, 40:64] = 32
+                    pos_g0 = g0_c > 0
+                    use_x = ~pos_g0
+                    if np.any(pos_g0):
+                        lb[pos_g0, 40:48] = array_int_8_ascii(g0_c[pos_g0])
+                    if np.any(use_x):
+                        xc = self.x[i0:i1][use_x]
+                        fin = ~np.isnan(xc)
+                        if np.all(fin):
+                            lb[use_x, 40:64] = array_float_8_ascii(xc).reshape(-1, 24)
+                        elif np.any(fin):
+                            nx = int(np.count_nonzero(use_x))
+                            xb = np.full((nx, 3, 8), 32, dtype=np.uint8)
+                            xb[fin] = array_float_8_ascii(xc[fin])
+                            lb[use_x, 40:64] = xb.reshape(nx, 24)
+                if not all_offt_ggg:
+                    lb[:, 64:72] = 32
+                    offt_c = self.offt[i0:i1]
+                    offt_nd = offt_c != 'GGG'
+                    if np.any(offt_nd):
+                        ot = np.char.rjust(offt_c[offt_nd], 8).astype('S8').view(np.uint8).reshape(-1, 8)
+                        lb[offt_nd, 64:72] = np.where(ot == 0, 32, ot)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
+        # Multiline-capable path (some elements have pa, pb, wa, or wb)
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            line1 = np.full((m, 73), 32, dtype=np.uint8)
+            line1[:, 0:4] = cbar_prefix
+            line1[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            line1[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            line1[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+            g0_c = self.g0[i0:i1]
+            if all_g0:
+                line1[:, 40:48] = array_int_8_ascii(g0_c)
+            else:
+                pos_g0 = g0_c > 0
+                use_x = ~pos_g0
+                if np.any(pos_g0):
+                    line1[pos_g0, 40:48] = array_int_8_ascii(g0_c[pos_g0])
+                if np.any(use_x):
+                    xc = self.x[i0:i1][use_x]
+                    fin = ~np.isnan(xc)
+                    if np.all(fin):
+                        line1[use_x, 40:64] = array_float_8_ascii(xc).reshape(-1, 24)
+                    elif np.any(fin):
+                        nx = int(np.count_nonzero(use_x))
+                        xb = np.full((nx, 3, 8), 32, dtype=np.uint8)
+                        xb[fin] = array_float_8_ascii(xc[fin])
+                        line1[use_x, 40:64] = xb.reshape(nx, 24)
+            if not all_offt_ggg:
+                offt_c = self.offt[i0:i1]
+                offt_nd = offt_c != 'GGG'
+                if np.any(offt_nd):
+                    ot = np.char.rjust(offt_c[offt_nd], 8).astype('S8').view(np.uint8).reshape(-1, 8)
+                    line1[offt_nd, 64:72] = np.where(ot == 0, 32, ot)
+            line1[:, 72] = 10
+
+            pa_c = self.pa[i0:i1]
+            pb_c = self.pb[i0:i1]
+            wa_c = self.wa[i0:i1]
+            wb_c = self.wb[i0:i1]
+            has_l2 = (pa_c != 0) | (pb_c != 0) | np.any(wa_c != 0., axis=1) | np.any(wb_c != 0., axis=1)
+            n_l2 = int(np.count_nonzero(has_l2))
+            if n_l2 == 0:
+                bdf_file.write(line1.tobytes().decode('ascii'))
+                continue
+
+            line2 = np.full((n_l2, 73), 32, dtype=np.uint8)
+            line2[:, 8:16] = array_int_8_ascii(pa_c[has_l2], default=0)
+            line2[:, 16:24] = array_int_8_ascii(pb_c[has_l2], default=0)
+            wa_sub = wa_c[has_l2]
+            wb_sub = wb_c[has_l2]
+            wa_nz = wa_sub != 0.0
+            if np.any(wa_nz):
+                wa_buf = np.full((n_l2, 3, 8), 32, dtype=np.uint8)
+                wa_buf[wa_nz] = array_float_8_ascii(wa_sub[wa_nz])
+                line2[:, 24:48] = wa_buf.reshape(n_l2, 24)
+            wb_nz = wb_sub != 0.0
+            if np.any(wb_nz):
+                wb_buf = np.full((n_l2, 3, 8), 32, dtype=np.uint8)
+                wb_buf[wb_nz] = array_float_8_ascii(wb_sub[wb_nz])
+                line2[:, 48:72] = wb_buf.reshape(n_l2, 24)
+            line2[:, 72] = 10
+
+            if n_l2 == m:
+                buf2 = np.empty((m, 146), dtype=np.uint8)
+                buf2[:, :73] = line1
+                buf2[:, 73:] = line2
+                bdf_file.write(buf2.tobytes().decode('ascii'))
+            else:
+                splits = np.flatnonzero(has_l2[1:] != has_l2[:-1]) + 1
+                starts = np.concatenate(([0], splits))
+                ends = np.concatenate((splits, [m]))
+                parts = []
+                l2_pos = 0
+                for s_i, e_i in zip(starts.tolist(), ends.tolist()):
+                    if has_l2[s_i]:
+                        k = e_i - s_i
+                        pair = np.empty((k, 146), dtype=np.uint8)
+                        pair[:, :73] = line1[s_i:e_i]
+                        pair[:, 73:] = line2[l2_pos:l2_pos + k]
+                        parts.append(pair.tobytes())
+                        l2_pos += k
+                    else:
+                        parts.append(line1[s_i:e_i].tobytes())
+                bdf_file.write(b''.join(parts).decode('ascii'))
 
     @property
     def allowed_properties(self):
@@ -1321,7 +1535,137 @@ class PBAR(Property):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
+        no_cdef = bool(np.all(self.c == 0.) and np.all(self.d == 0.) and
+                       np.all(self.e == 0.) and np.all(self.f == 0.))
+        no_k = bool(np.all(np.isnan(self.k) | (self.k == 1e8)))
+        no_i12 = bool(np.all(self.I[:, 2] == 0.))
+        no_line23 = no_cdef and no_k and no_i12
+        no_line3 = no_k and no_i12
+
+        if size == 8:
+            # Line 1: 'PBAR    '(8)+pid(8)+mid(8)+A(8)+i1(8)+i2(8)+j(8)+nsm(8)+'\n'(1) = 65
+            # Line 2: '        '(8)+c1..f2(64)+'\n'(1) = 73 -> 138
+            # Line 3: '        '(8)+k1(8)+k2(8)+i12(8)+'\n'(1) = 33 -> 171
+            width = 65 if no_line23 else (138 if no_line3 else 171)
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = np.frombuffer(b'PBAR', dtype=np.uint8)
+            line_buf[:, 64] = 10
+            if not no_line23:
+                line_buf[:, 137] = 10
+            if not no_line3:
+                line_buf[:, 170] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.material_id[i0:i1])
+                lb[:, 24:64] = 32
+                for col, arr in ((24, self.A[i0:i1]), (32, self.I[i0:i1, 0]),
+                                 (40, self.I[i0:i1, 1]), (48, self.J[i0:i1]),
+                                 (56, self.nsm[i0:i1])):
+                    nz = arr != 0.0
+                    if np.any(nz):
+                        lb[nz, col:col + 8] = array_float_8_ascii(arr[nz])
+                if not no_line23:
+                    lb[:, 73:137] = 32
+                    if not no_cdef:
+                        cdef = np.hstack([self.c[i0:i1], self.d[i0:i1],
+                                          self.e[i0:i1], self.f[i0:i1]])
+                        nz = cdef != 0.0
+                        if np.any(nz):
+                            buf = np.full((m, 8, 8), 32, dtype=np.uint8)
+                            buf[nz] = array_float_8_ascii(cdef[nz])
+                            lb[:, 73:137] = buf.reshape(m, 64)
+                if not no_line3:
+                    lb[:, 146:170] = 32
+                    if not no_k:
+                        kc = self.k[i0:i1]
+                        knz = ~(np.isnan(kc) | (kc == 1e8))
+                        if np.any(knz):
+                            kbuf = np.full((m, 2, 8), 32, dtype=np.uint8)
+                            kbuf[knz] = array_float_8_ascii(kc[knz])
+                            lb[:, 146:162] = kbuf.reshape(m, 16)
+                    if not no_i12:
+                        i12c = self.I[i0:i1, 2]
+                        inz = i12c != 0.0
+                        if np.any(inz):
+                            lb[inz, 162:170] = array_float_8_ascii(i12c[inz])
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
+        if size == 16:
+            # Line 1: 'PBAR*   '(8)+pid(16)+mid(16)+A(16)+i1(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+i2(16)+j(16)+nsm(16)[+blank(16)]+'\n'(1) = 57 (or 73)
+            # Line 3: '*       '(8)+c1(16)+c2(16)+d1(16)+d2(16)+'\n'(1) = 73
+            # Line 4: '*       '(8)+e1(16)+e2(16)+f1(16)+f2(16)+'\n'(1) = 73
+            # Line 5: '*       '(8)+k1(16)+k2(16)+i12(16)+'\n'(1) = 57
+            # Line 6: '*\n' (2)
+            width = 130 if no_line23 else (292 if no_line3 else 351)
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'PBAR*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42
+            if no_line23:
+                line_buf[:, 129] = 10
+            else:
+                line_buf[:, 145] = 10
+                line_buf[:, 146] = 42
+                line_buf[:, 218] = 10
+                line_buf[:, 219] = 42
+                line_buf[:, 291] = 10
+                if not no_line3:
+                    line_buf[:, 292] = 42
+                    line_buf[:, 348] = 10
+                    line_buf[:, 349] = 42
+                    line_buf[:, 350] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.material_id[i0:i1])
+                lb[:, 40:72] = 32
+                lb[:, 81:129] = 32
+                for col, arr in ((40, self.A[i0:i1]), (56, self.I[i0:i1, 0]),
+                                 (81, self.I[i0:i1, 1]), (97, self.J[i0:i1]),
+                                 (113, self.nsm[i0:i1])):
+                    nz = arr != 0.0
+                    if np.any(nz):
+                        lb[nz, col:col + 16] = array_float_16_ascii(arr[nz], is_double=is_double)
+                if not no_line23:
+                    lb[:, 154:218] = 32
+                    lb[:, 227:291] = 32
+                    if not no_cdef:
+                        cdef = np.hstack([self.c[i0:i1], self.d[i0:i1],
+                                          self.e[i0:i1], self.f[i0:i1]])
+                        nz = cdef != 0.0
+                        if np.any(nz):
+                            buf = np.full((m, 8, 16), 32, dtype=np.uint8)
+                            buf[nz] = array_float_16_ascii(cdef[nz], is_double=is_double)
+                            lb[:, 154:218] = buf[:, 0:4, :].reshape(m, 64)
+                            lb[:, 227:291] = buf[:, 4:8, :].reshape(m, 64)
+                if not no_line3:
+                    lb[:, 300:348] = 32
+                    if not no_k:
+                        kc = self.k[i0:i1]
+                        knz = ~(np.isnan(kc) | (kc == 1e8))
+                        if np.any(knz):
+                            kbuf = np.full((m, 2, 16), 32, dtype=np.uint8)
+                            kbuf[knz] = array_float_16_ascii(kc[knz], is_double=is_double)
+                            lb[:, 300:332] = kbuf.reshape(m, 32)
+                    if not no_i12:
+                        i12c = self.I[i0:i1, 2]
+                        inz = i12c != 0.0
+                        if np.any(inz):
+                            lb[inz, 332:348] = array_float_16_ascii(i12c[inz], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         property_ids = array_str(self.property_id, size=size)
         material_ids = array_str(self.material_id, size=size)
@@ -1729,8 +2073,113 @@ class PBARL(Property):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
         assert isinstance(self.ndim, np.ndarray), self.ndim
+
+        # Fast vectorized path when all PBARL cards share the same ndim (<= 7)
+        ndim0 = int(self.ndim[0])
+        if ndim0 <= 7 and bool(np.all(self.ndim == ndim0)):
+            dims_2d = self.dims.reshape(n, ndim0)
+            no_nsm = bool(np.all(self.nsm == 0.0))
+            all_def_group = bool(np.all(self.group == 'MSCBML0'))
+            chunk = 65_536
+            total_f2 = ndim0 if no_nsm else (ndim0 + 1)
+            if size == 8:
+                # Line 1: 'PBARL   '(8)+pid(8)+mid(8)+group(8)+type(8)+'\n'(1) = 41
+                # Line 2: '        '(8)+dims(8*ndim0)[+nsm(8)]+'\n'(1) = 8+8*total_f2+1
+                w2 = 8 + 8 * total_f2 + 1
+                width = 41 + w2
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'PBARL', dtype=np.uint8)
+                line_buf[:, 40] = 10
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.material_id[i0:i1])
+                    if not all_def_group:
+                        lb[:, 24:32] = 32
+                        gc = self.group[i0:i1]
+                        gnd = gc != 'MSCBML0'
+                        if np.any(gnd):
+                            gt = np.char.rjust(gc[gnd], 8).astype('S8').view(np.uint8).reshape(-1, 8)
+                            lb[gnd, 24:32] = np.where(gt == 0, 32, gt)
+                    bt = np.char.rjust(self.Type[i0:i1], 8).astype('S8').view(np.uint8).reshape(m, 8)
+                    lb[:, 32:40] = np.where(bt == 0, 32, bt)
+                    lb[:, 49:49 + 8 * ndim0] = array_float_8_ascii(dims_2d[i0:i1]).reshape(m, 8 * ndim0)
+                    if not no_nsm:
+                        col = 49 + 8 * ndim0
+                        lb[:, col:col + 8] = 32
+                        nc = self.nsm[i0:i1]
+                        nnz = nc != 0.0
+                        if np.any(nnz):
+                            lb[nnz, col:col + 8] = array_float_8_ascii(nc[nnz])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1: 'PBARL*  '(8)+pid(16)+mid(16)+group(16)+type(16)+'\n'(1) = 73
+                # Line 2: '*\n' (2)  (fields 5..8 are blank)
+                # Line 3 (+ Line 4): dims + [nsm] (4 lines total, even)
+                if total_f2 <= 4:
+                    w3 = 8 + 16 * total_f2 + 1
+                    width = 75 + w3 + 2
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'PBARL*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 74] = 10
+                    line_buf[:, 75] = 42
+                    line_buf[:, 75 + w3 - 1] = 10
+                    line_buf[:, width - 2] = 42
+                    line_buf[:, width - 1] = 10
+                else:
+                    rem = total_f2 - 4
+                    w4 = 8 + 16 * rem + 1
+                    width = 75 + 73 + w4
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'PBARL*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 74] = 10
+                    line_buf[:, 75] = 42
+                    line_buf[:, 147] = 10
+                    line_buf[:, 148] = 42
+                    line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.material_id[i0:i1])
+                    if not all_def_group:
+                        lb[:, 40:56] = 32
+                        gc = self.group[i0:i1]
+                        gnd = gc != 'MSCBML0'
+                        if np.any(gnd):
+                            gt = np.char.rjust(gc[gnd], 16).astype('S16').view(np.uint8).reshape(-1, 16)
+                            lb[gnd, 40:56] = np.where(gt == 0, 32, gt)
+                    bt = np.char.rjust(self.Type[i0:i1], 16).astype('S16').view(np.uint8).reshape(m, 16)
+                    lb[:, 56:72] = np.where(bt == 0, 32, bt)
+                    f2_buf = np.full((m, total_f2, 16), 32, dtype=np.uint8)
+                    f2_buf[:, :ndim0, :] = array_float_16_ascii(dims_2d[i0:i1], is_double=is_double)
+                    if not no_nsm:
+                        nc = self.nsm[i0:i1]
+                        nnz = nc != 0.0
+                        if np.any(nnz):
+                            f2_buf[nnz, ndim0, :] = array_float_16_ascii(nc[nnz], is_double=is_double)
+                    if total_f2 <= 4:
+                        lb[:, 83:83 + 16 * total_f2] = f2_buf.reshape(m, 16 * total_f2)
+                    else:
+                        lb[:, 83:147] = f2_buf[:, :4, :].reshape(m, 64)
+                        rem = total_f2 - 4
+                        lb[:, 156:156 + 16 * rem] = f2_buf[:, 4:, :].reshape(m, 16 * rem)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
         property_ids = array_str(self.property_id, size=size)
         material_ids = array_str(self.material_id, size=size)
         groups = array_default_str(self.group, default='MSCBML0', size=size)
@@ -1756,6 +2205,8 @@ class PBARL(Property):
 
     @property
     def all_materials(self) -> list[Any]:
+        if self.model.is_thermal:
+            return [self.model.mat4, self.model.mat5]
         return [self.model.mat1]
 
     @property

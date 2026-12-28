@@ -62,6 +62,8 @@ class RealNonlinearRodArray(OES_Object):  # 89-CRODNL, 92-CONRODNL
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
         self.nelements //= self.ntimes
+        if not self.is_sort1:
+            self.ntimes, self.nelements = self.nelements, self.ntimes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
@@ -253,60 +255,46 @@ class RealNonlinearRodArray(OES_Object):  # 89-CRODNL, 92-CONRODNL
                   is_mag_phase=False, endian='>',
                   size: int=4):
         """writes an OP2"""
-        from struct import Struct, pack
+        from struct import pack
         write_caller(op2_ascii, self, 'write_op2')
+
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
+        idtype = np.dtype(endian_str + ('i4' if size == 4 else 'i8'))
+
+        if self.is_op2_sort2:
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1:] = self.data
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
-        #if isinstance(self.nonlinear_factor, float):
-            #op2_format = '%sif' % (7 * self.ntimes)
-            #raise NotImplementedError()
-        #else:
-            #op2_format = 'i21f'
-        #s = Struct(op2_format)
-
-        eids = self.element
-
         # table 4 info
-        #ntimes = self.data.shape[0]
-        #nnodes = self.data.shape[1]
         nelements = self.data.shape[1]
-
-        # 21 = 1 node, 3 principal, 6 components, 9 vectors, 2 p/ovm
-        #ntotal = ((nnodes * 21) + 1) + (nelements * 4)
 
         ntotali = self.num_wide
         ntotal = ntotali * nelements
 
-        #print('shape = %s' % str(self.data.shape))
-        #assert self.ntimes == 1, self.ntimes
-
-        device_code = self.device_code
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
 
         eids_device = self.element * 10 + self.device_code
 
-        #fmt = '%2i %6f'
-        #print('ntotal=%s' % (ntotal))
-        #assert ntotal == 193, ntotal
-
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i6f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
+
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = np.ascontiguousarray(eids_device, dtype=idtype).view(fdtype)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         for itime in range(self.ntimes):
-            #print('3, %s' % itable)
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
-            #print('stress itable = %s' % itable)
             itable -= 1
-            #print('4, %s' % itable)
             header = [4, itable, 4,
                       4, 1, 4,
                       4, 0, 4,
@@ -320,17 +308,8 @@ class RealNonlinearRodArray(OES_Object):  # 89-CRODNL, 92-CONRODNL
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            axial = self.data[itime, :, 0]
-            eqs = self.data[itime, :, 1]
-            total = self.data[itime, :, 2]
-            epcs = self.data[itime, :, 3]
-            ecs = self.data[itime, :, 4]
-            lts = self.data[itime, :, 5]
-
-            for eid, axiali, eqsi, totali, epcsi, ecsi, ltsi in zip(eids_device, axial, eqs, total, epcs, ecs, lts):
-                data = [eid, axiali, eqsi, totali, epcsi, ecsi, ltsi]
-                op2_ascii.write('  eid=%s data=%s\n' % (eids_device, str(data)))
-                op2_file.write(struct1.pack(*data))
+            data_out[:, 1:] = self.data[itime, :, :]
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

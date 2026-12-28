@@ -17,11 +17,11 @@ from pyNastran.bdf.field_writer_8 import array_float_8_ascii
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str,
     array_default_int, array_default_float, array_float_nan,
-    array_int_8_ascii)
+    array_int_8_ascii, array_int_16_ascii, array_float_16_ascii)
 from .rod import line_length_nan, line_centroid, line_centroid_with_spoints
 from .bar import get_bar_vector, safe_normalize
 from .utils import get_mass_from_property
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, get_tabled_ids, get_tables_ids
 from pyNastran.bdfv.utils import hstack_msg
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -441,6 +441,45 @@ class CBUSH(Element):
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        # Fast vectorized large-field path when no continuation line (s=0.5, ocid=-1, si=nan)
+        n = len(self.element_id)
+        if n == 0:
+            return
+        no_cont = (
+            bool(np.all(self.ocid == -1)) and
+            bool(np.all(np.isnan(self.s) | (self.s == 0.5))) and
+            bool(np.all(np.isnan(self.si)))
+        )
+        if no_cont:
+            chunk = 65_536
+            # Line 1: 'CBUSH*  '(8)+eid(16)+pid(16)+ga(16)+gb(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+x1/g0(16)+x2(16)+x3(16)+cid(16)+'\n'(1) = 73 -> 146
+            line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'CBUSH*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42
+            line_buf[:, 145] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0])
+                lb[:, 56:72] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                lb[:, 81:129] = 32
+                g0_sub = self.g0[i0:i1]
+                is_g0 = g0_sub > 0
+                is_vec = g0_sub == 0
+                if np.any(is_g0):
+                    lb[is_g0, 81:97] = array_int_16_ascii(g0_sub[is_g0])
+                if np.any(is_vec):
+                    lb[is_vec, 81:129] = array_float_16_ascii(
+                        self.x[i0:i1][is_vec], is_double=is_double).reshape(-1, 48)
+                lb[:, 129:145] = array_int_16_ascii(self.coord_id[i0:i1], default=-1)
+                bdf_file.write(lb.tobytes().decode('ascii'))
             return
 
         element_ids = array_str(self.element_id, size=size)
@@ -880,7 +919,71 @@ class PBUSH(Property):
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        # Fast vectorized path for K-only PBUSH cards (no B, GE, RCV, T, MASS)
+        is_k_only = (
+            bool(np.all(np.isnan(self.b_fields))) and
+            bool(np.all(np.isnan(self.ge_fields))) and
+            bool(np.all(self.rcv_fields == 1.0)) and
+            bool(np.all(np.isnan(self.alpha))) and
+            bool(np.all(np.isnan(self.tref))) and
+            bool(np.all(np.isnan(self.coincident_length))) and
+            bool(np.all(self._mass == 0.0)) and
+            bool(np.all(np.any(np.isfinite(self.k_fields), axis=1)))
+        )
+        if is_k_only:
+            chunk = 65_536
+            if size == 8:
+                # 'PBUSH   '(8) + pid(8) + '       K'(8) + k1..k6(48) + '\n'(1) = 73
+                line_buf = np.full((min(n, chunk), 73), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'PBUSH', dtype=np.uint8)
+                line_buf[:, 23] = 75  # 'K'
+                line_buf[:, 72] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                    kf = self.k_fields[i0:i1]
+                    lb[:, 24:72] = 32
+                    fin = np.isfinite(kf)
+                    if np.all(fin):
+                        lb[:, 24:72] = array_float_8_ascii(kf).reshape(m, 48)
+                    else:
+                        k_view = lb[:, 24:72].reshape(m, 6, 8)
+                        k_view[fin] = array_float_8_ascii(kf[fin])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1: 'PBUSH*  '(8)+pid(16)+'               K'(16)+k1(16)+k2(16)+'\n'(1)=73
+                # Line 2: '*       '(8)+k3(16)+k4(16)+k5(16)+k6(16)+'\n'(1)=73 -> 146
+                line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'PBUSH*', dtype=np.uint8)
+                line_buf[:, 39] = 75  # 'K'
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 145] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                    kf = self.k_fields[i0:i1]
+                    fin = np.isfinite(kf)
+                    if np.all(fin):
+                        ka = array_float_16_ascii(kf, is_double=is_double)
+                        lb[:, 40:72] = ka[:, 0:2, :].reshape(m, 32)
+                        lb[:, 81:145] = ka[:, 2:6, :].reshape(m, 64)
+                    else:
+                        ka = np.full((m, 6, 16), 32, dtype=np.uint8)
+                        ka[fin] = array_float_16_ascii(kf[fin], is_double=is_double)
+                        lb[:, 40:72] = ka[:, 0:2, :].reshape(m, 32)
+                        lb[:, 81:145] = ka[:, 2:6, :].reshape(m, 64)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         #RCV was added <= MSC 2016
         #MASS was added <= MSC 2016
@@ -1110,7 +1213,17 @@ class PBUSHT(Property):
         used_dict['tabled_id'].append(self.kn_tables.ravel())
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        tabled_ids = get_tabled_ids(self.model)
+        tables_ids = get_tables_ids(self.model)
+        used_tabled = np.hstack([
+            self.k_tables.ravel(),
+            self.b_tables.ravel(),
+            self.ge_tables.ravel(),
+        ])
+        geom_check(self,
+                   missing,
+                   tabled_id=(tabled_ids, used_tabled),
+                   tables_id=(tables_ids, self.kn_tables.ravel()))
 
     @property
     def max_id(self) -> int:
@@ -1600,16 +1713,15 @@ class PBUSH1D(Property):
         prop.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
-        #nid = self.model.grid.node_id
-        #pids = hstack_msg([prop.property_id for prop in self.allowed_properties],
-                          #msg=f'no spring properties for {self.type}')
-        #pids.sort()
-        #geom_check(self,
-                   #missing,
-                   #node=(nid, self.nodes),
-                   #property_id=(pids, self.property_id)
-        #)
+        tids = get_tabled_ids(self.model)
+        used_tids = np.hstack([
+            self.spring_table.ravel(),
+            self.damper_table.ravel(),
+            self.shock_table.ravel(),
+        ])
+        geom_check(self,
+                   missing,
+                   tabled_id=(tids, used_tids))
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         pass

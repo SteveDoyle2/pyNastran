@@ -94,7 +94,7 @@ class RealRodArray(OES_Object):
                   table_name, element_name, isubcase,
                   is_sort1, is_random, is_msc,
                   random_code, title, subtitle, label):
-        num_wide = 3
+        num_wide = 5
         is_strain = 'Strain' in cls.__name__
         data_code = oes_real_data_code(table_name,
                                        element_name, num_wide,
@@ -547,6 +547,13 @@ class RealRodArray(OES_Object):
         """writes an OP2"""
         from struct import pack # Struct,
         write_caller(op2_ascii, self, 'write_op2')
+
+        if self.is_op2_sort2:
+            fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1:] = self.data
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)

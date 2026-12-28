@@ -14,8 +14,10 @@ from pyNastran.bdfv.cards.base_card import (
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size,
     array_str, array_float, array_float_nan,
-    array_default_int, array_default_float, array_default_floats)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
+    array_default_int, array_default_float, array_default_floats,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, get_tabled_ids
 from pyNastran.bdfv.utils import hstack_msg
 from .bar import get_bar_vector, safe_normalize, line_length
 
@@ -144,9 +146,34 @@ class CDAMP1(Element):
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            # Line 1: 'CDAMP1* '(8)+eid(16)+pid(16)+g1(16)+c1(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+g2(16)+c2(16)+'\n'(1) = 41 -> 114
+            line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CDAMP1*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 113] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0], default=0)
+                lb[:, 56:72] = array_int_16_ascii(self.components[i0:i1, 0], default=0)
+                lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                lb[:, 97:113] = array_int_16_ascii(self.components[i0:i1, 1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
             return
 
         element_id = array_str(self.element_id, size=size)
@@ -163,21 +190,28 @@ class CDAMP1(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         if self.max_id >= 100_000_000:
             self.write_file(bdf_file, size=16, write_card_header=write_card_header)
             return
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8).tolist()
-        pids = np.char.rjust(array_str(self.property_id, size=8), 8).tolist()
-        nodes_ = np.char.rjust(array_default_int(self.nodes, default=0, size=8), 8)
-        comps_ = np.char.rjust(array_default_int(self.components, default=0, size=8), 8)
-        g1s = nodes_[:, 0].tolist()
-        c1s = comps_[:, 0].tolist()
-        g2s = nodes_[:, 1].tolist()
-        c2s = comps_[:, 1].tolist()
-        lines = [f'CDAMP1  {eid}{pid}{g1}{c1}{g2}{c2}'.rstrip() + '\n'
-                 for eid, pid, g1, c1, g2, c2
-                 in zip(eids, pids, g1s, c1s, g2s, c2s)]
-        bdf_file.write(''.join(lines))
+        chunk = 65_536
+        # 'CDAMP1  '(8)+eid(8)+pid(8)+g1(8)+c1(8)+g2(8)+c2(8)+'\n'(1) = 57
+        line_buf = np.full((min(n, chunk), 57), 32, dtype=np.uint8)
+        line_buf[:, 0:6] = np.frombuffer(b'CDAMP1', dtype=np.uint8)
+        line_buf[:, 56] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            lb[:, 24:32] = array_int_8_ascii(self.nodes[i0:i1, 0], default=0)
+            lb[:, 32:40] = array_int_8_ascii(self.components[i0:i1, 0], default=0)
+            lb[:, 40:48] = array_int_8_ascii(self.nodes[i0:i1, 1], default=0)
+            lb[:, 48:56] = array_int_8_ascii(self.components[i0:i1, 1], default=0)
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     @property
     def allowed_properties(self):
@@ -328,9 +362,34 @@ class CDAMP2(Element):
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+
+        if size == 16:
+            chunk = 65_536
+            # Line 1: 'CDAMP2* '(8)+eid(16)+b(16)+g1(16)+c1(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+g2(16)+c2(16)+'\n'(1) = 41 -> 114
+            line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CDAMP2*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 113] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_float_16_ascii(self.b[i0:i1], is_double=is_double)
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0], default=0)
+                lb[:, 56:72] = array_int_16_ascii(self.components[i0:i1, 0], default=0)
+                lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                lb[:, 97:113] = array_int_16_ascii(self.components[i0:i1, 1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
             return
 
         element_id = array_str(self.element_id, size=size)
@@ -348,21 +407,28 @@ class CDAMP2(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         if self.max_id >= 100_000_000:
             self.write_file(bdf_file, size=16, write_card_header=write_card_header)
             return
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8).tolist()
-        bs = np.char.rjust(array_float(self.b, size=8, is_double=False), 8).tolist()
-        nodes_ = np.char.rjust(array_default_int(self.nodes, default=0, size=8), 8)
-        comps_ = np.char.rjust(array_default_int(self.components, default=0, size=8), 8)
-        g1s = nodes_[:, 0].tolist()
-        c1s = comps_[:, 0].tolist()
-        g2s = nodes_[:, 1].tolist()
-        c2s = comps_[:, 1].tolist()
-        lines = [f'CDAMP2  {eid}{b}{g1}{c1}{g2}{c2}'.rstrip() + '\n'
-                 for eid, b, g1, c1, g2, c2
-                 in zip(eids, bs, g1s, c1s, g2s, c2s)]
-        bdf_file.write(''.join(lines))
+        chunk = 65_536
+        # 'CDAMP2  '(8)+eid(8)+b(8)+g1(8)+c1(8)+g2(8)+c2(8)+'\n'(1) = 57
+        line_buf = np.full((min(n, chunk), 57), 32, dtype=np.uint8)
+        line_buf[:, 0:6] = np.frombuffer(b'CDAMP2', dtype=np.uint8)
+        line_buf[:, 56] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            lb[:, 16:24] = array_float_8_ascii(self.b[i0:i1])
+            lb[:, 24:32] = array_int_8_ascii(self.nodes[i0:i1, 0], default=0)
+            lb[:, 32:40] = array_int_8_ascii(self.components[i0:i1, 0], default=0)
+            lb[:, 40:48] = array_int_8_ascii(self.nodes[i0:i1, 1], default=0)
+            lb[:, 48:56] = array_int_8_ascii(self.components[i0:i1, 1], default=0)
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
 
 class CDAMP3(Element):
@@ -1059,8 +1125,10 @@ class PDAMPT(Property):
         used_dict['tabled_id'].append(self.table_b)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check TABLEDx ids (table_b)
-        pass
+        tids = get_tabled_ids(self.model)
+        geom_check(self,
+                   missing,
+                   tabled_id=(tids, self.table_b))
 
     @property
     def max_id(self) -> int:
@@ -1633,7 +1701,78 @@ class CGAP(Element):
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
+        no_cid = bool(np.all(self.coord_id == -1))
+        if size == 8:
+            width = 65 if no_cid else 73
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = np.frombuffer(b'CGAP', dtype=np.uint8)
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel(), default=0).reshape(m, 16)
+                lb[:, 40:64] = 32
+                g0_c = self.g0[i0:i1]
+                use_g0 = g0_c != -1
+                use_x = ~use_g0
+                if np.any(use_g0):
+                    lb[use_g0, 40:48] = array_int_8_ascii(g0_c[use_g0])
+                if np.any(use_x):
+                    xc = self.x[i0:i1][use_x]
+                    fin = ~np.isnan(xc)
+                    if np.all(fin):
+                        lb[use_x, 40:64] = array_float_8_ascii(xc).reshape(-1, 24)
+                    elif np.any(fin):
+                        nx = int(np.count_nonzero(use_x))
+                        x_buf = np.full((nx, 3, 8), 32, dtype=np.uint8)
+                        x_buf[fin] = array_float_8_ascii(xc[fin])
+                        lb[use_x, 40:64] = x_buf.reshape(nx, 24)
+                if not no_cid:
+                    lb[:, 64:72] = array_int_8_ascii(self.coord_id[i0:i1], default=-1)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+        if size == 16:
+            # Line 1: 'CGAP*   '(8)+eid(16)+pid(16)+ga(16)+gb(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+x1/g0(16)+x2(16)+x3(16)+cid(16)+'\n'(1) = 73 -> 146
+            line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'CGAP*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 145] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:72] = array_int_16_ascii(self.nodes[i0:i1].ravel(), default=0).reshape(m, 32)
+                lb[:, 81:129] = 32
+                g0_c = self.g0[i0:i1]
+                use_g0 = g0_c != -1
+                use_x = ~use_g0
+                if np.any(use_g0):
+                    lb[use_g0, 81:97] = array_int_16_ascii(g0_c[use_g0])
+                if np.any(use_x):
+                    xc = self.x[i0:i1][use_x]
+                    fin = ~np.isnan(xc)
+                    if np.all(fin):
+                        lb[use_x, 81:129] = array_float_16_ascii(xc, is_double=is_double).reshape(-1, 48)
+                    elif np.any(fin):
+                        nx = int(np.count_nonzero(use_x))
+                        x_buf = np.full((nx, 3, 16), 32, dtype=np.uint8)
+                        x_buf[fin] = array_float_16_ascii(xc[fin], is_double=is_double)
+                        lb[use_x, 81:129] = x_buf.reshape(nx, 48)
+                lb[:, 129:145] = array_int_16_ascii(self.coord_id[i0:i1], default=-1)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         element_id = array_str(self.element_id, size=size)
         property_id = array_str(self.property_id, size=size)

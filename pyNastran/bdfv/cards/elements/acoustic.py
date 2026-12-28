@@ -14,7 +14,9 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer_double_string_or_blank)
 
 from pyNastran.bdfv.utils import hstack_msg, print_card_8
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check, find_missing
+from pyNastran.bdfv.bdf_interface.geom_check import (
+    geom_check, find_missing, stack_ids, stack_node_ids, get_tabled_ids,
+)
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, Element, Property, make_idim, hslice_by_idim, vslice_by_idim,
     parse_check, save_ifile_comment) # searchsorted_filter,
@@ -614,8 +616,11 @@ class PACABS(Property):
         used_dict['tabled_id'].append(tables[tables > 0])
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        """PACABS has no material; it only references TABLEDi ids"""
-        pass
+        tids = get_tabled_ids(self.model)
+        used_tids = np.hstack([self.table_resistance, self.table_reactance, self.table_weight])
+        used_tids = used_tids[used_tids > 0]
+        if len(used_tids):
+            geom_check(self, missing, tabled_id=(tids, used_tids))
 
     @property
     def max_id(self) -> int:
@@ -900,8 +905,11 @@ class PAABSF1(Property):
         used_dict['tabled_id'].append(tables[tables > 0])
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        """PAABSF1 has no material; it only references TABLEDi ids"""
-        pass
+        tids = get_tabled_ids(self.model)
+        used_tids = np.hstack([self.zr_table, self.zi_table])
+        used_tids = used_tids[used_tids > 0]
+        if len(used_tids):
+            geom_check(self, missing, tabled_id=(tids, used_tids))
 
     @property
     def max_id(self) -> int:
@@ -969,6 +977,7 @@ class ACMODL(VectorizedBaseCard):
     - The fields of the other layout keep their defaults and aren't written.
     """
     _id_name = 'acmodl_id'
+    _writes_own_comments = True
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
@@ -1973,7 +1982,9 @@ class PACDUCT(VectorizedBaseCard):
         used_dict['coord_id'].append(self.coord_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   coord=(self.model.coord.coord_id, self.coord_id))
 
     @property
     def max_id(self) -> int:
@@ -2110,7 +2121,9 @@ class ACFAN(VectorizedBaseCard):
         used_dict['coord_id'].append(self.coord_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   coord=(self.model.coord.coord_id, self.coord_id))
 
     @property
     def max_id(self) -> int:
@@ -2346,7 +2359,9 @@ class ACRADS(VectorizedBaseCard):
         used_dict['coord_id'].append(self.coord_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   coord=(self.model.coord.coord_id, self.coord_id))
 
     @property
     def max_id(self) -> int:
@@ -2465,7 +2480,10 @@ class ACSPO2(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   property_id=(self.model.pacspo2.property_id, self.property_id),
+                   set1=(self.model.set1.set_id, self.set1_id))
 
     @property
     def max_id(self) -> int:
@@ -2805,7 +2823,9 @@ class ACTRAD(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   property_id=(self.model.pactrad.property_id, self.property_id))
 
     @property
     def max_id(self) -> int:
@@ -2995,7 +3015,9 @@ class ACTRTM(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   property_id=(self.model.pactrtm.property_id, self.property_id))
 
     @property
     def max_id(self) -> int:
@@ -3177,7 +3199,10 @@ class ACUPOLE(VectorizedBaseCard):
         used_dict['node_id'].append(self.node_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id))
 
     @property
     def max_id(self) -> int:
@@ -3293,7 +3318,10 @@ class ACVPO4(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        geom_check(self,
+                   missing,
+                   property_id=(self.model.pacvpo4.property_id, self.property_id),
+                   set1=(self.model.set1.set_id, self.set1_id))
 
     @property
     def max_id(self) -> int:
@@ -3539,7 +3567,11 @@ class ACVSTT(VectorizedBaseCard):
         used_dict['material_id'].append(self.material_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        mids = stack_ids(self.model.material_cards, 'material_id')
+        geom_check(self,
+                   missing,
+                   material_id=(mids, self.material_id),
+                   set1=(self.model.set1.set_id, self.set_id))
 
     @property
     def max_id(self) -> int:

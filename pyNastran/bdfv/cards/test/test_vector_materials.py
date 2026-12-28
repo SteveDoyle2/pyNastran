@@ -946,5 +946,182 @@ class TestMaterialsV3(unittest.TestCase):
         #nxstrat.raw_fields()
         save_load_deck(model) # , run_remove_unused=False
 
+    def test_mattx_field_roundtrip_and_bdf_parity(self):
+        """Tests exact field mapping, round-trip, defaults=0, set_used, clear, and stacking
+        for MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9 (NX & MSC), and MATT11,
+        verifying parity with pyNastran.bdf."""
+        import io
+        from pyNastran.bdf.bdf import BDF as BDF_old
+
+        # Distinct table IDs in every single field so any shift/swap fails immediately
+        deck = (
+            'SOL 101\nCEND\nBEGIN BULK\n'
+            # MATT1: mid=1, E=11, G=12, nu=13, rho=14, A=15, blank, ge=16, st=17, sc=18, ss=19
+            'MATT1          1      11      12      13      14      15              16\n'
+            '              17      18      19\n'
+            # MATT2: mid=2, g11=21, g12=22, g13=23, g22=24, g23=25, g33=26, rho=27,
+            #        a1=28, a2=29, a3=30, blank, ge=31, st=32, sc=33, ss=34
+            'MATT2          2      21      22      23      24      25      26      27\n'
+            '              28      29      30              31      32      33      34\n'
+            # MATT3: mid=3, ex=41, eth=42, ez=43, nuxth=44, nuthz=45, nuzx=46, rho=47,
+            #        blank, blank, gzx=48, ax=49, ath=50, az=51, blank, ge=52
+            'MATT3          3      41      42      43      44      45      46      47\n'
+            '                              48      49      50      51              52\n'
+            # MATT4: mid=4, k=61, cp=62, blank, h=63, mu=64, hgen=65
+            'MATT4          4      61      62              63      64      65\n'
+            # MATT5: mid=5, kxx=71, kxy=72, kxz=73, kyy=74, kyz=75, kzz=76, cp=77, blank, hgen=78
+            'MATT5          5      71      72      73      74      75      76      77\n'
+            '                      78\n'
+            # MATT8: mid=8, e1=81..rho=87, a1=88, a2=89, blank, xt=90, xc=91, yt=92, yc=93, s=94, ge=95, f12=96
+            'MATT8          8      81      82      83      84      85      86      87\n'
+            '              88      89              90      91      92      93      94\n'
+            '              95      96\n'
+            # MATT9 (NX): mid=9, g11=101..g66=121, rho=122, a1=123..a6=128, blank, ge=129
+            'MATT9          9     101     102     103     104     105     106     107\n'
+            '             108     109     110     111     112     113     114     115\n'
+            '             116     117     118     119     120     121     122     123\n'
+            '             124     125     126     127     128             129\n'
+            # MATT11: mid=11, e1=201..g12=207, g13=208, g23=209, rho=210, a1=211..a3=213, blank, ge=214
+            'MATT11        11     201     202     203     204     205     206     207\n'
+            '             208     209     210     211     212     213             214\n'
+            'ENDDATA\n'
+        )
+        log = get_logger(level='warning')
+        model_v = BDF(debug=False, log=log)
+        model_v.read_bdf(io.StringIO(deck), xref=False)
+
+        # Write from bdfv and re-read in both bdfv and bdf
+        buf = io.StringIO()
+        model_v.write_bdf(buf, close=False, enddata=True)
+        written = buf.getvalue()
+
+        model_v2 = BDF(debug=False, log=log)
+        model_v2.read_bdf(io.StringIO(written), xref=False)
+
+        model_old = BDF_old(debug=False, log=log)
+        model_old.read_bdf(io.StringIO(written), xref=False)
+
+        # MATT1
+        self.assertEqual(model_v2.matt1.material_id.tolist(), [1])
+        self.assertEqual(model_v2.matt1.e_table.tolist(), [11])
+        self.assertEqual(model_v2.matt1.alpha_table.tolist(), [15])
+        self.assertEqual(model_v2.matt1.ge_table.tolist(), [16])
+        self.assertEqual(model_v2.matt1.ss_table.tolist(), [19])
+        self.assertEqual(model_old.MATT1[1].ge_table, 16)
+        self.assertEqual(model_old.MATT1[1].ss_table, 19)
+
+        # MATT2 (specifically checks g22/g33 bug and sc_table in set_used)
+        self.assertEqual(model_v2.matt2.g11_table.tolist(), [21])
+        self.assertEqual(model_v2.matt2.g12_table.tolist(), [22])
+        self.assertEqual(model_v2.matt2.g13_table.tolist(), [23])
+        self.assertEqual(model_v2.matt2.g22_table.tolist(), [24])
+        self.assertEqual(model_v2.matt2.g23_table.tolist(), [25])
+        self.assertEqual(model_v2.matt2.g33_table.tolist(), [26])
+        self.assertEqual(model_v2.matt2.sc_table.tolist(), [33])
+        self.assertEqual(model_old.MATT2[2].g22_table, 24)
+        self.assertEqual(model_old.MATT2[2].g33_table, 26)
+        used = {'tablem_id': []}
+        model_v2.matt2.set_used(used)
+        self.assertIn(33, used['tablem_id'][0])
+
+        # MATT3 (specifically checks ez, nuxth, nuth, nuxz, rho, gzx..ge)
+        self.assertEqual(model_v2.matt3.ex_table.tolist(), [41])
+        self.assertEqual(model_v2.matt3.eth_table.tolist(), [42])
+        self.assertEqual(model_v2.matt3.ez_table.tolist(), [43])
+        self.assertEqual(model_v2.matt3.nuxth_table.tolist(), [44])
+        self.assertEqual(model_v2.matt3.nuth_table.tolist(), [45])
+        self.assertEqual(model_v2.matt3.nuxz_table.tolist(), [46])
+        self.assertEqual(model_v2.matt3.rho_table.tolist(), [47])
+        self.assertEqual(model_v2.matt3.gzx_table.tolist(), [48])
+        self.assertEqual(model_v2.matt3.ge_table.tolist(), [52])
+        self.assertEqual(model_old.MATT3[3].ez_table, 43)
+        self.assertEqual(model_old.MATT3[3].nuxth_table, 44)
+        self.assertEqual(model_old.MATT3[3].ge_table, 52)
+
+        # MATT4
+        self.assertEqual(model_v2.matt4.k_table.tolist(), [61])
+        self.assertEqual(model_v2.matt4.h_table.tolist(), [63])
+        self.assertEqual(model_v2.matt4.hgen_table.tolist(), [65])
+        self.assertEqual(model_old.MATT4[4].hgen_table, 65)
+
+        # MATT5 (specifically checks mid + kxz..hgen)
+        self.assertEqual(model_v2.matt5.material_id.tolist(), [5])
+        self.assertEqual(model_v2.matt5.kxx_table.tolist(), [71])
+        self.assertEqual(model_v2.matt5.kxy_table.tolist(), [72])
+        self.assertEqual(model_v2.matt5.kxz_table.tolist(), [73])
+        self.assertEqual(model_v2.matt5.kyy_table.tolist(), [74])
+        self.assertEqual(model_v2.matt5.kyz_table.tolist(), [75])
+        self.assertEqual(model_v2.matt5.kzz_table.tolist(), [76])
+        self.assertEqual(model_v2.matt5.cp_table.tolist(), [77])
+        self.assertEqual(model_v2.matt5.hgen_table.tolist(), [78])
+        self.assertEqual(model_old.MATT5[5].kxz_table, 73)
+        self.assertEqual(model_old.MATT5[5].hgen_table, 78)
+
+        # MATT8 (specifically checks xc vs yt and set_used)
+        self.assertEqual(model_v2.matt8.xt_table.tolist(), [90])
+        self.assertEqual(model_v2.matt8.xc_table.tolist(), [91])
+        self.assertEqual(model_v2.matt8.yt_table.tolist(), [92])
+        self.assertEqual(model_v2.matt8.yc_table.tolist(), [93])
+        self.assertEqual(model_v2.matt8.f12_table.tolist(), [96])
+        self.assertEqual(model_old.MATT8[8].xc_table, 91)
+        used = {'tablem_id': []}
+        model_v2.matt8.set_used(used)
+        self.assertEqual(set(used['tablem_id'][0].tolist()), set(range(81, 97)))
+
+        # MATT9 (checks blank before ge)
+        self.assertEqual(model_v2.matt9.g11_table.tolist(), [101])
+        self.assertEqual(model_v2.matt9.g66_table.tolist(), [121])
+        self.assertEqual(model_v2.matt9.rho_table.tolist(), [122])
+        self.assertEqual(model_v2.matt9.a6_table.tolist(), [128])
+        self.assertEqual(model_v2.matt9.ge_table.tolist(), [129])
+        self.assertEqual(model_old.MATT9[9].ge_table, 129)
+
+        # MATT11
+        self.assertEqual(model_v2.matt11.e1_table.tolist(), [201])
+        self.assertEqual(model_v2.matt11.rho_table.tolist(), [210])
+        self.assertEqual(model_v2.matt11.a2_table.tolist(), [212])
+        self.assertEqual(model_v2.matt11.ge_table.tolist(), [214])
+        self.assertEqual(model_old.MATT11[11].ge_table, 214)
+
+        # MATT9 MSC ges_table round-trip, set_used, and stacking across parse_cards()
+        model_m9 = BDF(debug=False, log=log)
+        model_m9.matt9.add(90, g11_table=1, ge_table=2, ge11_table=301, ge66_table=321)
+        model_m9.matt9.parse_cards()
+        model_m9.matt9.add(91, g22_table=3, ge_table=4, ge12_table=302)
+        model_m9.matt9.parse_cards()
+        self.assertEqual(model_m9.matt9.ges_table.shape, (2, 21))
+        self.assertEqual(model_m9.matt9.ges_table[0, 0], 301)
+        self.assertEqual(model_m9.matt9.ges_table[0, 20], 321)
+        self.assertEqual(model_m9.matt9.ges_table[1, 1], 302)
+
+        buf9 = io.StringIO()
+        model_m9.matt9.write_file(buf9)
+        model_m9_rt = BDF(debug=False, log=log)
+        model_m9_rt.read_bdf(io.StringIO(buf9.getvalue()), punch=True, xref=False)
+        self.assertEqual(model_m9_rt.matt9.ge_table.tolist(), [2, 4])
+        self.assertEqual(model_m9_rt.matt9.ges_table[0, 0], 301)
+        self.assertEqual(model_m9_rt.matt9.ges_table[0, 20], 321)
+        self.assertEqual(model_m9_rt.matt9.ges_table[1, 1], 302)
+        used = {'tablem_id': []}
+        model_m9_rt.matt9.set_used(used)
+        self.assertTrue({1, 2, 3, 4, 301, 302, 321}.issubset(set(used['tablem_id'][0].tolist())))
+
+        # clear() resets table arrays on MATT3, MATT8, MATT9
+        model_v2.matt3.clear()
+        self.assertEqual(len(model_v2.matt3.nuxth_table), 0)
+        model_v2.matt8.clear()
+        self.assertEqual(len(model_v2.matt8.xc_table), 0)
+        model_v2.matt9.clear()
+        self.assertEqual(model_v2.matt9.ges_table.shape, (0, 21))
+
+        # Blank fields default to 0 (not None) in both bdf and bdfv
+        blank_deck = 'MATT4,40,1\nMATT11,110,2\n'
+        m_old_b = BDF_old(debug=False, log=log)
+        m_old_b.read_bdf(io.StringIO(blank_deck), punch=True, xref=False)
+        self.assertEqual(m_old_b.MATT4[40].h_table, 0)
+        self.assertEqual(m_old_b.MATT11[110].ge_table, 0)
+        m_old_b.add_matt4(41)
+        self.assertEqual(m_old_b.MATT4[41].h_table, 0)
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

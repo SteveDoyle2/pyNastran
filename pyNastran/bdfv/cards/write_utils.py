@@ -1,5 +1,5 @@
 import numpy as np
-from pyNastran.bdf.field_writer_8 import print_card_8, print_float_8, array_float_8
+from pyNastran.bdf.field_writer_8 import print_card_8, print_float_8, array_float_8, array_float_8_ascii
 from pyNastran.bdf.field_writer_16 import print_card_16, print_float_16, array_float_16
 from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import nastran_str_to_float
@@ -70,6 +70,76 @@ def array_int_8_ascii(ndarray: np.ndarray, default: int | None=None) -> np.ndarr
         return sub
     out[idx] = sub
     return out
+
+
+def array_int_16_ascii(ndarray: np.ndarray, default: int | None=None) -> np.ndarray:
+    """Vectorized 16-char right-justified ASCII int formatter returning (N, 16) uint8."""
+    n = len(ndarray)
+    out = np.full((n, 16), 32, dtype=np.uint8)
+    if n == 0:
+        return out
+    vals = ndarray.astype(np.int64, copy=False)
+    if default is not None:
+        mask = (vals != default)
+        if not np.any(mask):
+            return out
+        idx = np.flatnonzero(mask)
+        v = vals[idx]
+    else:
+        idx = None
+        v = vals
+
+    neg = v < 0
+    has_neg = bool(np.any(neg))
+    if has_neg:
+        v = np.abs(v)
+
+    m = len(v)
+    sub = np.full((m, 16), 32, dtype=np.uint8)
+    q, r = np.divmod(v, 100)
+    sub[:, 14:16] = _DIG2_ASCII[r]
+    small = (q == 0) & (r < 10)
+    if np.any(small):
+        sub[small, 14] = 32
+
+    for col in (12, 10, 8, 6, 4, 2, 0):
+        act = q > 0
+        if not np.any(act):
+            break
+        qa = q[act]
+        q2, r2 = np.divmod(qa, 100)
+        sub[act, col:col + 2] = _DIG2_ASCII[r2]
+        sm = (q2 == 0) & (r2 < 10)
+        if np.any(sm):
+            act_idx = np.flatnonzero(act)
+            sub[act_idx[sm], col] = 32
+        q = np.zeros_like(q)
+        q[act] = q2
+
+    if has_neg:
+        for i in np.flatnonzero(neg):
+            row = sub[i]
+            for c in range(16):
+                if row[c] != 32:
+                    if c > 0:
+                        row[c - 1] = 45  # '-'
+                    break
+
+    if idx is None:
+        return sub
+    out[idx] = sub
+    return out
+
+
+def array_float_16_ascii(ndarray: np.ndarray, is_double: bool=False,
+                         nan_check: bool=False) -> np.ndarray:
+    """Vectorized 16-char ASCII float formatter returning (*shape, 16) uint8."""
+    str_arr = array_float(ndarray, size=16, is_double=is_double, nan_check=nan_check)
+    raw = str_arr.astype('S16').view(np.uint8).reshape(ndarray.shape + (16,))
+    if np.any(raw == 0):
+        raw = raw.copy()
+        raw[raw == 0] = 32
+    return raw
 
 def print_card_8_comment(fields: list[str]) -> str:
     parts = ['$%-7s' % fields[0]]

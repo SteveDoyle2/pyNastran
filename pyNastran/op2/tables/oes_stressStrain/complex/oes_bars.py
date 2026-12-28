@@ -2,8 +2,8 @@ import copy
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
@@ -363,6 +363,16 @@ class ComplexBarArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            fdtype = np.dtype('float32') if size == 4 else np.dtype('<f8')
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1:6] = self.data[:, :, 0:5].real
+            sort2_data[:, :, 6:11] = self.data[:, :, 0:5].imag
+            sort2_data[:, :, 11:15] = self.data[:, :, 5:9].real
+            sort2_data[:, :, 15:19] = self.data[:, :, 5:9].imag
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -397,10 +407,13 @@ class ComplexBarArray(OES_Object):
         #print('ntotal=%s' % (ntotal))
         #assert ntotal == 193, ntotal
 
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i 18f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = eid_device_floats
 
         op2_ascii.write('%s-nelements=%i\n' % (self.element_name, nelements))
         for itime in range(self.ntimes):
@@ -422,25 +435,15 @@ class ComplexBarArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            sa1 = self.data[itime, :, 0]
-            sa2 = self.data[itime, :, 1]
-            sa3 = self.data[itime, :, 2]
-            sa4 = self.data[itime, :, 3]
-            axial = self.data[itime, :, 4]
-            sb1 = self.data[itime, :, 5]
-            sb2 = self.data[itime, :, 6]
-            sb3 = self.data[itime, :, 7]
-            sb4 = self.data[itime, :, 8]
-            #[sa1, sa2, sa3, sa4, axial, sb1, sb2, sb3, sb4]
-
-            eids = self.element
-            for eid_device, s1ai, s2ai, s3ai, s4ai, axiali, s1bi, s2bi, s3bi, s4bi in zip(eids_device, sa1, sa2, sa3, sa4, axial, sb1, sb2, sb3, sb4):
-
-                data = [eid_device,
-                        s1ai.real, s2ai.real, s3ai.real, s4ai.real, axiali.real, s1bi.real, s2bi.real, s3bi.real, s4bi.real,
-                        s1ai.imag, s2ai.imag, s3ai.imag, s4ai.imag, axiali.imag, s1bi.imag, s2bi.imag, s3bi.imag, s4bi.imag]
-                op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, op2_stringify(data)))
-                op2_file.write(struct1.pack(*data))
+            # OP2 CBAR-34 layout: [eid_device, s1a..axial real, s1a..axial imag,
+            #                      s1b..s4b real, s1b..s4b imag]
+            datai = self.data[itime, :, :]
+            data_out[:, 1:6] = datai[:, 0:5].real
+            data_out[:, 6:11] = datai[:, 0:5].imag
+            data_out[:, 11:15] = datai[:, 5:9].real
+            data_out[:, 15:19] = datai[:, 5:9].imag
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

@@ -24,7 +24,8 @@ from pyNastran.bdfv.cards.base_card import (
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_int, array_float,
     array_default_float, array_float_nan,
-    array_default_float_nan, array_int_8_ascii,
+    array_default_float_nan, array_int_8_ascii, array_int_16_ascii,
+    array_float_16_ascii,
     print_card_8_comment, print_card_16_comment,
     get_print_card_size,
 )
@@ -221,7 +222,7 @@ class SNORM(VectorizedBaseCard):
         print_card, size = get_print_card_size(size, self.max_id)
         node_ids = array_str(self.node_id, size=size)
         coord_ids = array_default_int(self.coord_id, default=0, size=size)
-        normals = array_float(self.normal, size=size, is_double=False).tolist()
+        normals = array_float(self.normal, size=size, is_double=is_double).tolist()
         for node_id, coord_id, normal in zip(node_ids, coord_ids, normals):
             list_fields = ['SNORM', node_id, coord_id] + normal
             bdf_file.write(print_card(list_fields))
@@ -1059,22 +1060,55 @@ class CTRIA3(ShellElement):
     def write_file_16(self, bdf_file: TextIOLike,
                       is_double: bool=False,
                       write_card_header: bool=False) -> None:
-        size = 8
+        n = len(self.element_id)
+        if n == 0:
+            return
+        headers = self.card_headers(size=16)
+        if write_card_header:
+            bdf_file.write(print_card_16_comment(headers))
+        no_zoffset = bool(np.all(np.isnan(self.zoffset) | (self.zoffset == 0.0)))
+        no_theta_mcid = bool(
+            np.all(self.mcid == -1) and
+            np.all(np.isnan(self.theta) | (self.theta == 0.0))
+        )
+        remove_tflag = bool(
+            np.all(self.tflag == 0) and
+            np.all(np.isnan(self.T))
+        )
+        if remove_tflag and no_zoffset and no_theta_mcid:
+            # Fast vectorized ASCII buffer path:
+            # Line 1: 'CTRIA3* '(8) + eid(16) + pid(16) + n1(16) + n2(16) + '\n'(1) = 73
+            # Line 2: '*       '(8) + n3(16) + '\n'(1) = 25  -> total 98 bytes
+            chunk = 65_536
+            line_buf = np.full((min(n, chunk), 98), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CTRIA3*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42
+            line_buf[:, 97] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0])
+                lb[:, 56:72] = array_int_16_ascii(self.nodes[i0:i1, 1])
+                lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 2])
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
+        size = 16
         blank_str = ' ' * 16
         #from pyNastran.bdf.field_writer import print_card_8
         element_id = array_str(self.element_id, size=size)
         property_id = array_str(self.property_id, size=size)
         nodes_ = array_str(self.nodes, size=size)
         tflags = array_default_int(self.tflag, default=0, size=size)
-        zoffsets = array_default_float(self.zoffset, default=0.0, size=size, is_double=False)
-        Ts = array_default_float_nan(self.T, default=1.0, size=size, is_double=False)
+        zoffsets = array_default_float(self.zoffset, default=0.0, size=size, is_double=is_double)
+        Ts = array_default_float_nan(self.T, default=1.0, size=size, is_double=is_double)
         theta_mcids = combine_int_float_array(
             self.mcid, self.theta,
-            int_default=-1, float_default=0.0, size=size, is_double=False)
-
-        headers = self.card_headers(size=size)
-        if write_card_header:
-            bdf_file.write(print_card_16_comment(headers))
+            int_default=-1, float_default=0.0, size=size, is_double=is_double)
         for eid, pid, nodes, theta_mcid, zoffset, tflag, T in zip_longest(
             element_id, property_id, nodes_, theta_mcids, zoffsets, tflags, Ts):
 
@@ -1415,7 +1449,66 @@ class CTRIAR(ShellElement):
                    write_card_header: bool=False) -> None:
         assert self.nodes.shape[1] == 3, self.nodes.shape
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
 
+        no_zoffset = bool(np.all(np.isnan(self.zoffset) | (self.zoffset == 0.0)))
+        no_theta_mcid = bool(
+            np.all(self.mcid == -1) and
+            np.all(np.isnan(self.theta) | (self.theta == 0.0))
+        )
+        remove_tflag = bool(
+            np.all(self.tflag == 0) and
+            np.all(np.isnan(self.T))
+        )
+
+        if remove_tflag:
+            chunk = 65_536
+            if size == 8:
+                width = 49 if (no_zoffset and no_theta_mcid) else (57 if no_zoffset else 65)
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'CTRIAR', dtype=np.uint8)
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                    lb[:, 24:48] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 24)
+                    if not no_theta_mcid:
+                        lb[:, 48:56] = _combine_theta_mcid_8_ascii(self.mcid[i0:i1], self.theta[i0:i1])
+                    if not no_zoffset:
+                        lb[:, 56:64] = _float_nan_8_ascii(self.zoffset[i0:i1], default=0.0)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
+            else:
+                # Line 1: 'CTRIAR* '(8) + eid(16) + pid(16) + n1(16) + n2(16) + '\n'(1) = 73
+                # Line 2: '*       '(8) + n3(16) [+ theta_mcid(16)] [+ zoffset(16)] + '\n'(1)
+                width = 98 if (no_zoffset and no_theta_mcid) else (114 if no_zoffset else 130)
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'CTRIAR*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0])
+                    lb[:, 56:72] = array_int_16_ascii(self.nodes[i0:i1, 1])
+                    lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 2])
+                    if not no_theta_mcid:
+                        lb[:, 97:113] = _combine_theta_mcid_16_ascii(
+                            self.mcid[i0:i1], self.theta[i0:i1], is_double=is_double)
+                    if not no_zoffset:
+                        lb[:, 113:129] = _float_nan_16_ascii(
+                            self.zoffset[i0:i1], default=0.0, is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
 
         element_ids = array_str(self.element_id, size=size)
         property_ids = array_str(self.property_id, size=size)
@@ -1909,9 +2002,30 @@ class CQUAD4(ShellElement):
          no_zoffset, theta_mcids, no_theta_mcid) = self._setup_write(size=16)
         if remove_tflag:
             if no_zoffset and no_theta_mcid:
-                for eid, pid, nodes in zip_longest(element_id, property_id, self.nodes):
-                    data = ['CQUAD4', eid, pid] + nodes.tolist()
-                    bdf_file.write(print_card(data))
+                # Fast vectorized ASCII buffer path:
+                # Line 1: 'CQUAD4* '(8) + eid(16) + pid(16) + n1(16) + n2(16) + '\n'(1) = 73
+                # Line 2: '*       '(8) + n3(16) + n4(16) + '\n'(1) = 41  -> total 114 bytes
+                n = len(self.element_id)
+                if n == 0:
+                    return
+                chunk = 65_536
+                line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'CQUAD4*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 113] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0])
+                    lb[:, 56:72] = array_int_16_ascii(self.nodes[i0:i1, 1])
+                    lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 2])
+                    lb[:, 97:113] = array_int_16_ascii(self.nodes[i0:i1, 3])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
             elif no_zoffset:
                 for eid, pid, nodes, theta_mcid in zip(element_id, property_id, self.nodes, theta_mcids):
                     data = ['CQUAD4', eid, pid, nodes[0], nodes[1], nodes[2], nodes[3], theta_mcid]
@@ -2273,6 +2387,67 @@ class CQUADR(ShellElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+
+        no_zoffset = bool(np.all(np.isnan(self.zoffset) | (self.zoffset == 0.0)))
+        no_theta_mcid = bool(
+            np.all(self.mcid == -1) and
+            np.all(np.isnan(self.theta) | (self.theta == 0.0))
+        )
+        remove_tflag = bool(
+            np.all(self.tflag == 0) and
+            np.all(np.isnan(self.T))
+        )
+
+        if remove_tflag:
+            chunk = 65_536
+            if size == 8:
+                width = 57 if (no_zoffset and no_theta_mcid) else (65 if no_zoffset else 73)
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'CQUADR', dtype=np.uint8)
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                    lb[:, 24:56] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 32)
+                    if not no_theta_mcid:
+                        lb[:, 56:64] = _combine_theta_mcid_8_ascii(self.mcid[i0:i1], self.theta[i0:i1])
+                    if not no_zoffset:
+                        lb[:, 64:72] = _float_nan_8_ascii(self.zoffset[i0:i1], default=0.0)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
+            else:
+                # Line 1: 'CQUADR* '(8) + eid(16) + pid(16) + n1(16) + n2(16) + '\n'(1) = 73
+                # Line 2: '*       '(8) + n3(16) + n4(16) [+ theta_mcid(16)] [+ zoffset(16)] + '\n'(1)
+                width = 114 if (no_zoffset and no_theta_mcid) else (130 if no_zoffset else 146)
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'CQUADR*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0])
+                    lb[:, 56:72] = array_int_16_ascii(self.nodes[i0:i1, 1])
+                    lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 2])
+                    lb[:, 97:113] = array_int_16_ascii(self.nodes[i0:i1, 3])
+                    if not no_theta_mcid:
+                        lb[:, 113:129] = _combine_theta_mcid_16_ascii(
+                            self.mcid[i0:i1], self.theta[i0:i1], is_double=is_double)
+                    if not no_zoffset:
+                        lb[:, 129:145] = _float_nan_16_ascii(
+                            self.zoffset[i0:i1], default=0.0, is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
 
         #remove_tflag = (
             #np.all(self.tflag == 0) and
@@ -2638,6 +2813,112 @@ class CTRIA6(ShellElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+
+        no_zoffset = bool(np.all(np.isnan(self.zoffset) | (self.zoffset == 0.0)))
+        no_theta_mcid = bool(
+            np.all(self.mcid == -1) and
+            np.all(np.isnan(self.theta) | (self.theta == 0.0))
+        )
+        no_t = bool(
+            np.all(self.tflag == 0) and
+            np.all(np.isnan(self.T) | (self.T == 1.0))
+        )
+
+        if no_t:
+            chunk = 65_536
+            if size == 8:
+                if no_theta_mcid and no_zoffset:
+                    line_buf = np.full((min(n, chunk), 73), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CTRIA6', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                        lb[:, 24:72] = array_int_8_ascii(
+                            self.nodes[i0:i1].ravel(), default=0).reshape(m, 48)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                else:
+                    # Line 1: 73 bytes; Line 2: '        '(8) + theta_mcid(8) [+ zoffset(8)] + '\n'(1)
+                    width = 90 if no_zoffset else 98
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CTRIA6', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, width - 1] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                        lb[:, 24:72] = array_int_8_ascii(
+                            self.nodes[i0:i1].ravel(), default=0).reshape(m, 48)
+                        if not no_theta_mcid:
+                            lb[:, 81:89] = _combine_theta_mcid_8_ascii(
+                                self.mcid[i0:i1], self.theta[i0:i1])
+                        if not no_zoffset:
+                            lb[:, 89:97] = _float_nan_8_ascii(
+                                self.zoffset[i0:i1], default=0.0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+            else:
+                if no_theta_mcid and no_zoffset:
+                    # Line 1: 'CTRIA6* '(8) + eid(16) + pid(16) + n1(16) + n2(16) + '\n'(1) = 73
+                    # Line 2: '*       '(8) + n3(16) + n4(16) + n5(16) + n6(16) + '\n'(1) = 73
+                    line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+                    line_buf[:, 0:7] = np.frombuffer(b'CTRIA6*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 145] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                        lb[:, 40:72] = array_int_16_ascii(
+                            self.nodes[i0:i1, 0:2].ravel(), default=0).reshape(m, 32)
+                        lb[:, 81:145] = array_int_16_ascii(
+                            self.nodes[i0:i1, 2:6].ravel(), default=0).reshape(m, 64)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                else:
+                    # Line 1 (73) + Line 2 (73) + Line 3 (25 or 41) + Line 4 ('*\n', 2)
+                    line3_w = 25 if no_zoffset else 41
+                    width = 146 + line3_w + 2
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:7] = np.frombuffer(b'CTRIA6*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 145] = 10
+                    line_buf[:, 146] = 42
+                    line_buf[:, 146 + line3_w - 1] = 10
+                    line_buf[:, width - 2] = 42
+                    line_buf[:, width - 1] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                        lb[:, 40:72] = array_int_16_ascii(
+                            self.nodes[i0:i1, 0:2].ravel(), default=0).reshape(m, 32)
+                        lb[:, 81:145] = array_int_16_ascii(
+                            self.nodes[i0:i1, 2:6].ravel(), default=0).reshape(m, 64)
+                        if not no_theta_mcid:
+                            lb[:, 154:170] = _combine_theta_mcid_16_ascii(
+                                self.mcid[i0:i1], self.theta[i0:i1], is_double=is_double)
+                        if not no_zoffset:
+                            lb[:, 170:186] = _float_nan_16_ascii(
+                                self.zoffset[i0:i1], default=0.0, is_double=is_double)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
 
         #remove_tflag = (
             #np.all(self.tflag == 0) and
@@ -3051,6 +3332,146 @@ class CQUAD8(ShellElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+
+        no_zoffset = bool(np.all(np.isnan(self.zoffset) | (self.zoffset == 0.0)))
+        no_theta_mcid = bool(
+            np.all(self.mcid == -1) and
+            np.all(np.isnan(self.theta) | (self.theta == 0.0))
+        )
+        no_t = bool(
+            np.all(self.tflag == 0) and
+            np.all(np.isnan(self.T) | (self.T == 0.0))
+        )
+
+        if no_t:
+            chunk = 65_536
+            has_n78 = bool(np.any(self.nodes[:, 6:8] != 0))
+            if size == 8:
+                if no_theta_mcid and no_zoffset:
+                    width = 98 if has_n78 else 73
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CQUAD8', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    if has_n78:
+                        line_buf[:, 97] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                        lb[:, 24:72] = array_int_8_ascii(
+                            self.nodes[i0:i1, 0:6].ravel(), default=0).reshape(m, 48)
+                        if has_n78:
+                            lb[:, 81:97] = array_int_8_ascii(
+                                self.nodes[i0:i1, 6:8].ravel(), default=0).reshape(m, 16)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                else:
+                    # Line 1: 73 bytes
+                    # Line 2: '        '(8) + n7(8) + n8(8) + T1..T4(32 blank) + theta_mcid(8) [+ zoffset(8)] + '\n'(1)
+                    width = 138 if no_zoffset else 146
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CQUAD8', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, width - 1] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                        lb[:, 24:72] = array_int_8_ascii(
+                            self.nodes[i0:i1, 0:6].ravel(), default=0).reshape(m, 48)
+                        if has_n78:
+                            lb[:, 81:97] = array_int_8_ascii(
+                                self.nodes[i0:i1, 6:8].ravel(), default=0).reshape(m, 16)
+                        if not no_theta_mcid:
+                            lb[:, 129:137] = _combine_theta_mcid_8_ascii(
+                                self.mcid[i0:i1], self.theta[i0:i1])
+                        if not no_zoffset:
+                            lb[:, 137:145] = _float_nan_8_ascii(
+                                self.zoffset[i0:i1], default=0.0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+            else:
+                if no_theta_mcid and no_zoffset:
+                    if has_n78:
+                        # Line 1 (73) + Line 2 (73) + Line 3 (41) + Line 4 ('*\n', 2) = 189
+                        line_buf = np.full((min(n, chunk), 189), 32, dtype=np.uint8)
+                        line_buf[:, 0:7] = np.frombuffer(b'CQUAD8*', dtype=np.uint8)
+                        line_buf[:, 72] = 10
+                        line_buf[:, 73] = 42
+                        line_buf[:, 145] = 10
+                        line_buf[:, 146] = 42
+                        line_buf[:, 186] = 10
+                        line_buf[:, 187] = 42
+                        line_buf[:, 188] = 10
+                    else:
+                        # Line 1 (73) + Line 2 (73) = 146
+                        line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+                        line_buf[:, 0:7] = np.frombuffer(b'CQUAD8*', dtype=np.uint8)
+                        line_buf[:, 72] = 10
+                        line_buf[:, 73] = 42
+                        line_buf[:, 145] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                        lb[:, 40:72] = array_int_16_ascii(
+                            self.nodes[i0:i1, 0:2].ravel(), default=0).reshape(m, 32)
+                        lb[:, 81:145] = array_int_16_ascii(
+                            self.nodes[i0:i1, 2:6].ravel(), default=0).reshape(m, 64)
+                        if has_n78:
+                            lb[:, 154:186] = array_int_16_ascii(
+                                self.nodes[i0:i1, 6:8].ravel(), default=0).reshape(m, 32)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                else:
+                    # Line 1 (73): eid, pid, n1, n2
+                    # Line 2 (73): n3, n4, n5, n6
+                    # Line 3 (41 if has_n78 else 2): n7, n8, T1(blank), T2(blank)
+                    # Line 4 (57 if no_zoffset else 73): T3(blank), T4(blank), theta_mcid [, zoffset]
+                    line3_w = 41 if has_n78 else 2
+                    line4_w = 57 if no_zoffset else 73
+                    l4_start = 146 + line3_w
+                    width = l4_start + line4_w
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:7] = np.frombuffer(b'CQUAD8*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 145] = 10
+                    line_buf[:, 146] = 42
+                    line_buf[:, l4_start - 1] = 10
+                    line_buf[:, l4_start] = 42
+                    line_buf[:, width - 1] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                        lb[:, 40:72] = array_int_16_ascii(
+                            self.nodes[i0:i1, 0:2].ravel(), default=0).reshape(m, 32)
+                        lb[:, 81:145] = array_int_16_ascii(
+                            self.nodes[i0:i1, 2:6].ravel(), default=0).reshape(m, 64)
+                        if has_n78:
+                            lb[:, 154:186] = array_int_16_ascii(
+                                self.nodes[i0:i1, 6:8].ravel(), default=0).reshape(m, 32)
+                        if not no_theta_mcid:
+                            lb[:, l4_start + 40:l4_start + 56] = _combine_theta_mcid_16_ascii(
+                                self.mcid[i0:i1], self.theta[i0:i1], is_double=is_double)
+                        if not no_zoffset:
+                            lb[:, l4_start + 56:l4_start + 72] = _float_nan_16_ascii(
+                                self.zoffset[i0:i1], default=0.0, is_double=is_double)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+
         #remove_tflag = (
             #np.all(self.tflag == 0) and
             #np.all(np.isnan(self.T))
@@ -3624,6 +4045,28 @@ def _combine_theta_mcid_8_ascii(mcid: np.ndarray, theta: np.ndarray) -> np.ndarr
     use_theta = (mcid == -1) & ~np.isnan(theta) & (theta != 0.0)
     if np.any(use_theta):
         out[use_theta] = array_float_8_ascii(theta[use_theta])
+    return out
+
+
+def _float_nan_16_ascii(arr: np.ndarray, default: Optional[float]=None,
+                        is_double: bool=False) -> np.ndarray:
+    """Format a float array to (*shape, 16) uint8 ASCII, leaving NaN/default as spaces."""
+    out = np.full(arr.shape + (16,), 32, dtype=np.uint8)
+    mask = ~np.isnan(arr)
+    if default is not None:
+        mask &= (arr != default)
+    if np.any(mask):
+        out[mask] = array_float_16_ascii(arr[mask], is_double=is_double)
+    return out
+
+
+def _combine_theta_mcid_16_ascii(mcid: np.ndarray, theta: np.ndarray,
+                                 is_double: bool=False) -> np.ndarray:
+    """Combine mcid (int, default=-1) and theta (float, default=0.0/NaN) into (N, 16) uint8 ASCII."""
+    out = array_int_16_ascii(mcid, default=-1)
+    use_theta = (mcid == -1) & ~np.isnan(theta) & (theta != 0.0)
+    if np.any(use_theta):
+        out[use_theta] = array_float_16_ascii(theta[use_theta], is_double=is_double)
     return out
 
 

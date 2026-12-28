@@ -62,6 +62,8 @@ class RealNonlinearBushArray(OES_Object):  # 226-CBUSHNL
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
         self.nelements //= self.ntimes
+        if not self.is_sort1:
+            self.ntimes, self.nelements = self.nelements, self.ntimes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
@@ -273,57 +275,46 @@ class RealNonlinearBushArray(OES_Object):  # 226-CBUSHNL
                   is_mag_phase=False, endian='>',
                   size: int=4):
         """writes an OP2"""
-        from struct import Struct, pack
+        from struct import pack
         write_caller(op2_ascii, self, 'write_op2')
+
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
+        idtype = np.dtype(endian_str + ('i4' if size == 4 else 'i8'))
+
+        if self.is_op2_sort2:
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1:] = self.data
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
-        #if isinstance(self.nonlinear_factor, float):
-            #op2_format = '%sif' % (7 * self.ntimes)
-            #raise NotImplementedError()
-        #else:
-            #op2_format = 'i21f'
-        #s = Struct(op2_format)
-
-        eids = self.element
-
         # table 4 info
-        #ntimes = self.data.shape[0]
-        #nnodes = self.data.shape[1]
         nelements = self.data.shape[1]
 
         ntotali = self.num_wide
         ntotal = ntotali * nelements
 
-        #print('shape = %s' % str(self.data.shape))
-        #assert self.ntimes == 1, self.ntimes
-
-        #device_code = self.device_code
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
 
         eids_device = self.element * 10 + self.device_code
 
-        #fmt = '%2i %6f'
-        #print('ntotal=%s' % (ntotal))
-        #assert ntotal == 193, ntotal
-
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i18f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
+
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = np.ascontiguousarray(eids_device, dtype=idtype).view(fdtype)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         for itime in range(self.ntimes):
-            #print('3, %s' % itable)
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
-            #print('stress itable = %s' % itable)
             itable -= 1
-            #print('4, %s' % itable)
             header = [4, itable, 4,
                       4, 1, 4,
                       4, 0, 4,
@@ -337,33 +328,8 @@ class RealNonlinearBushArray(OES_Object):  # 226-CBUSHNL
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            fx = self.data[itime, :, 0]
-            fy = self.data[itime, :, 1]
-            fz = self.data[itime, :, 2]
-            otx = self.data[itime, :, 3]
-            oty = self.data[itime, :, 4]
-            otz = self.data[itime, :, 5]
-            etx = self.data[itime, :, 6]
-            ety = self.data[itime, :, 7]
-            etz = self.data[itime, :, 8]
-
-            mx = self.data[itime, :, 9]
-            my = self.data[itime, :, 10]
-            mz = self.data[itime, :, 11]
-            orx = self.data[itime, :, 12]
-            ory = self.data[itime, :, 13]
-            orz = self.data[itime, :, 14]
-            erx = self.data[itime, :, 15]
-            ery = self.data[itime, :, 16]
-            erz = self.data[itime, :, 17]
-
-            for (eid_device, fxi, fyi, fzi, otxi, otyi, otzi, etxi, etyi, etzi, mxi, myi, mzi, orxi, oryi, orzi, erxi, eryi, erzi) in zip(
-                eids_device, fx, fy, fz, otx, oty, otz, etx, ety, etz, mx, my, mz, orx, ory, orz, erx, ery, erz):
-                data = [eid_device,
-                        fxi, fyi, fzi, otxi, otyi, otzi, etxi, etyi, etzi,
-                        mxi, myi, mzi, orxi, oryi, orzi, erxi, eryi, erzi]
-                op2_ascii.write('  eid=%s data=%s\n' % (eid_device, op2_stringify(data)))
-                op2_file.write(struct1.pack(*data))
+            data_out[:, 1:] = self.data[itime, :, :]
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

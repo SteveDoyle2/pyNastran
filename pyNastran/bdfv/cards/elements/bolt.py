@@ -18,7 +18,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     #modal_components_or_blank,
 )
 #from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, make_idim,
@@ -102,8 +102,11 @@ class BOLTLD(Combination):
         used_dict['bolt_id'].append(self.bolt_ids)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check BOLT ids
-        pass
+        all_bolt_ids = stack_ids(
+            [self.model.boltfor, self.model.boltfrc, self.model.bolt], 'bolt_id')
+        geom_check(self,
+                   missing,
+                   bolt_id=(all_bolt_ids, self.bolt_ids))
 
 
 class BOLT(VectorizedBaseCard):
@@ -603,7 +606,9 @@ class BOLTFOR(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        geom_check(self,
+                   missing,
+                   bolt_id=(self.model.bolt.bolt_id, self.bolt_ids))
 
     @property
     def ibolt(self) -> np.ndarray:
@@ -737,7 +742,9 @@ class BOLTFRC(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        geom_check(self,
+                   missing,
+                   bolt_id=(self.model.bolt.bolt_id, self.bolt_ids))
 
     @property
     def ibolt(self) -> np.ndarray:
@@ -886,12 +893,10 @@ class BOLTSEQ(VectorizedBaseCard):
     def _save(self, bolt_id, s_nos, b_ids, n_incs, nsteps):
         if len(self.bolt_id) != 0:
             bolt_id = np.hstack([self.bolt_id, bolt_id])
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #preload_type = np.hstack([self.preload_type, preload_type])
-            #preload = np.hstack([self.preload, preload])
-            #length = np.hstack([self.length, length])
-            #bolt_ids = np.hstack([self.bolt_ids, bolt_ids])
-            #num_ids = np.hstack([self.num_ids, num_ids])
+            s_nos = np.hstack([self.s_nos, s_nos])
+            b_ids = np.hstack([self.b_ids, b_ids])
+            n_incs = np.hstack([self.n_incs, n_incs])
+            nsteps = np.hstack([self.nsteps, nsteps])
         self.bolt_id = bolt_id
         self.s_nos = s_nos
         self.b_ids = b_ids
@@ -917,7 +922,12 @@ class BOLTSEQ(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        all_bolt_ids = stack_ids(
+            [self.model.boltfor, self.model.boltfrc, self.model.boltld, self.model.bolt],
+            'bolt_id')
+        geom_check(self,
+                   missing,
+                   bolt_id=(all_bolt_ids, self.b_ids))
 
     @property
     def ibolt(self) -> np.ndarray:

@@ -706,8 +706,9 @@ class VIEW3D(VectorizedBaseCard):
         view.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check RADCAV ids
-        pass
+        geom_check(self,
+                   missing,
+                   icavity=(self.model.radcav.icavity, self.icavity))
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         """no node/coord/property/material references"""

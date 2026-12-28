@@ -231,94 +231,51 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized:
+        if op2.use_vector and is_vectorized and sort_method == 1:
             n = nelements * ntotal
             itotal = obj.itotal
             itotal2 = itotal + nelements * 2
+            ielement = obj.ielement
+            ielement2 = ielement + nelements
 
-            if sort_method == 1:
-                ielement = obj.ielement
-                ielement2 = ielement + nelements
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8)
+                ints1 = ints.reshape(nelements, 9)
+                eids = ints1[:, 0] // 10
+                assert eids.min() > 0, eids.min()
+                eids2 = np.vstack([eids, eids]).T.ravel()
+                obj.element_node[itotal:itotal2, 0] = eids2
 
-                obj._times[obj.itime] = dt
-                if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype8)
-                    ints1 = ints.reshape(nelements, 9)
-                    eids = ints1[:, 0] // 10
-                    assert eids.min() > 0, eids.min()
-                    # print(eids)
-                    eids2 = np.vstack([eids, eids]).T.ravel()
-                    # print(eids2)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)[:, 1:]
+            # fd1, sx1, sy1, txy1, fd2, fx2, fy2, txy2
+            floats2 = floats.reshape(nelements * nnodes_expected, 8)
 
-                    # TODO: what about layer 1/2?
-                    # print(op2.code_information())
-                    # print(f'eids.shape={eids.shape} obj.element_node.shape={obj.element_node.shape}')
-                    obj.element_node[itotal:itotal2, 0] = eids2
+            # [eid_device, fd1, sx1, sy1, txy1,
+            #             fd2, sx2, sy2, txy2,]
+            nf2 = floats2.shape[0]
+            floats3 = floats2.reshape(nf2 * 2, 4)
 
-                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)[:, 1:]
-                # fd1, sx1, sy1, txy1, fd2, fx2, fy2, txy2
-                floats2 = floats.reshape(nelements * nnodes_expected, 8)
-
-                # [eid_device, fd1, sx1, sy1, txy1,
-                #             fd2, sx2, sy2, txy2,]
-                nf2 = floats2.shape[0]
-                floats3 = floats2.reshape(nf2 * 2, 4)
-
-                # print(obj)
-                # print(op2.code_information())
-                obj.fiber_distance[itotal:itotal2] = floats3[:, 0].copy()
-                obj.data[obj.itime, itotal:itotal2, :] = floats3[:, 1:].copy()
-                obj.itotal = itotal2
-                obj.ielement = ielement2
-
-            elif sort_method == 2 and op2._analysis_code_fmt == b'f':
-                ielement = obj.itime
-                ie_upper = 2 * ielement
-                ie_lower = 2 * ielement + 1
-
-                obj.element_node[ie_upper, 0] = dt
-                obj.element_node[ie_lower, 0] = dt
-                # obj._times[obj.itime] = dt
-
-                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)  # [:, 1:]
-                # itime is actually ielement
-                # we grab the element id from the ints for all times
-                if op2._analysis_code_fmt == b'i' and obj.itime == 0:
-                    # print('analysis_code ', op2.analysis_code, op2._analysis_code_fmt)
-                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
-                    eids = ints[:, 0] // 10
-                    # nids = np.zeros(len(eids), dtype='int32')
-                    # print(eids)
-                    # eids = np.vstack([eids, nids]).T.ravel()
-                    # print(eids.shape)
-                    # print(eids)
-                    # print(obj.element)
-                    # assert eids.min() > 0, eids.min()
-                    # obj.element[itotal:itotal2, 0] = eids
-                    obj._times[itotal:itotal2] = eids
-                elif op2._analysis_code_fmt == b'f' and obj.itime == 0:
-                    # print(floats[:, 0])
-                    # print(floats[:, 0].shape, obj._times.shape)
-                    obj._times[itotal:itotal2] = floats[:, 0]
-
-                floats1 = floats[:, 1:]
-                # print(floats1)
-                # print(floats1.shape)
-                # fd, sx, sy, txy,
-                floats2 = floats1.reshape(nelements * nnodes_expected, 8)
-                nf2 = floats2.shape[0]
-                # reshape it into 2 layers
-                floats3 = floats2.reshape(nf2 * 2, 4)
-                # we only need to grab the first two fiber/curvature values
-                # as they're duplicated many times for the same element
-                obj.fiber_distance[2 * obj.itime:2 * obj.itime + 2] = floats3[:2, 0].copy()
-                # we apply the data across 2 rows because we have 2 layers
-                obj.data[:, ie_upper, :] = floats3[::2, 1:].copy()
-                obj.data[:, ie_lower, :] = floats3[1::2, 1:].copy()
-            else:
-                raise NotImplementedError(op2.code_information())
+            obj.fiber_distance[itotal:itotal2] = floats3[:, 0].copy()
+            obj.data[obj.itime, itotal:itotal2, :] = floats3[:, 1:].copy()
             obj.itotal = itotal2
-            # obj.ielement = ielement2
+            obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 9, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 9)[:, 1:].reshape(nelements, 2, 4)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[0, :, 0].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize CQUAD4-33 random numwide=9 SORT{sort_method}')
@@ -378,6 +335,22 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj.data[obj.itime, itotal:itotal2, :] = floats1[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 11, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 11)[:, 1:].reshape(nelements, 2, 5)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[0, :, 0].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+            obj.itotal = itime1
         else:
             n = cquad4_33_random_vm_11(op2, data, obj, nelements, ntotal)
 
@@ -756,6 +729,27 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
             obj.data[obj.itime, istart:iend, :] = floats1[:, 1:].copy()
             obj.itotal = iend
             obj.ielement += nelements
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            nrows_per_elem = nnodes_all * 2
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nrows_per_elem
+            row1 = row0 + nrows_per_elem
+            set_sort2_times(op2, obj, data, nelements, numwide_random, itime0, itime1)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_random)
+            floats1 = floats[:, 2:].reshape(nelements, nnodes_all, 9)[:, :, 1:].reshape(
+                nelements, nrows_per_elem, 4)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random)
+                nids = ints[0, 2:].reshape(nnodes_all, 9)[:, 0].copy()
+                nids[0] = 0
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = np.repeat(nids, 2)
+                obj.fiber_distance[row0:row1] = floats1[0, :, 0].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug(f'vectorize CQUAD4-144/{element_name_type}... random SORT{sort_method}')
@@ -978,6 +972,27 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
             obj.data[obj.itime, istart:iend, :] = floats1[:, 1:].copy()
             obj.itotal = iend
             obj.ielement += nelements
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            nrows_per_elem = nnodes_all * 2
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nrows_per_elem
+            row1 = row0 + nrows_per_elem
+            set_sort2_times(op2, obj, data, nelements, num_wide, itime0, itime1)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, num_wide)
+            floats1 = floats[:, 2:].reshape(nelements, nnodes_all, 11)[:, :, 1:].reshape(
+                nelements, nrows_per_elem, 5)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+                nids = ints[0, 2:].reshape(nnodes_all, 11)[:, 0].copy()
+                nids[0] = 0
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = np.repeat(nids, 2)
+                obj.fiber_distance[row0:row1] = floats1[0, :, 0].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+            obj.itotal = itime1
         else:
             n = cquad4_random_vm_57(op2, data, op2.obj, nelements, ntotal, nnodes_all, dt)
     # elif result_type == 1 and op2.table_name in [b'OESPSD1'] and op2.element_type == 82 and num_wide == 47:  # QUADR
@@ -1293,6 +1308,22 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj.data[obj.itime, itotal:itotal2, :] = floats1[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 11, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 11)[:, 1:].reshape(nelements, 2, 5)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[0, :, 0].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector and obj.itime == 0:  # pragma: no cover
                 op2.log.debug(f'vectorize {element_name_type} random numwide=11 SORT{sort_method}')
@@ -1347,6 +1378,22 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj.data[obj.itime, itotal:itotal2, :] = floats1[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 9, itime0, itime1)
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 9)[:, 1:].reshape(nelements, 2, 4)
+            if itime0 == 0:
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = 0
+                obj.fiber_distance[row0:row1] = floats1[0, :, 0].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize {element_name_type} random2 SORT{sort_method}')

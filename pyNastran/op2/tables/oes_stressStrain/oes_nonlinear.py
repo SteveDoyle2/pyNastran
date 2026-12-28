@@ -121,15 +121,12 @@ class RealNonlinearPlateArray(OES_Object):
             nelements = self.nelements
         else:
             nelements = self.ntimes
-            ntimes = self.nelements // self.ntimes // 2
-            #print("RealNonlinearPlateArray: name=%s type=%s nnodes_per_element=%s ntimes=%s nelements=%s ntotal=%s" % (
-                #self.element_name, self.element_type, nnodes_per_element, self.ntimes, self.nelements, self.ntotal))
-            # ntotal = self.ntotal // ntimes
-            ntotal = nelements * 2 # self.nnodes_per_element
+            ntimes = self.nelements // self.ntimes
+            nlayers = self.ntotal // ntimes
+            assert nlayers * ntimes == self.ntotal, f'ntotal={self.ntotal} ntimes={ntimes}'
+            ntotal = nelements * nlayers
             self.ntimes = ntimes
             self.nelements = nelements
-            #print("-> ntimes=%s nelements=%s ntotal=%s" % (
-                #ntimes, nelements, ntotal))
 
             assert nelements > 0, nelements
         assert ntotal > 0, ntotal

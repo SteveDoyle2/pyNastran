@@ -16,8 +16,9 @@ import numpy as np
 from numpy import zeros, where, searchsorted
 
 from pyNastran.utils.numpy_utils import float_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_table4_header, strings_as_float64,
+)
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
@@ -241,11 +242,11 @@ class RealSolidArrayNx(OES_Object):
             ntotal = self.ntotal
             nelements = self.nelements
         else:
-            #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
             ntimes = self.nelements
-            ntotal = self.ntotal
             nelements = self.ntimes
-            #print(f'ntimes={ntimes} nelements={nelements} ntotal={ntotal}')
+            nnodes = self.ntotal // ntimes
+            assert nnodes * ntimes == self.ntotal, f'ntotal={self.ntotal} ntimes={ntimes}'
+            ntotal = nelements * nnodes
         #self.ntimes = ntimes
         #self.ntotal = ntotal
         #self.nelements = nelements
@@ -266,7 +267,7 @@ class RealSolidArrayNx(OES_Object):
 
         #[oxx, oyy, ozz, txy, tyz, txz, ovmShear]
         data = np.zeros((ntimes, ntotal, 7), fdtype)
-        self.nnodes = element_node.shape[0] // self.nelements
+        self.nnodes = element_node.shape[0] // nelements
         #self.data = np.zeros((self.ntimes, self.nelements, nnodes+1, 10), 'float32')
 
         if self.load_as_h5:
@@ -582,18 +583,11 @@ class RealSolidArrayNx(OES_Object):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1:
+        is_op2_sort2 = self.is_op2_sort2
+        if itable == -1 and not is_op2_sort2:
             #print('***************', itable)
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
-
-        #if isinstance(self.nonlinear_factor, float):
-            #op2_format = '%sif' % (7 * self.ntimes)
-            #raise NotImplementedError()
-        #else:
-            #op2_format = 'i21f'
-        #s = Struct(op2_format)
-        nnodes_expected = self.nnodes
 
         eids2 = self.element_node[:, 0]
         nodes = self.element_node[:, 1]
@@ -602,44 +596,68 @@ class RealSolidArrayNx(OES_Object):
         cids3 = self.element_cid[:, 1]
 
         # table 4 info
-        #ntimes = self.data.shape[0]
         nnodes = self.data.shape[1]
-        nelements = len(np.unique(eids2))
-
-        # 21 = 1 node, 3 principal, 6 components, 9 vectors, 2 p/ovm
-        #ntotal = ((nnodes * 21) + 1) + (nelements * 4)
-
         nnodes_expected = self.nnodes_per_element_no_centroid
-        ntotali = 4 + 8 * nnodes_expected
+        elem_eids = eids2[::nnodes_expected]
+        nelements = len(elem_eids)
+
         ntotali = self.num_wide
         ntotal = ntotali * nelements
 
-        #print('shape = %s' % str(self.data.shape))
         assert nnodes > 1, nnodes
-        #assert self.ntimes == 1, self.ntimes
+        assert nnodes == nelements * nnodes_expected, f'nnodes={nnodes} nelements={nelements} nnodes_expected={nnodes_expected}'
+        assert ntotali == 3 + 8 * nnodes_expected, f'num_wide={ntotali} expected={3 + 8 * nnodes_expected}'
 
-        #device_code = self.device_code
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
 
-        #fmt = '%2i %6f'
-        #print('ntotal=%s' % (ntotal))
-        #assert ntotal == 193, ntotal
-
-        if self.is_sort1:
-            #op2_format = endian + b'2i6f'
-            # [eid_device, cid, ctype]; see _oes_csolid2_real
-            struct1 = struct_size(endian + b'ii4s', size)
-            struct2 = struct_size(endian + b'i7f', size)
-        else:
+        if not self.is_sort1 and not is_op2_sort2:
             raise NotImplementedError('SORT2')
 
-        cen = b'GRID'
+        if len(eids3) == nelements and np.array_equal(eids3, elem_eids):
+            cids = cids3
+        else:
+            order = np.argsort(eids3)
+            eids3_sorted = eids3[order]
+            idx = np.searchsorted(eids3_sorted, elem_eids)
+            assert np.all((idx < len(eids3_sorted)) & (eids3_sorted[idx] == elem_eids)), 'missing eid in element_cid'
+            cids = cids3[order[idx]]
+
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
+        idtype = np.dtype(endian_str + ('i4' if size == 4 else 'i8'))
+
+        cids_f = np.ascontiguousarray(cids, dtype=idtype).view(fdtype)
+        cen_array = np.full(nelements, b'GRID', dtype='|S4')
+        if size == 4:
+            cen_f = cen_array.view(fdtype)
+        else:
+            cen_f = strings_as_float64(cen_array, 4)[:, 0].astype(fdtype, copy=False)
+
+        node_block = np.empty((nelements, nnodes_expected, 8), dtype=fdtype)
+        node_block[:, :, 0] = np.ascontiguousarray(nodes, dtype=idtype).view(fdtype).reshape(
+            nelements, nnodes_expected)
+
         op2_ascii.write(f'nelements={nelements:d}\n')
+        if is_op2_sort2:
+            sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype)
+            sort2_data[:, :, 1] = cids_f[np.newaxis, :]
+            sort2_data[:, :, 2] = cen_f[np.newaxis, :]
+            for itime in range(self.ntimes):
+                node_block[:, :, 1:] = self.data[itime, :, :].reshape(nelements, nnodes_expected, 7)
+                sort2_data[itime, :, 3:] = node_block.reshape(nelements, 8 * nnodes_expected)
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     elem_eids, sort2_data, size=size)
+
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = np.ascontiguousarray(
+            elem_eids * 10 + self.device_code, dtype=idtype).view(fdtype)
+        data_out[:, 1] = cids_f
+        data_out[:, 2] = cen_f
+
         for itime in range(self.ntimes):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
-            #print('stress itable = %s' % itable)
             itable -= 1
             header = [4, itable, 4,
                       4, 1, 4,
@@ -654,51 +672,9 @@ class RealSolidArrayNx(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            oxx = self.data[itime, :, 0]
-            oyy = self.data[itime, :, 1]
-            ozz = self.data[itime, :, 2]
-            txy = self.data[itime, :, 3]
-            tyz = self.data[itime, :, 4]
-            txz = self.data[itime, :, 5]
-            ovm = self.data[itime, :, 6]
-
-            #print('eids3', eids3)
-            ennodes = nnodes_expected
-            for i, deid, node_id, doxx, doyy, dozz, dtxy, dtyz, dtxz, dovm in zip(
-                    count(), eids2, nodes, oxx, oyy, ozz, txy, tyz, txz, ovm):
-                #print('  eid =', deid, node_id)
-
-                #node_id, oxxi, txyi, ovmi,
-                    #'', oyyi, tyzi,
-                    #'', ozzi, txzi,
-                    #(grid_device, sxx, sxy, svm,
-                     #syy, syz,
-                     #szz, sxz)
-
-                if i % ennodes == 0:
-                    j = where(eids3 == deid)[0]
-                    assert len(j) > 0, j
-                    cid = cids3[j][0]
-
-                    data = [deid * 10 + self.device_code, cid, cen]
-                    op2_ascii.write('  eid=%s cid=%s cen=%s\n' % tuple(data))
-                    op2_file.write(
-                        struct1.pack(*data)
-                        #pack(b'2i 4s i', *data)
-                    )
-                #else:
-                op2_ascii.write('    nid=%i\n' % node_id)
-
-                # [grid, sxx, syy, szz, txy, tyz, txz, ovm]; see _oes_csolid2_real
-                data = [node_id,
-                        doxx, doyy, dozz,
-                        dtxy, dtyz, dtxz,
-                        dovm]
-                op2_ascii.write('      oxx, oyy, ozz = %s\n' % data[1:4])
-                op2_ascii.write('      txy, tyz, txz = %s\n' % data[4:7])
-                op2_ascii.write('      ovm           = %s\n' % data[7:])
-                op2_file.write(struct2.pack(*data))
-                i += 1
+            node_block[:, :, 1:] = self.data[itime, :, :].reshape(nelements, nnodes_expected, 7)
+            data_out[:, 3:] = node_block.reshape(nelements, 8 * nnodes_expected)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

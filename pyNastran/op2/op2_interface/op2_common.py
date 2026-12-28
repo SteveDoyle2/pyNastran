@@ -1162,22 +1162,21 @@ class OP2Common(Op2Codes, F06Writer):
         #assert self.obj is not None
 
         obj = self.obj
-        if self.use_vector and is_vectorized and 0:  # TODO: not done....
+        ntotal = 32 * self.factor
+        if self.use_vector and is_vectorized:
+            assert nnodes > 0, nnodes
+            assert eid > 0, self.code_information()
             itime = obj.itime
-            n = nnodes * 4 * 8
+            n = nnodes * ntotal
             itotal = obj.itotal
             itotal2 = itotal + nnodes
-            if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
-                #nids = ints[:, 0] // 10
-                nids = np.ones(nnodes, dtype='int32') * eid
-                assert nids.min() > 0, nids.min()
-                obj.node_gridtype[itotal:itotal2, 0] = nids
-                obj.node_gridtype[itotal:itotal2, 1] = ints[:, 1].copy()
 
-            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8).copy()
-            obj._times[itime] = floats[:, 0]
-            obj.data[obj.itime, itotal:itotal2, :] = floats[:, 2]
+            ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8)
+            self._set_sort2_time(obj, self._analysis_code_fmt, ints, floats)
+            obj.node_gridtype[itime, 0] = eid
+            obj.node_gridtype[itime, 1] = ints[0, 1]
+            obj.data[itotal:itotal2, itime, 0] = floats[:, 2]
             assert np.abs(floats[:, 3:]).max() == 0, '%s is not a scalar result...' % obj.__class__.__name__
             obj.itotal = itotal2
         else:

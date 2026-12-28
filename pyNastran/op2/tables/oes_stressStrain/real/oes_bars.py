@@ -21,8 +21,8 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
 from pyNastran.f06.f06_formatting import (
     write_floats_13e, write_floats_13e_long, _eigenvalue_header)
 from pyNastran.op2.op2_interface.write_utils import (
-    to_column_bytes, view_dtype, view_idtype_as_fdtype)
-from pyNastran.op2.writer.utils import op2_stringify
+    to_column_bytes, view_dtype, view_idtype_as_fdtype, FDTYPE8)
+from pyNastran.op2.writer.utils import op2_stringify, fdtype_from_data
 
 
 ELEMENT_NAME_TO_ELEMENT_TYPE = {
@@ -595,6 +595,13 @@ class RealBarArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1:] = self.data
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -636,10 +643,11 @@ class RealBarArray(OES_Object):
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
-        fdtype = np.float32(0.).dtype
-        idtype = np.int32(0.).dtype
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
+        idtype = np.dtype(endian_str + ('i4' if size == 4 else 'i8'))
         datai = np.empty((nelements, self.num_wide), dtype=fdtype)
-        datai[:, 0] = eids_device
+        datai[:, 0] = np.ascontiguousarray(eids_device, dtype=idtype).view(fdtype)
 
         for itime in range(self.ntimes):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
@@ -660,9 +668,9 @@ class RealBarArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            if 0:
+            if True:
                 datai[:, 1:] = self.data[itime, :, :]
-                op2_file.write(datai)
+                op2_file.write(datai.tobytes())
 
             else:
                 s1a = self.data[itime, :, 0]

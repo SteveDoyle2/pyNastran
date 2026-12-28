@@ -465,5 +465,53 @@ class TestOP2Fmt64(unittest.TestCase):
                         self.assertEqual(value64.dtype, np.float64, msg=attr)
                         self.assertLess(_error(value32, value64), 1e-6, msg=attr)
 
+    def test_stream_writer_matpool_32_and_64(self):
+        """OP2StreamWriter.write_matpool round-trips symmetric (form=6) and rectangular (form=9) DMIGs in 32- and 64-bit OP2."""
+        from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+
+        log = get_logger(level='error')
+        # Symmetric 3x3 KAAX (lower triangle entries)
+        gcj_k = np.array([[10, 1], [10, 1], [10, 1], [10, 2], [10, 2], [20, 3]], dtype=np.int64)
+        gci_k = np.array([[10, 1], [10, 2], [20, 3], [10, 2], [20, 3], [20, 3]], dtype=np.int64)
+        val_k = np.array([100.0, -15.5, 2.25, 200.0, -8.75, 300.0], dtype=np.float64)
+
+        # Rectangular 3x2 PAX (form=9)
+        gcj_p = np.array([[1, 0], [1, 0], [2, 0]], dtype=np.int64)
+        gci_p = np.array([[10, 1], [20, 3], [10, 2]], dtype=np.int64)
+        val_p = np.array([5.5, -3.25, 9.0], dtype=np.float64)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir_path = Path(tmpdir)
+            for size in (4, 8):
+                op2_path = tmpdir_path / f'matpool_{size}.op2'
+                with OP2StreamWriter(op2_path, post=-1, nastran_format='nx',
+                                     size=size, log=log) as writer:
+                    writer.write_matpool('KAAX', form=6, ncols=0,
+                                         gcj=gcj_k, gci=gci_k, values=val_k)
+                    writer.write_matpool('PAX', form=9, ncols=2,
+                                         gcj=gcj_p, gci=gci_p, values=val_p)
+
+                m = OP2(debug=None, log=log)
+                m.read_op2(op2_path, build_dataframe=False)
+                self.assertIn('KAAX', m.matrices)
+                self.assertIn('PAX', m.matrices)
+
+                k_dense = m.matrices['KAAX'].data.toarray()
+                expected_k = np.array([
+                    [100.0, -15.5, 2.25],
+                    [-15.5, 200.0, -8.75],
+                    [2.25, -8.75, 300.0],
+                ], dtype=np.float64)
+                np.testing.assert_allclose(k_dense, expected_k, rtol=1e-14, atol=1e-14)
+
+                p_dense = m.matrices['PAX'].data.toarray()
+                # Row encounter order in gci_p is (10, 1), (20, 3), (10, 2)
+                expected_p = np.array([
+                    [5.5, 0.0],
+                    [-3.25, 0.0],
+                    [0.0, 9.0],
+                ], dtype=np.float64)
+                np.testing.assert_allclose(p_dense, expected_p, rtol=1e-14, atol=1e-14)
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

@@ -23,7 +23,7 @@ import numpy as np
 
 from pyNastran.op2.op2_interface.function_codes import func1, func7
 from pyNastran.op2.op2_interface.op2_reader import mapfmt
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_interface.msc_tables import MSC_OEF_REAL_MAPPER, MSC_OEF_IMAG_MAPPER
 from pyNastran.op2.op2_interface.nx_tables import NX_OEF_REAL_MAPPER, NX_OEF_IMAG_MAPPER
 from pyNastran.op2.op2_interface.op2_codes import SORT1_TABLES_BYTES, TABLES_BYTES
@@ -373,7 +373,7 @@ class OEF:
                 return n
 
         elif op2.element_type in [33, 53, 64, 74, 75,  # CQUAD4, CTRIAX6, CQUAD8, CTRIA3, CTRIA6
-                                   39, 67, 68]:  # TETRA, HEXA, PENTA
+                                   39, 67, 68, 255]:  # TETRA, HEXA, PENTA, PYRAM
             n, nelements, ntotal = self._thermal_2d_3d_heat_flux(data, ndata, dt, prefix, postfix)
 
         elif op2.element_type in [107, 108, 109]:  # CHBDYE, CHBDYG, CHBDYP
@@ -483,6 +483,19 @@ class OEF:
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:].copy()
                 obj.itotal = itotal2
                 obj.ielement = ielement2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                set_sort2_times(op2, obj, data, nelements, 9, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                    obj.element_data_type[ielem] = _element_type_names(
+                        op2, data[:ntotal], 1, 9)[0].decode('latin1').strip()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
+                obj.data[itime0:itime1, ielem, :] = floats[:, 3:].copy()
+                obj.itotal = itime1
             else:
                 if op2.size == 4:
                     s = Struct(op2._endian + op2._analysis_code_fmt + b'8s6f')
@@ -534,6 +547,8 @@ class OEF:
             result_name = prefix + 'chexa_thermal_load' + postfix
         elif op2.element_type == 68:
             result_name = prefix + 'cpenta_thermal_load' + postfix
+        elif op2.element_type == 255:
+            result_name = prefix + 'cpyram_thermal_load' + postfix
         else:
             raise NotImplementedError('element_type=%s element_name=%s' % (
                 op2.element_type, op2.element_name))
@@ -585,6 +600,19 @@ class OEF:
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:].copy()
                 obj.itotal = itotal2
                 obj.ielement = ielement2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                set_sort2_times(op2, obj, data, nelements, 9, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                    obj.element_data_type[ielem] = _element_type_names(
+                        op2, data[:ntotal], 1, 9)[0].decode('latin1').strip()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
+                obj.data[itime0:itime1, ielem, :] = floats[:, 3:].copy()
+                obj.itotal = itime1
             else:
                 # no zed on this element for some reason...
                 if size == 4:
@@ -633,6 +661,19 @@ class OEF:
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:-1].copy()
                 obj.itotal = itotal2
                 obj.ielement = ielement2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                set_sort2_times(op2, obj, data, nelements, 10, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                    obj.element_data_type[ielem] = _element_type_names(
+                        op2, data[:ntotal], 1, 10)[0].decode('latin1').strip()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 10)
+                obj.data[itime0:itime1, ielem, :] = floats[:, 3:-1].copy()
+                obj.itotal = itime1
             else:
                 if op2.size == 4:
                     s = Struct(op2._endian + op2._analysis_code_fmt + b'8s6fi')
@@ -732,6 +773,19 @@ class OEF:
                     obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:].copy()
                     obj.itotal = itotal2
                     obj.ielement = ielement2
+                elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                    n = nelements * ntotal
+                    ielem = obj.itime
+                    itime0 = obj.itotal
+                    itime1 = itime0 + nelements
+                    set_sort2_times(op2, obj, data, nelements, 8, itime0, itime1)
+                    if itime0 == 0:
+                        obj.element[ielem] = dt
+                        obj.element_type[ielem] = _element_type_names(
+                            op2, data[:ntotal], 1, 8)[0].decode('latin1').strip()
+                    floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 8)
+                    obj.data[itime0:itime1, ielem, :] = floats[:, 3:].copy()
+                    obj.itotal = itime1
                 else:
                     if size == 4:
                         s1 = Struct(op2._endian + op2._analysis_code_fmt + b'8s5f')

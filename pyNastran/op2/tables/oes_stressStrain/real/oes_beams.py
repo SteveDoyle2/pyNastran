@@ -643,8 +643,8 @@ class RealBeamArray(OES_Object):
         the table name to write (e.g., OES2 for a SORT2 table that's stored as
         SORT1), so it re-reads into the same result key
         """
-        if self.data_code.get('sort_method', 1) == 2:
-            return self.data_code['table_name']
+        if self.is_op2_sort2:
+            return super().op2_table_name
         return self.table_name_str
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
@@ -654,7 +654,7 @@ class RealBeamArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
-        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        is_op2_sort2 = self.is_op2_sort2
         if itable == -1 and not is_op2_sort2:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -694,109 +694,76 @@ class RealBeamArray(OES_Object):
         #print('ntotal=%s' % (ntotal))
         #assert ntotal == 193, ntotal
 
-        if not self.is_sort1:
+        if not self.is_sort1 and not is_op2_sort2:
             raise NotImplementedError('SORT2')
-        struct1 = Struct(endian + mapfmt(b'2i 9f', size))
-        struct2 = Struct(endian + mapfmt(b'i 9f', size))
         struct_13i = Struct('13i')
 
         op2_ascii.write(f'nelements={nelements:d}\n')
+
+        # Map each station row to its (element index, 0..10 station slot).
+        # Station 0 goes to slot 0, intermediate stations go to slots 1..9 with nid=0,
+        # and the xxb == 1.0 end station goes to slot 10 with its nid; unused slots stay 0.
+        nrows = len(eids)
+        is_new = np.empty(nrows, dtype=bool)
+        is_new[0] = True
+        is_new[1:] = eids[1:] != eids[:-1]
+        elem_starts = np.flatnonzero(is_new)
+        elem_eids = eids[elem_starts]
+        assert len(elem_starts) == nelements, f'len(elem_starts)={len(elem_starts)} nelements={nelements}'
+
+        ielem = np.cumsum(is_new) - 1
+        icount = np.arange(nrows) - elem_starts[ielem]
+        slot = np.where((icount > 0) & (xxbs == 1.0), 10, icount)
+        assert np.all(slot < 11), f'CBEAM has >11 stations: max slot={slot.max()}'
+        slot_nids = np.where((icount == 0) | (xxbs == 1.0), nids, 0)
+
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
+        idtype = np.dtype(endian_str + ('i4' if size == 4 else 'i8'))
+
+        stations = np.zeros((nelements, 11, 10), dtype=fdtype)
+        stations[ielem, slot, 0] = np.ascontiguousarray(slot_nids, dtype=idtype).view(fdtype)
+        stations[ielem, slot, 1] = xxbs
+
         if is_op2_sort2:
-            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
-            fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
             sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype)
-            element_ids: list[int] = []
+            for itime in range(self.ntimes):
+                stations[ielem, slot, 2:] = self.data[itime, :, :]
+                sort2_data[itime, :, 1:] = stations.reshape(nelements, 110)
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     elem_eids, sort2_data, size=size)
+
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = np.ascontiguousarray(
+            elem_eids * 10 + self.device_code, dtype=idtype).view(fdtype)
+
         for itime in range(self.ntimes):
-            if not is_op2_sort2:
-                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
-                # record 4
-                #print('stress itable = %s' % itable)
-                itable -= 1
-                header = [4, itable, 4,
-                          4, 1, 4,
-                          4, 0, 4,
-                          4, ntotal, 4,
-                          4 * ntotal]
-                if size == 4:
-                    op2_file.write(struct_13i.pack(*header))
-                else:
-                    op2_file.write(pack_table4_header(itable, ntotal, size))
-                op2_ascii.write('r4 [4, 0, 4]\n')
-                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
-                write_bytes = op2_file.write
+            # record 4
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
             else:
-                buf = bytearray()
-                write_bytes = buf.extend
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write('r4 [4, 0, 4]\n')
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            sxcs = self.data[itime, :, 0]
-            sxds = self.data[itime, :, 1]
-            sxes = self.data[itime, :, 2]
-            sxfs = self.data[itime, :, 3]
-            smaxs = self.data[itime, :, 4]
-            smins = self.data[itime, :, 5]
-            smts = self.data[itime, :, 6]
-            smcs = self.data[itime, :, 7]
-
-            icount = 0
-            nwide = 0
-            ielement = 0
-            #print('------------')
-            #print(self.element_node.shape, self.data.shape)
-            for (xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc) in zip(
-                    xxbs, sxcs, sxds, sxes, sxfs, smaxs, smins, smts, smcs):
-
-                if icount == 0:
-                    if is_op2_sort2 and itime == 0:
-                        element_ids.append(int(eids[ielement]))
-                    eid_device = eids_device[ielement]
-                    nid = nids[ielement]
-                    data = [eid_device, nid, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc] # 11
-                    write_bytes(struct1.pack(*data))
-                    ielement += 1
-                    icount = 1
-                elif xxb == 1.0:
-                    # 11 total nodes, with 1, 11 getting an nid; the other 9 being
-                    # xxb sections
-                    data = [0, 0., 0., 0., 0., 0., 0., 0., 0., 0.]
-                    #print('***adding %s\n' % (10-icount))
-                    for unused_j in range(10 - icount):
-                        write_bytes(struct2.pack(*data))
-                        nwide += len(data)
-
-                    eid_device2 = eids_device[ielement]
-                    assert eid_device == eid_device2
-                    nid = nids[ielement]
-                    data = [nid, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc] # 11
-                    write_bytes(struct2.pack(*data))
-                    ielement += 1
-                    icount = 0
-                else: # elif nid == 0 and icount > 0
-                    data = [0, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc]  # 10
-                    write_bytes(struct2.pack(*data))
-                    ielement += 1
-                    icount += 1
-                #else:  # pragma: no cover
-                    #raise RuntimeError(f'OES-CBEAM op2 writer; nid={nid} xxb={xxb} icount={icount}')
-
-                op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, op2_stringify(data)))
-                nwide += len(data)
-
-            assert ntotal == nwide, 'ntotal=%s nwide=%s' % (ntotal, nwide)
-            if is_op2_sort2:
-                sort2_data[itime] = np.frombuffer(buf, dtype=fdtype).reshape(nelements, ntotali)
-                continue
+            stations[ielem, slot, 2:] = self.data[itime, :, :]
+            data_out[:, 1:] = stations.reshape(nelements, 110)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
-
-        if is_op2_sort2:
-            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
-                                       np.asarray(element_ids), sort2_data, size=size)
         return itable
 
 
@@ -1281,5 +1248,5 @@ def _filter_cbeam_blanks(obj: RealBeamStressArray | RealBeamStrainArray):
     obj.element_node = obj.element_node[i_nonzero, :]
     obj.data = obj.data[:, i_nonzero, :]
     obj.element = obj.element_node[:, 0]
-    obj.xxb = obj.xxb[i_nonzero, 0]
+    obj.xxb = obj.xxb[i_nonzero]
     obj.nelement = len(obj.element)

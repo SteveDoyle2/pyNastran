@@ -27,7 +27,8 @@ from pyNastran.bdfv.cards.base_card import (
     parse_check,)
 from pyNastran.bdfv.cards.write_utils import (
     array_float, array_str, array_default_int, array_default_float,
-    get_print_card_size)
+    get_print_card_size, array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 from pyNastran.bdfv.utils import hstack_msg
 from .static_loads import Load
 
@@ -177,7 +178,85 @@ class PLOAD(Load):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
-        #print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.load_id)
+        if n == 0:
+            return
+        print_card, size = get_print_card_size(size, self.max_id)
+
+        if not np.any(np.isnan(self.pressure)):
+            all_tri = bool(np.all(self.node_id[:, 3] == 0))
+            chunk = 65_536
+            if size == 8:
+                if all_tri:
+                    # 'PLOAD   '(8) + sid(8) + p(8) + n1(8) + n2(8) + n3(8) + '\n'(1) = 49
+                    line_buf = np.full((min(n, chunk), 49), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'PLOAD', dtype=np.uint8)
+                    line_buf[:, 48] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                        lb[:, 16:24] = array_float_8_ascii(self.pressure[i0:i1])
+                        lb[:, 24:32] = array_int_8_ascii(self.node_id[i0:i1, 0], default=0)
+                        lb[:, 32:40] = array_int_8_ascii(self.node_id[i0:i1, 1], default=0)
+                        lb[:, 40:48] = array_int_8_ascii(self.node_id[i0:i1, 2], default=0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                else:
+                    # 'PLOAD   '(8) + sid(8) + p(8) + n1(8) + n2(8) + n3(8) + n4(8) + '\n'(1) = 57
+                    line_buf = np.full((min(n, chunk), 57), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'PLOAD', dtype=np.uint8)
+                    line_buf[:, 56] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                        lb[:, 16:24] = array_float_8_ascii(self.pressure[i0:i1])
+                        lb[:, 24:32] = array_int_8_ascii(self.node_id[i0:i1, 0], default=0)
+                        lb[:, 32:40] = array_int_8_ascii(self.node_id[i0:i1, 1], default=0)
+                        lb[:, 40:48] = array_int_8_ascii(self.node_id[i0:i1, 2], default=0)
+                        lb[:, 48:56] = array_int_8_ascii(self.node_id[i0:i1, 3], default=0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                if all_tri:
+                    # Line 1: 'PLOAD*  '(8) + sid(16) + p(16) + n1(16) + n2(16) + '\n'(1) = 73
+                    # Line 2: '*       '(8) + n3(16) + '\n'(1) = 25 -> total 98
+                    line_buf = np.full((min(n, chunk), 98), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'PLOAD*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 97] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                        lb[:, 24:40] = array_float_16_ascii(self.pressure[i0:i1], is_double=is_double)
+                        lb[:, 40:56] = array_int_16_ascii(self.node_id[i0:i1, 0], default=0)
+                        lb[:, 56:72] = array_int_16_ascii(self.node_id[i0:i1, 1], default=0)
+                        lb[:, 81:97] = array_int_16_ascii(self.node_id[i0:i1, 2], default=0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                else:
+                    # Line 1: 'PLOAD*  '(8) + sid(16) + p(16) + n1(16) + n2(16) + '\n'(1) = 73
+                    # Line 2: '*       '(8) + n3(16) + n4(16) + '\n'(1) = 41 -> total 114
+                    line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'PLOAD*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 113] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                        lb[:, 24:40] = array_float_16_ascii(self.pressure[i0:i1], is_double=is_double)
+                        lb[:, 40:56] = array_int_16_ascii(self.node_id[i0:i1, 0], default=0)
+                        lb[:, 56:72] = array_int_16_ascii(self.node_id[i0:i1, 1], default=0)
+                        lb[:, 81:97] = array_int_16_ascii(self.node_id[i0:i1, 2], default=0)
+                        lb[:, 97:113] = array_int_16_ascii(self.node_id[i0:i1, 3], default=0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         load_ids = array_default_int(self.load_id, size=size)
         node_ids = array_default_int(self.node_id, default=0, size=size)
@@ -380,7 +459,64 @@ class PLOAD1(Load):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> str:
+        n = len(self.load_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if not np.any(np.isnan(self.x)) and not np.any(np.isnan(self.pressure)):
+            u_lt, inv_lt = np.unique(self.load_type, return_inverse=True)
+            u_sc, inv_sc = np.unique(self.scale, return_inverse=True)
+            lt_lut = np.char.rjust(u_lt, size).astype(f'S{size}').view(np.uint8).reshape(-1, size).copy()
+            lt_lut[lt_lut == 0] = 32
+            sc_lut = np.char.rjust(u_sc, size).astype(f'S{size}').view(np.uint8).reshape(-1, size).copy()
+            sc_lut[sc_lut == 0] = 32
+
+            chunk = 65_536
+            if size == 8:
+                # 'PLOAD1  '(8) + sid(8) + eid(8) + type(8) + scale(8) + x1(8) + p1(8) + x2(8) + p2(8) + '\n'(1) = 73
+                line_buf = np.full((min(n, chunk), 73), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'PLOAD1', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 24:32] = lt_lut[inv_lt[i0:i1]]
+                    lb[:, 32:40] = sc_lut[inv_sc[i0:i1]]
+                    x_ascii = array_float_8_ascii(self.x[i0:i1])
+                    p_ascii = array_float_8_ascii(self.pressure[i0:i1])
+                    lb[:, 40:48] = x_ascii[:, 0, :]
+                    lb[:, 48:56] = p_ascii[:, 0, :]
+                    lb[:, 56:64] = x_ascii[:, 1, :]
+                    lb[:, 64:72] = p_ascii[:, 1, :]
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1: 'PLOAD1* '(8) + sid(16) + eid(16) + type(16) + scale(16) + '\n'(1) = 73
+                # Line 2: '*       '(8) + x1(16) + p1(16) + x2(16) + p2(16) + '\n'(1) = 73 -> total 146
+                line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'PLOAD1*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 145] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 40:56] = lt_lut[inv_lt[i0:i1]]
+                    lb[:, 56:72] = sc_lut[inv_sc[i0:i1]]
+                    x_ascii = array_float_16_ascii(self.x[i0:i1], is_double=is_double)
+                    p_ascii = array_float_16_ascii(self.pressure[i0:i1], is_double=is_double)
+                    lb[:, 81:97] = x_ascii[:, 0, :]
+                    lb[:, 97:113] = p_ascii[:, 0, :]
+                    lb[:, 113:129] = x_ascii[:, 1, :]
+                    lb[:, 129:145] = p_ascii[:, 1, :]
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         load_ids = array_str(self.load_id, size=size)
         element_ids = array_str(self.element_id, size=size)
@@ -658,7 +794,7 @@ class PLOAD2(Load):
     def shell_elements(self) -> list[Any]:
         model = self.model
         elements = [card for card in [model.ctria3, model.ctria6, model.ctriar,
-                                      model.cquad4, model.cquad8, model.cquadr]
+                                      model.cquad4, model.cquad8, model.cquadr, model.cquad]
                 if card.n]
         return elements
 
@@ -678,7 +814,42 @@ class PLOAD2(Load):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.load_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if np.all(self.nelement == 1):
+            chunk = 65_536
+            if size == 8:
+                # 'PLOAD2  '(8) + sid(8) + p(8) + eid(8) + '\n'(1) = 33
+                line_buf = np.full((min(n, chunk), 33), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'PLOAD2', dtype=np.uint8)
+                line_buf[:, 32] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                    lb[:, 16:24] = array_float_8_ascii(self.pressure[i0:i1])
+                    lb[:, 24:32] = array_int_8_ascii(self.element_ids[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # 'PLOAD2* '(8) + sid(16) + p(16) + eid(16) + '\n'(1) + '*\n'(2) = 59
+                line_buf = np.full((min(n, chunk), 59), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'PLOAD2*', dtype=np.uint8)
+                line_buf[:, 56] = 10
+                line_buf[:, 57] = 42
+                line_buf[:, 58] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                    lb[:, 24:40] = array_float_16_ascii(self.pressure[i0:i1], is_double=is_double)
+                    lb[:, 40:56] = array_int_16_ascii(self.element_ids[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         for load_id, pressure, idim in zip(self.load_id, self.pressure, self.idim):
             idim0, idim1 = idim
@@ -1046,8 +1217,56 @@ class PLOAD4(Load):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.load_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
         assert self.nvector is not None
+
+        # Fast vectorized path for uniform single-element surface pressures
+        p1 = self.pressure[:, 0]
+        p_rest = self.pressure[:, 1:]
+        is_uniform_simple = (
+            bool(np.all(self.nelement == 1)) and
+            bool(np.all(self.nodes_g1_g34 == 0)) and
+            bool(np.all(self.coord_id == 0)) and
+            bool(np.all(self.nvector == 0.0)) and
+            bool(np.all(self.surf_or_line == 'SURF')) and
+            bool(np.all(self.line_load_dir == 'NORM')) and
+            bool(np.all(np.isnan(p_rest) | (p_rest == p1[:, np.newaxis])))
+        )
+        if is_uniform_simple:
+            chunk = 65_536
+            if size == 8:
+                # 'PLOAD4  '(8) + sid(8) + eid(8) + p1(8) + '\n'(1) = 33
+                line_buf = np.full((min(n, chunk), 33), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'PLOAD4', dtype=np.uint8)
+                line_buf[:, 32] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.element_ids[i0:i1])
+                    lb[:, 24:32] = array_float_8_ascii(p1[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # 'PLOAD4* '(8) + sid(16) + eid(16) + p1(16) + '\n'(1) + '*\n'(2) = 59
+                line_buf = np.full((min(n, chunk), 59), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'PLOAD4*', dtype=np.uint8)
+                line_buf[:, 56] = 10
+                line_buf[:, 57] = 42
+                line_buf[:, 58] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.element_ids[i0:i1])
+                    lb[:, 40:56] = array_float_16_ascii(p1[i0:i1], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
         #nvectors = array_default_float(self.nvector)
         for load_id, cid, pressures, g1_g34, nvector, \
             surf_or_line, line_load_dir, ielement in zip(self.load_id, self.coord_id, self.pressure,
@@ -1109,7 +1328,7 @@ class PLOAD4(Load):
     def shell_elements(self) -> list[Any]:
         model = self.model
         elements = [card for card in [model.ctria3, model.ctria6, model.ctriar,
-                                      model.cquad4, model.cquad8, model.cquadr]
+                                      model.cquad4, model.cquad8, model.cquadr, model.cquad]
                     if card.n]
         return elements
     @property

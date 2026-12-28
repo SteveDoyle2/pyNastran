@@ -35,7 +35,9 @@ from pyNastran.bdfv.cards.base_card import (
 )
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
-    get_print_card_size, array_float, array_str, array_default_int)
+    get_print_card_size, array_float, array_str, array_default_int,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
     from pyNastran.bdfv.types import TextIOLike
@@ -55,6 +57,8 @@ class COORD(VectorizedBaseCard):
     def clear(self) -> None:
         self.cards1: list = []
         self.cards2: list = []
+        self.comment: dict[Any, str] = {}
+        self._comment_list: dict[Any, list[str]] = {}
         self.coord_type = np.array(['R'], dtype='|U1')
         self.icoord = np.array([2], dtype='int8')
         self.is_resolved = np.array([True], dtype='bool')
@@ -124,6 +128,7 @@ class COORD(VectorizedBaseCard):
 
     def __apply_slice__(self, coord: COORD, i: np.ndarray) -> None:
         # general
+        self._slice_comment(coord, i)
         coord.n = len(i)
         coord.icoord = self.icoord[i]
         coord.coord_type = self.coord_type[i]
@@ -654,6 +659,8 @@ class COORD(VectorizedBaseCard):
 
             self.nodes[icard, :] = [grid_origin, grid_zaxis, grid_xzplane]
             self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            if comment:
+                self.comment[cid] = comment
             icard += 1
 
         icard = i0 + len(self.cards1)
@@ -678,6 +685,8 @@ class COORD(VectorizedBaseCard):
             self.e3[icard, :] = xzplane
 
             self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            if comment:
+                self.comment[cid] = comment
             icard += 1
 
         assert self.coord_id.min() >= 0, self.coord_id
@@ -1141,6 +1150,78 @@ class COORD(VectorizedBaseCard):
             self.write_file_8(bdf_file, write_card_header=write_card_header)
             return
 
+        if size == 16:
+            non_zero = (self.coord_id != 0)
+            mask2 = (self.icoord == 2) & non_zero
+            mask1 = (self.icoord == 1) & non_zero
+            has_nan = (
+                bool(np.any(mask2)) and bool(np.any(
+                    np.isnan(self.e1[mask2]) | np.isnan(self.e2[mask2]) | np.isnan(self.e3[mask2])
+                ))
+            )
+            if not has_nan:
+                chunk = 65_536
+                if np.any(mask2):
+                    idx2 = np.flatnonzero(mask2)
+                    assert not np.any(self.ref_coord_id[idx2] == -1)
+                    n2 = len(idx2)
+                    # Line 1 (0..72): 'CORD2x* '(8) + cid + rid + a1 + a2 (4*16) + '\n'(1) = 73
+                    # Line 2 (73..145): '*       '(8) + a3 + b1 + b2 + b3 (4*16) + '\n'(1) = 73
+                    # Line 3 (146..202): '*       '(8) + c1 + c2 + c3 (3*16) + '\n'(1) = 57
+                    # Line 4 (203..204): '*\n' = 2 -> total 205
+                    line_buf = np.full((min(n2, chunk), 205), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CORD2', dtype=np.uint8)
+                    line_buf[:, 6] = 42
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 145] = 10
+                    line_buf[:, 146] = 42
+                    line_buf[:, 202] = 10
+                    line_buf[:, 203] = 42
+                    line_buf[:, 204] = 10
+                    for i0 in range(0, n2, chunk):
+                        i1 = min(i0 + chunk, n2)
+                        sl = idx2[i0:i1]
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 5] = self.coord_type[sl].astype('S1').view(np.uint8)
+                        lb[:, 8:24] = array_int_16_ascii(self.coord_id[sl])
+                        lb[:, 24:40] = array_int_16_ascii(self.ref_coord_id[sl], default=0)
+                        e1_a = array_float_16_ascii(self.e1[sl], is_double=is_double)
+                        e2_a = array_float_16_ascii(self.e2[sl], is_double=is_double)
+                        e3_a = array_float_16_ascii(self.e3[sl], is_double=is_double)
+                        lb[:, 40:56] = e1_a[:, 0, :]
+                        lb[:, 56:72] = e1_a[:, 1, :]
+                        lb[:, 81:97] = e1_a[:, 2, :]
+                        lb[:, 97:145] = e2_a.reshape(m, 48)
+                        lb[:, 154:202] = e3_a.reshape(m, 48)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+
+                if np.any(mask1):
+                    idx1 = np.flatnonzero(mask1)
+                    n1 = len(idx1)
+                    # Line 1 (0..72): 'CORD1x* '(8) + cid + g1 + g2 + g3 (4*16) + '\n'(1) = 73
+                    # Line 2 (73..74): '*\n' = 2 -> total 75
+                    line_buf = np.full((min(n1, chunk), 75), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CORD1', dtype=np.uint8)
+                    line_buf[:, 6] = 42
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 74] = 10
+                    for i0 in range(0, n1, chunk):
+                        i1 = min(i0 + chunk, n1)
+                        sl = idx1[i0:i1]
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 5] = self.coord_type[sl].astype('S1').view(np.uint8)
+                        lb[:, 8:24] = array_int_16_ascii(self.coord_id[sl])
+                        nodes_sub = self.nodes[sl]
+                        lb[:, 24:40] = array_int_16_ascii(nodes_sub[:, 0])
+                        lb[:, 40:56] = array_int_16_ascii(nodes_sub[:, 1])
+                        lb[:, 56:72] = array_int_16_ascii(nodes_sub[:, 2])
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                return
+
         # class_name = self.type
         nodes = array_str(self.nodes, size=size)
         ref_coord_ids = array_default_int(self.ref_coord_id, default=0, size=size)
@@ -1204,41 +1285,52 @@ class COORD(VectorizedBaseCard):
         non_zero = (self.coord_id != 0)
 
         # batch CORD2x cards
+        chunk = 65_536
         mask2 = is_cord2 & non_zero
         if np.any(mask2):
-            cids = np.char.rjust(array_str(self.coord_id[mask2], size=8), 8).tolist()
-            rids = np.char.rjust(array_default_int(self.ref_coord_id[mask2], default=0, size=8), 8).tolist()
-            e1 = np.char.rjust(array_float(self.e1[mask2], size=8, is_double=False), 8)
-            e2 = np.char.rjust(array_float(self.e2[mask2], size=8, is_double=False), 8)
-            e3 = np.char.rjust(array_float(self.e3[mask2], size=8, is_double=False), 8)
-            o1 = e1[:, 0].tolist()
-            o2 = e1[:, 1].tolist()
-            o3 = e1[:, 2].tolist()
-            z1 = e2[:, 0].tolist()
-            z2 = e2[:, 1].tolist()
-            z3 = e2[:, 2].tolist()
-            x1 = e3[:, 0].tolist()
-            x2 = e3[:, 1].tolist()
-            x3 = e3[:, 2].tolist()
-            ctypes = self.coord_type[mask2]
-            lines = [f'CORD2{ct}  {cid}{rid}{a1}{a2}{a3}{b1}{b2}{b3}\n        {c1}{c2}{c3}\n'
-                     for ct, cid, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3
-                     in zip(ctypes.tolist(), cids, rids, o1, o2, o3, z1, z2, z3, x1, x2, x3)]
-            bdf_file.writelines(lines)
+            idx2 = np.flatnonzero(mask2)
+            assert not np.any(self.ref_coord_id[idx2] == -1)
+            n2 = len(idx2)
+            # Line 1 (0..72): 'CORD2x  '(8) + cid + rid + a1..a3 + b1..b3 (8*8) + '\n'(1) = 73
+            # Line 2 (73..105): '        '(8) + c1..c3 (3*8) + '\n'(1) = 33 -> total 106
+            line_buf = np.full((min(n2, chunk), 106), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'CORD2', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 105] = 10
+            for i0 in range(0, n2, chunk):
+                i1 = min(i0 + chunk, n2)
+                sl = idx2[i0:i1]
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 5] = self.coord_type[sl].astype('S1').view(np.uint8)
+                lb[:, 8:16] = array_int_8_ascii(self.coord_id[sl])
+                lb[:, 16:24] = array_int_8_ascii(self.ref_coord_id[sl], default=0)
+                lb[:, 24:48] = array_float_8_ascii(self.e1[sl]).reshape(m, 24)
+                lb[:, 48:72] = array_float_8_ascii(self.e2[sl]).reshape(m, 24)
+                lb[:, 81:105] = array_float_8_ascii(self.e3[sl]).reshape(m, 24)
+                bdf_file.write(lb.tobytes().decode('ascii'))
 
         # batch CORD1x cards
         mask1 = is_cord1 & non_zero
         if np.any(mask1):
-            cids = np.char.rjust(array_str(self.coord_id[mask1], size=8), 8).tolist()
-            nodes_ = np.char.rjust(array_str(self.nodes[mask1], size=8), 8)
-            n1s = nodes_[:, 0].tolist()
-            n2s = nodes_[:, 1].tolist()
-            n3s = nodes_[:, 2].tolist()
-            ctypes = self.coord_type[mask1]
-            lines = [f'CORD1{ct}  {cid}{n1}{n2}{n3}\n'
-                     for ct, cid, n1, n2, n3
-                     in zip(ctypes.tolist(), cids, n1s, n2s, n3s)]
-            bdf_file.writelines(lines)
+            idx1 = np.flatnonzero(mask1)
+            n1 = len(idx1)
+            # 'CORD1x  '(8) + cid(8) + g1(8) + g2(8) + g3(8) + '\n'(1) = 41
+            line_buf = np.full((min(n1, chunk), 41), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'CORD1', dtype=np.uint8)
+            line_buf[:, 40] = 10
+            for i0 in range(0, n1, chunk):
+                i1 = min(i0 + chunk, n1)
+                sl = idx1[i0:i1]
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 5] = self.coord_type[sl].astype('S1').view(np.uint8)
+                lb[:, 8:16] = array_int_8_ascii(self.coord_id[sl])
+                nodes_sub = self.nodes[sl]
+                lb[:, 16:24] = array_int_8_ascii(nodes_sub[:, 0])
+                lb[:, 24:32] = array_int_8_ascii(nodes_sub[:, 1])
+                lb[:, 32:40] = array_int_8_ascii(nodes_sub[:, 2])
+                bdf_file.write(lb.tobytes().decode('ascii'))
 
     def transform_force_local_to_global(self, force: np.ndarray, local_coord_id: int=0) -> np.ndarray:
         force2 = np.full(force.shape, np.nan, dtype=force.dtype)

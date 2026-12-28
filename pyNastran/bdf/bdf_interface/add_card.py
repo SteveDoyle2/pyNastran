@@ -4034,7 +4034,7 @@ class AddMaterial:
         self._add_methods.add_material_dependence_object(mat)
         return mat
 
-    def add_matt4(self, mid: int, k_table: int=0, cp_table: int=0, h_table=None,
+    def add_matt4(self, mid: int, k_table: int=0, cp_table: int=0, h_table: int=0,
                   mu_table: int=0, hgen_table: int=0, comment: str='') -> MATT4:
         """Creates a MATT4 card"""
         mat = MATT4(mid, k_table, cp_table, h_table, mu_table, hgen_table,

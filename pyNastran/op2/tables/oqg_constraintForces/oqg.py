@@ -93,10 +93,13 @@ class OQG:
             n = nnodes * 4 * op2.num_wide * op2.factor
             itotal = obj.itotal
             itotal2 = obj.itotal + nnodes
-            ints = np.frombuffer(data, op2.idtype8)[::2]
+            if obj.itime == 0:
+                ints = np.frombuffer(data, op2.idtype8)[::2]
+                obj.node[itotal:itotal2] = ints // 10
             floats = np.frombuffer(data, op2.fdtype8)[1::2]
-            obj.node = ints // 10
+            obj._times[obj.itime] = op2.nonlinear_factor
             obj.data[obj.itime, itotal:itotal2, 0] = floats
+            obj.itotal = itotal2
         else:
             n = 0
             dt = op2.nonlinear_factor

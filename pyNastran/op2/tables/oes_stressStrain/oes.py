@@ -32,7 +32,7 @@ from pyNastran.op2.op2_interface.utils import (
 from pyNastran.op2.op2_helper import polar_to_real_imag
 from pyNastran.op2.op2_interface.function_codes import func1, func7
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.tables.oug.oug import get_shock_prefix_postfix
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_beams import RealNonlinearBeamStressArray
@@ -325,30 +325,35 @@ class OES:
 
         op2._setup_op2_subcase('STRESS/STRAIN')
         elements_to_read = [
-            1, 3, 10,  # CROD, CTUBE, CTUBE
-            11, 12, 13,  # CELAS1, CELAS2, CELAS3,
+            1, 3, 10,  # CROD, CTUBE, CONROD
+            11, 12, 13, 14,  # CELAS1, CELAS2, CELAS3, CELAS4
             2, 4, 34, 33, 74,  # CBEAM, CSHEAR, CBAR, CQUAD4, CTRIA3,
             75, 64, 70, 82, 144,  # CTRIA6, CQUAD8, CTRIAR, CQUADR, CQUAD4
             69,  # CBEND
             67, 68, 95, 102,  # #CHEXA, CPENTA, QUAD4-comp, CBUSH
             39,  #CTETRA
+            85,  # TETRANL
             86,  # GAPNL
             88,  # TRIA3-nonlinear
             89,  # ROD-nonlinear
             90,  # QUAD4-nonlinear
             91,  # PENTANL
+            92,  # CONROD-nonlinear
             93,  # HEXANL
             97,  # CTRIA3-C
             96,  # QUAD8-nonlinear
             98,  # TRIA6-nonlinear
             100,  # CBAR-100
+            226,  # CBUSHNL
             228,  # CQUADR
             232,  # CQUADR-composite
             243,  # CQUADX4
-            256,  # CPYRAM
+            255,  # CPYRAM
+            256,  # CPYRAMNL
             227,  # CTRIAR
             233, # CTRIAR-composite
             275,  # CPLSTS3
+            300, 301, 302, 303,  # NX SOL 401 CHEXA, CPENTA, CTETRA, CPYRAM
         ]
         elements_to_skip = [
             189,  # VUQUAD
@@ -572,8 +577,8 @@ class OES:
         op2.data_code['is_strain_flag'] = True
 
         op2._setup_op2_subcase('STRESS/STRAIN')
-        if op2.element_type in [1, 3, 10,  # CROD, CTUBE, CTUBE
-                                11, 12, 13,  # CELAS1, CELAS2, CELAS3,
+        if op2.element_type in [1, 3, 10,  # CROD, CTUBE, CONROD
+                                11, 12, 13, 14,  # CELAS1, CELAS2, CELAS3, CELAS4
                                 2, 4, 34, 33, 74,  # CBEAM, CSHEAR, CBAR, CQUAD4, CTRIA3,
                                 75, 64, 70, 82, 144,  # CTRIA6, CQUAD8, CTRIAR, CQUADR, CQUAD4
                                 69,  # CBEND
@@ -585,7 +590,9 @@ class OES:
                                 228,  # CQUADR
                                 232,  #CQUADR-composite
                                 233,  #CTRIAR-composite
-                                97]:  # CTRIA3-C
+                                255,  # CPYRAM
+                                97,  # CTRIA3-C
+                                300, 301, 302, 303]:  # NX SOL 401 solids
             n = self._read_ostr_4_sort(data, ndata)
         else:
             msg = op2.code_information()
@@ -1350,8 +1357,12 @@ class OES:
             prefix = 'psd.'
 
         elif table_name_bytes in [b'OESATO1', b'OSTRATO1']:
+            self._set_as_random()
+            op2.sort_bits[1] = 0  # sort1
             prefix = 'ato.'
         elif table_name_bytes in [b'OESATO2', b'OSTRATO2']:
+            self._set_as_random()
+            op2.sort_bits[1] = 1  # sort2
             prefix = 'ato.'
 
         elif table_name_bytes in [b'OESCRM1', b'OSTRCRM1']:
@@ -2124,6 +2135,26 @@ class OES:
                 obj.data[obj.itime, itotal:itotal2, :] = floats1
                 obj.itotal = itotal2
                 obj.ielement = itotali
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                row0 = ielem * nnodes_expected
+                row1 = row0 + nnodes_expected
+                set_sort2_times(op2, obj, data, nelements, numwide_real, itime0, itime1)
+                if itime0 == 0:
+                    ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real)
+                    cid = ints1[0, 1]
+                    nids = ints1[0, 3:].reshape(nnodes_expected, 8)[:, 0]
+                    obj.element_node[row0:row1, 0] = dt
+                    obj.element_node[row0:row1, 1] = nids
+                    obj.element_cid[ielem, 0] = dt
+                    obj.element_cid[ielem, 1] = cid
+                floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, numwide_real)[:, 3:].reshape(nelements, nnodes_expected, 8)
+                obj.data[itime0:itime1, row0:row1, :] = floats1[:, :, 1:].copy()
+                obj.itotal = itime1
             else:
                 n = _oes_csolid2_real(op2, data, n,
                                       obj,
@@ -2945,6 +2976,23 @@ class OES:
                     nelements, numwide_random)[:, 2:].reshape(nelements * nnodes, 16)
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
                 obj.itotal = itotal2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                row0 = ielem * nnodes
+                row1 = row0 + nnodes
+                set_sort2_times(op2, obj, data, nelements, numwide_random, itime0, itime1)
+                if itime0 == 0:
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random)
+                    grids = ints[0, 2:].reshape(nnodes, 16)[:, 0]
+                    obj.element_node[row0:row1, 0] = dt
+                    obj.element_node[row0:row1, 1] = grids
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, numwide_random)[:, 2:].reshape(nelements, nnodes, 16)
+                obj.data[itime0:itime1, row0:row1, :] = floats[:, :, 1:].copy()
+                obj.itotal = itime1
             else:
                 n = oes_csolidnl_real(op2, data, obj, etype, nnodes, nelements, ntotal)
 
@@ -2995,6 +3043,23 @@ class OES:
                     nelements, num_wide)[:, 4:].reshape(nelements * nnodes, 16)
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
                 obj.itotal = itotal2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                row0 = ielem * nnodes
+                row1 = row0 + nnodes
+                set_sort2_times(op2, obj, data, nelements, num_wide, itime0, itime1)
+                if itime0 == 0:
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+                    grids = ints[0, 4:].reshape(nnodes, 16)[:, 0]
+                    obj.element_node[row0:row1, 0] = dt
+                    obj.element_node[row0:row1, 1] = grids
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, num_wide)[:, 4:].reshape(nelements, nnodes, 16)
+                obj.data[itime0:itime1, row0:row1, :] = floats[:, :, 1:].copy()
+                obj.itotal = itime1
             else:
                 n = oes_csolidnl_real2(op2, data, obj, etype, nnodes, nelements, ntotal)
 
@@ -3296,6 +3361,22 @@ class OES:
                 obj.data[obj.itime, ielement:ielement2, :] = floats[:, 1:]
                 obj.ielement = ielement2
                 obj.itotal = ielement2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                ielem = obj.itime
+                set_sort2_times(op2, obj, data, nelements, 13, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 13).copy()
+                floats[:, 1] = 0.0
+                for col in (4, 11):
+                    nan_mask = np.isnan(floats[:, col])
+                    if np.any(nan_mask):
+                        floats[nan_mask, col] = 0.0
+                obj.data[itime0:itime1, ielem, :] = floats[:, 1:]
+                obj.itotal = itime1
             else:
                 if is_vectorized and op2.use_vector:  # pragma: no cover
                     log.debug('vectorize CTRIA3/CQUAD4_NL real SORT%s' % op2.sort_method)
@@ -3326,7 +3407,6 @@ class OES:
 
             #return nelements * op2.num_wide * 4
             obj = op2.obj
-            is_vectorized = False
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
                 n = nelements * op2.num_wide * 4 * op2.factor
 
@@ -3335,29 +3415,40 @@ class OES:
                 itotal = obj.itotal
                 itotal2 = itotal + nelements * 2
                 obj._times[obj.itime] = dt
-                #print('ielement=%s:%s' % (ielement, ielement2))
-                #print('itotal=%s:%s' % (itotal, itotal2))
 
                 if obj.itime == 0:
-                    try:
-                        ints = np.fromstring(data, dtype=op2.idtype8).reshape(nelements, 25)
-                    except ValueError:
-                        unused_values = np.fromstring(data, dtype=op2.idtype8)
-
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 25)
                     eids = ints[:, 0] // 10
-                    #eids2 = np.vstack([eids, eids]).T.ravel()
-                    #print(eids.tolist())
-                    obj.element[ielement:ielement2] = eids  # 150
-                     #print(obj.element_node[:10, :])
+                    obj.element[ielement:ielement2] = eids
 
-                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 25)[:, 1:]
-
-                #[fiber_distance, oxx, oyy, ozz, txy, exx, eyy, ezz, exy, es, eps, ecs]
-                #floats[:, 1] = 0
-                obj.data[obj.itime, itotal:itotal2, :] = floats.reshape(nelements * 2, 12).copy()
-                #obj.data[obj.itime, ielement:ielement2, :] = floats[:, 1:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, 25)[:, 1:].reshape(nelements * 2, 12).copy()
+                #[fiber_distance, oxx, oyy, ozz, txy, es, eps, ecs, exx, eyy, ezz, exy]
+                for col in (0, 3, 10):
+                    nan_mask = np.isnan(floats[:, col])
+                    if np.any(nan_mask):
+                        floats[nan_mask, col] = 0.0
+                obj.data[obj.itime, itotal:itotal2, :] = floats
                 obj.ielement = ielement2
                 obj.itotal = itotal2
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                ielem = obj.itime
+                row0 = ielem * 2
+                row1 = row0 + 2
+                set_sort2_times(op2, obj, data, nelements, 25, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, 25)[:, 1:].reshape(nelements, 2, 12).copy()
+                for col in (0, 3, 10):
+                    nan_mask = np.isnan(floats[:, :, col])
+                    if np.any(nan_mask):
+                        floats[nan_mask, col] = 0.0
+                obj.data[itime0:itime1, row0:row1, :] = floats
+                obj.itotal = itime1
             else:
                 if is_vectorized and op2.use_vector:  # pragma: no cover
                     log.debug('vectorize CTRIA3/CQUAD4_NL imag SORT%s' % op2.sort_method)
@@ -3432,6 +3523,19 @@ class OES:
                 #[axial_stress, equiv_stress, total_strain,
                 # eff_plastic_creep_strain, eff_creep_strain, linear_torsional_stresss]
                 obj.data[obj.itime, istart:iend, :] = floats[:, 1:].copy()
+                obj.itotal = iend
+                obj.ielement = iend
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                ielem = obj.itime
+                set_sort2_times(op2, obj, data, nelements, 7, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 7)
+                obj.data[itime0:itime1, ielem, :] = floats[:, 1:].copy()
+                obj.itotal = itime1
             else:
                 struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'6f', op2.size))  # 1+6=7
                 for unused_i in range(nelements):
@@ -3589,6 +3693,19 @@ class OES:
                 #[fx, fy, fz, otx, oty, otz, etx, ety, etz,
                 # mx, my, mz, orx, ory, orz, erx, ery, erz]
                 obj.data[obj.itime, istart:iend, :] = floats[:, 1:].copy()
+                obj.itotal = iend
+                obj.ielement = iend
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                ielem = obj.itime
+                set_sort2_times(op2, obj, data, nelements, 19, itime0, itime1)
+                if itime0 == 0:
+                    obj.element[ielem] = dt
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 19)
+                obj.data[itime0:itime1, ielem, :] = floats[:, 1:].copy()
+                obj.itotal = itime1
             else:
                 #             N O N L I N E A R   F O R C E S  A N D  S T R E S S E S  I N   B U S H   E L E M E N T S    ( C B U S H )
                 #
@@ -4510,6 +4627,24 @@ def oes_cgap_nonlinear(op2: OP2, data, ndata: int, dt,
             # skipping [form1, form2]
             #[cpx, shy, shz, au, shv, shw, slv, slp]
             obj.data[obj.itime, ielement:ielement2, :] = floats[:, 1:9].copy()
+            obj.ielement = ielement2
+            obj.itotal = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 11, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            if op2.size == 4:
+                strings = np.frombuffer(data, dtype='|S4').reshape(nelements, 11)[-1, [9, 10]]
+            else:
+                strings = np.frombuffer(data, dtype='|S8').reshape(nelements, 11)[-1, [9, 10]]
+            obj.form[ielem] = reshape_bytes_block_strip(strings[0] + strings[1], size=op2.size)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 1:9].copy()
+            obj.itotal = itime1
         else:
             n = oes_cgapnl_real_11(op2, data, obj, nelements, ntotal)
     else:  # pragma: no cover

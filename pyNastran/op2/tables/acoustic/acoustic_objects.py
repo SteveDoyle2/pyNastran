@@ -87,6 +87,46 @@ def _align_records(records: list[tuple[float, np.ndarray, np.ndarray]],
     return freqs, ids_all, data
 
 
+def _align_sort2_records(records: list[tuple[int | bytes, np.ndarray, np.ndarray]],
+                         ncol: int, dtype: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Stacks per-id SORT2 records onto common frequencies without splitting per frequency.
+
+    Parameters
+    ----------
+    records : list[(idi, freqs, values)]
+        idi : int or bytes
+        freqs : (nfreq_i,) array
+        values : (nfreq_i, ncol) array
+    """
+    dtype = np.dtype(dtype)
+    is_double = dtype.itemsize >= (16 if dtype.kind == 'c' else 8)
+    freq_dtype = np.float64 if is_double else np.float32
+    freqs = np.unique(np.concatenate([np.asarray(rec[1], dtype=freq_dtype) for rec in records]))
+    ids_list = []
+    seen = set()
+    for idi, unused_freqs, unused_values in records:
+        idi_val = idi if isinstance(idi, bytes) else int(idi)
+        if idi_val not in seen:
+            seen.add(idi_val)
+            ids_list.append(idi_val)
+    id_dtype = '|S8' if isinstance(records[0][0], bytes) else 'int32'
+    ids_all = np.array(ids_list, dtype=id_dtype)
+    id_index = {idi: i for i, idi in enumerate(ids_list)}
+
+    data = np.full((len(freqs), len(ids_all), ncol), np.nan, dtype=dtype)
+    for idi, rec_freqs, values in records:
+        idi_val = idi if isinstance(idi, bytes) else int(idi)
+        iid = id_index[idi_val]
+        rec_freqs_arr = np.asarray(rec_freqs, dtype=freq_dtype)
+        if len(rec_freqs_arr) == len(freqs) and np.array_equal(rec_freqs_arr, freqs):
+            data[:, iid, :] = values
+        else:
+            ifreqs = np.searchsorted(freqs, rec_freqs_arr)
+            data[ifreqs, iid, :] = values
+    return freqs, ids_all, data
+
+
 def _int_float_dtypes(size: int) -> tuple[str, str]:
     """the OP2 word dtypes: (int32, float32) or (int64, float64) for size=8"""
     return ('int32', 'float32') if size == 4 else ('int64', 'float64')
@@ -143,6 +183,7 @@ class AcousticArrayBase(ScalarObject):
         self.ids = np.zeros(0, dtype='int32')
         self.data = np.zeros((0, 0, 0), dtype='float32')
         self._records = []
+        self._sort2_records = []
 
     @property
     def is_real(self) -> bool:
@@ -241,7 +282,7 @@ class AcousticArrayBase(ScalarObject):
 
     def export_to_hdf5(self, group, log: SimpleLogger) -> None:
         """exports the object to HDF5 format (the list of records is skipped)"""
-        assert len(self._records) == 0, 'call finalize first'
+        assert len(self._records) == 0 and len(self._sort2_records) == 0, 'call finalize first'
         super().export_to_hdf5(group, log)
 
     def write_f06(self, f06_file, header=None, page_stamp: str='PAGE %s',
@@ -301,17 +342,25 @@ class AcousticResultArray(AcousticArrayBase):
 
     def add_sort2(self, idi, freqs: np.ndarray, values: np.ndarray) -> None:
         """adds a SORT2 record: one id, many frequencies"""
-        ids = np.array([idi], dtype=self.ids.dtype if not isinstance(idi, bytes) else '|S8')
-        for freq, value in zip(freqs, values):
-            self._records.append((freq, ids, value.reshape(1, -1)))
+        self._sort2_records.append((idi, freqs, values))
 
     def finalize(self) -> None:
         """stacks the records into freqs/ids/data"""
-        if len(self._records) == 0:
+        if len(self._records) == 0 and len(self._sort2_records) == 0:
             return
-        dtype = self._records[0][2].dtype
-        ncol = self._records[0][2].shape[1]
-        self.freqs, self.ids, self.data = _align_records(self._records, ncol, dtype)
+        if self._sort2_records and not self._records:
+            dtype = self._sort2_records[0][2].dtype
+            ncol = self._sort2_records[0][2].shape[1]
+            self.freqs, self.ids, self.data = _align_sort2_records(self._sort2_records, ncol, dtype)
+        else:
+            if self._sort2_records:
+                for idi, freqs, values in self._sort2_records:
+                    ids = np.array([idi], dtype=self.ids.dtype if not isinstance(idi, bytes) else '|S8')
+                    for freq, value in zip(freqs, values):
+                        self._records.append((freq, ids, value.reshape(1, -1)))
+            dtype = self._records[0][2].dtype
+            ncol = self._records[0][2].shape[1]
+            self.freqs, self.ids, self.data = _align_records(self._records, ncol, dtype)
         if self._element_type_by_id:
             self.element_types = np.array([self._element_type_by_id[eid]
                                            for eid in self.ids.tolist()], dtype='int32')
@@ -321,6 +370,7 @@ class AcousticResultArray(AcousticArrayBase):
         self.ntotal = len(self.ids)
         self.is_built = True
         self._records = []
+        self._sort2_records = []
 
     def __eq__(self, table) -> bool:  # pragma: no cover
         return self._eq_arrays(table)
@@ -460,28 +510,63 @@ class ContributionArray(AcousticArrayBase):
     def add_sort2(self, response: tuple[int, int], idi, freqs: np.ndarray,
                   values: np.ndarray) -> None:
         """adds a SORT2 record: one response and id, many frequencies"""
-        ids = np.array([idi], dtype='|S8' if isinstance(idi, bytes) else 'int32')
-        for freq, value in zip(freqs, values):
-            self._records.append((response, freq, ids, np.array([value])))
+        self._sort2_records.append((response, idi, freqs, values))
 
     def finalize(self) -> None:
         """stacks the records into responses/freqs/ids/data"""
-        if len(self._records) == 0:
+        if len(self._records) == 0 and len(self._sort2_records) == 0:
             return
-        responses = sorted({rec[0] for rec in self._records}, key=lambda r: (r[0], abs(r[1]), r[1]))
-        records = [(freq, ids, values.reshape(-1, 1))
-                   for unused_response, freq, ids, values in self._records]
-        cdtype = self._records[0][3].dtype  # complex64 (32-bit) or complex128 (64-bit)
-        self.freqs, self.ids, unused_data = _align_records(records, 1, cdtype)
-        data = np.full((len(responses), len(self.freqs), len(self.ids)), np.nan, dtype=cdtype)
-        for iresponse, response in enumerate(responses):
-            recordsi = [(freq, ids, values.reshape(-1, 1))
-                        for responsei, freq, ids, values in self._records if responsei == response]
-            freqsi, idsi, datai = _align_records(recordsi, 1, cdtype)
-            ifreq = np.searchsorted(self.freqs, freqsi)
-            id_index = {idi: i for i, idi in enumerate(self.ids.tolist())}
-            iid = [id_index[idi] for idi in idsi.tolist()]
-            data[iresponse, ifreq[:, np.newaxis], np.array(iid)[np.newaxis, :]] = datai[:, :, 0]
+        if self._sort2_records and not self._records:
+            responses = sorted({rec[0] for rec in self._sort2_records},
+                               key=lambda r: (r[0], abs(r[1]), r[1]))
+            cdtype = self._sort2_records[0][3].dtype  # complex64 (32-bit) or complex128 (64-bit)
+            is_double = cdtype.itemsize >= 16
+            freq_dtype = np.float64 if is_double else np.float32
+            self.freqs = np.unique(np.concatenate(
+                [np.asarray(rec[2], dtype=freq_dtype) for rec in self._sort2_records]))
+            ids_list = []
+            seen = set()
+            for unused_response, idi, unused_freqs, unused_values in self._sort2_records:
+                idi_val = idi if isinstance(idi, bytes) else int(idi)
+                if idi_val not in seen:
+                    seen.add(idi_val)
+                    ids_list.append(idi_val)
+            id_dtype = '|S8' if isinstance(self._sort2_records[0][1], bytes) else 'int32'
+            self.ids = np.array(ids_list, dtype=id_dtype)
+            id_index = {idi: i for i, idi in enumerate(ids_list)}
+            resp_index = {resp: i for i, resp in enumerate(responses)}
+
+            data = np.full((len(responses), len(self.freqs), len(self.ids)), np.nan, dtype=cdtype)
+            for response, idi, rec_freqs, values in self._sort2_records:
+                iresponse = resp_index[response]
+                idi_val = idi if isinstance(idi, bytes) else int(idi)
+                iid = id_index[idi_val]
+                rec_freqs_arr = np.asarray(rec_freqs, dtype=freq_dtype)
+                if len(rec_freqs_arr) == len(self.freqs) and np.array_equal(rec_freqs_arr, self.freqs):
+                    data[iresponse, :, iid] = values
+                else:
+                    ifreqs = np.searchsorted(self.freqs, rec_freqs_arr)
+                    data[iresponse, ifreqs, iid] = values
+        else:
+            if self._sort2_records:
+                for response, idi, freqs, values in self._sort2_records:
+                    ids = np.array([idi], dtype='|S8' if isinstance(idi, bytes) else 'int32')
+                    for freq, value in zip(freqs, values):
+                        self._records.append((response, freq, ids, np.array([value])))
+            responses = sorted({rec[0] for rec in self._records}, key=lambda r: (r[0], abs(r[1]), r[1]))
+            records = [(freq, ids, values.reshape(-1, 1))
+                       for unused_response, freq, ids, values in self._records]
+            cdtype = self._records[0][3].dtype  # complex64 (32-bit) or complex128 (64-bit)
+            self.freqs, self.ids, unused_data = _align_records(records, 1, cdtype)
+            data = np.full((len(responses), len(self.freqs), len(self.ids)), np.nan, dtype=cdtype)
+            for iresponse, response in enumerate(responses):
+                recordsi = [(freq, ids, values.reshape(-1, 1))
+                            for responsei, freq, ids, values in self._records if responsei == response]
+                freqsi, idsi, datai = _align_records(recordsi, 1, cdtype)
+                ifreq = np.searchsorted(self.freqs, freqsi)
+                id_index = {idi: i for i, idi in enumerate(self.ids.tolist())}
+                iid = [id_index[idi] for idi in idsi.tolist()]
+                data[iresponse, ifreq[:, np.newaxis], np.array(iid)[np.newaxis, :]] = datai[:, :, 0]
         self.data = data
         self.responses = np.array(responses, dtype='int32')
         if self._id_freqs:
@@ -491,6 +576,7 @@ class ContributionArray(AcousticArrayBase):
         self.ntotal = len(self.ids)
         self.is_built = True
         self._records = []
+        self._sort2_records = []
         self._id_freqs = {}
 
     def __eq__(self, table) -> bool:  # pragma: no cover

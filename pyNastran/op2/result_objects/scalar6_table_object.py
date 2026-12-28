@@ -9,7 +9,9 @@ import warnings
 
 import numpy as np
 
-from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1, _write_table_header
+from pyNastran.op2.result_objects.op2_objects import (
+    ScalarObject, set_as_sort1, _write_table_header,
+    get_sort2_table_name, get_sort2_tcode)
 from pyNastran.op2.op2_interface.write_utils import (
     write_caller, struct_size, pack_markers, pack_record, pack_table4_header)
 from pyNastran.bdf import MAX_32_BIT_INT
@@ -374,14 +376,21 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
 
     @property
     def is_op2_sort2(self) -> bool:
-        """was the table read as SORT2 (it's stored as SORT1)?"""
-        return self.data_code.get('sort_method', 1) == 2
+        """should the table be written to OP2 as SORT2 (stored as SORT1)?"""
+        if self.analysis_code == 1 and self.nonlinear_factor is None:
+            return False
+        if self.data_code.get('sort_method', 1) == 2 or getattr(self, 'sort_method', 1) == 2:
+            return True
+        sort_bits = getattr(self, 'sort_bits', None)
+        if sort_bits is not None and len(sort_bits) >= 2 and sort_bits[1] == 1:
+            return True
+        return False
 
     @property
     def op2_table_name(self) -> str:
         """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
         if self.is_op2_sort2:
-            return self.data_code['table_name']
+            return get_sort2_table_name(self.data_code.get('table_name', self.table_name_str))
         return self.table_name_str
 
     def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
@@ -472,8 +481,11 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         if sort2_id is not None:
             # word 5 is the id; the time is in the data
             field5 = sort2_id
-            ftable3 = set_table3_field(ftable3, 5, b'i')
-            table_code = self.data_code['tCode']
+            field6 = 0
+            field7 = 0
+            for ifield in (5, 6, 7):
+                ftable3 = set_table3_field(ftable3, ifield, b'i')
+            table_code = get_sort2_tcode(self)
             assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
 
         table3 = [
@@ -506,7 +518,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         """writes an OP2; size=4/8 for a 32/64-bit OP2"""
 
         # 'OUGV1', 'OQMG1', 'OQG1'
-        assert self.table_name in {'OPG1', 'OUGV1', 'TOUGV1', 'OUG1', 'OTEMP1'}, self.table_name
+        assert self.table_name in {'OPG1', 'OPG2', 'OUGV1', 'OUGV2', 'TOUGV1', 'TOUGV2', 'OUG1', 'OTEMP1'}, self.table_name
 
         write_caller(fascii, self, 'write_op2')
 
@@ -525,7 +537,9 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
             itable = -3
 
         if self.is_sort1:
-            s = struct_size(endian + b'2i6f', size)
+            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+            idtype = np.dtype(f'{endian_str}i{size}')
+            fdtype = np.dtype(f'{endian_str}f{size}')
         else:
             raise NotImplementedError('SORT2')
 
@@ -537,7 +551,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         # table 4 info
         #ntimes = self.data.shape[0]
         nnodes = self.data.shape[1]
-        nnodes_device = self.node_gridtype[:, 0] * 10 + self.device_code
+        nnodes_device = self.node_gridtype[:, 0].astype(idtype) * 10 + self.device_code
         if size == 4 and self.node_gridtype[:, 0].max() > MAX_32_BIT_INT:
             raise SixtyFourBitError(f'max id={self.node_gridtype[:, 0].max()} requires a 64-bit OP2 (size=8)')
 
@@ -545,11 +559,16 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         ntotal = nnodes * (2 + 6)
 
         #print('shape = %s' % str(self.data.shape))
-        assert nnodes > 1, nnodes
+        assert nnodes >= 1, nnodes
         assert ntotal > 1, ntotal
 
         unused_device_code = self.device_code
         fascii.write('  ntimes = %s\n' % self.ntimes)
+
+        record = np.zeros((nnodes, 8), dtype=idtype)
+        recordf = record.view(fdtype)
+        record[:, 0] = nnodes_device
+        record[:, 1] = gridtype
 
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
@@ -571,11 +590,8 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
             fascii.write(f'r4 [4, {itable}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
 
-            t1 = self.data[itime, :, 0]
-            for node_id, gridtypei, t1i in zip(nnodes_device, gridtype, t1):
-                data = [node_id, gridtypei, t1i, 0., 0., 0., 0., 0.]
-                fascii.write('  nid, grid_type, dx, dy, dz, rx, ry, rz = %s\n' % data)
-                op2_file.write(s.pack(*data))
+            recordf[:, 2] = self.data[itime, :, 0]
+            op2_file.write(record.tobytes())
 
             itable -= 1
             header = [size * ntotal,]
@@ -594,7 +610,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         -----
         Only transient results (analysis_code=6) are supported.
         """
-        if self.analysis_code != 6:
+        if self.analysis_code not in (5, 6):
             raise NotImplementedError(f'SORT2 analysis_code={self.analysis_code}')
         node = self.node_gridtype[:, 0]
         if size == 4 and node.max() > MAX_32_BIT_INT:

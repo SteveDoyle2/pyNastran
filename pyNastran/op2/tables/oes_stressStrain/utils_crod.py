@@ -175,6 +175,17 @@ def oes_crod(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 3, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 3)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 1:].copy()
+            obj.itotal = itime1
         else:
             n = oes_crod_random_3(op2, data, ndata, obj, nelements, ntotal)
 

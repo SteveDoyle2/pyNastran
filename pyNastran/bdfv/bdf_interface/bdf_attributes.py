@@ -7,6 +7,7 @@ from typing import Optional, Any, TYPE_CHECKING
 from pyNastran.bdf.cards.params import PARAM, MDLPRM
 from pyNastran.bdf.cards.dmig import DMI, DMIG, DMIG_UACCEL, DMIAX, DMIJ, DMIJI, DMIK
 #from pyNastran.bdf.cards.coordinate_systems import CORD2R
+from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
 from pyNastran.bdfv.cards.bdf_sets import (
     ASET, BSET, CSET, QSET, OMIT, USET, SUPORT,
     SEBSET, SECSET, SEQSET, SEUSET,
@@ -1102,7 +1103,8 @@ class BDFAttributes:
     @property
     def thermal_material_dep_cards(self) -> list[VectorizedBaseCard]:
         materials = [
-            self.matt1, self.matt8, self.matt9, self.matt11,
+            self.matt1, self.matt2, self.matt3, self.matt4, self.matt5,
+            self.matt8, self.matt9, self.matt11,
             self.mats1,
         ]
         return materials
@@ -1382,6 +1384,12 @@ class BDFAttributes:
         self.setx_cards + self.set_cards + self.seset_cards + \
         self.aero_objects + self.dynamic_cards + self.nonstructural_mass_cards + self.contact_cards + \
         self.acoustic_cards
+        # Auto-discover any VectorizedBaseCard attribute not explicitly listed above
+        seen = {id(card) for card in cards}
+        for val in self.__dict__.values():
+            if isinstance(val, VectorizedBaseCard) and id(val) not in seen:
+                seen.add(id(val))
+                cards.append(val)
         #for i, card in enumerate(cards):
             #assert isinstance(card.type, str), card
             #print(card.type)

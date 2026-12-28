@@ -4,8 +4,8 @@ from numpy import zeros, searchsorted, allclose
 
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -242,6 +242,14 @@ class ComplexCBushArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            fdtype = np.dtype('float32') if size == 4 else np.dtype('<f8')
+            sort2_data = np.empty((self.ntimes, self.data.shape[1], self.num_wide), dtype=fdtype)
+            sort2_data[:, :, 1:7] = self.data.real
+            sort2_data[:, :, 7:13] = self.data.imag
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     self.element, sort2_data, size=size)
+
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -278,10 +286,13 @@ class ComplexCBushArray(OES_Object):
         #print('ntotal=%s' % (ntotal))
         #assert ntotal == 193, ntotal
 
-        if self.is_sort1:
-            struct1 = struct_size(endian + b'i12f', size)
-        else:
+        if not self.is_sort1:
             raise NotImplementedError('SORT2')
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = eid_device_floats
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
@@ -306,19 +317,11 @@ class ComplexCBushArray(OES_Object):
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            tx = self.data[itime, :, 0]
-            ty = self.data[itime, :, 1]
-            tz = self.data[itime, :, 2]
-            rx = self.data[itime, :, 3]
-            ry = self.data[itime, :, 4]
-            rz = self.data[itime, :, 5]
-            for eid_device, itx, ity, itz, irx, iry, irz in zip(eids_device, tx, ty, tz, rx, ry, rz):
-                data = [
-                    eid_device,
-                    itx.real, ity.real, itz.real, irx.real, iry.real, irz.real,
-                    itx.imag, ity.imag, itz.imag, irx.imag, iry.imag, irz.imag]
-                op2_ascii.write('  eid_device=%s data=%s\n' % (eid_device, str(data)))
-                op2_file.write(struct1.pack(*data))
+            datai = self.data[itime, :, :]
+            data_out[:, 1:7] = datai.real
+            data_out[:, 7:13] = datai.imag
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

@@ -1306,6 +1306,7 @@ TABLE_OBJ_MAP = {
     'thermal_load.ctetra_thermal_load': (RealHeatFlux_2D_3DArray, ),
     'thermal_load.cpenta_thermal_load': (RealHeatFlux_2D_3DArray, ),
     'thermal_load.chexa_thermal_load': (RealHeatFlux_2D_3DArray, ),
+    'thermal_load.cpyram_thermal_load': (RealHeatFlux_2D_3DArray, ),
 
     'thermal_load.chbdye_thermal_load':  (RealChbdyHeatFluxArray, ),
     'thermal_load.chbdyp_thermal_load': (RealChbdyHeatFluxArray, ),
@@ -1329,6 +1330,7 @@ TABLE_OBJ_MAP = {
     'thermal_load.ctetra_thermal_load_flux': (RealHeatFlux_2D_3DArray, ),
     'thermal_load.cpenta_thermal_load_flux': (RealHeatFlux_2D_3DArray, ),
     'thermal_load.chexa_thermal_load_flux': (RealHeatFlux_2D_3DArray, ),
+    'thermal_load.cpyram_thermal_load_flux': (RealHeatFlux_2D_3DArray, ),
 
     'thermal_load.chbdye_thermal_load_flux':  (RealChbdyHeatFluxArray, ),
     'thermal_load.chbdyp_thermal_load_flux': (RealChbdyHeatFluxArray, ),

@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_bend import RealBendStressArray, RealBendStrainArray
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_bend import ComplexBendStressArray, ComplexBendStrainArray
@@ -151,6 +151,26 @@ def oes_cbend_69(op2: OP2, data, ndata, dt,
             obj.data[itime, itotal:itotal2, 1:] = real_imag
             obj.itotal = itotal2
             obj.ielement += nelements
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 21, itime0, itime1)
+            floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 21)[:, 1:].reshape(nelements * 2, 10)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 21)
+                nids = ints[0, 1:].reshape(2, 10)[:, 0]
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+            # [grid, angle, scr, sdr, ser, sfr, sci, sdi, sei, sfi]
+            real_imag = apply_mag_phase(floats2, is_magnitude_phase, [2, 3, 4, 5], [6, 7, 8, 9])
+            obj.data[itime0:itime1, row0:row1, 0] = floats2[:, 1].reshape(nelements, 2)
+            obj.data[itime0:itime1, row0:row1, 1:] = real_imag.reshape(nelements, 2, 4)
+            obj.itotal = itime1
         else:
             n = oes_cbend_complex_21(op2, data, obj, nelements, ntotal,
                                      is_magnitude_phase)
@@ -201,6 +221,26 @@ def oes_cbend_69(op2: OP2, data, ndata, dt,
             obj.data[itime, itotal:itotal2, :] = floats2[:, 2:].copy()
             obj.itotal = itotal2
             obj.ielement += nelements
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 2
+            row1 = row0 + 2
+            set_sort2_times(op2, obj, data, nelements, 13, itime0, itime1)
+            floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 13)[:, 1:].reshape(nelements, 2, 6)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 13)
+                nids = ints[0, 1:].reshape(2, 6)[:, 0]
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+                obj.angle[row0:row1] = floats2[0, :, 1]
+
+            # [sc, sd, se, sf]
+            obj.data[itime0:itime1, row0:row1, :] = floats2[:, :, 2:].copy()
+            obj.itotal = itime1
         else:
             n = oes_cbend_random_13(
                 op2, data, obj,
@@ -289,6 +329,7 @@ def oes_cbend_random_13(op2: OP2, data: bytes,
     ntotal2 = 24 * factor
     struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, size))
     struct2 = Struct(op2._endian + mapfmt(b'i5f', size))
+    add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
 
     for unused_ielem in range(nelements):
         edata = data[n:n + ntotal1]
@@ -306,6 +347,6 @@ def oes_cbend_random_13(op2: OP2, data: bytes,
             # print('BEND-69 - eid=%s dt=%s %s\n' % (eid, dt, str(out)))
 
             (grid, angle, sc, sd, se, sf) = out
-            obj.add_sort1(dt, eid, grid, angle, sc, sd, se, sf)
+            add_sort_x(dt, eid, grid, angle, sc, sd, se, sf)
             n += ntotal2
     return n

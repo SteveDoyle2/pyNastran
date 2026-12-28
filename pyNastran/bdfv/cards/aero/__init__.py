@@ -25,7 +25,7 @@ from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float, array_default_str,
     array_float_nan, get_print_card_size)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -2652,20 +2652,10 @@ class PAERO1(PAERO):
         prop.ncaero_body_id = self.ncaero_body_id[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        model = self.model
-        #mids = hstack_msg([prop.material_id for prop in self.allowed_materials],
-                          #msg=f'no materials for {self.type}')
-        #mids.sort()
-        #coords = self.model.coord.coord_id
-        #ucaero_ids = np.unique(self.caero_id)
-
-        #set1_ids = np.unique(set1_ids)
-        #geom_check(
-            #missing,
-            #coord=(model.coord.coord_id, ucoords),
-            #aelist=(model.aelist.aelist_id, aelist_ids),
-            #caero=(model.caero1.element_id, ucaero_ids),
-        #)
+        caero_ids = stack_ids(self.model.aero_element_cards, 'element_id')
+        geom_check(self,
+                   missing,
+                   caero=(caero_ids, self.caero_body_id))
 
     @property
     def icaero_body_id(self) -> np.ndarray:
@@ -2905,20 +2895,13 @@ class PAERO2(PAERO):
         prop.lth = self.lth[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        model = self.model
-        #mids = hstack_msg([prop.material_id for prop in self.allowed_materials],
-                          #msg=f'no materials for {self.type}')
-        #mids.sort()
-        #coords = self.model.coord.coord_id
-        #ucaero_ids = np.unique(self.caero_id)
+        used_aefacts = np.hstack([self.lrsb, self.lrib, self.lth.ravel()])
+        used_aefacts = used_aefacts[used_aefacts > 0]
+        if len(used_aefacts):
+            geom_check(self,
+                       missing,
+                       aefact_id=(self.model.aefact.aefact_id, used_aefacts))
 
-        #set1_ids = np.unique(set1_ids)
-        #geom_check(
-            #missing,
-            #coord=(model.coord.coord_id, ucoords),
-            #aelist=(model.aelist.aelist_id, aelist_ids),
-            #caero=(model.caero1.element_id, ucaero_ids),
-        #)
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         """AEFACT references are not tracked"""
         pass
@@ -4835,7 +4818,10 @@ class AESURFS(VectorizedBaseCard):
         elem.list2_id = self.list2_id[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        used_set1 = np.union1d(self.list1_id, self.list2_id)
+        geom_check(self,
+                   missing,
+                   set1=(self.model.set1.set_id, used_set1))
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         """SET1 references are not tracked"""

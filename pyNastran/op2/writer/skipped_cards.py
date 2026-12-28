@@ -74,7 +74,6 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
         'CREEP': NO_WRITER,
         'MATORT': NO_WRITER,
         'MATPOR': NO_WRITER,
-        'MATT3': NO_WRITER,
     },
     'DIT': {
         'TABLED5': NO_WRITER,

@@ -8,7 +8,10 @@ from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.op2_interface.write_utils import write_caller, view_ints_as_fdtype
 from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows, words_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
-from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
+    StressObject, StrainObject, OES_Object, slice_eids_by_index,
+    oes_complex_data_code, get_scode, set_freq_case,
+)
 from pyNastran.f06.f06_formatting import (
     write_float_12e, write_imag_floats_12e,
     # write_float_13e,
@@ -22,6 +25,37 @@ from pyNastran.f06.f06_formatting import (
 #}
 #VM_TABLES = {'OESVM1', 'OESVM2',
              #'OSTRVM1', 'OSTRVM2'}
+
+COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE = {
+    'CQUAD4': 95,
+    'CQUAD8': 96,
+    'CTRIA3': 97,
+    'CTRIA6': 98,
+    'CQUADR': 232,
+    'CTRIAR': 233,
+}
+
+
+def _set_composite_layer_case(cls, data_code, is_sort1, isubcase,
+                              element_layer, data, times):
+    element_layer = np.asarray(element_layer, dtype='int32')
+    data = np.asarray(data)
+    assert element_layer.ndim == 2 and element_layer.shape[1] == 2, element_layer.shape
+    assert data.ndim == 3, data.shape
+    ntimes, nlayers = data.shape[:2]
+    assert element_layer.shape[0] == nlayers, (element_layer.shape, data.shape)
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    if obj.element_name is None:
+        obj.apply_data_code()
+    obj.element_layer = element_layer
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = nlayers
+    obj.nelements = len(np.unique(element_layer[:, 0]))
+    obj._times = np.asarray(times)
+    return obj
+
 
 class ComplexLayeredCompositesVMArray(OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
@@ -158,6 +192,45 @@ class ComplexLayeredCompositesVMArray(OES_Object):
         """creates a pandas dataframe"""
         self.data_frame = build_dataframe(self)
 
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element_layer: np.ndarray, data: np.ndarray,
+                      isubcase: int, freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=False,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a frequency response complex composite ply stress/strain result
+        with von Mises (NX OESVM1C/OSTRVM1C/OESVM2C/OSTRVM2C, num_wide=13).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (nfreqs, nlayers, 6) complex ndarray
+            [o1, o2, t12, o1z, o2z, ovm]; ovm is real
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 13
+        data_code = oes_complex_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        data_code['format_code'] = 2  # Real/Imaginary
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_freq_case(cls, is_sort1, isubcase, data_code,
+                             _set_composite_layer_case, (element_layer, data), freqs)
+
     def __eq__(self, table):  # pragma: no cover
         assert self.is_sort1 == table.is_sort1
         self._eq_header(table)
@@ -173,8 +246,8 @@ class ComplexLayeredCompositesVMArray(OES_Object):
                     (eid, layer) = eid_layer
                     t1 = self.data[itime, ieid, :]
                     t2 = table.data[itime, ieid, :]
-                    (oxx1, oyy1, t121, t131, t231, ovm1) = t1
-                    (oxx2, oyy2, t122, t132, t232, ovm2) = t2
+                    (oxx1, oyy1, t121, t131, t231) = t1
+                    (oxx2, oyy2, t122, t132, t232) = t2
                     if not np.allclose(t1, t2):
                         raise RuntimeError((t1, t2))
                         # msg += (
@@ -537,8 +610,8 @@ class ComplexLayeredCompositesArray(OES_Object):
                     (eid, layer) = eid_layer
                     t1 = self.data[itime, ieid, :]
                     t2 = table.data[itime, ieid, :]
-                    (oxx1, oyy1, t121, t131, t231, ovm1) = t1
-                    (oxx2, oyy2, t122, t132, t232, ovm2) = t2
+                    (oxx1, oyy1, t121, t131, t231) = t1
+                    (oxx2, oyy2, t122, t132, t232) = t2
                     if not np.array_equal(t1, t2):
                         raise RuntimeError((t1, t2))
         return True
@@ -553,6 +626,69 @@ class ComplexLayeredCompositesArray(OES_Object):
         self.data[self.itime, self.itotal] = [oxx, oyy, t12, t1z, t2z]
         self.element_layer[self.itotal, :] = [eid, ply_id]
         self.itotal += 1
+
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element_layer: np.ndarray, data: np.ndarray,
+                      isubcase: int, freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a frequency response complex composite ply stress/strain result
+        without von Mises (MSC OES1C/OSTR1C, num_wide=12).
+
+        Parameters
+        ----------
+        element_name : str
+            CQUAD4, CQUAD8, CTRIA3, CTRIA6, CQUADR, or CTRIAR
+        element_layer : (nlayers, 2) int ndarray
+            [eid, ply_id]
+        data : (nfreqs, nlayers, 5) complex ndarray
+            [o1, o2, t12, o1z, o2z]
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+        """
+        uelement_name = element_name.upper()
+        element_type = COMPOSITE_ELEMENT_NAME_TO_ELEMENT_TYPE[uelement_name]
+        num_wide = 12
+        data_code = oes_complex_data_code(
+            table_name, uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        data_code['format_code'] = 2  # Real/Imaginary
+        is_strain = 'Strain' in cls.__name__
+        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+        return set_freq_case(cls, is_sort1, isubcase, data_code,
+                             _set_composite_layer_case, (element_layer, data), freqs)
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OES1C/OSTR1C (MSC) 12-word complex composite table
+
+        Notes
+        -----
+        record (num_wide=12) per layer:
+          [eid_device, ply, o1r, o2r, t12r, o1zr, o2zr,
+                            o1i, o2i, t12i, o1zi, o2zi]
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        if self.num_wide != 12:  # pragma: no cover
+            raise NotImplementedError(f'{self.class_name}: num_wide={self.num_wide}')
+        fdtype = words_dtype(size)
+        ntimes, nlayers = self.data.shape[:2]
+        values = np.empty((ntimes, nlayers, 11), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(self.element_layer[:, 1], fdtype, size)
+        values[:, :, 1:6] = self.data[:, :, :5].real
+        values[:, :, 6:11] = self.data[:, :, :5].imag
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element_layer[:, 0], values, size=size)
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):

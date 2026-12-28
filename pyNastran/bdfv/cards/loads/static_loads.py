@@ -21,7 +21,7 @@ from pyNastran.utils.numpy_utils import (
     integer_types, float_types,   # integer_float_types,
 )
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.coord import transform_spherical_to_rectangular
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
@@ -30,7 +30,9 @@ from pyNastran.bdfv.cards.base_card import (
     ) # , searchsorted_filter
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int,
-    array_float_nan, get_print_card_size)
+    array_float_nan, get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.types import TextIOLike
@@ -516,22 +518,47 @@ class Load0(Load):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.load_id)
+        if n == 0:
+            return
         card_class = self.type
-        load_ids = array_str(self.load_id, size=size)
-        node_ids = array_default_int(self.node_id, default=0, size=size)
-        coord_ids = array_default_int(self.coord_id, default=0, size=size)
         print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
         if size == 8:
-            for sid, nid, cid, mag, xyz in zip(load_ids, node_ids, coord_ids, self.mag, self.xyz):
-                msg = '%-8s%8s%8s%8s%8s%8s%8s%8s\n' % (
-                    card_class, sid, nid,
-                    cid, print_float_8(mag), print_float_8(xyz[0]),
-                    print_float_8(xyz[1]), print_float_8(xyz[2]))
-                bdf_file.write(msg)
+            # 'FORCE   '(8) + sid(8) + nid(8) + cid(8) + mag(8) + x(8) + y(8) + z(8) + '\n'(1) = 65
+            prefix = np.frombuffer(f'{card_class:<8s}'.encode('ascii'), dtype=np.uint8)
+            line_buf = np.full((min(n, chunk), 65), 32, dtype=np.uint8)
+            line_buf[:, 0:8] = prefix
+            line_buf[:, 64] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1], default=0)
+                lb[:, 24:32] = array_int_8_ascii(self.coord_id[i0:i1], default=0)
+                lb[:, 32:40] = array_float_8_ascii(self.mag[i0:i1])
+                lb[:, 40:64] = array_float_8_ascii(self.xyz[i0:i1]).reshape(m, 24)
+                bdf_file.write(lb.tobytes().decode('ascii'))
         else:
-            for sid, nid, cid, mag, xyz in zip(load_ids, node_ids, coord_ids, self.mag, self.xyz):
-                fields = [card_class, sid, nid, cid, mag, xyz[0], xyz[1], xyz[2]]
-                bdf_file.write(print_card(fields))
+            # Line 1: 'FORCE*  '(8) + sid(16) + nid(16) + cid(16) + mag(16) + '\n'(1) = 73
+            # Line 2: '*       '(8) + x(16) + y(16) + z(16) + '\n'(1) = 57 -> total 130
+            prefix = np.frombuffer(f'{card_class}*'.ljust(8).encode('ascii'), dtype=np.uint8)
+            line_buf = np.full((min(n, chunk), 130), 32, dtype=np.uint8)
+            line_buf[:, 0:8] = prefix
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42
+            line_buf[:, 129] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1], default=0)
+                lb[:, 40:56] = array_int_16_ascii(self.coord_id[i0:i1], default=0)
+                lb[:, 56:72] = array_float_16_ascii(self.mag[i0:i1], is_double=is_double)
+                lb[:, 81:129] = array_float_16_ascii(self.xyz[i0:i1], is_double=is_double).reshape(m, 48)
+                bdf_file.write(lb.tobytes().decode('ascii'))
         return
 
 class Load1(Load):
@@ -1887,8 +1914,14 @@ class LoadCombination(Combination): # todo used to be load
         return ncards_removed
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check that the referenced load ids exist
-        pass
+        if self.type == 'DLOAD':
+            load_cards = [card for card in self.model.dynamic_load_cards if card is not self]
+        else:
+            load_cards = [card for card in self.model.load_cards if card is not self]
+        all_lids = stack_ids(load_cards, 'id')
+        geom_check(self,
+                   missing,
+                   load_id=(all_lids, self.load_ids))
 
 
 class CLOAD(LoadCombination):
@@ -2316,7 +2349,46 @@ class TEMP(Load):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.node_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if not np.any(np.isnan(self.temperature)):
+            sids_flat = (
+                self.load_id if bool(np.all(self.nnodes == 1))
+                else np.repeat(self.load_id, self.nnodes)
+            )
+            chunk = 65_536
+            if size == 8:
+                # 'TEMP    '(8) + sid(8) + nid(8) + T(8) + '\n'(1) = 33
+                line_buf = np.full((min(n, chunk), 33), 32, dtype=np.uint8)
+                line_buf[:, 0:4] = np.frombuffer(b'TEMP', dtype=np.uint8)
+                line_buf[:, 32] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(sids_flat[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+                    lb[:, 24:32] = array_float_8_ascii(self.temperature[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # 'TEMP*   '(8) + sid(16) + nid(16) + T(16) + '\n'(1) + '*\n'(2) = 59
+                line_buf = np.full((min(n, chunk), 59), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'TEMP*', dtype=np.uint8)
+                line_buf[:, 56] = 10
+                line_buf[:, 57] = 42
+                line_buf[:, 58] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(sids_flat[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                    lb[:, 40:56] = array_float_16_ascii(self.temperature[i0:i1], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         load_ids = array_str(self.load_id, size=size)
         node_ids = array_str(self.node_id, size=size)
@@ -2545,7 +2617,10 @@ class TEMPP1(Load):
         used_dict['element_id'].append(self.element_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        all_eids = stack_ids(self.model.element_cards, 'element_id')
+        geom_check(self,
+                   missing,
+                   element_id=(all_eids, self.element_id))
 
     @property
     def max_id(self) -> int:
@@ -2755,7 +2830,10 @@ class TEMPRB(Load):
         used_dict['element_id'].append(self.element_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        all_eids = stack_ids(self.model.element_cards, 'element_id')
+        geom_check(self,
+                   missing,
+                   element_id=(all_eids, self.element_id))
 
     @property
     def max_id(self) -> int:

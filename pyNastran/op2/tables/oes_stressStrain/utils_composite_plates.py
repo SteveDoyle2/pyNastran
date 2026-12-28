@@ -325,6 +325,19 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
             obj.itotal = iend
             obj.ielement = iend
+        elif is_vectorized and op2.use_vector and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 7, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 7)
+                obj.element_layer[ielem, 0] = dt
+                obj.element_layer[ielem, 1] = ints[0, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 7)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 2:].copy()
+            obj.itotal = itime1
         else:
             n = oes_composite_shells_nx_random_7(op2, data, obj, nelements, ntotal)
 
@@ -370,6 +383,19 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
             obj.itotal = iend
             obj.ielement = iend
+        elif is_vectorized and op2.use_vector and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 8, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 8)
+                obj.element_layer[ielem, 0] = dt
+                obj.element_layer[ielem, 1] = ints[0, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 8)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 2:].copy()
+            obj.itotal = itime1
         else:
             n = oes_composite_shells_nx_random_8(op2, data, obj, nelements, ntotal)
 
@@ -490,18 +516,28 @@ def oes_shells_composite_oesrt(op2: OP2, result_name: str, slot: dict[Any, Any],
             op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         element_type = op2.element_type
-        if op2.use_vector and is_vectorized and sort_method == 1 and op2.size == 4:
+        if op2.use_vector and is_vectorized and sort_method == 1 and op2.size in (4, 8):
             n = nelements * ntotal
             istart = obj.itotal
             iend = istart + nelements
             obj._times[obj.itime] = dt
             ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
             floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
-            raw = np.frombuffer(
-                data,
-                dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S8'),
-                                ('fi', 'S4'), ('pad2', 'S8'), ('fl', 'S4')]),
-            )
+            if op2.size == 4:
+                raw = np.frombuffer(
+                    data,
+                    dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S8'),
+                                    ('fi', 'S4'), ('pad2', 'S8'), ('fl', 'S4')]),
+                )
+                blank_fi = b'    '
+            else:
+                raw = np.frombuffer(
+                    data,
+                    dtype=np.dtype([('pad0', 'S8'), ('ft1', 'S4'), ('ft1p', 'S4'),
+                                    ('ft2', 'S4'), ('ft2p', 'S4'), ('pad1', 'S16'),
+                                    ('fi', 'S8'), ('pad2', 'S16'), ('fl', 'S8')]),
+                )
+                blank_fi = b'        '
             if obj.itime == 0:
                 eids = ints[:, 0].copy()
                 if istart > 0 and eids[0] == -1:
@@ -511,12 +547,24 @@ def oes_shells_composite_oesrt(op2: OP2, result_name: str, slot: dict[Any, Any],
                 eids = eids[idx]
                 obj.element_layer[istart:iend, 0] = eids
                 obj.element_layer[istart:iend, 1] = ints[:, 3]
-                ft = np.char.rstrip(raw['ft'].astype('U8'))
-                fl = np.char.rstrip(raw['fl'].astype('U4'))
+                if op2.size == 4:
+                    ft = np.char.rstrip(raw['ft'].astype('U8'))
+                    fl = np.char.rstrip(raw['fl'].astype('U4'))
+                else:
+                    if op2.is_interlaced:
+                        ft = np.char.rstrip(np.char.add(
+                            raw['ft1'].astype('U4'), raw['ft2'].astype('U4')))
+                    else:
+                        ft_raw = np.frombuffer(
+                            data,
+                            dtype=np.dtype([('pad0', 'S8'), ('ft', 'S8'), ('pad1', 'S56')]),
+                        )['ft']
+                        ft = np.char.rstrip(ft_raw.astype('U8'))
+                    fl = np.char.rstrip(raw['fl'].astype('U8'))
                 obj.failure_theory_flag[istart:iend, 0] = ft
                 obj.failure_theory_flag[istart:iend, 1] = fl
             fi = floats[:, 5].copy()
-            fi[raw['fi'] == b'    '] = np.nan
+            fi[raw['fi'] == blank_fi] = np.nan
             obj.data[obj.itime, istart:iend, 0] = floats[:, 4]
             obj.data[obj.itime, istart:iend, 1] = fi
             obj.data[obj.itime, istart:iend, 2] = floats[:, 6]

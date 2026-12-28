@@ -12,7 +12,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 )
 from pyNastran.utils.numpy_utils import integer_types
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, stack_node_ids
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check, save_ifile_comment,
@@ -654,7 +654,10 @@ class SEELT(VectorizedBaseCard):
         used_dict['element_id'].append(self.element_ids)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        all_eids = stack_ids(self.model.element_cards, 'element_id')
+        geom_check(self,
+                   missing,
+                   element_id=(all_eids, self.element_ids))
 
     @property
     def max_id(self) -> int:
@@ -1593,7 +1596,10 @@ class EXTRN(VectorizedBaseCard):
         used_dict['node_id'].append(self.node_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id))
 
     @property
     def max_id(self) -> int:
@@ -1721,7 +1727,10 @@ class SESUP(VectorizedBaseCard):
         used_dict['node_id'].append(self.node_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id))
 
     @property
     def max_id(self) -> int:
@@ -1865,7 +1874,10 @@ class ROTSE(VectorizedBaseCard):
         used_dict['node_id'].append(self.node_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id))
 
     @property
     def max_id(self) -> int:

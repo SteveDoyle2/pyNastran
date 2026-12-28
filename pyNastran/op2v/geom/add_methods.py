@@ -167,7 +167,7 @@ class OP2vAddMethods(AddMethods):
             model.add_matt4(
                 mat.mid,
                 k_table=mat.k_table or 0, cp_table=mat.cp_table or 0,
-                h_table=mat.H_table or 0, mu_table=mat.mu_table or 0,
+                h_table=mat.h_table or 0, mu_table=mat.mu_table or 0,
                 hgen_table=mat.hgen_table or 0, comment=mat.comment)
         elif card_type == 'MATT5':
             model.add_matt5(

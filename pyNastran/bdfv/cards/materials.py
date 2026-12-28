@@ -15,7 +15,9 @@ from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import Material, parse_check, save_ifile_comment
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str, array_float,
-    array_default_int, array_default_float)
+    array_default_int, array_default_float,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
@@ -349,6 +351,50 @@ class MAT1(Material):
             self.write_file_8(bdf_file, write_card_header=write_card_header)
             return
 
+        n = len(self.material_id)
+        if n == 0:
+            return
+        is_simple = (
+            bool(np.all(self.St == 0.)) and bool(np.all(self.Sc == 0.)) and
+            bool(np.all(self.Ss == 0.)) and bool(np.all(self.mcsid == 0)) and
+            bool(np.all(self.alpha == 0.)) and bool(np.all(self.tref == 0.)) and
+            bool(np.all(self.ge == 0.)) and
+            not bool(np.any(np.isnan(self.E) | np.isnan(self.nu) | np.isnan(self.rho)))
+        )
+        if is_simple:
+            has_rho = bool(np.any(self.rho != 0.0))
+            width = 98 if has_rho else 75
+            chunk = 65_536
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = np.frombuffer(b'MAT1*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                e_sub = self.E[i0:i1]
+                g_sub = self.G[i0:i1]
+                nu_sub = self.nu[i0:i1]
+                lb[:, 8:24] = array_int_16_ascii(self.material_id[i0:i1])
+                lb[:, 24:40] = array_float_16_ascii(e_sub, is_double=is_double)
+                g_default = np.where((g_sub == 0.0) | (nu_sub == 0.0),
+                                     g_sub, e_sub / 2.0 / (1.0 + nu_sub))
+                g_nondefault = ~np.isnan(g_sub) & ~np.isclose(g_sub, g_default, rtol=1e-6, atol=1e-12)
+                lb[:, 40:56] = 32
+                if np.any(g_nondefault):
+                    lb[g_nondefault, 40:56] = array_float_16_ascii(g_sub[g_nondefault], is_double=is_double)
+                lb[:, 56:72] = array_float_16_ascii(nu_sub, is_double=is_double)
+                if has_rho:
+                    rho_sub = self.rho[i0:i1]
+                    lb[:, 81:97] = 32
+                    rho_nz = rho_sub != 0.0
+                    if np.any(rho_nz):
+                        lb[rho_nz, 81:97] = array_float_16_ascii(rho_sub[rho_nz], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
         for mid, e, g, nu, rho, alpha, tref, ge, Ss, St, Sc, \
             mcsid in zip_longest(self.material_id, self.E, self.G, self.nu, self.rho,
                                  self.alpha, self.tref, self.ge,
@@ -380,12 +426,19 @@ class MAT1(Material):
             self.write_file(bdf_file, size=16, write_card_header=write_card_header)
             return
 
-        # fast path: no stress limits, no mcsid
+        # fast path: no stress limits, no mcsid, no NaNs
+        n = len(self.material_id)
+        if n == 0:
+            return
         has_stress_limits = (
             np.any(self.St != 0.) or np.any(self.Sc != 0.) or
             np.any(self.Ss != 0.) or np.any(self.mcsid != 0)
         )
-        if has_stress_limits:
+        has_nan = bool(np.any(
+            np.isnan(self.E) | np.isnan(self.nu) | np.isnan(self.rho) |
+            np.isnan(self.alpha) | np.isnan(self.tref) | np.isnan(self.ge)
+        ))
+        if has_stress_limits or has_nan:
             # per-element fallback
             from pyNastran.bdf.field_writer_8 import print_card_8
             for mid, e, g, nu, rho, alpha, tref, ge, Ss, St, Sc, \
@@ -410,34 +463,68 @@ class MAT1(Material):
                 bdf_file.write(print_card_8(list_fields))
             return
 
-        mids = np.char.rjust(array_str(self.material_id, size=8), 8).tolist()
-        es = np.char.rjust(array_float(self.E, size=8, is_double=False), 8).tolist()
-        nus = np.char.rjust(array_float(self.nu, size=8, is_double=False), 8).tolist()
+        has_ge = bool(np.any(self.ge != 0.0))
+        has_tref = has_ge or bool(np.any(self.tref != 0.0))
+        has_alpha = has_tref or bool(np.any(self.alpha != 0.0))
+        has_rho = has_alpha or bool(np.any(self.rho != 0.0))
+        if has_ge:
+            width = 73
+        elif has_tref:
+            width = 65
+        elif has_alpha:
+            width = 57
+        elif has_rho:
+            width = 49
+        else:
+            width = 41
 
-        # G field: blank if g == default
-        # default is: g itself when g==0 or nu==0, else e/(2*(1+nu))
-        g_arr = self.G
-        e_arr = self.E
-        nu_arr = self.nu
-        g_default = np.where(
-            (g_arr == 0.0) | (nu_arr == 0.0),
-            g_arr,
-            e_arr / 2.0 / (1.0 + nu_arr)
-        )
-        g_is_default = np.isclose(g_arr, g_default, rtol=1e-12)
-        g_strs = np.char.rjust(array_float(g_arr, size=8, is_double=False), 8)
-        blank8 = ' ' * 8
-        g_list = [blank8 if is_def else gs for gs, is_def in zip(g_strs.tolist(), g_is_default)]
-
-        rhos = np.char.rjust(array_default_float(self.rho, default=0., size=8, is_double=False), 8).tolist()
-        alphas = np.char.rjust(array_default_float(self.alpha, default=0., size=8, is_double=False), 8).tolist()
-        trefs = np.char.rjust(array_default_float(self.tref, default=0., size=8, is_double=False), 8).tolist()
-        ges = np.char.rjust(array_default_float(self.ge, default=0., size=8, is_double=False), 8).tolist()
-
-        lines = [f'MAT1    {mid}{e}{G}{nu}{rho}{a}{tref}{ge}'.rstrip() + '\n'
-                 for mid, e, G, nu, rho, a, tref, ge
-                 in zip(mids, es, g_list, nus, rhos, alphas, trefs, ges)]
-        bdf_file.write(''.join(lines))
+        chunk = 65_536
+        line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+        line_buf[:, 0:4] = np.frombuffer(b'MAT1', dtype=np.uint8)
+        line_buf[:, width - 1] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            e_sub = self.E[i0:i1]
+            g_sub = self.G[i0:i1]
+            nu_sub = self.nu[i0:i1]
+            lb[:, 8:16] = array_int_8_ascii(self.material_id[i0:i1])
+            lb[:, 16:24] = array_float_8_ascii(e_sub)
+            g_default = np.where(
+                (g_sub == 0.0) | (nu_sub == 0.0),
+                g_sub, e_sub / 2.0 / (1.0 + nu_sub),
+            )
+            g_nondefault = ~np.isnan(g_sub) & ~np.isclose(g_sub, g_default, rtol=1e-12)
+            lb[:, 24:32] = 32
+            if np.any(g_nondefault):
+                lb[g_nondefault, 24:32] = array_float_8_ascii(g_sub[g_nondefault])
+            lb[:, 32:40] = array_float_8_ascii(nu_sub)
+            if has_rho:
+                rho_sub = self.rho[i0:i1]
+                lb[:, 40:48] = 32
+                mask = rho_sub != 0.0
+                if np.any(mask):
+                    lb[mask, 40:48] = array_float_8_ascii(rho_sub[mask])
+            if has_alpha:
+                alpha_sub = self.alpha[i0:i1]
+                lb[:, 48:56] = 32
+                mask = alpha_sub != 0.0
+                if np.any(mask):
+                    lb[mask, 48:56] = array_float_8_ascii(alpha_sub[mask])
+            if has_tref:
+                tref_sub = self.tref[i0:i1]
+                lb[:, 56:64] = 32
+                mask = tref_sub != 0.0
+                if np.any(mask):
+                    lb[mask, 56:64] = array_float_8_ascii(tref_sub[mask])
+            if has_ge:
+                ge_sub = self.ge[i0:i1]
+                lb[:, 64:72] = 32
+                mask = ge_sub != 0.0
+                if np.any(mask):
+                    lb[mask, 64:72] = array_float_8_ascii(ge_sub[mask])
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     def s66(self) -> np.ndarray:
         nmaterial = len(self.material_id)
@@ -783,6 +870,113 @@ class MAT2(Material):
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
         self.validate()
+        n = len(self.material_id)
+        if n == 0:
+            return
+
+        has_ge_matrix = bool(np.any(~np.isnan(self.ge_matrix) & (self.ge_matrix != 0.0)))
+        if not has_ge_matrix:
+            chunk = 65_536
+            if size == 8:
+                # Line 1: 'MAT2    '(8) + mid + G11..G33 + rho (8*8) + '\n'(1) = 73
+                # Line 2: '        '(8) + a1..a3 + tref + ge + St + Sc + Ss (8*8) + '\n'(1) = 73
+                # Line 3: '        '(8) + mcsid(8) + '\n'(1) = 17 -> total 163
+                line_buf = np.full((min(n, chunk), 163), 32, dtype=np.uint8)
+                line_buf[:, 0:4] = np.frombuffer(b'MAT2', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 145] = 10
+                line_buf[:, 162] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.material_id[i0:i1])
+                    lb[:, 16:72] = 32
+                    for col, arr in (
+                        (16, self.G11), (24, self.G12), (32, self.G13),
+                        (40, self.G22), (48, self.G23), (56, self.G33),
+                        (64, self.rho),
+                    ):
+                        sub = arr[i0:i1]
+                        mask = ~np.isnan(sub) & (sub != 0.0)
+                        if np.any(mask):
+                            lb[mask, col:col + 8] = array_float_8_ascii(sub[mask])
+                    lb[:, 81:145] = 32
+                    alpha_sub = self.alpha[i0:i1]
+                    for j, col in ((0, 81), (1, 89), (2, 97)):
+                        sub = alpha_sub[:, j]
+                        mask = ~np.isnan(sub)
+                        if np.any(mask):
+                            lb[mask, col:col + 8] = array_float_8_ascii(sub[mask])
+                    for col, arr in ((105, self.tref), (113, self.ge)):
+                        sub = arr[i0:i1]
+                        mask = ~np.isnan(sub) & (sub != 0.0)
+                        if np.any(mask):
+                            lb[mask, col:col + 8] = array_float_8_ascii(sub[mask])
+                    for col, arr in ((121, self.St), (129, self.Sc), (137, self.Ss)):
+                        sub = arr[i0:i1]
+                        mask = ~np.isnan(sub)
+                        if np.any(mask):
+                            lb[mask, col:col + 8] = array_float_8_ascii(sub[mask])
+                    lb[:, 154:162] = array_int_8_ascii(self.mcsid[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1 (0..72): 'MAT2*   '(8) + mid + G11 + G12 + G13 (4*16) + '\n'(1) = 73
+                # Line 2 (73..145): '*       '(8) + G22 + G23 + G33 + rho (4*16) + '\n'(1) = 73
+                # Line 3 (146..218): '*       '(8) + a1 + a2 + a3 + tref (4*16) + '\n'(1) = 73
+                # Line 4 (219..291): '*       '(8) + ge + St + Sc + Ss (4*16) + '\n'(1) = 73
+                # Line 5 (292..316): '*       '(8) + mcsid(16) + '\n'(1) = 25
+                # Line 6 (317..318): '*\n' = 2 -> total 319
+                line_buf = np.full((min(n, chunk), 319), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'MAT2*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 145] = 10
+                line_buf[:, 146] = 42
+                line_buf[:, 218] = 10
+                line_buf[:, 219] = 42
+                line_buf[:, 291] = 10
+                line_buf[:, 292] = 42
+                line_buf[:, 316] = 10
+                line_buf[:, 317] = 42
+                line_buf[:, 318] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.material_id[i0:i1])
+                    lb[:, 24:72] = 32
+                    lb[:, 81:145] = 32
+                    lb[:, 154:218] = 32
+                    lb[:, 227:291] = 32
+                    for col, arr in (
+                        (24, self.G11), (40, self.G12), (56, self.G13),
+                        (81, self.G22), (97, self.G23), (113, self.G33),
+                        (129, self.rho),
+                    ):
+                        sub = arr[i0:i1]
+                        mask = ~np.isnan(sub) & (sub != 0.0)
+                        if np.any(mask):
+                            lb[mask, col:col + 16] = array_float_16_ascii(sub[mask], is_double=is_double)
+                    alpha_sub = self.alpha[i0:i1]
+                    for j, col in ((0, 154), (1, 170), (2, 186)):
+                        sub = alpha_sub[:, j]
+                        mask = ~np.isnan(sub)
+                        if np.any(mask):
+                            lb[mask, col:col + 16] = array_float_16_ascii(sub[mask], is_double=is_double)
+                    for col, arr in ((202, self.tref), (227, self.ge)):
+                        sub = arr[i0:i1]
+                        mask = ~np.isnan(sub) & (sub != 0.0)
+                        if np.any(mask):
+                            lb[mask, col:col + 16] = array_float_16_ascii(sub[mask], is_double=is_double)
+                    for col, arr in ((243, self.St), (259, self.Sc), (275, self.Ss)):
+                        sub = arr[i0:i1]
+                        mask = ~np.isnan(sub)
+                        if np.any(mask):
+                            lb[mask, col:col + 16] = array_float_16_ascii(sub[mask], is_double=is_double)
+                    lb[:, 300:316] = array_int_16_ascii(self.mcsid[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
         #print(self.material_id)
         #print(self.G11)
         #print('G12', self.G12)
@@ -1810,10 +2004,97 @@ class MAT8(Material):
     def write_file(self, bdf_file: TextIOLike,
               size: int=8, is_double: bool=False,
               write_card_header: bool=False) -> None:
+        n = len(self.material_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        # Fast vectorized path when continuation fields (alpha, tref, strengths, ge, f12, strn) are all 0
+        is_simple = (
+            bool(np.all(self.alpha == 0.0)) and
+            bool(np.all(self.tref == 0.0)) and
+            bool(np.all(self.ge == 0.0)) and
+            bool(np.all(self.Xt == 0.0)) and
+            bool(np.all(self.Xc == 0.0)) and
+            bool(np.all(self.Yt == 0.0)) and
+            bool(np.all(self.Yc == 0.0)) and
+            bool(np.all(self.S == 0.0)) and
+            bool(np.all(self.f12 == 0.0)) and
+            bool(np.all(self.strn == 0.0)) and
+            not bool(np.any(np.isnan(self.E11) | np.isnan(self.E22) | np.isnan(self.nu12)))
+        )
+        if is_simple:
+            chunk = 65_536
+            if size == 8:
+                # 'MAT8    '(8)+mid(8)+E11(8)+E22(8)+nu12(8)+G12(8)+G13(8)+G23(8)+rho(8)+'\n'(1)=73
+                line_buf = np.full((min(n, chunk), 73), 32, dtype=np.uint8)
+                line_buf[:, 0:4] = np.frombuffer(b'MAT8', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.material_id[i0:i1])
+                    lb[:, 16:24] = array_float_8_ascii(self.E11[i0:i1])
+                    lb[:, 24:32] = array_float_8_ascii(self.E22[i0:i1])
+                    lb[:, 32:40] = array_float_8_ascii(self.nu12[i0:i1])
+                    g12_sub = self.G12[i0:i1]
+                    g13_sub = self.G13[i0:i1]
+                    g23_sub = self.G23[i0:i1]
+                    rho_sub = self.rho[i0:i1]
+                    lb[:, 40:72] = 32
+                    mask = ~np.isnan(g12_sub) & (g12_sub != 0.0)
+                    if np.any(mask):
+                        lb[mask, 40:48] = array_float_8_ascii(g12_sub[mask])
+                    mask = ~np.isnan(g13_sub) & (g13_sub != 1e8)
+                    if np.any(mask):
+                        lb[mask, 48:56] = array_float_8_ascii(g13_sub[mask])
+                    mask = ~np.isnan(g23_sub) & (g23_sub != 1e8)
+                    if np.any(mask):
+                        lb[mask, 56:64] = array_float_8_ascii(g23_sub[mask])
+                    mask = ~np.isnan(rho_sub) & (rho_sub != 0.0)
+                    if np.any(mask):
+                        lb[mask, 64:72] = array_float_8_ascii(rho_sub[mask])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1: 'MAT8*   '(8)+mid(16)+E11(16)+E22(16)+nu12(16)+'\n'(1)=73
+                # Line 2: '*       '(8)+G12(16)+G13(16)+G23(16)+rho(16)+'\n'(1)=73 -> 146
+                line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'MAT8*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 145] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.material_id[i0:i1])
+                    lb[:, 24:40] = array_float_16_ascii(self.E11[i0:i1], is_double=is_double)
+                    lb[:, 40:56] = array_float_16_ascii(self.E22[i0:i1], is_double=is_double)
+                    lb[:, 56:72] = array_float_16_ascii(self.nu12[i0:i1], is_double=is_double)
+                    g12_sub = self.G12[i0:i1]
+                    g13_sub = self.G13[i0:i1]
+                    g23_sub = self.G23[i0:i1]
+                    rho_sub = self.rho[i0:i1]
+                    lb[:, 81:145] = 32
+                    mask = ~np.isnan(g12_sub) & (g12_sub != 0.0)
+                    if np.any(mask):
+                        lb[mask, 81:97] = array_float_16_ascii(g12_sub[mask], is_double=is_double)
+                    mask = ~np.isnan(g13_sub) & (g13_sub != 1e8)
+                    if np.any(mask):
+                        lb[mask, 97:113] = array_float_16_ascii(g13_sub[mask], is_double=is_double)
+                    mask = ~np.isnan(g23_sub) & (g23_sub != 1e8)
+                    if np.any(mask):
+                        lb[mask, 113:129] = array_float_16_ascii(g23_sub[mask], is_double=is_double)
+                    mask = ~np.isnan(rho_sub) & (rho_sub != 0.0)
+                    if np.any(mask):
+                        lb[mask, 129:145] = array_float_16_ascii(rho_sub[mask], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
         for mid, e11, e22, g12, g13, g23, nu12, rho, \
             alpha, tref, ge, xt, xc, yt, yc, S, f12, strn, in zip_longest(self.material_id, self.E11, self.E22,
-                                                                          self.G12, self.G13, self.G13, self.nu12,
+                                                                          self.G12, self.G13, self.G23, self.nu12,
                                                                           self.rho,
                                                                           self.alpha, self.tref, self.ge,
                                                                           self.Xt, self.Xc, self.Yt, self.Yc, self.S,
@@ -2203,7 +2484,95 @@ class MAT9(Material):
     def write_file(self, bdf_file: TextIOLike,
               size: int=8, is_double: bool=False,
               write_card_header: bool=False) -> None:
+        n = len(self.material_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        g_arrays = (
+            self.G11, self.G12, self.G13, self.G14, self.G15, self.G16,
+            self.G22, self.G23, self.G24, self.G25, self.G26,
+            self.G33, self.G34, self.G35, self.G36,
+            self.G44, self.G45, self.G46,
+            self.G55, self.G56,
+            self.G66,
+        )
+        is_simple = (
+            bool(np.all(self.alpha == 0.0)) and
+            bool(np.all(self.tref == 0.0)) and
+            bool(np.all(self.ge == 0.0)) and
+            not bool(np.any(np.isnan(self.rho))) and
+            not any(bool(np.any(np.isnan(arr))) for arr in g_arrays)
+        )
+        if is_simple:
+            has_rho = bool(np.any(self.rho != 0.0))
+            chunk = 65_536
+            if size == 8:
+                # Line 1 (0..72): 'MAT9    ' + mid + G11..G22 + '\n' (73)
+                # Line 2 (73..145): '        ' + G23..G36 + '\n' (73)
+                # Line 3 (146..): '        ' + G44..G66 [+ rho] + '\n' (65 if has_rho else 57)
+                width = 211 if has_rho else 203
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:4] = np.frombuffer(b'MAT9', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 145] = 10
+                line_buf[:, width - 1] = 10
+                g_cols_8 = (
+                    (16, self.G11), (24, self.G12), (32, self.G13), (40, self.G14),
+                    (48, self.G15), (56, self.G16), (64, self.G22),
+                    (81, self.G23), (89, self.G24), (97, self.G25), (105, self.G26),
+                    (113, self.G33), (121, self.G34), (129, self.G35), (137, self.G36),
+                    (154, self.G44), (162, self.G45), (170, self.G46),
+                    (178, self.G55), (186, self.G56), (194, self.G66),
+                )
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.material_id[i0:i1])
+                    for col, arr in g_cols_8:
+                        lb[:, col:col + 8] = array_float_8_ascii(arr[i0:i1])
+                    if has_rho:
+                        rho_sub = self.rho[i0:i1]
+                        lb[:, 202:210] = 32
+                        mask = rho_sub != 0.0
+                        if np.any(mask):
+                            lb[mask, 202:210] = array_float_8_ascii(rho_sub[mask])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # 6 lines (even, no trailing '*\n'):
+                # Lines 1..5: 5 * 73 = 365 bytes
+                # Line 6: '*       '(8) + G56(16) + G66(16) [+ rho(16)] + '\n'(1) = 57 or 41
+                width = 422 if has_rho else 406
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'MAT9*', dtype=np.uint8)
+                for ln_end in (72, 145, 218, 291, 364):
+                    line_buf[:, ln_end] = 10
+                    line_buf[:, ln_end + 1] = 42
+                line_buf[:, width - 1] = 10
+                g_cols_16 = (
+                    (24, self.G11), (40, self.G12), (56, self.G13),
+                    (81, self.G14), (97, self.G15), (113, self.G16), (129, self.G22),
+                    (154, self.G23), (170, self.G24), (186, self.G25), (202, self.G26),
+                    (227, self.G33), (243, self.G34), (259, self.G35), (275, self.G36),
+                    (300, self.G44), (316, self.G45), (332, self.G46), (348, self.G55),
+                    (373, self.G56), (389, self.G66),
+                )
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.material_id[i0:i1])
+                    for col, arr in g_cols_16:
+                        lb[:, col:col + 16] = array_float_16_ascii(arr[i0:i1], is_double=is_double)
+                    if has_rho:
+                        rho_sub = self.rho[i0:i1]
+                        lb[:, 405:421] = 32
+                        mask = rho_sub != 0.0
+                        if np.any(mask):
+                            lb[mask, 405:421] = array_float_16_ascii(rho_sub[mask], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
         # TODO: ge_list
         for mid, G11, G12, G13, G14, G15, G16, \
         G22, G23, G24, G25, G26, \
@@ -2524,7 +2893,103 @@ class MAT10(Material):
     def write_file(self, bdf_file: TextIOLike,
               size: int=8, is_double: bool=False,
               write_card_header: bool=False) -> None:
+        n = len(self.material_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        is_simple = not bool(np.any(
+            np.isnan(self.bulk) | np.isnan(self.rho) | np.isnan(self.c) | np.isnan(self.ge)
+        ))
+        if is_simple:
+            has_gamma = bool(np.any(~np.isnan(self.alpha_gamma)))
+            chunk = 65_536
+            if size == 8:
+                # Line 1: 'MAT10   '(8) + mid + bulk + rho + c + ge [+ gamma] + '\n'(1)
+                #   w1 = 57 if has_gamma else 49
+                # Line 2: '        '(8) + blank(8) + tid_bulk + tid_rho + blank(8) + tid_ge + tid_gamma + '\n'(1) = 57
+                w1 = 57 if has_gamma else 49
+                width = w1 + 57
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'MAT10', dtype=np.uint8)
+                line_buf[:, w1 - 1] = 10
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    bulk_sub = self.bulk[i0:i1]
+                    rho_sub = self.rho[i0:i1]
+                    c_sub = self.c[i0:i1]
+                    lb[:, 8:16] = array_int_8_ascii(self.material_id[i0:i1])
+                    lb[:, 16:24] = array_float_8_ascii(bulk_sub)
+                    lb[:, 24:40] = 32
+                    rho_nz = rho_sub != 0.0
+                    if np.any(rho_nz):
+                        lb[rho_nz, 24:32] = array_float_8_ascii(rho_sub[rho_nz])
+                    c_keep = ~((bulk_sub > 0.0) & (rho_sub > 0.0))
+                    if np.any(c_keep):
+                        lb[c_keep, 32:40] = array_float_8_ascii(c_sub[c_keep])
+                    lb[:, 40:48] = array_float_8_ascii(self.ge[i0:i1])
+                    if has_gamma:
+                        gamma_sub = self.alpha_gamma[i0:i1]
+                        lb[:, 48:56] = 32
+                        g_mask = ~np.isnan(gamma_sub)
+                        if np.any(g_mask):
+                            lb[g_mask, 48:56] = array_float_8_ascii(gamma_sub[g_mask])
+                    lb[:, w1 + 16:w1 + 24] = array_int_8_ascii(self.table_id_bulk[i0:i1])
+                    lb[:, w1 + 24:w1 + 32] = array_int_8_ascii(self.table_id_rho[i0:i1])
+                    lb[:, w1 + 40:w1 + 48] = array_int_8_ascii(self.table_id_ge[i0:i1])
+                    lb[:, w1 + 48:w1 + 56] = array_int_8_ascii(self.table_id_gamma[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # Line 1 (0..72): 'MAT10*  '(8) + mid + bulk + rho + c (4*16) + '\n'(1) = 73
+                # Line 2: '*       '(8) + ge [+ gamma] + '\n'(1) -> w2 = 41 if has_gamma else 25
+                # Line 3: '*       '(8) + blank(16) + tid_bulk(16) + tid_rho(16) + '\n'(1) = 57
+                # Line 4: '*       '(8) + tid_ge(16) + tid_gamma(16) + '\n'(1) = 41
+                w2 = 41 if has_gamma else 25
+                o3 = 73 + w2
+                o4 = o3 + 57
+                width = o4 + 41
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'MAT10*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, o3 - 1] = 10
+                line_buf[:, o3] = 42
+                line_buf[:, o4 - 1] = 10
+                line_buf[:, o4] = 42
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    bulk_sub = self.bulk[i0:i1]
+                    rho_sub = self.rho[i0:i1]
+                    c_sub = self.c[i0:i1]
+                    lb[:, 8:24] = array_int_16_ascii(self.material_id[i0:i1])
+                    lb[:, 24:40] = array_float_16_ascii(bulk_sub, is_double=is_double)
+                    lb[:, 40:72] = 32
+                    rho_nz = rho_sub != 0.0
+                    if np.any(rho_nz):
+                        lb[rho_nz, 40:56] = array_float_16_ascii(rho_sub[rho_nz], is_double=is_double)
+                    c_keep = ~((bulk_sub > 0.0) & (rho_sub > 0.0))
+                    if np.any(c_keep):
+                        lb[c_keep, 56:72] = array_float_16_ascii(c_sub[c_keep], is_double=is_double)
+                    lb[:, 81:97] = array_float_16_ascii(self.ge[i0:i1], is_double=is_double)
+                    if has_gamma:
+                        gamma_sub = self.alpha_gamma[i0:i1]
+                        lb[:, 97:113] = 32
+                        g_mask = ~np.isnan(gamma_sub)
+                        if np.any(g_mask):
+                            lb[g_mask, 97:113] = array_float_16_ascii(gamma_sub[g_mask], is_double=is_double)
+                    lb[:, o3 + 24:o3 + 40] = array_int_16_ascii(self.table_id_bulk[i0:i1])
+                    lb[:, o3 + 40:o3 + 56] = array_int_16_ascii(self.table_id_rho[i0:i1])
+                    lb[:, o4 + 8:o4 + 24] = array_int_16_ascii(self.table_id_ge[i0:i1])
+                    lb[:, o4 + 24:o4 + 40] = array_int_16_ascii(self.table_id_gamma[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
         material_ids = array_str(self.material_id, size=size)
         for mid, bulk, rho, c, ge, gamma, \
             table_bulk, table_rho, table_ge, table_gamma in zip_longest(

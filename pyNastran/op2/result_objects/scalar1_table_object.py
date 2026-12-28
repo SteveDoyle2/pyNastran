@@ -441,8 +441,11 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
 
         # table 4 info
         #ntimes = self.data.shape[0]
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
         nnodes = self.data.shape[1]
-        nnodes_device = self.node * 10 + self.device_code
+        nnodes_device = self.node.astype(idtype) * 10 + self.device_code
         if size == 4 and self.node.max() > MAX_32_BIT_INT:
             raise SixtyFourBitError(f'max id={self.node.max()} requires a 64-bit OP2 (size=8)')
 
@@ -450,11 +453,15 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         ntotal = nnodes * 2
 
         #print('shape = %s' % str(self.data.shape))
-        assert nnodes > 1, nnodes
+        assert nnodes >= 1, nnodes
         assert ntotal > 1, ntotal
 
         unused_device_code = self.device_code
         fascii.write('  ntimes = %s\n' % self.ntimes)
+
+        record = np.empty((nnodes, 2), dtype=idtype)
+        recordf = record.view(fdtype)
+        record[:, 0] = nnodes_device
 
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
@@ -476,11 +483,8 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
             fascii.write(f'r4 [4, {itable}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
 
-            t1 = self.data[itime, :, 0]
-            for node_id, t1i in zip(nnodes_device, t1):
-                data = [node_id, t1i]
-                fascii.write('  nid, distance = %s\n' % data)
-                op2_file.write(s.pack(*data))
+            recordf[:, 1] = self.data[itime, :, 0]
+            op2_file.write(record.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

@@ -4562,8 +4562,10 @@ class AddMaterial(BDFAttributes):
                              tid=tid, comment=comment)
         return mat
 
-    def add_matt1(self, mid: int, e_table=None, g_table=None, nu_table=None, rho_table=None,
-                  a_table=None, ge_table=None, st_table=None, sc_table=None, ss_table=None,
+    def add_matt1(self, mid: int,
+                  e_table: int=0, g_table: int=0, nu_table: int=0, rho_table: int=0,
+                  a_table: int=0, ge_table: int=0,
+                  st_table: int=0, sc_table: int=0, ss_table: int=0,
                   comment: str='') -> int:
         """Creates a MATT1 card"""
         mat = self.matt1.add(
@@ -4572,10 +4574,11 @@ class AddMaterial(BDFAttributes):
             comment=comment)
         return mat
 
-    def add_matt2(self, mid, g11_table=None, g12_table=None, g13_table=None, g22_table=None,
-                  g23_table=None, g33_table=None, rho_table=None,
-                  a1_table=None, a2_table=None, a3_table=None, ge_table=None,
-                  st_table=None, sc_table=None, ss_table=None,
+    def add_matt2(self, mid: int,
+                  g11_table: int=0, g12_table: int=0, g13_table: int=0, g22_table: int=0,
+                  g23_table: int=0, g33_table: int=0, rho_table: int=0,
+                  a1_table: int=0, a2_table: int=0, a3_table: int=0, ge_table: int=0,
+                  st_table: int=0, sc_table: int=0, ss_table: int=0,
                   comment: str='') -> int:
         """Creates a MATT2 card"""
         mat = self.matt2.add(mid,
@@ -4592,11 +4595,13 @@ class AddMaterial(BDFAttributes):
                   nuth_table: int=0, nuxz_table: int=0, rho_table: int=0,
                   gzx_table: int=0,
                   ax_table: int=0, ath_table: int=0, az_table: int=0,
-                  ge_table: int=0, comment: str='') -> int:
+                  ge_table: int=0, nuxth_table: int=0,
+                  comment: str='') -> int:
         """Creates a MATT3 card"""
         mat = self.matt3.add(mid, ex_table, eth_table, ez_table,
                              nuth_table, nuxz_table, rho_table, gzx_table,
-                             ax_table, ath_table, az_table, ge_table, comment=comment)
+                             ax_table, ath_table, az_table, ge_table,
+                             nuxth_table=nuxth_table, comment=comment)
         return mat
 
     def add_matt4(self, mid: int,
@@ -4607,7 +4612,7 @@ class AddMaterial(BDFAttributes):
                              comment=comment)
         return mat
 
-    def add_matt5(self, mid, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
+    def add_matt5(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
                   kyy_table: int=0, kyz_table: int=0, kzz_table: int=0,
                   cp_table: int=0, hgen_table: int=0, comment: str='') -> int:
         """Creates a MATT5 card"""
@@ -4617,11 +4622,13 @@ class AddMaterial(BDFAttributes):
             hgen_table, comment=comment)
         return mat
 
-    def add_matt8(self, mid: int, e1_table=None, e2_table=None, nu12_table=None,
-                  g12_table=None, g1z_table=None, g2z_table=None, rho_table=None,
-                  a1_table=None, a2_table=None,
-                  xt_table=None, xc_table=None, yt_table=None, yc_table=None,
-                  s_table=None, ge_table=None, f12_table=None, comment: str='') -> int:
+    def add_matt8(self, mid: int,
+                  e1_table: int=0, e2_table: int=0, nu12_table: int=0,
+                  g12_table: int=0, g1z_table: int=0, g2z_table: int=0, rho_table: int=0,
+                  a1_table: int=0, a2_table: int=0,
+                  xt_table: int=0, xc_table: int=0, yt_table: int=0, yc_table: int=0,
+                  s_table: int=0, ge_table: int=0, f12_table: int=0,
+                  comment: str='') -> int:
         """Creates a MATT8 card"""
         mat = self.matt8.add(mid, e1_table=e1_table, e2_table=e2_table, nu12_table=nu12_table,
                              g12_table=g12_table, g1z_table=g1z_table, g2z_table=g2z_table,
@@ -4631,15 +4638,15 @@ class AddMaterial(BDFAttributes):
         return mat
 
     def add_matt9(self, mid: int,
-                  g11_table=None, g12_table=None, g13_table=None, g14_table=None,
-                  g15_table=None, g16_table=None, g22_table=None, g23_table=None,
-                  g24_table=None, g25_table=None, g26_table=None, g33_table=None,
-                  g34_table=None, g35_table=None, g36_table=None, g44_table=None,
-                  g45_table=None, g46_table=None, g55_table=None, g56_table=None,
-                  g66_table=None, rho_table=None,
-                  a1_table=None, a2_table=None, a3_table=None,
-                  a4_table=None, a5_table=None, a6_table=None,
-                  ge_table=None, comment: str='') -> int:
+                  g11_table: int=0, g12_table: int=0, g13_table: int=0, g14_table: int=0,
+                  g15_table: int=0, g16_table: int=0, g22_table: int=0, g23_table: int=0,
+                  g24_table: int=0, g25_table: int=0, g26_table: int=0, g33_table: int=0,
+                  g34_table: int=0, g35_table: int=0, g36_table: int=0, g44_table: int=0,
+                  g45_table: int=0, g46_table: int=0, g55_table: int=0, g56_table: int=0,
+                  g66_table: int=0, rho_table: int=0,
+                  a1_table: int=0, a2_table: int=0, a3_table: int=0,
+                  a4_table: int=0, a5_table: int=0, a6_table: int=0,
+                  ge_table: int=0, comment: str='') -> int:
         mat = self.matt9.add(
             mid,
             g11_table, g12_table, g13_table, g14_table, g15_table, g16_table,
@@ -4650,6 +4657,24 @@ class AddMaterial(BDFAttributes):
             g66_table, rho_table,
             a1_table, a2_table, a3_table, a4_table, a5_table, a6_table,
             ge_table, comment=comment)
+        return mat
+
+    def add_matt11(self, mid: int,
+                   e1_table: int=0, e2_table: int=0, e3_table: int=0,
+                   nu12_table: int=0, nu13_table: int=0, nu23_table: int=0,
+                   g12_table: int=0, g13_table: int=0, g23_table: int=0,
+                   rho_table: int=0,
+                   a1_table: int=0, a2_table: int=0, a3_table: int=0,
+                   ge_table: int=0,
+                   comment: str='') -> int:
+        """Creates a MATT11 card"""
+        mat = self.matt11.add(
+            mid, e1_table=e1_table, e2_table=e2_table, e3_table=e3_table,
+            nu12_table=nu12_table, nu13_table=nu13_table, nu23_table=nu23_table,
+            g12_table=g12_table, g13_table=g13_table, g23_table=g23_table,
+            rho_table=rho_table,
+            a1_table=a1_table, a2_table=a2_table, a3_table=a3_table,
+            ge_table=ge_table, comment=comment)
         return mat
 
 

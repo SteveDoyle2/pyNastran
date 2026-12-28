@@ -31,7 +31,6 @@ def write_mpt(op2_file, op2_ascii, model,
     # not handled properly
     materials_to_skip = [
         'MATS3', 'MATS8',
-        'MATT3',
         #  other
         'NLPCI', 'MAT3D',
         'MATPOR',
@@ -651,6 +650,30 @@ def write_matt2(model: BDF, name, mids, nmaterials,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_matt3(model: BDF, name, mids, nmaterials,
+                op2_file, op2_ascii, endian, size: int=4):
+    """writes the MATT3 (1503, 15, 189)"""
+    key = (1503, 15, 189)
+    nfields = 16
+    spack = struct_size(endian + b'16i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
+    for mid in sorted(mids):
+        mat = model.MATT3[mid]
+        data = [
+            mid,
+            mat.ex_table, mat.eth_table, mat.ez_table,
+            mat.nuxth_table, mat.nuth_table, mat.nuxz_table, mat.rho_table,
+            0, 0,
+            mat.gzx_table, mat.ax_table, mat.ath_table, mat.az_table,
+            0, mat.ge_table,
+        ]
+        assert None not in data, f'MATT3 data={data}'
+        assert min(data) >= 0, f'MATT3 data={data}'
+        assert len(data) == nfields, len(data)
+        op2_ascii.write('  mid=%s data=%s\n' % (mid, data[1:]))
+        op2_file.write(spack.pack(*data))
+    return nbytes
+
 def write_matt4(model: BDF, name, mids, nmaterials,
                 op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT4"""
@@ -712,7 +735,7 @@ def write_matt11(model: BDF, name, mids, nmaterials,
     """
     writes the MATT11 (3303, 33, 988)
 
-    MID, TE1, TE2, TE3, TNU12, TNU13, TNU23, TRHO, TG12, TG13, TG23,
+    MID, TE1, TE2, TE3, TNU12, TNU13, TNU23, TG12, TG13, TG23, TRHO,
     TA1, TA2, TA3, UNDEF, TGE, UNDEF(16)
     """
     key = (3303, 33, 988)
@@ -722,8 +745,8 @@ def write_matt11(model: BDF, name, mids, nmaterials,
     for mid in sorted(mids):
         mat = model.MATT11[mid]
         tables = [mat.e1_table, mat.e2_table, mat.e3_table,
-                  mat.nu12_table, mat.nu13_table, mat.nu23_table, mat.rho_table,
-                  mat.g12_table, mat.g13_table, mat.g23_table,
+                  mat.nu12_table, mat.nu13_table, mat.nu23_table,
+                  mat.g12_table, mat.g13_table, mat.g23_table, mat.rho_table,
                   mat.a1_table, mat.a2_table, mat.a3_table]
         data = ([mid] + [0 if table is None else table for table in tables] +
                 [0, 0 if mat.ge_table is None else mat.ge_table] + [0] * 16)
@@ -919,6 +942,7 @@ MATERIAL_MAP = {
     'MATS1': write_mats1,
     'MATT1': write_matt1,
     'MATT2': write_matt2,
+    'MATT3': write_matt3,
     'MATT4': write_matt4,
     'MATT5': write_matt5,
     'MATT8': write_matt8,

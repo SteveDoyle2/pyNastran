@@ -10,6 +10,7 @@ from the OP2
 from __future__ import annotations
 from typing import TYPE_CHECKING
 from struct import Struct
+import numpy as np
 
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import (
     RealEigenvalues, ComplexEigenvalues, BucklingEigenvalues)
@@ -86,18 +87,30 @@ class LAMA:
         #assert self.title not in self.eigenvalues, f'table={self.table_name_str} title={self.title} optimization_count={self._count}'
         op2.eigenvalues[op2.title] = clama
         #self.eigenvalues[self.isubcase] = clama
-        fmt = mapfmt(op2._endian + b'ii4f', op2.size)
-        structi = Struct(fmt)
-        for i in range(nmodes):
-            edata = data[n:n+ntotal]
-            out = structi.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  eigenvalue%s - %s\n' % (i, str(out)))
-            #(imode, order, eigr, eigc, freq, damping) = out # CLAMA
-            #print('imode=%s order=%s eigr=%s eigc=%s freq=%s damping=%s' %
-                  #(imode, order, eigr, eigc, freq, damping))
-            clama.add_op2_line(out, i)
-            n += ntotal
+        if op2.use_vector and not op2.is_debug_file:
+            n = nmodes * ntotal
+            if nmodes:
+                ints = np.frombuffer(data[:n], dtype=op2.idtype8).reshape(nmodes, 6)
+                floats = np.frombuffer(data[:n], dtype=op2.fdtype8).reshape(nmodes, 6)
+                clama.mode[:] = ints[:, 0]
+                clama.extraction_order[:] = ints[:, 1]
+                clama.eigenvalues.real = floats[:, 2]
+                clama.eigenvalues.imag = floats[:, 3]
+                clama.cycles[:] = floats[:, 4]
+                clama.damping[:] = floats[:, 5]
+        else:
+            fmt = mapfmt(op2._endian + b'ii4f', op2.size)
+            structi = Struct(fmt)
+            for i in range(nmodes):
+                edata = data[n:n+ntotal]
+                out = structi.unpack(edata)
+                if op2.is_debug_file:
+                    op2.binary_debug.write('  eigenvalue%s - %s\n' % (i, str(out)))
+                #(imode, order, eigr, eigc, freq, damping) = out # CLAMA
+                #print('imode=%s order=%s eigr=%s eigc=%s freq=%s damping=%s' %
+                      #(imode, order, eigr, eigc, freq, damping))
+                clama.add_op2_line(out, i)
+                n += ntotal
         assert n == ndata, 'clama length error'
         return n
 
@@ -126,17 +139,30 @@ class LAMA:
         #assert self.title not in self.eigenvalues, f'table={self.table_name_str} title={self.title} optimization_count={self._count}'
         op2.eigenvalues[op2.title] = blama
         #self.eigenvalues[self.isubcase] = lama
-        structi = Struct(op2._endian + mapfmt(b'ii5f', op2.size))
-        for i in range(nmodes):
-            edata = data[n:n+ntotal]
-            out = structi.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  eigenvalue%s - %s\n' % (i, str(out)))
-            #(imode, order, eigen, omega, freq, mass, stiff) = out # BLAMA??
-            #(mode_num, extract_order, eigenvalue, radian, cycle, genM, genK) = line  # LAMA
-            #(root_num, extract_order, eigr, eigi, cycle, damping) = data  # CLAMA
-            blama.add_op2_line(out, i)
-            n += ntotal
+        if op2.use_vector and not op2.is_debug_file:
+            n = nmodes * ntotal
+            if nmodes:
+                ints = np.frombuffer(data[:n], dtype=op2.idtype8).reshape(nmodes, 7)
+                floats = np.frombuffer(data[:n], dtype=op2.fdtype8).reshape(nmodes, 7)
+                blama.mode[:] = ints[:, 0]
+                blama.extraction_order[:] = ints[:, 1]
+                blama.eigenvalues[:] = floats[:, 2]
+                blama.omegas[:] = floats[:, 3]
+                blama.freqs[:] = floats[:, 4]
+                blama.generalized_mass[:] = floats[:, 5]
+                blama.generalized_stiffness[:] = floats[:, 6]
+        else:
+            structi = Struct(op2._endian + mapfmt(b'ii5f', op2.size))
+            for i in range(nmodes):
+                edata = data[n:n+ntotal]
+                out = structi.unpack(edata)
+                if op2.is_debug_file:
+                    op2.binary_debug.write('  eigenvalue%s - %s\n' % (i, str(out)))
+                #(imode, order, eigen, omega, freq, mass, stiff) = out # BLAMA??
+                #(mode_num, extract_order, eigenvalue, radian, cycle, genM, genK) = line  # LAMA
+                #(root_num, extract_order, eigr, eigi, cycle, damping) = data  # CLAMA
+                blama.add_op2_line(out, i)
+                n += ntotal
         return n
 
     def _read_real_eigenvalue_3(self, data: bytes, ndata: int):
@@ -203,13 +229,26 @@ class LAMA:
         #assert self.title not in slot, f'{result_name}: table={self.table_name_str} title={self.title!r} optimization_count={self._count}'
         slot[op2.title] = lama
 
-        structi = Struct(op2._endian + mapfmt(b'ii5f', op2.size))
-        for i in range(nmodes):
-            edata = data[n:n+ntotal]
-            out = structi.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  %s%s - %s\n' % (result_name, i, str(out)))
-            #(imode, extract_order, eigenvalue, radian, cycle, gen_mass, gen_stiffness) = out
-            lama.add_f06_line(out, i)
-            n += ntotal
+        if op2.use_vector and not op2.is_debug_file:
+            n = nmodes * ntotal
+            if nmodes:
+                ints = np.frombuffer(data[:n], dtype=op2.idtype8).reshape(nmodes, 7)
+                floats = np.frombuffer(data[:n], dtype=op2.fdtype8).reshape(nmodes, 7)
+                lama.mode[:] = ints[:, 0]
+                lama.extraction_order[:] = ints[:, 1]
+                lama.eigenvalues[:] = floats[:, 2]
+                lama.radians[:] = floats[:, 3]
+                lama.cycles[:] = floats[:, 4]
+                lama.generalized_mass[:] = floats[:, 5]
+                lama.generalized_stiffness[:] = floats[:, 6]
+        else:
+            structi = Struct(op2._endian + mapfmt(b'ii5f', op2.size))
+            for i in range(nmodes):
+                edata = data[n:n+ntotal]
+                out = structi.unpack(edata)
+                if op2.is_debug_file:
+                    op2.binary_debug.write('  %s%s - %s\n' % (result_name, i, str(out)))
+                #(imode, extract_order, eigenvalue, radian, cycle, gen_mass, gen_stiffness) = out
+                lama.add_f06_line(out, i)
+                n += ntotal
         return n

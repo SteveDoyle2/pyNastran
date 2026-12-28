@@ -14,7 +14,9 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdfv.cards.base_card import (
     Element, Property, parse_check, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, array_default_int, get_print_card_size,)
+    array_str, array_default_int, get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 
 #from .rod import line_length, line_centroid, line_centroid_with_spoints
@@ -197,7 +199,79 @@ class CFAST(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
-        print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+        max_id = max(self.max_id, int(self.ids.max()))
+        print_card, size = get_print_card_size(size, max_id)
+
+        no_xyz = bool(np.all(np.isnan(self.fastener_xyz)))
+        all_xyz = bool(np.all(~np.isnan(self.fastener_xyz)))
+        if no_xyz or all_xyz:
+            chunk = 65_536
+            if size == 8:
+                if no_xyz:
+                    # 'CFAST   '(8)+eid(8)+pid(8)+type(8)+ida(8)+idb(8)+gs(8)+ga(8)+gb(8)+'\n'(1) = 73
+                    line_buf = np.full((min(n, chunk), 73), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CFAST', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                else:
+                    # Line 1 (73) + Line 2: '        '(8)+xs(8)+ys(8)+zs(8)+'\n'(1) = 33 -> 106
+                    line_buf = np.full((min(n, chunk), 106), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CFAST', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 105] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                    ft = np.char.rjust(self.fast_type[i0:i1], 8).astype('S8').view(np.uint8).reshape(m, 8)
+                    lb[:, 24:32] = np.where(ft == 0, 32, ft)
+                    lb[:, 32:48] = array_int_8_ascii(self.ids[i0:i1].ravel()).reshape(m, 16)
+                    lb[:, 48:56] = array_int_8_ascii(self.fastener_node[i0:i1], default=0)
+                    lb[:, 56:72] = array_int_8_ascii(self.nodes[i0:i1].ravel(), default=0).reshape(m, 16)
+                    if not no_xyz:
+                        lb[:, 81:105] = array_float_8_ascii(self.fastener_xyz[i0:i1]).reshape(m, 24)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                if no_xyz:
+                    # Line 1: 'CFAST*  '(8)+eid(16)+pid(16)+type(16)+ida(16)+'\n'(1) = 73
+                    # Line 2: '*       '(8)+idb(16)+gs(16)+ga(16)+gb(16)+'\n'(1) = 73 -> 146
+                    line_buf = np.full((min(n, chunk), 146), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CFAST*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42  # '*'
+                    line_buf[:, 145] = 10
+                else:
+                    # Line 1 (73) + Line 2 (73) + Line 3: '*       '(8)+xs(16)+ys(16)+zs(16)+'\n'(1) (57) + Line 4: '*\n' (2) = 205
+                    line_buf = np.full((min(n, chunk), 205), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CFAST*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42  # '*'
+                    line_buf[:, 145] = 10
+                    line_buf[:, 146] = 42  # '*'
+                    line_buf[:, 202] = 10
+                    line_buf[:, 203] = 42  # '*'
+                    line_buf[:, 204] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                    ft = np.char.rjust(self.fast_type[i0:i1], 16).astype('S16').view(np.uint8).reshape(m, 16)
+                    lb[:, 40:56] = np.where(ft == 0, 32, ft)
+                    lb[:, 56:72] = array_int_16_ascii(self.ids[i0:i1, 0])
+                    lb[:, 81:97] = array_int_16_ascii(self.ids[i0:i1, 1])
+                    lb[:, 97:113] = array_int_16_ascii(self.fastener_node[i0:i1], default=0)
+                    lb[:, 113:145] = array_int_16_ascii(self.nodes[i0:i1].ravel(), default=0).reshape(m, 32)
+                    if not no_xyz:
+                        lb[:, 154:202] = array_float_16_ascii(
+                            self.fastener_xyz[i0:i1], is_double=is_double).reshape(m, 48)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         element_ids = array_str(self.element_id, size=size)
         property_ids = array_str(self.property_id, size=size)

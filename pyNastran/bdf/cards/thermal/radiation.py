@@ -51,10 +51,18 @@ class RADM(ThermalBC):
         self.radmid = radmid
 
         self.absorb = absorb
-        if isinstance(emissivity, float_types):
-            self.emissivity = [emissivity]
+        self.emissivity = emissivity
+
+    @property
+    def emissivity(self) -> list[float]:
+        return self._emissivity
+
+    @emissivity.setter
+    def emissivity(self, value: float | list[float]) -> None:
+        if isinstance(value, (float_types, integer_types)):
+            self._emissivity = [float(value)]
         else:
-            self.emissivity = emissivity
+            self._emissivity = list(value)
 
     def validate(self):
         assert self.radmid > 0, str(self)

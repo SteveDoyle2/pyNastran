@@ -16,7 +16,7 @@ import numpy as np
 from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.op2_interface.write_utils import (
     view_idtype_as_fdtype, view_ints_as_fdtype, strings_as_float64, pack_table4_header, FDTYPE8)
-from pyNastran.op2.result_objects.op2_objects import _write_table_header
+from pyNastran.op2.result_objects.op2_objects import _write_table_header, get_sort2_table_name
 from pyNastran.op2.writer.utils import fdtype_from_data
 
 
@@ -30,14 +30,19 @@ class RandomSort2Mixin:
     """
     @property
     def is_op2_sort2(self) -> bool:
-        """was the table read as SORT2 (it's stored as SORT1)?"""
-        return self.data_code.get('sort_method', 1) == 2
+        """should the table be written to OP2 as SORT2 (stored as SORT1)?"""
+        if self.data_code.get('sort_method', 1) == 2 or getattr(self, 'sort_method', 1) == 2:
+            return True
+        sort_bits = getattr(self, 'sort_bits', None)
+        if sort_bits is not None and len(sort_bits) >= 2 and sort_bits[1] == 1:
+            return True
+        return False
 
     @property
     def op2_table_name(self) -> str:
         """the table name to write (e.g., OESPSD2 for a SORT2 OESPSD1)"""
         if self.is_op2_sort2:
-            return self.data_code['table_name']
+            return get_sort2_table_name(self.data_code.get('table_name', self.table_name_str))
         return self.table_name_str
 
 
@@ -86,7 +91,7 @@ def write_random_rows(obj: Any, op2_file: BinaryIO, op2_ascii: TextIO, itable: i
         else:
             obj._write_table_header(op2_file, op2_ascii, date, size=size)
         itable = -3
-    if not obj.is_sort1:
+    if not obj.is_sort1 and not is_op2_sort2:
         raise NotImplementedError(f'{obj.class_name}: SORT2 writing')
     element_ids = np.asarray(element_ids)
     if size == 4 and element_ids.max() > 99999999:
@@ -189,8 +194,21 @@ def solid_values(obj: Any, size: int=4) -> tuple[np.ndarray, np.ndarray]:
     nelements = nrows // npoint
     eids = obj.element_node[::npoint, 0]
     nids = obj.element_node[:, 1].reshape(nelements, npoint)
-    cid_map = dict(zip(obj.element_cid[:, 0].tolist(), obj.element_cid[:, 1].tolist()))
-    cids = np.array([cid_map[eid] for eid in eids.tolist()])
+    cid_eids = obj.element_cid[:, 0]
+    if cid_eids.shape == eids.shape and np.array_equal(cid_eids, eids):
+        cids = obj.element_cid[:, 1]
+    else:
+        order = np.argsort(cid_eids)
+        sorted_eids = cid_eids[order]
+        idx = np.searchsorted(sorted_eids, eids)
+        if (len(sorted_eids) == 0 or np.any(idx >= len(sorted_eids)) or
+                not np.array_equal(sorted_eids[idx], eids)):
+            missing = eids[
+                (idx >= len(sorted_eids)) |
+                (sorted_eids[np.minimum(idx, max(len(sorted_eids) - 1, 0))] != eids)
+            ] if len(sorted_eids) else eids
+            raise KeyError(f'Missing element_cid for eids={missing[:10]}')
+        cids = obj.element_cid[order[idx], 1]
 
     fdtype = words_dtype(size)
     nwords = 3 + npoint * (1 + ncol)

@@ -73,8 +73,12 @@ class RandomSolidArray(RandomSort2Mixin, OES_Object):
             #  - _ntotals[0] = nfreq * (nnodes+1)  (_data_factor=nnodes+1)
             # store it as SORT1 (ntimes, nelements*(nnodes+1), 6)
             nnodes_centroid = self.nnodes_per_element + 1
-            nelements = len(self._ntotals)
-            ntimes = self._ntotals[0] // nnodes_centroid
+            if self._ntotals:
+                nelements = len(self._ntotals)
+                ntimes = self._ntotals[0] // nnodes_centroid
+            else:
+                nelements = self.ntimes
+                ntimes = self.ntotal // nnodes_centroid
             ntotal = nelements * nnodes_centroid
             self.ntimes = ntimes
             self.nelements = nelements
@@ -216,6 +220,8 @@ class RandomSolidArray(RandomSort2Mixin, OES_Object):
             nnodes = 8
         elif self.element_type == 68: # CPENTA
             nnodes = 6
+        elif self.element_type == 255: # CPYRAM
+            nnodes = 5
         else:
             raise NotImplementedError('element_name=%s self.element_type=%s' % (self.element_name, self.element_type))
         return nnodes

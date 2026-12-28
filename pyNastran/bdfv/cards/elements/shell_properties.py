@@ -17,7 +17,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 from pyNastran.bdf.cards.properties.shell import map_failure_theory_int
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, get_tabled_ids, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     Property,
     hslice_by_idim, make_idim, searchsorted_filter,
@@ -28,6 +28,8 @@ from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
     get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii,
     #print_card_8_comment, print_card_16_comment,
 )
 from .utils import get_density_from_material # , expanded_mass_material_id
@@ -323,6 +325,58 @@ class PSHELL(Property):
             self.write_file_8(bdf_file, write_card_header=write_card_header)
             return
 
+        n = len(self.property_id)
+        if n == 0:
+            return
+        mid1 = self.material_id[:, 0]
+        mid2 = self.material_id[:, 1]
+        mid3 = self.material_id[:, 2]
+        mid4 = self.material_id[:, 3]
+        t = self.t
+        z1 = self.z[:, 0]
+        z2 = self.z[:, 1]
+        all_defaults = (
+            bool(np.all(self.twelveIt3 == 1.0)) and
+            bool(np.all((self.tst > 0.83332) & (self.tst < 0.83334))) and
+            bool(np.all(self.nsm == 0.0)) and
+            bool(np.all(mid4 == -1)) and
+            not bool(np.any(np.isnan(t))) and
+            bool(np.all(mid1 > 0))
+        )
+        if all_defaults:
+            t_half = t / 2.0
+            z_ok = (
+                bool(np.all(np.isnan(z1) | np.isclose(z1, -t_half))) and
+                bool(np.all(np.isnan(z2) | np.isclose(z2, t_half)))
+            )
+            if z_ok:
+                has_mid3 = bool(np.any(mid3 > 0))
+                chunk = 65_536
+                if has_mid3:
+                    # Line 1: 'PSHELL* '(8)+pid(16)+mid1(16)+t(16)+mid2(16)+'\n'(1)=73
+                    # Line 2: '*       '(8)+blank(16)+mid3(16)+'\n'(1)=41 -> 114
+                    width = 114
+                else:
+                    # Line 1: 73 + '*\n'(2) = 75
+                    width = 75
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'PSHELL*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(mid1[i0:i1])
+                    lb[:, 40:56] = array_float_16_ascii(t[i0:i1], is_double=is_double)
+                    lb[:, 56:72] = array_int_16_ascii(mid2[i0:i1], default=-1)
+                    if has_mid3:
+                        lb[:, 97:113] = array_int_16_ascii(mid3[i0:i1], default=-1)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
+
         for pid, mids, t, twelveIt3, tst, nsm, z in zip_longest(self.property_id, self.material_id, self.t,
                                                                 self.twelveIt3, self.tst, self.nsm, self.z):
             mid1, mid2, mid3, mid4 = mids
@@ -378,23 +432,45 @@ class PSHELL(Property):
         z1 = self.z[:, 0]
         z2 = self.z[:, 1]
 
-        # fast path: all defaults (12It3=1, tst=0.833333, nsm=0, z=+-t/2, no mid3/mid4)
+        # fast path: all defaults (12It3=1, tst=0.833333, nsm=0, z=+-t/2 or nan, no mid4)
         all_defaults = (
-            np.all(self.twelveIt3 == 1.0) and
-            np.all((self.tst > 0.83332) & (self.tst < 0.83334)) and
-            np.all(self.nsm == 0.0) and
-            np.all(mid3 == -1) and
-            np.all(mid4 == -1)
+            bool(np.all(self.twelveIt3 == 1.0)) and
+            bool(np.all((self.tst > 0.83332) & (self.tst < 0.83334))) and
+            bool(np.all(self.nsm == 0.0)) and
+            bool(np.all(mid4 == -1)) and
+            not bool(np.any(np.isnan(t))) and
+            bool(np.all(mid1 > 0))
         )
-        # check z defaults: z1==-t/2, z2==t/2
+        # check z defaults: z1==-t/2 or nan, z2==t/2 or nan
         if all_defaults:
-            t_valid = (t != 0.0) & ~np.isnan(t)
-            if np.any(t_valid):
-                t_half = t[t_valid] / 2.0
-                all_defaults = (
-                    np.allclose(z1[t_valid], -t_half) and
-                    np.allclose(z2[t_valid], t_half)
-                )
+            t_half = t / 2.0
+            all_defaults = (
+                bool(np.all(np.isnan(z1) | np.isclose(z1, -t_half))) and
+                bool(np.all(np.isnan(z2) | np.isclose(z2, t_half)))
+            )
+
+        if all_defaults:
+            n = len(self.property_id)
+            if n == 0:
+                return
+            has_mid3 = bool(np.any(mid3 > 0))
+            width = 57 if has_mid3 else 41
+            chunk = 65_536
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'PSHELL', dtype=np.uint8)
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(mid1[i0:i1])
+                lb[:, 24:32] = array_float_8_ascii(t[i0:i1])
+                lb[:, 32:40] = array_int_8_ascii(mid2[i0:i1], default=-1)
+                if has_mid3:
+                    lb[:, 48:56] = array_int_8_ascii(mid3[i0:i1], default=-1)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         if not all_defaults:
             # per-element fallback with full default logic
@@ -796,8 +872,11 @@ class PAABSF(Property):
         prop.rho_c = self.rho_c[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        """PAABSF has no material; it only references TABLEDi ids (TZREID/TZIMID)"""
-        pass
+        tids = get_tabled_ids(self.model)
+        used_tids = np.hstack([self.table_reactance_real, self.table_reactance_imag])
+        used_tids = used_tids[used_tids > 0]
+        if len(used_tids):
+            geom_check(self, missing, tabled_id=(tids, used_tids))
 
     #def geom_check(self, missing: dict[str, np.ndarray]):
         #mids = hstack_msg([mat.material_id for mat in self.allowed_materials],
@@ -1909,9 +1988,130 @@ class PCOMP(CompositeProperty):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
 
         assert self.failure_theory.dtype.name == 'str256', self.failure_theory.dtype.name
+
+        # Fast vectorized ASCII path when header optional fields are default
+        # (nsm=0, sb=0, ft='', tref=0, ge=0, lam='', z0=-0.5*sum(t))
+        is_simple_hdr = (
+            bool(np.all(self.nsm == 0.0)) and
+            bool(np.all(self.shear_bonding == 0.0)) and
+            bool(np.all(self.failure_theory == '')) and
+            bool(np.all(self.tref == 0.0)) and
+            bool(np.all(self.ge == 0.0)) and
+            bool(np.all(self.lam == ''))
+        )
+        if is_simple_hdr:
+            ilayer = self.ilayer
+            # Compute per-card total thickness using np.add.reduceat
+            tot_t = np.add.reduceat(self.thickness, ilayer[:, 0])
+            z0_default = -0.5 * tot_t
+            if bool(np.all(np.isnan(self.z0) | np.isclose(self.z0, z0_default, rtol=1e-6, atol=1e-12))):
+                nplies = len(self.material_id)
+                yes_mask = (self.sout[:nplies] == 'YES')
+                if size == 8:
+                    # Header: 'PCOMP   '(8) + pid(8) + '\n'(1) = 17
+                    hdr = np.full((n, 17), 32, dtype=np.uint8)
+                    hdr[:, 0:5] = np.frombuffer(b'PCOMP', dtype=np.uint8)
+                    hdr[:, 8:16] = array_int_8_ascii(self.property_id)
+                    hdr[:, 16] = 10
+
+                    # Format all plies at once: (nplies, 32)
+                    ply = np.full((nplies, 32), 32, dtype=np.uint8)
+                    ply[:, 0:8] = array_int_8_ascii(self.material_id)
+                    ply[:, 8:16] = array_float_8_ascii(self.thickness)
+                    ply[:, 16:24] = array_float_8_ascii(self.theta)
+                    if np.any(yes_mask):
+                        ply[yes_mask, 29:32] = np.frombuffer(b'YES', dtype=np.uint8)
+
+                    nlayer0 = int(self.nlayer[0])
+                    if nlayer0 > 0 and bool(np.all(self.nlayer == nlayer0)):
+                        # All cards have the same ply count -> single vectorized buffer!
+                        npairs = nlayer0 // 2
+                        has_odd = nlayer0 % 2
+                        ply_3d = ply.reshape(n, nlayer0, 32)
+                        card_w = 17 + npairs * 73 + (41 if has_odd else 0)
+                        buf = np.full((n, card_w), 32, dtype=np.uint8)
+                        buf[:, 0:17] = hdr
+                        off = 17
+                        if npairs > 0:
+                            pair_view = buf[:, off:off + npairs * 73].reshape(n, npairs, 73)
+                            pair_view[:, :, 8:40] = ply_3d[:, 0:2 * npairs:2, :]
+                            pair_view[:, :, 40:72] = ply_3d[:, 1:2 * npairs:2, :]
+                            pair_view[:, :, 72] = 10
+                            off += npairs * 73
+                        if has_odd:
+                            buf[:, off + 8:off + 40] = ply_3d[:, -1, :]
+                            buf[:, off + 40] = 10
+                        bdf_file.write(buf.tobytes().decode('ascii'))
+                        return
+
+                    # Variable ply counts: slice pre-formatted header + ply bytes
+                    hdr_bytes = [hdr[i].tobytes() for i in range(n)]
+                    parts = []
+                    pad8 = b'        '
+                    nl = b'\n'
+                    for i, (i0, i1) in enumerate(ilayer.tolist()):
+                        parts.append(hdr_bytes[i])
+                        k = i1 - i0
+                        npairs = k // 2
+                        if npairs > 0:
+                            p_sub = ply[i0:i0 + 2 * npairs].reshape(npairs, 64)
+                            lines_p = np.full((npairs, 73), 32, dtype=np.uint8)
+                            lines_p[:, 8:72] = p_sub
+                            lines_p[:, 72] = 10
+                            parts.append(lines_p.tobytes())
+                        if k % 2:
+                            parts.append(pad8 + ply[i1 - 1].tobytes() + nl)
+                    bdf_file.write(b''.join(parts).decode('ascii'))
+                    return
+                else:
+                    # size == 16
+                    # Header: 'PCOMP*  '(8) + pid(16) + '\n'(1) + '*\n'(2) = 27
+                    hdr = np.full((n, 27), 32, dtype=np.uint8)
+                    hdr[:, 0:6] = np.frombuffer(b'PCOMP*', dtype=np.uint8)
+                    hdr[:, 8:24] = array_int_16_ascii(self.property_id)
+                    hdr[:, 24] = 10
+                    hdr[:, 25] = 42
+                    hdr[:, 26] = 10
+
+                    # Every ply is 1 continuation line: '*       '(8) + 4*16(64) + '\n'(1) = 73
+                    ply_lines = np.full((nplies, 73), 32, dtype=np.uint8)
+                    ply_lines[:, 0] = 42
+                    ply_lines[:, 8:24] = array_int_16_ascii(self.material_id)
+                    ply_lines[:, 24:40] = array_float_16_ascii(self.thickness, is_double=is_double)
+                    ply_lines[:, 40:56] = array_float_16_ascii(self.theta, is_double=is_double)
+                    if np.any(yes_mask):
+                        ply_lines[yes_mask, 69:72] = np.frombuffer(b'YES', dtype=np.uint8)
+                    ply_lines[:, 72] = 10
+
+                    nlayer0 = int(self.nlayer[0])
+                    if nlayer0 > 0 and bool(np.all(self.nlayer == nlayer0)):
+                        has_odd = nlayer0 % 2
+                        card_w = 27 + nlayer0 * 73 + (2 if has_odd else 0)
+                        buf = np.full((n, card_w), 32, dtype=np.uint8)
+                        buf[:, 0:27] = hdr
+                        buf[:, 27:27 + nlayer0 * 73] = ply_lines.reshape(n, nlayer0 * 73)
+                        if has_odd:
+                            buf[:, -2] = 42
+                            buf[:, -1] = 10
+                        bdf_file.write(buf.tobytes().decode('ascii'))
+                        return
+
+                    parts = []
+                    star_nl = b'*\n'
+                    for i, (i0, i1) in enumerate(ilayer.tolist()):
+                        parts.append(hdr[i].tobytes())
+                        parts.append(ply_lines[i0:i1].tobytes())
+                        if (i1 - i0) % 2:
+                            parts.append(star_nl)
+                    bdf_file.write(b''.join(parts).decode('ascii'))
+                    return
+
         nsms = array_default_float(self.nsm, default=0., size=size, is_double=False)
         trefs = array_default_float(self.tref, default=0.0)
         ges = array_default_float(self.ge, default=0.0)
@@ -2261,7 +2461,101 @@ class PCOMPG(CompositeProperty):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        # Fast vectorized ASCII path when header optional fields are default
+        is_simple_hdr = (
+            bool(np.all(self.nsm == 0.0)) and
+            bool(np.all(self.shear_bonding == 0.0)) and
+            bool(np.all(self.failure_theory == '')) and
+            bool(np.all(self.tref == 0.0)) and
+            bool(np.all(self.ge == 0.0)) and
+            bool(np.all(self.lam == ''))
+        )
+        if is_simple_hdr:
+            ilayer = self.ilayer
+            tot_t = np.add.reduceat(self.thickness, ilayer[:, 0])
+            z0_default = -0.5 * tot_t
+            if bool(np.all(np.isnan(self.z0) | np.isclose(self.z0, z0_default, rtol=1e-6, atol=1e-12))):
+                nplies = len(self.material_id)
+                yes_mask = (self.sout[:nplies] == 'YES')
+                if size == 8:
+                    # Header: 'PCOMPG  '(8) + pid(8) + '\n'(1) = 17
+                    hdr = np.full((n, 17), 32, dtype=np.uint8)
+                    hdr[:, 0:6] = np.frombuffer(b'PCOMPG', dtype=np.uint8)
+                    hdr[:, 8:16] = array_int_8_ascii(self.property_id)
+                    hdr[:, 16] = 10
+
+                    # Every ply is 1 line: '        '(8)+gpid(8)+mid(8)+t(8)+theta(8)+sout(8)+'\n'(1)=49
+                    ply_lines = np.full((nplies, 49), 32, dtype=np.uint8)
+                    ply_lines[:, 8:16] = array_int_8_ascii(self.global_ply_id)
+                    ply_lines[:, 16:24] = array_int_8_ascii(self.material_id)
+                    ply_lines[:, 24:32] = array_float_8_ascii(self.thickness)
+                    ply_lines[:, 32:40] = array_float_8_ascii(self.theta)
+                    if np.any(yes_mask):
+                        ply_lines[yes_mask, 45:48] = np.frombuffer(b'YES', dtype=np.uint8)
+                    ply_lines[:, 48] = 10
+
+                    nlayer0 = int(self.nlayer[0])
+                    if nlayer0 > 0 and bool(np.all(self.nlayer == nlayer0)):
+                        card_w = 17 + nlayer0 * 49
+                        buf = np.full((n, card_w), 32, dtype=np.uint8)
+                        buf[:, 0:17] = hdr
+                        buf[:, 17:] = ply_lines.reshape(n, nlayer0 * 49)
+                        bdf_file.write(buf.tobytes().decode('ascii'))
+                        return
+
+                    parts = []
+                    for i, (i0, i1) in enumerate(ilayer.tolist()):
+                        parts.append(hdr[i].tobytes())
+                        parts.append(ply_lines[i0:i1].tobytes())
+                    bdf_file.write(b''.join(parts).decode('ascii'))
+                    return
+                else:
+                    # size == 16
+                    # Header: 'PCOMPG* '(8) + pid(16) + '\n'(1) + '*\n'(2) = 27
+                    hdr = np.full((n, 27), 32, dtype=np.uint8)
+                    hdr[:, 0:7] = np.frombuffer(b'PCOMPG*', dtype=np.uint8)
+                    hdr[:, 8:24] = array_int_16_ascii(self.property_id)
+                    hdr[:, 24] = 10
+                    hdr[:, 25] = 42
+                    hdr[:, 26] = 10
+
+                    # Every ply is 2 lines:
+                    # Line A: '*       '(8)+gpid(16)+mid(16)+t(16)+theta(16)+'\n'(1)=73
+                    # Line B: '*       '(8)+sout(16)+'\n'(1)=25  -> 98 bytes (or 75 if no YES)
+                    has_yes = bool(np.any(yes_mask))
+                    ply_w = 98 if has_yes else 75
+                    ply_lines = np.full((nplies, ply_w), 32, dtype=np.uint8)
+                    ply_lines[:, 0] = 42
+                    ply_lines[:, 8:24] = array_int_16_ascii(self.global_ply_id)
+                    ply_lines[:, 24:40] = array_int_16_ascii(self.material_id)
+                    ply_lines[:, 40:56] = array_float_16_ascii(self.thickness, is_double=is_double)
+                    ply_lines[:, 56:72] = array_float_16_ascii(self.theta, is_double=is_double)
+                    ply_lines[:, 72] = 10
+                    ply_lines[:, 73] = 42
+                    if has_yes:
+                        ply_lines[yes_mask, 94:97] = np.frombuffer(b'YES', dtype=np.uint8)
+                    ply_lines[:, ply_w - 1] = 10
+
+                    nlayer0 = int(self.nlayer[0])
+                    if nlayer0 > 0 and bool(np.all(self.nlayer == nlayer0)):
+                        card_w = 27 + nlayer0 * ply_w
+                        buf = np.full((n, card_w), 32, dtype=np.uint8)
+                        buf[:, 0:27] = hdr
+                        buf[:, 27:] = ply_lines.reshape(n, nlayer0 * ply_w)
+                        bdf_file.write(buf.tobytes().decode('ascii'))
+                        return
+
+                    parts = []
+                    for i, (i0, i1) in enumerate(ilayer.tolist()):
+                        parts.append(hdr[i].tobytes())
+                        parts.append(ply_lines[i0:i1].tobytes())
+                    bdf_file.write(b''.join(parts).decode('ascii'))
+                    return
 
         property_id = array_str(self.property_id, size=size)
 
@@ -3295,8 +3589,17 @@ class PSHLN2(Property):
         ncards = len(property_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
-        if not len(self.property_id) == 0:
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+        if len(self.property_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            property_id = np.hstack([self.property_id, property_id])
+            material_id = np.hstack([self.material_id, material_id])
+            thickness = np.hstack([self.thickness, thickness])
+            direct = np.hstack([self.direct, direct])
+            analysis = np.hstack([self.analysis, analysis])
+            beh = np.vstack([self.beh, beh])
+            integration = np.vstack([self.integration, integration])
+            beh_h = np.vstack([self.beh_h, beh_h])
+            integration_h = np.vstack([self.integration_h, integration_h])
 
         save_ifile_comment(self, ifile, comment)
         self.property_id = property_id
@@ -3309,6 +3612,7 @@ class PSHLN2(Property):
         self.integration = integration
         self.beh_h = beh_h
         self.integration_h = integration_h
+        self.n = len(property_id)
 
     def set_used(self, used_dict: [str, list[np.ndarray]]) -> None:
         used_dict['material_id'].append(self.material_id)

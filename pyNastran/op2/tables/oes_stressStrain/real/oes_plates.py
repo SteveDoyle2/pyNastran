@@ -1142,8 +1142,8 @@ class RealPlateArray(OES_Object):
         the table name to write (e.g., OES2 for a SORT2 table that's stored as
         SORT1), so it re-reads into the same result key
         """
-        if self.data_code.get('sort_method', 1) == 2:
-            return self.data_code['table_name']
+        if self.is_op2_sort2:
+            return super().op2_table_name
         return self.table_name_str
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
@@ -1153,7 +1153,7 @@ class RealPlateArray(OES_Object):
         from struct import Struct
         write_caller(op2_ascii, self, 'write_op2')
 
-        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        is_op2_sort2 = self.is_op2_sort2
         if itable == -1 and not is_op2_sort2:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
@@ -1222,7 +1222,7 @@ class RealPlateArray(OES_Object):
         op2_ascii.write('  #elementi = [            node5, fd1, sx1, sy1, txy1, angle1, major1, minor1, vm1,\n')
         op2_ascii.write('  #                               fd2, sx2, sy2, txy2, angle2, major2, minor2, vm2,]\n')  # 17
 
-        if not self.is_sort1:
+        if not self.is_sort1 and not is_op2_sort2:
             raise NotImplementedError('SORT2')
 
         #struct_isi8f = Struct('i 4s i 8f')

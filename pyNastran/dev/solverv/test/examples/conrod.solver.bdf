@@ -21,7 +21,7 @@ BEGIN BULK
 $NODES
 GRID           1              0.      0.      0.
 GRID           2              1.      0.      0.
-CONROD         1       1       2       3      1.      2.
+CONROD         1       1       2       3      1.      2.                
 $MATERIALS
 MAT1           3    200.              .3      .1
 $LOADS

@@ -49,12 +49,14 @@ class MATT1(Material):
         self.sc_table = np.array([], dtype='int32')
         self.ss_table = np.array([], dtype='int32')
 
-    def add(self, mid, e_table=None, g_table=None, nu_table=None, rho_table=None,
-            a_table=None, ge_table=None, st_table=None, sc_table=None, ss_table=None,
-            comment: str='') -> int:
+    def add(self, mid: int,
+            e_table: int=0, g_table: int=0, nu_table: int=0, rho_table: int=0,
+            a_table: int=0, ge_table: int=0,
+            st_table: int=0, sc_table: int=0, ss_table: int=0,
+            ifile: int=0, comment: str='') -> int:
         """Creates a MATT1 card"""
         self.cards.append((mid, e_table, g_table, nu_table, rho_table, a_table,
-                           ge_table, st_table, sc_table, ss_table, comment))
+                           ge_table, st_table, sc_table, ss_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -71,41 +73,44 @@ class MATT1(Material):
 
         """
         mid = integer(card, 1, 'mid')
-        e_table = integer_or_blank(card, 2, 'T(E)')
-        g_table = integer_or_blank(card, 3, 'T(G)')
-        nu_table = integer_or_blank(card, 4, 'T(nu)')
-        rho_table = integer_or_blank(card, 5, 'T(rho)')
-        a_table = integer_or_blank(card, 6, 'T(A)')
-        ge_table = integer_or_blank(card, 8, 'T(ge)')
-        st_table = integer_or_blank(card, 9, 'T(st)')
-        sc_table = integer_or_blank(card, 10, 'T(sc)')
-        ss_table = integer_or_blank(card, 11, 'T(ss)')
+        e_table = integer_or_blank(card, 2, 'T(E)', default=0)
+        g_table = integer_or_blank(card, 3, 'T(G)', default=0)
+        nu_table = integer_or_blank(card, 4, 'T(nu)', default=0)
+        rho_table = integer_or_blank(card, 5, 'T(rho)', default=0)
+        a_table = integer_or_blank(card, 6, 'T(A)', default=0)
+        ge_table = integer_or_blank(card, 8, 'T(ge)', default=0)
+        st_table = integer_or_blank(card, 9, 'T(st)', default=0)
+        sc_table = integer_or_blank(card, 10, 'T(sc)', default=0)
+        ss_table = integer_or_blank(card, 11, 'T(ss)', default=0)
 
         assert len(card) <= 12, f'len(MATT1 card) = {len(card):d}\ncard={card}'
         #return MATT1(mid, e_table, g_table, nu_table, rho_table, a_table,
                      #ge_table, st_table, sc_table, ss_table, comment=comment)
         self.cards.append((mid, e_table, g_table, nu_table, rho_table, a_table,
-                           ge_table, st_table, sc_table, ss_table, comment))
+                           ge_table, st_table, sc_table, ss_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
         ncards = len(self.cards)
-        material_id = np.zeros(ncards, dtype='int32')
-        e_table = np.zeros(ncards, dtype='int32')
-        g_table = np.zeros(ncards, dtype='int32')
-        nu_table = np.zeros(ncards, dtype='int32')
-        rho_table = np.zeros(ncards, dtype='int32')
-        alpha_table = np.zeros(ncards, dtype='int32')
-        ge_table = np.zeros(ncards, dtype='int32')
-        st_table = np.zeros(ncards, dtype='int32')
-        sc_table = np.zeros(ncards, dtype='int32')
-        ss_table = np.zeros(ncards, dtype='int32')
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        material_id = np.zeros(ncards, dtype=idtype)
+        e_table = np.zeros(ncards, dtype=idtype)
+        g_table = np.zeros(ncards, dtype=idtype)
+        nu_table = np.zeros(ncards, dtype=idtype)
+        rho_table = np.zeros(ncards, dtype=idtype)
+        alpha_table = np.zeros(ncards, dtype=idtype)
+        ge_table = np.zeros(ncards, dtype=idtype)
+        st_table = np.zeros(ncards, dtype=idtype)
+        sc_table = np.zeros(ncards, dtype=idtype)
+        ss_table = np.zeros(ncards, dtype=idtype)
 
+        comment = {}
         for icard, card in enumerate(self.cards):
             (mid, e_tablei, g_tablei, nu_tablei, rho_tablei, a_tablei,
-             ge_tablei, st_tablei, sc_tablei, ss_tablei, comment) = card
+             ge_tablei, st_tablei, sc_tablei, ss_tablei, ifilei, commenti) = card
             e_tablei = 0 if e_tablei is None else e_tablei
             g_tablei = 0 if g_tablei is None else g_tablei
             nu_tablei = 0 if nu_tablei is None else nu_tablei
@@ -115,6 +120,7 @@ class MATT1(Material):
             st_tablei = 0 if st_tablei is None else st_tablei
             sc_tablei = 0 if sc_tablei is None else sc_tablei
             ss_tablei = 0 if ss_tablei is None else ss_tablei
+            ifile[icard] = ifilei
             material_id[icard] = mid
             e_table[icard] = e_tablei
             g_table[icard] = g_tablei
@@ -125,10 +131,13 @@ class MATT1(Material):
             st_table[icard] = st_tablei
             sc_table[icard] = sc_tablei
             ss_table[icard] = ss_tablei
+            if commenti:
+                comment[mid] = commenti
         self._save(material_id, e_table, g_table, nu_table,
                    rho_table, alpha_table,
                    ge_table,
-                   st_table, sc_table, ss_table,)
+                   st_table, sc_table, ss_table,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
@@ -141,18 +150,17 @@ class MATT1(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
-            #G = np.hstack([self.G, G])
-            #nu = np.hstack([self.nu, nu])
-            #rho = np.hstack([self.rho, rho])
-            #alpha = np.hstack([self.alpha, alpha])
-            #tref = np.hstack([self.tref, tref])
-            #ge = np.hstack([self.ge, ge])
-            #Ss = np.hstack([self.Ss, Ss])
-            #St = np.hstack([self.St, St])
-            #Sc = np.hstack([self.Sc, Sc])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            e_table = np.hstack([self.e_table, e_table])
+            g_table = np.hstack([self.g_table, g_table])
+            nu_table = np.hstack([self.nu_table, nu_table])
+            rho_table = np.hstack([self.rho_table, rho_table])
+            alpha_table = np.hstack([self.alpha_table, alpha_table])
+            ge_table = np.hstack([self.ge_table, ge_table])
+            st_table = np.hstack([self.st_table, st_table])
+            sc_table = np.hstack([self.sc_table, sc_table])
+            ss_table = np.hstack([self.ss_table, ss_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.e_table = e_table
@@ -164,6 +172,7 @@ class MATT1(Material):
         self.st_table = st_table
         self.sc_table = sc_table
         self.ss_table = ss_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         table0 = np.hstack([
@@ -199,7 +208,9 @@ class MATT1(Material):
             #model.tablem
 
     def __apply_slice__(self, mat: MATT1, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
         mat.e_table = self.e_table[i]
         mat.g_table = self.g_table[i]
@@ -434,9 +445,16 @@ class MATS1(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            table_id = np.hstack([self.table_id, table_id])
+            nonlinear_type = np.hstack([self.Type, nonlinear_type])
+            hardening_slope = np.hstack([self.hardening_slope, hardening_slope])
+            hr = np.hstack([self.hr, hr])
+            yf = np.hstack([self.yf, yf])
+            limit1 = np.hstack([self.limit1, limit1])
+            limit2 = np.hstack([self.limit2, limit2])
+            stress_strain_measure = np.hstack([self.stress_strain_measure, stress_strain_measure])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.table_id = table_id
@@ -447,6 +465,7 @@ class MATS1(Material):
         self.limit1 = limit1
         self.limit2 = limit2
         self.stress_strain_measure = stress_strain_measure
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         pass
@@ -482,7 +501,9 @@ class MATS1(Material):
             #model.tablem
 
     def __apply_slice__(self, mat: MATT1, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
         mat.table_id = self.table_id[i]
         mat.Type = self.Type[i]
@@ -542,7 +563,7 @@ class MATT2(Material):
     +-------+-------+--------+--------+--------+--------+--------+--------+--------+
     |   1   |   2   |    3   |   4    |   5    |    6   |    7   |    8   |   9    |
     +=======+=======+========+========+========+========+========+========+========+
-    | MATT2 |  MID  | T(G12) | T(G13) | T(G13) | T(G22) | T(G23) | T(G33) | T(RHO) |
+    | MATT2 |  MID  | T(G11) | T(G12) | T(G13) | T(G22) | T(G23) | T(G33) | T(RHO) |
     +-------+-------+--------+--------+--------+--------+--------+--------+--------+
     |       | T(A1) | T(A2)  | T(A3)  |        | T(GE)  | T(ST)  | T(SC)  |  T(SS) |
     +-------+-------+--------+--------+--------+--------+--------+--------+--------+
@@ -567,12 +588,12 @@ class MATT2(Material):
         self.ge_table = np.array([], dtype='int32')
 
     def add(self, mid: int,
-            g11_table=None, g22_table=None, g33_table=None,
-            g12_table=None, g13_table=None, g23_table=None,
-            rho_table=None,
-            a1_table=None, a2_table=None, a3_table=None,
-            st_table=None, sc_table=None, ss_table=None,
-            ge_table=None, comment: str='') -> int:
+            g11_table: int=0, g22_table: int=0, g33_table: int=0,
+            g12_table: int=0, g13_table: int=0, g23_table: int=0,
+            rho_table: int=0,
+            a1_table: int=0, a2_table: int=0, a3_table: int=0,
+            st_table: int=0, sc_table: int=0, ss_table: int=0,
+            ge_table: int=0, ifile: int=0, comment: str='') -> int:
         """Creates a MATT2 card"""
         self.cards.append((mid,
                            g11_table, g22_table, g33_table,
@@ -580,7 +601,7 @@ class MATT2(Material):
                            rho_table,
                            a1_table, a2_table, a3_table,
                            st_table, sc_table, ss_table,
-                           ge_table, comment))
+                           ge_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -624,7 +645,7 @@ class MATT2(Material):
                            rho_table,
                            a1_table, a2_table, a3_table,
                            st_table, sc_table, ss_table,
-                           ge_table, comment))
+                           ge_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -632,6 +653,7 @@ class MATT2(Material):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
 
         g11_table = np.zeros(ncards, dtype=idtype)
@@ -648,6 +670,7 @@ class MATT2(Material):
         sc_table = np.zeros(ncards, dtype=idtype)
         ss_table = np.zeros(ncards, dtype=idtype)
         ge_table = np.zeros(ncards, dtype=idtype)
+        comment = {}
         for icard, card in enumerate(self.cards):
             (mid,
              g11_tablei, g22_tablei, g33_tablei,
@@ -655,7 +678,7 @@ class MATT2(Material):
              rho_tablei,
              a1_tablei, a2_tablei, a3_tablei,
              st_tablei, sc_tablei, ss_tablei,
-             ge_tablei, comment) = card
+             ge_tablei, ifilei, commenti) = card
 
             g11_tablei = 0 if g11_tablei is None else g11_tablei
             g22_tablei = 0 if g22_tablei is None else g22_tablei
@@ -675,10 +698,11 @@ class MATT2(Material):
             ss_tablei = 0 if ss_tablei is None else ss_tablei
 
             ge_tablei = 0 if ge_tablei is None else ge_tablei
+            ifile[icard] = ifilei
             material_id[icard] = mid
             g11_table[icard] = g11_tablei
-            g22_table[icard] = g12_tablei
-            g33_table[icard] = g13_tablei
+            g22_table[icard] = g22_tablei
+            g33_table[icard] = g33_tablei
 
             g12_table[icard] = g12_tablei
             g13_table[icard] = g13_tablei
@@ -693,13 +717,15 @@ class MATT2(Material):
             sc_table[icard] = sc_tablei
             ss_table[icard] = ss_tablei
             ge_table[icard] = ge_tablei
+            if commenti:
+                comment[mid] = commenti
         self._save(material_id,
                    g11_table, g22_table, g33_table,
                    g12_table, g13_table, g23_table,
                    rho_table,
                    a1_table, a2_table, a3_table,
                    st_table, sc_table, ss_table,
-                   ge_table)
+                   ge_table, ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
@@ -715,9 +741,22 @@ class MATT2(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            g11_table = np.hstack([self.g11_table, g11_table])
+            g22_table = np.hstack([self.g22_table, g22_table])
+            g33_table = np.hstack([self.g33_table, g33_table])
+            g12_table = np.hstack([self.g12_table, g12_table])
+            g13_table = np.hstack([self.g13_table, g13_table])
+            g23_table = np.hstack([self.g23_table, g23_table])
+            rho_table = np.hstack([self.rho_table, rho_table])
+            a1_table = np.hstack([self.a1_table, a1_table])
+            a2_table = np.hstack([self.a2_table, a2_table])
+            a3_table = np.hstack([self.a3_table, a3_table])
+            st_table = np.hstack([self.st_table, st_table])
+            sc_table = np.hstack([self.sc_table, sc_table])
+            ss_table = np.hstack([self.ss_table, ss_table])
+            ge_table = np.hstack([self.ge_table, ge_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.g11_table = g11_table
@@ -734,6 +773,7 @@ class MATT2(Material):
         self.sc_table = sc_table
         self.ss_table = ss_table
         self.ge_table = ge_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         table0 = np.hstack([
@@ -741,7 +781,7 @@ class MATT2(Material):
             self.g12_table, self.g13_table, self.g23_table,
             self.rho_table,
             self.a1_table, self.a2_table, self.a3_table,
-            self.ge_table, self.st_table, self.ss_table, ])
+            self.ge_table, self.st_table, self.sc_table, self.ss_table, ])
         utable0 = np.unique(table0)
         table = np.setdiff1d(utable0, [0])
         used_dict['tablem_id'].append(table)
@@ -769,7 +809,8 @@ class MATT2(Material):
                 #table_ids[scale].append(table)
             #model.tablem
 
-    def __apply_slice__(self, mat: MATT1, i: np.ndarray) -> None:  # ignore[override]
+    def __apply_slice__(self, mat: MATT2, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
         mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
@@ -865,34 +906,46 @@ class MATT2(Material):
 
 
 class MATT3(Material):
+    """
+    Specifies temperature-dependent material properties on MAT3 entry fields via
+    TABLEMi entries that are temperature dependent.
+
+    +--------+-------+-------+--------+-------+----------+----------+---------+--------+
+    |    1   |   2   |   3   |    4   |   5   |     6    |     7    |    8    |    9   |
+    +========+=======+=======+========+=======+==========+==========+=========+========+
+    | MATT3  |  MID  | T(EX) | T(ETH) | T(EZ) | T(NUXTH) | T(NUTHZ) | T(NUZX) | T(RHO) |
+    +--------+-------+-------+--------+-------+----------+----------+---------+--------+
+    |        |       |       | T(GZX) | T(AX) |  T(ATH)  |  T(AZ)   |         |  T(GE) |
+    +--------+-------+-------+--------+-------+----------+----------+---------+--------+
+
+    """
     @Material.clear_check
     def clear(self) -> None:
         self.material_id = np.array([], dtype='int32')
-        #self.g11_table = np.array([], dtype='int32')
-        #self.g22_table = np.array([], dtype='int32')
-        #self.g33_table = np.array([], dtype='int32')
-        #self.g12_table = np.array([], dtype='int32')
-        #self.g13_table = np.array([], dtype='int32')
-        #self.g23_table = np.array([], dtype='int32')
-        #self.rho_table = np.array([], dtype='int32')
-        #self.a1_table = np.array([], dtype='int32')
-        #self.a2_table = np.array([], dtype='int32')
-        #self.a3_table = np.array([], dtype='int32')
-        #self.st_table = np.array([], dtype='int32')
-        #self.sc_table = np.array([], dtype='int32')
-        #self.ss_table = np.array([], dtype='int32')
-        #self.ge_table = np.array([], dtype='int32')
+        self.ex_table = np.array([], dtype='int32')
+        self.eth_table = np.array([], dtype='int32')
+        self.ez_table = np.array([], dtype='int32')
+        self.nuxth_table = np.array([], dtype='int32')
+        self.nuth_table = np.array([], dtype='int32')
+        self.nuxz_table = np.array([], dtype='int32')
+        self.rho_table = np.array([], dtype='int32')
+        self.gzx_table = np.array([], dtype='int32')
+        self.ax_table = np.array([], dtype='int32')
+        self.ath_table = np.array([], dtype='int32')
+        self.az_table = np.array([], dtype='int32')
+        self.ge_table = np.array([], dtype='int32')
 
     def add(self, mid: int,
             ex_table: int=0, eth_table: int=0, ez_table: int=0,
             nuth_table: int=0, nuxz_table: int=0, rho_table: int=0,
             gzx_table: int=0,
             ax_table: int=0, ath_table: int=0, az_table: int=0,
-            ge_table: int=0, comment: str='') -> int:
-        """Creates a MATT2 card"""
+            ge_table: int=0, nuxth_table: int=0,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a MATT3 card"""
         self.cards.append((mid, ex_table, eth_table, ez_table,
-                           nuth_table, nuxz_table, rho_table, gzx_table,
-                           ax_table, ath_table, az_table, ge_table, comment))
+                           nuxth_table, nuth_table, nuxz_table, rho_table, gzx_table,
+                           ax_table, ath_table, az_table, ge_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -911,9 +964,10 @@ class MATT3(Material):
         mid = integer(card, 1, 'mid')
         ex_table = integer_or_blank(card, 2, 'T(EX)', default=0)
         eth_table = integer_or_blank(card, 3, 'T(ETH)', default=0)
-        ez_table = integer_or_blank(card, 5, 'T(EZ)', default=0)
-        nuth_table = integer_or_blank(card, 6, 'T(NUTH)', default=0)
-        nuxz_table = integer_or_blank(card, 7, 'T(NUXZ)', default=0)
+        ez_table = integer_or_blank(card, 4, 'T(EZ)', default=0)
+        nuxth_table = integer_or_blank(card, 5, 'T(NUXTH)', default=0)
+        nuth_table = integer_or_blank(card, 6, 'T(NUTHZ)', default=0)
+        nuxz_table = integer_or_blank(card, 7, 'T(NUZX)', default=0)
         rho_table = integer_or_blank(card, 8, 'T(RHO)', default=0)
 
         gzx_table = integer_or_blank(card, 11, 'T(GZX)', default=0)
@@ -922,13 +976,10 @@ class MATT3(Material):
         az_table = integer_or_blank(card, 14, 'T(AZ)', default=0)
         ge_table = integer_or_blank(card, 16, 'T(GE)', default=0)
 
-        assert len(card) <= 16, f'len(MATT3 card) = {len(card):d}\ncard={card}'
-        #return MATT3(mid, ex_table, eth_table, ez_table,
-                     #nuth_table, nuxz_table, rho_table, gzx_table,
-                     #ax_table, ath_table, az_table, ge_table, comment=comment)
+        assert len(card) <= 17, f'len(MATT3 card) = {len(card):d}\ncard={card}'
         self.cards.append((mid, ex_table, eth_table, ez_table,
-                           nuth_table, nuxz_table, rho_table, gzx_table,
-                           ax_table, ath_table, az_table, ge_table, comment))
+                           nuxth_table, nuth_table, nuxz_table, rho_table, gzx_table,
+                           ax_table, ath_table, az_table, ge_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -936,11 +987,13 @@ class MATT3(Material):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
 
         ex_table = np.zeros(ncards, dtype=idtype)
         eth_table = np.zeros(ncards, dtype=idtype)
         ez_table = np.zeros(ncards, dtype=idtype)
+        nuxth_table = np.zeros(ncards, dtype=idtype)
         nuth_table = np.zeros(ncards, dtype=idtype)
         nuxz_table = np.zeros(ncards, dtype=idtype)
         rho_table = np.zeros(ncards, dtype=idtype)
@@ -949,15 +1002,17 @@ class MATT3(Material):
         ath_table = np.zeros(ncards, dtype=idtype)
         az_table = np.zeros(ncards, dtype=idtype)
         ge_table = np.zeros(ncards, dtype=idtype)
+        comment = {}
         for icard, card in enumerate(self.cards):
             (mid,
              ex_tablei, eth_tablei, ez_tablei,
-             nuth_tablei, nuxz_tablei, rho_tablei, gzx_tablei,
-             ax_tablei, ath_tablei, az_tablei, ge_tablei, comment) = card
+             nuxth_tablei, nuth_tablei, nuxz_tablei, rho_tablei, gzx_tablei,
+             ax_tablei, ath_tablei, az_tablei, ge_tablei, ifilei, commenti) = card
 
             ex_tablei = 0 if ex_tablei is None else ex_tablei
             eth_tablei = 0 if eth_tablei is None else eth_tablei
             ez_tablei = 0 if ez_tablei is None else ez_tablei
+            nuxth_tablei = 0 if nuxth_tablei is None else nuxth_tablei
 
             nuth_tablei = 0 if nuth_tablei is None else nuth_tablei
             nuxz_tablei = 0 if nuxz_tablei is None else nuxz_tablei
@@ -969,10 +1024,12 @@ class MATT3(Material):
             az_tablei = 0 if az_tablei is None else az_tablei
 
             ge_tablei = 0 if ge_tablei is None else ge_tablei
+            ifile[icard] = ifilei
             material_id[icard] = mid
             ex_table[icard] = ex_tablei
             eth_table[icard] = eth_tablei
             ez_table[icard] = ez_tablei
+            nuxth_table[icard] = nuxth_tablei
 
             nuth_table[icard] = nuth_tablei
             nuxz_table[icard] = nuxz_tablei
@@ -983,30 +1040,45 @@ class MATT3(Material):
             ath_table[icard] = ath_tablei
             az_table[icard] = az_tablei
             ge_table[icard] = ge_tablei
+            if commenti:
+                comment[mid] = commenti
         self._save(material_id,
                    ex_table, eth_table, ez_table,
-                   nuth_table, nuxz_table, rho_table, gzx_table,
-                   ax_table, ath_table, az_table, ge_table)
+                   nuxth_table, nuth_table, nuxz_table, rho_table, gzx_table,
+                   ax_table, ath_table, az_table, ge_table,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
     def _save(self, material_id,
               ex_table, eth_table, ez_table,
-              nuth_table, nuxz_table, rho_table, gzx_table,
+              nuxth_table, nuth_table, nuxz_table, rho_table, gzx_table,
               ax_table, ath_table, az_table, ge_table,
               ifile=None, comment=None) -> None:
         ncards = len(material_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            ex_table = np.hstack([self.ex_table, ex_table])
+            eth_table = np.hstack([self.eth_table, eth_table])
+            ez_table = np.hstack([self.ez_table, ez_table])
+            nuxth_table = np.hstack([self.nuxth_table, nuxth_table])
+            nuth_table = np.hstack([self.nuth_table, nuth_table])
+            nuxz_table = np.hstack([self.nuxz_table, nuxz_table])
+            gzx_table = np.hstack([self.gzx_table, gzx_table])
+            rho_table = np.hstack([self.rho_table, rho_table])
+            ax_table = np.hstack([self.ax_table, ax_table])
+            ath_table = np.hstack([self.ath_table, ath_table])
+            az_table = np.hstack([self.az_table, az_table])
+            ge_table = np.hstack([self.ge_table, ge_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.ex_table = ex_table
         self.eth_table = eth_table
         self.ez_table = ez_table
+        self.nuxth_table = nuxth_table
         self.nuth_table = nuth_table
         self.nuxz_table = nuxz_table
         self.gzx_table = gzx_table
@@ -1015,11 +1087,12 @@ class MATT3(Material):
         self.ath_table = ath_table
         self.az_table = az_table
         self.ge_table = ge_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         table0 = np.hstack([
             self.ex_table, self.eth_table, self.ez_table,
-            self.nuth_table, self.nuxz_table,
+            self.nuxth_table, self.nuth_table, self.nuxz_table,
             self.gzx_table, self.rho_table,
             self.ax_table, self.ath_table, self.az_table,
             self.ge_table,])
@@ -1027,35 +1100,15 @@ class MATT3(Material):
         table = np.setdiff1d(utable0, [0])
         used_dict['tablem_id'].append(table)
 
-    #def convert(self, stiffness_scale: float=1.0,
-                #density_scale: float=1.0,
-                #alpha_scale: float=1.0,
-                #temperature_scale: float=1.0,
-                #stress_scale: float=1.0, **kwargs) -> None:
-        #tables0 = [
-            #(self.e_table, stiffness_scale),
-            #(self.g_table, stiffness_scale),
-            #(self.rho_table, density_scale),
-            ## nu - nope
-            #(self.alpha_table, alpha_scale),
-            #(self.st_table, stress_scale),
-            #(self.sc_table, stress_scale),
-            #(self.ss_table, stress_scale),
-        #]
-        #table_ids = {}
-        #for table0, scale in tables0:
-            #utable0 = np.unique(table0)
-            #table = np.setdiff1d(utable0, [0])
-            #if table:
-                #table_ids[scale].append(table)
-            #model.tablem
-
     def __apply_slice__(self, mat: MATT3, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
         mat.ex_table = self.ex_table[i]
         mat.eth_table = self.eth_table[i]
         mat.ez_table = self.ez_table[i]
+        mat.nuxth_table = self.nuxth_table[i]
         mat.nuth_table = self.nuth_table[i]
         mat.nuxz_table = self.nuxz_table[i]
         mat.gzx_table = self.gzx_table[i]
@@ -1071,7 +1124,7 @@ class MATT3(Material):
         tablem_ids = np.array(list(model.tables_m.keys()), dtype='int32')
         table0 = np.hstack([
             self.ex_table, self.eth_table, self.ez_table,
-            self.nuth_table, self.nuxz_table,
+            self.nuxth_table, self.nuth_table, self.nuxz_table,
             self.gzx_table, self.rho_table,
             self.ax_table, self.ath_table, self.az_table,
             self.ge_table])
@@ -1087,7 +1140,7 @@ class MATT3(Material):
     def max_id(self) -> int:
         tables = np.hstack([self.material_id,
                             self.ex_table, self.eth_table, self.ez_table,
-                            self.nuth_table, self.nuxz_table,
+                            self.nuxth_table, self.nuth_table, self.nuxz_table,
                             self.gzx_table, self.rho_table,
                             self.ax_table, self.ath_table, self.az_table,
                             self.ge_table,])
@@ -1103,6 +1156,7 @@ class MATT3(Material):
         ex_table = array_default_int(self.ex_table, default=0, size=size)
         eth_table = array_default_int(self.eth_table, default=0, size=size)
         ez_table = array_default_int(self.ez_table, default=0, size=size)
+        nuxth_table = array_default_int(self.nuxth_table, default=0, size=size)
         nuth_table = array_default_int(self.nuth_table, default=0, size=size)
         nuxz_table = array_default_int(self.nuxz_table, default=0, size=size)
         gzx_table = array_default_int(self.gzx_table, default=0, size=size)
@@ -1113,16 +1167,17 @@ class MATT3(Material):
         ge_table = array_default_int(self.ge_table, default=0, size=size)
 
         for (mid, ex_tablei, eth_tablei, ez_tablei,
-             nuth_tablei, nuxz_tablei, rho_tablei, gzx_tablei,
+             nuxth_tablei, nuth_tablei, nuxz_tablei, rho_tablei, gzx_tablei,
              ax_tablei, ath_tablei, az_tablei, ge_tablei) in zip_longest(
                  material_id,
                  ex_table, eth_table, ez_table,
-                 nuth_table, nuxz_table, rho_table, gzx_table,
+                 nuxth_table, nuth_table, nuxz_table, rho_table, gzx_table,
                  ax_table, ath_table, az_table, ge_table):
 
             list_fields = [
                 'MATT3', mid, ex_tablei, eth_tablei, ez_tablei,
-                nuth_tablei, nuxz_tablei, rho_tablei, None, None,
+                nuxth_tablei, nuth_tablei, nuxz_tablei, rho_tablei,
+                None, None,
                 gzx_tablei, ax_tablei, ath_tablei, az_tablei,
                 None, ge_tablei,]
             bdf_file.write(print_card(list_fields))
@@ -1151,10 +1206,10 @@ class MATT4(Material):
         self.hgen_table = np.array([], dtype='int32')
 
     def add(self, mid: int, k_table: int=0, cp_table: int=0, h_table: int=0,
-            mu_table: int=0, hgen_table: int=0, comment: str='') -> int:
+            mu_table: int=0, hgen_table: int=0, ifile: int=0, comment: str='') -> int:
         """Creates a MATT4 card"""
         self.cards.append((mid, k_table, cp_table, h_table,
-                           mu_table, hgen_table, comment))
+                           mu_table, hgen_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -1177,11 +1232,9 @@ class MATT4(Material):
         mu_table = integer_or_blank(card, 6, 'T(mu)', default=0)
         hgen_table = integer_or_blank(card, 7, 'T(HGEN)', default=0)
 
-        assert len(card) <= 8, 'len(MATT4 card) = {len(card):d}\ncard={card}'
-        #return MATT4(mid, k_table, cp_table, h_table, mu_table,
-                     #hgen_table, comment=comment)
+        assert len(card) <= 8, f'len(MATT4 card) = {len(card):d}\ncard={card}'
         self.cards.append((mid, k_table, cp_table, h_table,
-                           mu_table, hgen_table, comment))
+                           mu_table, hgen_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -1189,6 +1242,7 @@ class MATT4(Material):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
 
         k_table = np.zeros(ncards, dtype=idtype)
@@ -1196,8 +1250,9 @@ class MATT4(Material):
         h_table = np.zeros(ncards, dtype=idtype)
         mu_table = np.zeros(ncards, dtype=idtype)
         hgen_table = np.zeros(ncards, dtype=idtype)
+        comment = {}
         for icard, card in enumerate(self.cards):
-            (mid, k_tablei, cp_tablei, h_tablei, mu_tablei, hgen_tablei, comment) = card
+            (mid, k_tablei, cp_tablei, h_tablei, mu_tablei, hgen_tablei, ifilei, commenti) = card
 
             k_tablei = 0 if k_tablei is None else k_tablei
             cp_tablei = 0 if cp_tablei is None else cp_tablei
@@ -1205,6 +1260,7 @@ class MATT4(Material):
             mu_tablei = 0 if mu_tablei is None else mu_tablei
             hgen_tablei = 0 if hgen_tablei is None else hgen_tablei
 
+            ifile[icard] = ifilei
             material_id[icard] = mid
             k_table[icard] = k_tablei
             cp_table[icard] = cp_tablei
@@ -1212,7 +1268,10 @@ class MATT4(Material):
 
             mu_table[icard] = mu_tablei
             hgen_table[icard] = hgen_tablei
-        self._save(material_id, k_table, cp_table, h_table, mu_table, hgen_table)
+            if commenti:
+                comment[mid] = commenti
+        self._save(material_id, k_table, cp_table, h_table, mu_table, hgen_table,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
@@ -1222,9 +1281,13 @@ class MATT4(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            k_table = np.hstack([self.k_table, k_table])
+            cp_table = np.hstack([self.cp_table, cp_table])
+            h_table = np.hstack([self.h_table, h_table])
+            mu_table = np.hstack([self.mu_table, mu_table])
+            hgen_table = np.hstack([self.hgen_table, hgen_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.k_table = k_table
@@ -1232,14 +1295,12 @@ class MATT4(Material):
         self.h_table = h_table
         self.mu_table = mu_table
         self.hgen_table = hgen_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         table0 = np.hstack([
-            self.g11_table, self.g22_table, self.g33_table,
-            self.g12_table, self.g13_table, self.g23_table,
-            self.rho_table,
-            self.a1_table, self.a2_table, self.a3_table,
-            self.ge_table, self.st_table, self.ss_table, ])
+            self.k_table, self.cp_table, self.h_table,
+            self.mu_table, self.hgen_table, ])
         utable0 = np.unique(table0)
         table = np.setdiff1d(utable0, [0])
         used_dict['tablem_id'].append(table)
@@ -1267,8 +1328,10 @@ class MATT4(Material):
                 #table_ids[scale].append(table)
             #model.tablem
 
-    def __apply_slice__(self, mat: MATT3, i: np.ndarray) -> None:  # ignore[override]
+    def __apply_slice__(self, mat: MATT4, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
         mat.k_table = self.k_table[i]
         mat.cp_table = self.cp_table[i]
@@ -1278,8 +1341,8 @@ class MATT4(Material):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
-        mids = np.hstack([mat.material_id for mat in
-                          model.thermal_material_cards + model.structural_material_cards])
+        mids = np.unique(np.hstack([mat.material_id for mat in
+                                    model.thermal_material_cards + model.structural_material_cards]))
         tablem_ids = np.array(list(model.tables_m.keys()), dtype='int32')
         table0 = np.hstack([
             self.k_table, self.cp_table, self.h_table,
@@ -1349,28 +1412,17 @@ class MATT5(Material):
         self.cp_table = np.array([], dtype='int32')
         self.hgen_table = np.array([], dtype='int32')
 
-    def add(self, mid, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
+    def add(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
             kyy_table: int=0, kyz_table: int=0, kzz_table: int=0,
-            cp_table: int=0, hgen_table: int=0, comment: str='') -> int:
+            cp_table: int=0, hgen_table: int=0, ifile: int=0, comment: str='') -> int:
         """Creates a MATT5 card"""
         self.cards.append((mid, kxx_table, kxy_table, kxz_table, kyy_table,
                            kyz_table, kzz_table, cp_table, hgen_table,
-                           comment))
+                           ifile, comment))
         self.n += 1
         return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
-        """
-        Adds a MATT2 card from ``BDF.add_card(...)``
-
-        Parameters
-        ----------
-        card : BDFCard()
-            a BDFCard object
-        comment : str; default=''
-            a comment for the card
-
-        """
         """
         Adds a MATT5 card from ``BDF.add_card(...)``
 
@@ -1385,20 +1437,17 @@ class MATT5(Material):
         mid = integer(card, 1, 'mid')
         kxx_table = integer_or_blank(card, 2, 'T(Kxx)', default=0)
         kxy_table = integer_or_blank(card, 3, 'T(Kxy)', default=0)
-        kxz_table = integer_or_blank(card, 5, 'T(Kxz)', default=0)
-        kyy_table = integer_or_blank(card, 6, 'T(Kyy)', default=0)
-        kyz_table = integer_or_blank(card, 7, 'T(Kyz)', default=0)
-        kzz_table = integer_or_blank(card, 8, 'T(Kyz)', default=0)
-        cp_table = integer_or_blank(card, 9, 'T(Kyz)', default=0)
-        hgen_table = integer_or_blank(card, 11, 'T(HGEN)', default=0)
+        kxz_table = integer_or_blank(card, 4, 'T(Kxz)', default=0)
+        kyy_table = integer_or_blank(card, 5, 'T(Kyy)', default=0)
+        kyz_table = integer_or_blank(card, 6, 'T(Kyz)', default=0)
+        kzz_table = integer_or_blank(card, 7, 'T(Kzz)', default=0)
+        cp_table = integer_or_blank(card, 8, 'T(CP)', default=0)
+        hgen_table = integer_or_blank(card, 10, 'T(HGEN)', default=0)
 
         assert len(card) <= 12, f'len(MATT5 card) = {len(card):d}\ncard={card}'
-        #return MATT5(mid, kxx_table, kxy_table, kxz_table, kyy_table,
-                     #kyz_table, kzz_table, cp_table, hgen_table,
-                     #comment=comment)
         self.cards.append((mid, kxx_table, kxy_table, kxz_table, kyy_table,
                            kyz_table, kzz_table, cp_table, hgen_table,
-                           comment))
+                           ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -1406,6 +1455,7 @@ class MATT5(Material):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
         kxx_table = np.zeros(ncards, dtype=idtype)
         kxy_table = np.zeros(ncards, dtype=idtype)
@@ -1416,10 +1466,11 @@ class MATT5(Material):
         cp_table = np.zeros(ncards, dtype=idtype)
         hgen_table = np.zeros(ncards, dtype=idtype)
 
+        comment = {}
         for icard, card in enumerate(self.cards):
             (mid, kxx_tablei, kxy_tablei, kxz_tablei, kyy_tablei,
              kyz_tablei, kzz_tablei, cp_tablei, hgen_tablei,
-             comment) = card
+             ifilei, commenti) = card
 
             kxx_tablei = 0 if kxx_tablei is None else kxx_tablei
             kxy_tablei = 0 if kxy_tablei is None else kxy_tablei
@@ -1431,6 +1482,7 @@ class MATT5(Material):
 
             cp_tablei = 0 if cp_tablei is None else cp_tablei
             hgen_tablei = 0 if hgen_tablei is None else hgen_tablei
+            ifile[icard] = ifilei
             material_id[icard] = mid
             kxx_table[icard] = kxx_tablei
             kxy_table[icard] = kxy_tablei
@@ -1442,9 +1494,12 @@ class MATT5(Material):
 
             cp_table[icard] = cp_tablei
             hgen_table[icard] = hgen_tablei
+            if commenti:
+                comment[mid] = commenti
         self._save(material_id,
                    kxx_table, kxy_table, kxz_table, kyy_table,
-                   kyz_table, kzz_table, cp_table, hgen_table)
+                   kyz_table, kzz_table, cp_table, hgen_table,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
@@ -1456,9 +1511,16 @@ class MATT5(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            kxx_table = np.hstack([self.kxx_table, kxx_table])
+            kxy_table = np.hstack([self.kxy_table, kxy_table])
+            kxz_table = np.hstack([self.kxz_table, kxz_table])
+            kyy_table = np.hstack([self.kyy_table, kyy_table])
+            kyz_table = np.hstack([self.kyz_table, kyz_table])
+            kzz_table = np.hstack([self.kzz_table, kzz_table])
+            cp_table = np.hstack([self.cp_table, cp_table])
+            hgen_table = np.hstack([self.hgen_table, hgen_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.kxx_table = kxx_table
@@ -1469,11 +1531,12 @@ class MATT5(Material):
         self.kzz_table = kzz_table
         self.cp_table = cp_table
         self.hgen_table = hgen_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         table0 = np.hstack([
             self.kxx_table, self.kxy_table, self.kxz_table, self.kyy_table,
-            kyz_table, self.kzz_table, self.cp_table, self.hgen_table, ])
+            self.kyz_table, self.kzz_table, self.cp_table, self.hgen_table, ])
         utable0 = np.unique(table0)
         table = np.setdiff1d(utable0, [0])
         used_dict['tablem_id'].append(table)
@@ -1502,7 +1565,9 @@ class MATT5(Material):
             #model.tablem
 
     def __apply_slice__(self, mat: MATT5, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
         mat.kxx_table = self.kxx_table[i]
         mat.kxy_table = self.kxy_table[i]
@@ -1515,8 +1580,8 @@ class MATT5(Material):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
-        mids = np.hstack([mat.material_id for mat in
-                          model.thermal_material_cards + model.structural_material_cards])
+        mids = np.unique(np.hstack([mat.material_id for mat in
+                                    model.thermal_material_cards + model.structural_material_cards]))
         tablem_ids = np.array(list(model.tables_m.keys()), dtype='int32')
         table0 = np.hstack([
             self.kxx_table, self.kxy_table, self.kxz_table,
@@ -1561,7 +1626,7 @@ class MATT5(Material):
                  kyz_table, kzz_table, cp_table, hgen_table,):
 
             list_fields = [
-                'MATT5', kxx_tablei, kxy_tablei, kxz_tablei,
+                'MATT5', mid, kxx_tablei, kxy_tablei, kxz_tablei,
                 kyy_tablei, kyz_tablei, kzz_tablei,
                 cp_tablei, None, hgen_tablei]
             bdf_file.write(print_card(list_fields))
@@ -1587,18 +1652,36 @@ class MATT8(Material):
     @Material.clear_check
     def clear(self) -> None:
         self.material_id = np.array([], dtype='int32')
+        self.e1_table = np.array([], dtype='int32')
+        self.e2_table = np.array([], dtype='int32')
+        self.nu12_table = np.array([], dtype='int32')
+        self.g12_table = np.array([], dtype='int32')
+        self.g1z_table = np.array([], dtype='int32')
+        self.g2z_table = np.array([], dtype='int32')
+        self.rho_table = np.array([], dtype='int32')
+        self.a1_table = np.array([], dtype='int32')
+        self.a2_table = np.array([], dtype='int32')
+        self.xt_table = np.array([], dtype='int32')
+        self.xc_table = np.array([], dtype='int32')
+        self.yt_table = np.array([], dtype='int32')
+        self.yc_table = np.array([], dtype='int32')
+        self.s_table = np.array([], dtype='int32')
+        self.ge_table = np.array([], dtype='int32')
+        self.f12_table = np.array([], dtype='int32')
 
-    def add(self, mid: int, e1_table=None, e2_table=None, nu12_table=None,
-            g12_table=None, g1z_table=None, g2z_table=None, rho_table=None,
-            a1_table=None, a2_table=None,
-            xt_table=None, xc_table=None, yt_table=None, yc_table=None,
-            s_table=None, ge_table=None, f12_table=None, comment: str='') -> int:
+    def add(self, mid: int,
+            e1_table: int=0, e2_table: int=0, nu12_table: int=0,
+            g12_table: int=0, g1z_table: int=0, g2z_table: int=0, rho_table: int=0,
+            a1_table: int=0, a2_table: int=0,
+            xt_table: int=0, xc_table: int=0, yt_table: int=0, yc_table: int=0,
+            s_table: int=0, ge_table: int=0, f12_table: int=0,
+            ifile: int=0, comment: str='') -> int:
         """Creates a MATT8 card"""
         self.cards.append((mid, e1_table, e2_table, nu12_table, g12_table,
                            g1z_table, g2z_table, rho_table,
                            a1_table, a2_table, xt_table,
                            xc_table, yt_table, yc_table,
-                           s_table, ge_table, f12_table, comment))
+                           s_table, ge_table, f12_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -1615,36 +1698,30 @@ class MATT8(Material):
 
         """
         mid = integer(card, 1, 'mid')
-        e1_table = integer_or_blank(card, 2, 'T(E1)')
-        e2_table = integer_or_blank(card, 3, 'T(E2)')
-        nu12_table = integer_or_blank(card, 4, 'T(Nu12)')
-        g12_table = integer_or_blank(card, 5, 'T(G12)')
-        g1z_table = integer_or_blank(card, 6, 'T(G1z)')
-        g2z_table = integer_or_blank(card, 7, 'T(G2z)')
-        rho_table = integer_or_blank(card, 8, 'T(Rho)')
-        a1_table = integer_or_blank(card, 9, 'T(A1)')
-        a2_table = integer_or_blank(card, 10, 'T(A2)')
+        e1_table = integer_or_blank(card, 2, 'T(E1)', default=0)
+        e2_table = integer_or_blank(card, 3, 'T(E2)', default=0)
+        nu12_table = integer_or_blank(card, 4, 'T(Nu12)', default=0)
+        g12_table = integer_or_blank(card, 5, 'T(G12)', default=0)
+        g1z_table = integer_or_blank(card, 6, 'T(G1z)', default=0)
+        g2z_table = integer_or_blank(card, 7, 'T(G2z)', default=0)
+        rho_table = integer_or_blank(card, 8, 'T(Rho)', default=0)
+        a1_table = integer_or_blank(card, 9, 'T(A1)', default=0)
+        a2_table = integer_or_blank(card, 10, 'T(A2)', default=0)
 
-        xt_table = integer_or_blank(card, 12, 'T(Xt)')
-        xc_table = integer_or_blank(card, 13, 'T(Xc)')
-        yt_table = integer_or_blank(card, 14, 'T(Yt)')
-        yc_table = integer_or_blank(card, 15, 'T(Yc)')
-        s_table = integer_or_blank(card, 16, 'T(S)')
-        ge_table = integer_or_blank(card, 17, 'T(GE)')
-        f12_table = integer_or_blank(card, 18, 'T(F12)')
+        xt_table = integer_or_blank(card, 12, 'T(Xt)', default=0)
+        xc_table = integer_or_blank(card, 13, 'T(Xc)', default=0)
+        yt_table = integer_or_blank(card, 14, 'T(Yt)', default=0)
+        yc_table = integer_or_blank(card, 15, 'T(Yc)', default=0)
+        s_table = integer_or_blank(card, 16, 'T(S)', default=0)
+        ge_table = integer_or_blank(card, 17, 'T(GE)', default=0)
+        f12_table = integer_or_blank(card, 18, 'T(F12)', default=0)
 
         assert len(card) <= 19, f'len(MATT8 card) = {len(card):d}\ncard={card}'
-        #return MATT8(mid, e1_table, e2_table, nu12_table, g12_table,
-                     #g1z_table, g2z_table, rho_table,
-                     #a1_table, a2_table, xt_table,
-                     #xc_table, yt_table, yc_table,
-                     #s_table, ge_table, f12_table,
-                     #comment=comment)
         self.cards.append((mid, e1_table, e2_table, nu12_table, g12_table,
                            g1z_table, g2z_table, rho_table,
                            a1_table, a2_table, xt_table,
                            xc_table, yt_table, yc_table,
-                           s_table, ge_table, f12_table, comment))
+                           s_table, ge_table, f12_table, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -1652,6 +1729,7 @@ class MATT8(Material):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
         e1_table = np.zeros(ncards, dtype=idtype)
         e2_table = np.zeros(ncards, dtype=idtype)
@@ -1669,14 +1747,15 @@ class MATT8(Material):
         s_table = np.zeros(ncards, dtype=idtype)
         ge_table = np.zeros(ncards, dtype=idtype)
         f12_table = np.zeros(ncards, dtype=idtype)
+        comment = {}
         for icard, card in enumerate(self.cards):
             (mid, e1_tablei, e2_tablei, nu12_tablei, g12_tablei,
              g1z_tablei, g2z_tablei, rho_tablei,
              a1_tablei, a2_tablei, xt_tablei,
              xc_tablei, yt_tablei, yc_tablei,
-             s_tablei, ge_tablei, f12_tablei, comment) = card
-            e1_tablei = 0 if e1_tablei  is None else e1_tablei
-            e2_tablei = 0 if e2_tablei  is None else e2_tablei
+             s_tablei, ge_tablei, f12_tablei, ifilei, commenti) = card
+            e1_tablei = 0 if e1_tablei is None else e1_tablei
+            e2_tablei = 0 if e2_tablei is None else e2_tablei
             nu12_tablei = 0 if nu12_tablei is None else nu12_tablei
             g12_tablei = 0 if g12_tablei is None else g12_tablei
             g1z_tablei = 0 if g1z_tablei is None else g1z_tablei
@@ -1691,6 +1770,7 @@ class MATT8(Material):
             s_tablei = 0 if s_tablei is None else s_tablei
             ge_tablei = 0 if ge_tablei is None else ge_tablei
             f12_tablei = 0 if f12_tablei is None else f12_tablei
+            ifile[icard] = ifilei
             material_id[icard] = mid
             e1_table[icard] = e1_tablei
             e2_table[icard] = e2_tablei
@@ -1702,17 +1782,20 @@ class MATT8(Material):
             a1_table[icard] = a1_tablei
             a2_table[icard] = a2_tablei
             xt_table[icard] = xt_tablei
-            xc_table[icard] = yt_tablei
+            xc_table[icard] = xc_tablei
             yt_table[icard] = yt_tablei
             yc_table[icard] = yc_tablei
             s_table[icard] = s_tablei
             ge_table[icard] = ge_tablei
             f12_table[icard] = f12_tablei
+            if commenti:
+                comment[mid] = commenti
         self._save(material_id, e1_table, e2_table, nu12_table, g12_table,
                    g1z_table, g2z_table, rho_table,
                    a1_table, a2_table, xt_table,
                    xc_table, yt_table, yc_table,
-                   s_table, ge_table, f12_table)
+                   s_table, ge_table, f12_table,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
@@ -1726,9 +1809,24 @@ class MATT8(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            e1_table = np.hstack([self.e1_table, e1_table])
+            e2_table = np.hstack([self.e2_table, e2_table])
+            nu12_table = np.hstack([self.nu12_table, nu12_table])
+            g12_table = np.hstack([self.g12_table, g12_table])
+            g1z_table = np.hstack([self.g1z_table, g1z_table])
+            g2z_table = np.hstack([self.g2z_table, g2z_table])
+            rho_table = np.hstack([self.rho_table, rho_table])
+            a1_table = np.hstack([self.a1_table, a1_table])
+            a2_table = np.hstack([self.a2_table, a2_table])
+            xt_table = np.hstack([self.xt_table, xt_table])
+            xc_table = np.hstack([self.xc_table, xc_table])
+            yt_table = np.hstack([self.yt_table, yt_table])
+            yc_table = np.hstack([self.yc_table, yc_table])
+            s_table = np.hstack([self.s_table, s_table])
+            ge_table = np.hstack([self.ge_table, ge_table])
+            f12_table = np.hstack([self.f12_table, f12_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.e1_table = e1_table
@@ -1747,42 +1845,24 @@ class MATT8(Material):
         self.s_table = s_table
         self.ge_table = ge_table
         self.f12_table = f12_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
-        pass
-        #table0 = np.hstack([
-            #self.e_table, self.g_table, self.nu_table,
-            #self.rho_table, self.alpha_table,
-            #self.ge_table, self.st_table, self.ss_table, ])
-        #utable0 = np.unique(table0)
-        #table = np.setdiff1d(utable0, [0])
-        #used_dict['tablem_id'].append(table)
+        table0 = np.hstack([
+            self.e1_table, self.e2_table, self.nu12_table,
+            self.g12_table, self.g1z_table, self.g2z_table,
+            self.rho_table, self.a1_table, self.a2_table,
+            self.xt_table, self.xc_table, self.yt_table, self.yc_table,
+            self.s_table, self.ge_table, self.f12_table, ])
+        utable0 = np.unique(table0)
+        table = np.setdiff1d(utable0, [0])
+        if len(table):
+            used_dict['tablem_id'].append(table)
 
-    #def convert(self, stiffness_scale: float=1.0,
-                #density_scale: float=1.0,
-                #alpha_scale: float=1.0,
-                #temperature_scale: float=1.0,
-                #stress_scale: float=1.0, **kwargs) -> None:
-        #tables0 = [
-            #(self.e_table, stiffness_scale),
-            #(self.g_table, stiffness_scale),
-            #(self.rho_table, density_scale),
-            ## nu - nope
-            #(self.alpha_table, alpha_scale),
-            #(self.st_table, stress_scale),
-            #(self.sc_table, stress_scale),
-            #(self.ss_table, stress_scale),
-        #]
-        #table_ids = {}
-        #for table0, scale in tables0:
-            #utable0 = np.unique(table0)
-            #table = np.setdiff1d(utable0, [0])
-            #if table:
-                #table_ids[scale].append(table)
-            #model.tablem
-
-    def __apply_slice__(self, mat: MATT1, i: np.ndarray) -> None:  # ignore[override]
+    def __apply_slice__(self, mat: MATT8, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
         mat.e1_table = self.e1_table[i]
         mat.e2_table = self.e2_table[i]
@@ -1904,23 +1984,53 @@ class MATT9(Material):
     @Material.clear_check
     def clear(self) -> None:
         self.material_id = np.array([], dtype='int32')
+        self.g11_table = np.array([], dtype='int32')
+        self.g12_table = np.array([], dtype='int32')
+        self.g13_table = np.array([], dtype='int32')
+        self.g14_table = np.array([], dtype='int32')
+        self.g15_table = np.array([], dtype='int32')
+        self.g16_table = np.array([], dtype='int32')
+        self.g22_table = np.array([], dtype='int32')
+        self.g23_table = np.array([], dtype='int32')
+        self.g24_table = np.array([], dtype='int32')
+        self.g25_table = np.array([], dtype='int32')
+        self.g26_table = np.array([], dtype='int32')
+        self.g33_table = np.array([], dtype='int32')
+        self.g34_table = np.array([], dtype='int32')
+        self.g35_table = np.array([], dtype='int32')
+        self.g36_table = np.array([], dtype='int32')
+        self.g44_table = np.array([], dtype='int32')
+        self.g45_table = np.array([], dtype='int32')
+        self.g46_table = np.array([], dtype='int32')
+        self.g55_table = np.array([], dtype='int32')
+        self.g56_table = np.array([], dtype='int32')
+        self.g66_table = np.array([], dtype='int32')
+        self.rho_table = np.array([], dtype='int32')
+        self.a1_table = np.array([], dtype='int32')
+        self.a2_table = np.array([], dtype='int32')
+        self.a3_table = np.array([], dtype='int32')
+        self.a4_table = np.array([], dtype='int32')
+        self.a5_table = np.array([], dtype='int32')
+        self.a6_table = np.array([], dtype='int32')
+        self.ge_table = np.array([], dtype='int32')
+        self.ges_table = np.zeros((0, 21), dtype='int32')
 
     def add(self, mid: int,
-            g11_table=None, g12_table=None, g13_table=None, g14_table=None,
-            g15_table=None, g16_table=None, g22_table=None, g23_table=None,
-            g24_table=None, g25_table=None, g26_table=None, g33_table=None,
-            g34_table=None, g35_table=None, g36_table=None, g44_table=None,
-            g45_table=None, g46_table=None, g55_table=None, g56_table=None,
-            g66_table=None, rho_table=None,
-            a1_table=None, a2_table=None, a3_table=None,
-            a4_table=None, a5_table=None, a6_table=None,
-            ge_table=None,
-            ge11_table=None, ge12_table=None, ge13_table=None, ge14_table=None, ge15_table=None, ge16_table=None,
-            ge22_table=None, ge23_table=None, ge24_table=None, ge25_table=None, ge26_table=None,
-            ge33_table=None, ge34_table=None, ge35_table=None, ge36_table=None,
-            ge44_table=None, ge45_table=None, ge46_table=None,
-            ge55_table=None, ge56_table=None,
-            ge66_table=None, comment: str='') -> int:
+            g11_table: int=0, g12_table: int=0, g13_table: int=0, g14_table: int=0,
+            g15_table: int=0, g16_table: int=0, g22_table: int=0, g23_table: int=0,
+            g24_table: int=0, g25_table: int=0, g26_table: int=0, g33_table: int=0,
+            g34_table: int=0, g35_table: int=0, g36_table: int=0, g44_table: int=0,
+            g45_table: int=0, g46_table: int=0, g55_table: int=0, g56_table: int=0,
+            g66_table: int=0, rho_table: int=0,
+            a1_table: int=0, a2_table: int=0, a3_table: int=0,
+            a4_table: int=0, a5_table: int=0, a6_table: int=0,
+            ge_table: int=0,
+            ge11_table: int=0, ge12_table: int=0, ge13_table: int=0, ge14_table: int=0, ge15_table: int=0, ge16_table: int=0,
+            ge22_table: int=0, ge23_table: int=0, ge24_table: int=0, ge25_table: int=0, ge26_table: int=0,
+            ge33_table: int=0, ge34_table: int=0, ge35_table: int=0, ge36_table: int=0,
+            ge44_table: int=0, ge45_table: int=0, ge46_table: int=0,
+            ge55_table: int=0, ge56_table: int=0,
+            ge66_table: int=0, ifile: int=0, comment: str='') -> int:
         """Creates a MATT9 card"""
         ges_tables = [
             ge11_table, ge12_table, ge13_table, ge14_table, ge15_table, ge16_table,
@@ -1936,7 +2046,7 @@ class MATT9(Material):
                            g44_table, g45_table, g46_table,
                            g55_table, g56_table, g66_table, rho_table,
                            a1_table, a2_table, a3_table,
-                           a4_table, a5_table, a6_table, ge_table, ges_tables, comment))
+                           a4_table, a5_table, a6_table, ge_table, ges_tables, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -2040,7 +2150,7 @@ class MATT9(Material):
                            g44_table, g45_table, g46_table,
                            g55_table, g56_table, g66_table, rho_table,
                            a1_table, a2_table, a3_table,
-                           a4_table, a5_table, a6_table, ge_table, ges_tables, comment))
+                           a4_table, a5_table, a6_table, ge_table, ges_tables, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -2048,7 +2158,7 @@ class MATT9(Material):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         idtype = self.model.idtype
-        #fdtype = self.model.fdtype
+        ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
 
         g11_table = np.zeros(ncards, dtype=idtype)
@@ -2081,6 +2191,7 @@ class MATT9(Material):
         a6_table = np.zeros(ncards, dtype=idtype)
         ge_table = np.zeros(ncards, dtype=idtype)
         ges_table = np.zeros((ncards, 21), dtype=idtype)
+        comment = {}
         for icard, card in enumerate(self.cards):
             (mid,
              g11_tablei, g12_tablei, g13_tablei, g14_tablei, g15_tablei, g16_tablei,
@@ -2091,7 +2202,7 @@ class MATT9(Material):
              rho_tablei,
              a1_tablei, a2_tablei, a3_tablei,
              a4_tablei, a5_tablei, a6_tablei,
-             ge_tablei, ges_tablei, comment) = card
+             ge_tablei, ges_tablei, ifilei, commenti) = card
 
             g11_tablei = 0 if g11_tablei is None else g11_tablei
             g12_tablei = 0 if g12_tablei is None else g12_tablei
@@ -2127,9 +2238,10 @@ class MATT9(Material):
             a6_tablei = 0 if a6_tablei is None else a6_tablei
 
             ge_tablei = 0 if ge_tablei is None else ge_tablei
-            ges_tablei = [0 if ge_tablei is None else ge_tablei
-                          for ge_tablei in ges_tablei]
+            ges_tablei = [0 if gei is None else gei
+                          for gei in ges_tablei]
 
+            ifile[icard] = ifilei
             material_id[icard] = mid
 
             g11_table[icard] = g11_tablei
@@ -2162,6 +2274,8 @@ class MATT9(Material):
             a6_table[icard] = a6_tablei
             ge_table[icard] = ge_tablei
             ges_table[icard, :] = ges_tablei
+            if commenti:
+                comment[mid] = commenti
 
         self._save(material_id,
                    g11_table, g12_table, g13_table, g14_table, g15_table, g16_table,
@@ -2170,7 +2284,8 @@ class MATT9(Material):
                    g44_table, g45_table, g46_table,
                    g55_table, g56_table, g66_table, rho_table,
                    a1_table, a2_table, a3_table,
-                   a4_table, a5_table, a6_table, ge_table, ges_table)
+                   a4_table, a5_table, a6_table, ge_table, ges_table,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
@@ -2187,9 +2302,38 @@ class MATT9(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.material_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
-            #material_id = np.hstack([self.material_id, material_id])
-            #E = np.hstack([self.E, E])
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            g11_table = np.hstack([self.g11_table, g11_table])
+            g12_table = np.hstack([self.g12_table, g12_table])
+            g13_table = np.hstack([self.g13_table, g13_table])
+            g14_table = np.hstack([self.g14_table, g14_table])
+            g15_table = np.hstack([self.g15_table, g15_table])
+            g16_table = np.hstack([self.g16_table, g16_table])
+            g22_table = np.hstack([self.g22_table, g22_table])
+            g23_table = np.hstack([self.g23_table, g23_table])
+            g24_table = np.hstack([self.g24_table, g24_table])
+            g25_table = np.hstack([self.g25_table, g25_table])
+            g26_table = np.hstack([self.g26_table, g26_table])
+            g33_table = np.hstack([self.g33_table, g33_table])
+            g34_table = np.hstack([self.g34_table, g34_table])
+            g35_table = np.hstack([self.g35_table, g35_table])
+            g36_table = np.hstack([self.g36_table, g36_table])
+            g44_table = np.hstack([self.g44_table, g44_table])
+            g45_table = np.hstack([self.g45_table, g45_table])
+            g46_table = np.hstack([self.g46_table, g46_table])
+            g55_table = np.hstack([self.g55_table, g55_table])
+            g56_table = np.hstack([self.g56_table, g56_table])
+            g66_table = np.hstack([self.g66_table, g66_table])
+            rho_table = np.hstack([self.rho_table, rho_table])
+            a1_table = np.hstack([self.a1_table, a1_table])
+            a2_table = np.hstack([self.a2_table, a2_table])
+            a3_table = np.hstack([self.a3_table, a3_table])
+            a4_table = np.hstack([self.a4_table, a4_table])
+            a5_table = np.hstack([self.a5_table, a5_table])
+            a6_table = np.hstack([self.a6_table, a6_table])
+            ge_table = np.hstack([self.ge_table, ge_table])
+            ges_table = np.vstack([self.ges_table, ges_table])
         save_ifile_comment(self, ifile, comment)
         self.material_id = material_id
         self.g11_table = g11_table
@@ -2223,42 +2367,30 @@ class MATT9(Material):
         self.a6_table = a6_table
         self.ge_table = ge_table
         self.ges_table = ges_table
+        self.n = len(material_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
-        pass
-        #table0 = np.hstack([
-            #self.e_table, self.g_table, self.nu_table,
-            #self.rho_table, self.alpha_table,
-            #self.ge_table, self.st_table, self.ss_table, ])
-        #utable0 = np.unique(table0)
-        #table = np.setdiff1d(utable0, [0])
-        #used_dict['tablem_id'].append(table)
-
-    #def convert(self, stiffness_scale: float=1.0,
-                #density_scale: float=1.0,
-                #alpha_scale: float=1.0,
-                #temperature_scale: float=1.0,
-                #stress_scale: float=1.0, **kwargs) -> None:
-        #tables0 = [
-            #(self.e_table, stiffness_scale),
-            #(self.g_table, stiffness_scale),
-            #(self.rho_table, density_scale),
-            ## nu - nope
-            #(self.alpha_table, alpha_scale),
-            #(self.st_table, stress_scale),
-            #(self.sc_table, stress_scale),
-            #(self.ss_table, stress_scale),
-        #]
-        #table_ids = {}
-        #for table0, scale in tables0:
-            #utable0 = np.unique(table0)
-            #table = np.setdiff1d(utable0, [0])
-            #if table:
-                #table_ids[scale].append(table)
-            #model.tablem
+        table0 = np.hstack([
+            self.g11_table, self.g12_table, self.g13_table,
+            self.g14_table, self.g15_table, self.g16_table,
+            self.g22_table, self.g23_table, self.g24_table,
+            self.g25_table, self.g26_table,
+            self.g33_table, self.g34_table, self.g35_table, self.g36_table,
+            self.g44_table, self.g45_table, self.g46_table,
+            self.g55_table, self.g56_table, self.g66_table,
+            self.rho_table,
+            self.a1_table, self.a2_table, self.a3_table,
+            self.a4_table, self.a5_table, self.a6_table,
+            self.ge_table, self.ges_table.ravel(),
+        ])
+        table = np.setdiff1d(np.unique(table0), [0])
+        if len(table):
+            used_dict['tablem_id'].append(table)
 
     def __apply_slice__(self, mat: MATT9, i: np.ndarray) -> None:  # ignore[override]
+        self._slice_comment(mat, i)
         mat.n = len(i)
+        mat.ifile = self.ifile[i]
         mat.material_id = self.material_id[i]
 
         mat.g11_table = self.g11_table[i]
@@ -2309,7 +2441,7 @@ class MATT9(Material):
             self.rho_table,
             self.a1_table, self.a2_table, self.a3_table,
             self.a4_table, self.a5_table, self.a6_table,
-            self.ge_table])
+            self.ge_table, self.ges_table.ravel()])
         table_ids = np.setdiff1d(np.unique(table0), [0])
         geom_check(self, missing,
                    material_id=(mids, self.material_id))
@@ -2398,7 +2530,7 @@ class MATT9(Material):
                 g55_tablei, g56_tablei, g66_tablei,
                 rho_tablei,
                 a1_tablei, a2_tablei, a3_tablei, a4_tablei, a5_tablei, a6_tablei,
-                ge_tablei,
+                None, ge_tablei, None,
             ] + ges_tablei
 
             bdf_file.write(print_card(list_fields))

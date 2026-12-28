@@ -186,18 +186,12 @@ class CSSCHD(VectorizedBaseCard):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
-        #mids = hstack_msg([prop.material_id for prop in self.allowed_materials],
-                          #msg=f'no materials for {self.type}')
-        #mids.sort()
-        #coords = self.model.coord.coord_id
         uaesurf = np.unique(self.aesurf_id)
-
-        #set1_ids = np.unique(set1_ids)
+        used_aefacts = np.hstack([self.lalpha, self.lmach, self.lschd])
         geom_check(
             self, missing,
-            #coord=(model.coord.coord_id, ucoords),
-            #aelist=(model.aelist.aelist_id, aelist_ids),
-            #caero=(model.caero1.caero_id, caero_ids),
+            aesurf_id=(model.aesurf.aesurf_id, uaesurf),
+            aefact_id=(model.aefact.aefact_id, used_aefacts),
         )
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:

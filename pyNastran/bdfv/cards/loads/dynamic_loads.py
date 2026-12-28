@@ -16,7 +16,9 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     modal_components_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import (
+    geom_check, stack_ids, stack_node_ids, get_tabled_ids, get_tabrnd_ids,
+)
 from pyNastran.bdf.cards.loads.dloads import (
     fix_loadtype_tload1, fix_loadtype_tload2,
     fix_loadtype_rload1,  # fix_loadtype_rload2,
@@ -31,7 +33,9 @@ from pyNastran.bdfv.cards.base_card import (
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
-    get_print_card_size)
+    get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 from pyNastran.bdfv.cards.loads.static_loads import LoadCombination
 # from .static_loads import get_loads_by_load_id, get_reduced_loads
 
@@ -267,11 +271,10 @@ class DAREA(VectorizedBaseCard):
         used_dict['node_id'].append(self.node_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        """
-        No-op: P may be a GRID, SPOINT or EPOINT (component 0), so a
-        grid-only check would report SPOINT/EPOINT loads as missing.
-        """
-        return
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id))
 
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
@@ -288,7 +291,44 @@ class DAREA(VectorizedBaseCard):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.load_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if not np.any(np.isnan(self.scale)):
+            chunk = 65_536
+            if size == 8:
+                # 'DAREA   '(8) + sid(8) + nid(8) + comp(8) + scale(8) + '\n'(1) = 41
+                line_buf = np.full((min(n, chunk), 41), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'DAREA', dtype=np.uint8)
+                line_buf[:, 40] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.load_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+                    lb[:, 24:32] = array_int_8_ascii(self.component[i0:i1], default=0)
+                    lb[:, 32:40] = array_float_8_ascii(self.scale[i0:i1])
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # 'DAREA*  '(8) + sid(16) + nid(16) + comp(16) + scale(16) + '\n'(1) + '*\n'(2) = 75
+                line_buf = np.full((min(n, chunk), 75), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'DAREA*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 74] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.load_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                    lb[:, 40:56] = array_int_16_ascii(self.component[i0:i1], default=0)
+                    lb[:, 56:72] = array_float_16_ascii(self.scale[i0:i1], is_double=is_double)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         #array_str, array_default_int
         load_ids = array_str(self.load_id, size=size)
@@ -1527,7 +1567,12 @@ class LSEQ(VectorizedBaseCard):  # Requires LOADSET in case control deck
         #for card in
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        load_cards = [card for card in self.model.load_cards if card is not self]
+        all_lids = stack_ids(load_cards, 'id')
+        used_lids = np.hstack([self.load_id, self.temp_id])
+        geom_check(self,
+                   missing,
+                   load_id=(all_lids, used_lids))
 
 
 class TIC(VectorizedBaseCard):
@@ -2885,7 +2930,10 @@ class RANDPS(VectorizedBaseCard):
         self.cards = []
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        tids = get_tabrnd_ids(self.model)
+        geom_check(self,
+                   missing,
+                   tabrnd_id=(tids, self.tabrnd1_id))
 
     def _save(self, load_id,
               subcase_excite_load, subcase_applied_load,
@@ -3459,8 +3507,13 @@ class NOLIN1(VectorizedBaseCard):
         used_dict['tabled_id'].append(self.tid[self.tid > 0])
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        """No-op: GI/GJ may be GRID, SPOINT, or EPOINT."""
-        pass
+        nid = stack_node_ids(self.model)
+        tids = get_tabled_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, np.union1d(self.gi, self.gj)),
+                   filter_node0=True,
+                   tabled_id=(tids, self.tid))
 
     @property
     def max_id(self) -> int:
@@ -3585,8 +3638,11 @@ class NOLIN2(VectorizedBaseCard):
         used_dict['node_id'].append(self.gk)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        """No-op: GI/GJ/GK may be GRID, SPOINT, or EPOINT."""
-        pass
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, np.hstack([self.gi, self.gj, self.gk])),
+                   filter_node0=True)
 
     @property
     def max_id(self) -> int:
@@ -3697,8 +3753,11 @@ class _NOLIN34(VectorizedBaseCard):
         used_dict['node_id'].append(self.gj)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        """No-op: GI/GJ may be GRID, SPOINT, or EPOINT."""
-        pass
+        nid = stack_node_ids(self.model)
+        geom_check(self,
+                   missing,
+                   node=(nid, np.union1d(self.gi, self.gj)),
+                   filter_node0=True)
 
     @property
     def max_id(self) -> int:

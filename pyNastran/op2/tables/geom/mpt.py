@@ -980,9 +980,13 @@ class MPT:
 
     def read_matt3(self, data: bytes, n: int) -> int:
         r"""
+        MATT3(1503, 15, 189)
+
         Word Name Type Description
         1 MID     I Material identification number
-        2 TID(15) I entry identification numbers
+        2 TID(15) I entry identification numbers:
+                    EX, ETH, EZ, NUXTH, NUTHZ, NUZX, RHO,
+                    (blank), (blank), GZX, AX, ATH, AZ, (blank), GE
 
         test_op2 -g C:\MSC.Software\msc_nastran_runs\varmat4c.op2
         C:\MSC.Software\simcenter_nastran_2019.2\tpl_post2\m402mat3_matt3_ex_ey_nuxy_gxy.op2
@@ -997,48 +1001,25 @@ class MPT:
         for unused_i in range(nmaterials):
             edata = data[n:n+ntotal]
             out = s.unpack(edata)
-
-            (mid, *tables, a, b, c, d) = out
-            #mid, _ex, _eth, _ez, _nuxth, _nuthz, _nuzx, rho, _gxz, ax, _ath, az, _ge, *other = out
-            if op2._nastran_format == 'msc':
-                mid, a, b, c, d, e, f, rho, g, h, i, ax, j, az, k, m = out
-                assert sum([a, b, c, d, e, f, g, h, i, j, k, m]) == 0, out
-                #assert rho == 92, rho
-                #assert ax == 93, out
-                #assert az == 93, az
-                #assert rho == 92, rho
-            elif op2._nastran_format == 'nx':
-                # $ NX
-                # $ MID	T(EX)	T(EY)	T(EZ)	T(NUXY)	T(NUYZ)	T(NUZX)	T(RHO)
-                # $ T(GXY)	T(GZX)	T(AX)	T(AY)	T(AZ)	T(GE)
-                # MATT3          2       1               2       3                        +
-                # +              4
-                # $            mid      ex              ez    nuxy
-                # MATT3          2       1               2       3                        +
-                # $            gxy
-                # +              4
-                #$            mid      ex      ey      ez    nuxy    nuyz    nuzx      rho
-                #$            gxy     gzx     ax      ay      az       ge
-
-                mid, ex, ey, ez, nuxy, nuyz, nuzx, rho, gxy, gzx, ax, ay, ax, gea, geb, gec = out
-                #assert ex == 1, f'ex={ex} out={out}'
-                #assert ey == 0, f'ey={ey} out={out}'
-                #assert ez == 2, out
-                #assert nuxy == 3, out
-                #assert gxy == 4, out
-                #assert ge == 0, ge
-                assert sum([nuyz, nuzx, rho, gzx, ax, ay, ax, gea, geb, gec]) == 0, [mid, nuyz, nuzx, rho, gzx, ax, ay, ax, gea, geb, gec]
-            else:  # pragma: no cover
-                raise NotImplementedError(op2._nastran_format)
+            (mid, ex_table, eth_table, ez_table,
+             nuxth_table, nuth_table, nuxz_table, rho_table,
+             _blank1, _blank2,
+             gzx_table, ax_table, ath_table, az_table,
+             _blank3, ge_table) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  MATT3=%s\n' % str(out))
-            #mat = MATT3(mid, ex_table=None, eth_table=None, ez_table=None, nuth_table=None,
-                     #nuxz_table=None, rho_table=None, gzx_table=None,
-                     #ax_table=None, ath_table=None, az_table=None, ge_table=None,)
-            mat = MATT3(mid, *tables, comment='')
+            mat = MATT3(
+                mid,
+                ex_table=ex_table, eth_table=eth_table, ez_table=ez_table,
+                nuth_table=nuth_table, nuxz_table=nuxz_table, rho_table=rho_table,
+                gzx_table=gzx_table,
+                ax_table=ax_table, ath_table=ath_table, az_table=az_table,
+                ge_table=ge_table, nuxth_table=nuxth_table,
+                comment='',
+            )
             op2._add_methods.add_material_dependence_object(mat, allow_overwrites=False)
             n += ntotal
-        op2.card_count['MATT3'] = nmaterials
+        op2.increase_card_count('MATT3', nmaterials)
         return n
 
     def read_matt4(self, data: bytes, n: int) -> int:
@@ -1429,10 +1410,10 @@ class MPT:
         5 TNU12 I TABLEMi ID for Poisson's ratio (ε2/ε1 for uniaxial loading in the 1-direction)
         6 TNU13 I TABLEMi ID for Poisson's ratio (ε3/ε1 for uniaxial loading in the 1-direction)
         7 TNU23 I TABLEMi ID for Poisson's ratio (ε3/ε2 for uniaxial loading in the 2-direction)
-        8 TRHO  I TABLEMi ID for mass density
-        9 TG12  I TABLEMi ID for shear modulus in 1–2 plane
-        10 TG13 I TABLEMi ID for shear modulus in 1–3 plane
-        11 TG23 I TABLEMi ID for shear modulus in 2–3 plane
+        8 TG12  I TABLEMi ID for shear modulus in 1–2 plane
+        9 TG13  I TABLEMi ID for shear modulus in 1–3 plane
+        10 TG23 I TABLEMi ID for shear modulus in 2–3 plane
+        11 TRHO I TABLEMi ID for mass density
         12 TA1  I TABLEMi ID for thermal expansion coefficient in the 1-direction
         13 TA2  I TABLEMi ID for thermal expansion coefficient in the 2-direction
         14 TA3  I TABLEMi ID for thermal expansion coefficient in the 3-direction
@@ -1450,7 +1431,7 @@ class MPT:
             edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             (mid, e1_table, e2_table, e3_table, nu12_table, nu13_table, nu23_table,
-             rho_table, g12_table, g13_table, g23_table,
+             g12_table, g13_table, g23_table, rho_table,
              a1_table, a2_table, a3_table, undef, ge_table, *other) = out
             assert undef == 0, undef
             if op2.is_debug_file:
@@ -1465,7 +1446,7 @@ class MPT:
                          rho_table=rho_table, ge_table=ge_table)
             op2._add_methods.add_material_dependence_object(mat, allow_overwrites=False)
             n += ntotal
-        op2.card_count['MATT11'] = nmaterials
+        op2.increase_card_count('MATT11', nmaterials)
         return n
 
     def read_matpor(self, data: bytes, n: int) -> int:

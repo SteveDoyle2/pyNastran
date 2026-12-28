@@ -17,7 +17,9 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdfv.cards.write_utils import (
     array_str, # array_default_int,
     array_default_float,
-    get_print_card_size)
+    get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 from .utils import get_density_from_material, basic_mass_material_id
 from .shell import quad_area, quad_centroid
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
@@ -159,6 +161,44 @@ class CSHEAR(Element):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
+        print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
+        if size == 8:
+            line_buf = np.full((min(n, chunk), 57), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'CSHEAR', dtype=np.uint8)
+            line_buf[:, 56] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 24:56] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 32)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+        if size == 16:
+            # Line 1: 'CSHEAR* '(8)+eid(16)+pid(16)+n1(16)+n2(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+n3(16)+n4(16)+'\n'(1) = 41 -> 114
+            line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'CSHEAR*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 113] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                n_ascii = array_int_16_ascii(self.nodes[i0:i1].ravel()).reshape(m, 4, 16)
+                lb[:, 40:72] = n_ascii[:, 0:2, :].reshape(m, 32)
+                lb[:, 81:113] = n_ascii[:, 2:4, :].reshape(m, 32)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
         element_id = array_str(self.element_id, size=size)
         property_id = array_str(self.property_id, size=size)
         nodess = array_str(self.nodes, size=size).tolist()
@@ -349,7 +389,56 @@ class PSHEAR(Property):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+        chunk = 65_536
+        if size == 8:
+            # 'PSHEAR  '(8)+pid(8)+mid(8)+t(8)+nsm(8)+f1(8)+f2(8)+'\n'(1) = 57
+            line_buf = np.full((min(n, chunk), 57), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'PSHEAR', dtype=np.uint8)
+            line_buf[:, 56] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.material_id[i0:i1])
+                lb[:, 24:32] = array_float_8_ascii(self.t[i0:i1])
+                lb[:, 32:40] = 32
+                nsm_c = self.nsm[i0:i1]
+                nsm_nz = nsm_c != 0.0
+                if np.any(nsm_nz):
+                    lb[nsm_nz, 32:40] = array_float_8_ascii(nsm_c[nsm_nz])
+                lb[:, 40:48] = array_float_8_ascii(self.f1[i0:i1])
+                lb[:, 48:56] = array_float_8_ascii(self.f2[i0:i1])
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+        if size == 16:
+            # Line 1: 'PSHEAR* '(8)+pid(16)+mid(16)+t(16)+nsm(16)+'\n'(1) = 73
+            # Line 2: '*       '(8)+f1(16)+f2(16)+'\n'(1) = 41 -> 114
+            line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+            line_buf[:, 0:7] = np.frombuffer(b'PSHEAR*', dtype=np.uint8)
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42  # '*'
+            line_buf[:, 113] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.material_id[i0:i1])
+                lb[:, 40:56] = array_float_16_ascii(self.t[i0:i1], is_double=is_double)
+                lb[:, 56:72] = 32
+                nsm_c = self.nsm[i0:i1]
+                nsm_nz = nsm_c != 0.0
+                if np.any(nsm_nz):
+                    lb[nsm_nz, 56:72] = array_float_16_ascii(nsm_c[nsm_nz], is_double=is_double)
+                lb[:, 81:97] = array_float_16_ascii(self.f1[i0:i1], is_double=is_double)
+                lb[:, 97:113] = array_float_16_ascii(self.f2[i0:i1], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         property_ids = array_str(self.property_id, size=size)
         material_ids = array_str(self.material_id, size=size)

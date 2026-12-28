@@ -764,8 +764,11 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
 
         # table 4 info
         #ntimes = self.data.shape[0]
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
         nnodes = self.data.shape[1]
-        nnodes_device = self.node_gridtype[:, 0] * 10 + self.device_code
+        nnodes_device = self.node_gridtype[:, 0].astype(idtype) * 10 + self.device_code
 
         #(1+4) => (node_id, pressure, s1, s2, s3)
         ntotal = nnodes * 5
@@ -776,6 +779,10 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
 
         unused_device_code = self.device_code
         fascii.write('  ntimes = %s\n' % self.ntimes)
+
+        record = np.empty((nnodes, 5), dtype=idtype)
+        recordf = record.view(fdtype)
+        record[:, 0] = nnodes_device
 
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
@@ -797,15 +804,8 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
             fascii.write(f'r4 [4, {itable:d}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
 
-            pressure = self.data[itime, :, 0]
-            s1 = self.data[itime, :, 1]
-            s2 = self.data[itime, :, 2]
-            s3 = self.data[itime, :, 3]
-
-            for node_id, pressurei, s1i, s2i, s3i in zip(nnodes_device, pressure, s1, s2, s3):
-                data = [node_id, pressurei, s1i, s2i, s3i]
-                fascii.write('  nid, pressure, s1, s2, s3 = %s\n' % data)
-                op2_file.write(s.pack(*data))
+            recordf[:, 1:5] = self.data[itime, :, :4]
+            op2_file.write(record.tobytes())
 
             itable -= 1
             header = [size * ntotal,]

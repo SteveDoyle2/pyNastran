@@ -154,14 +154,19 @@ def derive_layers(data: np.ndarray, method: str, axis: int=-1) -> np.ndarray:
     method = _check_method(method, DERIVATION_METHODS, 'derivation')
     if axis < 0:
         axis += data.ndim
-    if method == 'Absolute Max':
-        # abs_nan_min_max has a single-column shortcut that assumes axis=1
-        data = np.moveaxis(data, axis, -1)
-        if data.shape[-1] == 1:
-            return data[..., 0].copy()
-        return get_abs_max(np.nanmin(data, axis=-1), np.nanmax(data, axis=-1),
-                           dtype=data.dtype)
-    return DERIVATION_MAP[method](data, axis)
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message='All-NaN slice encountered',
+                                category=RuntimeWarning)
+        warnings.filterwarnings('ignore', message='Mean of empty slice',
+                                category=RuntimeWarning)
+        if method == 'Absolute Max':
+            # abs_nan_min_max has a single-column shortcut that assumes axis=1
+            data = np.moveaxis(data, axis, -1)
+            if data.shape[-1] == 1:
+                return data[..., 0].copy()
+            return get_abs_max(np.nanmin(data, axis=-1), np.nanmax(data, axis=-1),
+                               dtype=data.dtype)
+        return DERIVATION_MAP[method](data, axis)
 
 
 def combine_at_nodes(node_id: np.ndarray, values: np.ndarray,

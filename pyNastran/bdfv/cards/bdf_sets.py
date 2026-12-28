@@ -15,13 +15,13 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer_string_or_blank, parse_components_or_blank,
     components_or_blank as fcomponents_or_blank)
 
-#from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+#from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, stack_node_ids
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check,
     hslice_by_idim, make_idim, remove_unused_duplicate)
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str, array_default_int)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, stack_node_ids
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
@@ -143,21 +143,27 @@ class ABCOQSET(VectorizedBaseCard):
 
         node_id_list = []
         component_list = []
-        #comment = {}
+        comment: dict[int, str] = {}
         for icard, card in enumerate(self.cards):
             (nidi, componenti, ifilei, commenti) = card
             assert isinstance(nidi, list), nidi
             assert isinstance(componenti, list), componenti
             node_id_list.extend(nidi)
             component_list.extend(componenti)
-            #if commenti:
-                #comment[i] = commenti
-                #comment[nidi] = commenti
+            if commenti and componenti:
+                key = int(componenti[0])
+                old = comment.get(key, '')
+                if commenti not in old:
+                    comment[key] = old + commenti
 
         node_id = np.array(node_id_list, dtype=idtype)
         component = np.array(component_list, dtype='int32')
         self._save(node_id, component)
         self.sort()
+        for key, value in comment.items():
+            old = self.comment.get(key, '')
+            if value not in old:
+                self.comment[key] = old + value
         self.cards = []
 
     def _save(self,
@@ -389,7 +395,7 @@ class SuperBCQSET(VectorizedBaseCard):
         nnode = np.zeros(ncards, dtype='int32')
         node_id_list = []
         component_list = []
-        #comment = {}
+        comment: dict[int, str] = {}
         for icard, card in enumerate(self.cards):
             (seidi, nidi, componenti, ifilei, commenti) = card
             assert isinstance(nidi, list), nidi
@@ -400,14 +406,20 @@ class SuperBCQSET(VectorizedBaseCard):
             nnode[icard] = nnodei
             node_id_list.extend(nidi)
             component_list.extend(componenti)
-            #if commenti:
-                #comment[i] = commenti
-                #comment[nidi] = commenti
+            if commenti:
+                key = int(seidi)
+                old = comment.get(key, '')
+                if commenti not in old:
+                    comment[key] = old + commenti
 
         node_id = np.array(node_id_list, dtype=idtype)
         component = np.array(component_list, dtype='int32')
         self._save(seid, nnode, node_id, component)
         self.sort()
+        for key, value in comment.items():
+            old = self.comment.get(key, '')
+            if value not in old:
+                self.comment[key] = old + value
         self.cards = []
 
     def _save(self,
@@ -897,6 +909,14 @@ class SUPORT(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
 
+        comment: dict[int, str] = {}
+        for card in self.cards:
+            (suport_idi, nidi, componenti, ifilei, commenti) = card
+            if commenti and nidi:
+                key = int(suport_idi) if suport_idi != 0 else int(nidi[0])
+                old = comment.get(key, '')
+                if commenti not in old:
+                    comment[key] = old + commenti
         try:
             suport_id, node_id, component = self._setup(ncards, self.cards, 'int32')
         except OverflowError:
@@ -904,6 +924,10 @@ class SUPORT(VectorizedBaseCard):
         self._save(suport_id, node_id, component)
 
         self.sort()
+        for key, value in comment.items():
+            old = self.comment.get(key, '')
+            if value not in old:
+                self.comment[key] = old + value
         self.cards = []
 
     def _setup(self, ncards: int, cards: list[Any],
@@ -1207,6 +1231,14 @@ class USET(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
 
+        comment: dict[str, str] = {}
+        for card in self.cards:
+            (namei, nidi, componenti, ifilei, commenti) = card
+            if commenti:
+                key = str(namei).strip().upper()
+                old = comment.get(key, '')
+                if commenti not in old:
+                    comment[key] = old + commenti
         try:
             name, node_id, component = self._setup(ncards, self.cards, 'int32')
         except OverflowError:
@@ -1214,6 +1246,10 @@ class USET(VectorizedBaseCard):
         self._save(name, node_id, component)
 
         self.sort()
+        for key, value in comment.items():
+            old = self.comment.get(key, '')
+            if value not in old:
+                self.comment[key] = old + value
         self.cards = []
 
     def _setup(self, ncards: int, cards: list[Any],
@@ -1517,10 +1553,22 @@ class SEUSET(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
 
+        comment: dict[int, str] = {}
+        for card in self.cards:
+            (seidi, namei, nidi, componenti, commenti) = card
+            if commenti:
+                key = int(seidi)
+                old = comment.get(key, '')
+                if commenti not in old:
+                    comment[key] = old + commenti
         seid, name, node_id, component = self._setup(ncards, self.cards, self.model.idtype)
         self._save(seid, name, node_id, component)
 
         self.sort()
+        for key, value in comment.items():
+            old = self.comment.get(key, '')
+            if value not in old:
+                self.comment[key] = old + value
         self.cards = []
 
     def _setup(self, ncards: int, cards: list[Any],
@@ -1561,7 +1609,7 @@ class SEUSET(VectorizedBaseCard):
         assert len(name) == len(node_id)
         assert len(name) == len(component)
         if ncards_existing != 0:
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+            seid = np.hstack([self.seid, seid])
             name = np.hstack([self.name, name])
             node_id = np.hstack([self.node_id, node_id])
             component = np.hstack([self.component, component])
@@ -1800,8 +1848,9 @@ class RADSET(VectorizedBaseCard):
         set_card.cavity_id = self.cavity_id[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check RADCAV ids
-        pass
+        geom_check(self,
+                   missing,
+                   icavity=(self.model.radcav.icavity, self.cavity_id))
 
     @property
     def max_id(self) -> int:
@@ -2307,7 +2356,28 @@ class SET3(VectorizedBaseCard):
                 self.ids[i] = nid_old_to_new.get(nid, nid)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        node_ids_list = []
+        elem_ids_list = []
+        prop_ids_list = []
+        for desc, (i0, i1) in zip(self.desc, self.inid):
+            ids = self.ids[i0:i1]
+            if desc in {'GRID', 'POINT'}:
+                node_ids_list.append(ids)
+            elif desc in {'ELEM', 'ELEMENT'}:
+                elem_ids_list.append(ids)
+            elif desc == 'PROP':
+                prop_ids_list.append(ids)
+        kwargs = {}
+        if node_ids_list:
+            kwargs['node'] = (stack_node_ids(self.model), np.hstack(node_ids_list))
+        if elem_ids_list:
+            all_eids = stack_ids(self.model.element_cards, 'element_id')
+            kwargs['element_id'] = (all_eids, np.hstack(elem_ids_list))
+        if prop_ids_list:
+            all_pids = stack_ids(self.model.property_cards, 'property_id')
+            kwargs['property_id'] = (all_pids, np.hstack(prop_ids_list))
+        if kwargs:
+            geom_check(self, missing, **kwargs)
 
     @property
     def inid(self) -> np.ndarray:
@@ -2443,7 +2513,10 @@ class SET4(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        all_pids = stack_ids(self.model.property_cards, 'property_id')
+        geom_check(self,
+                   missing,
+                   property_id=(all_pids, self.property_ids))
 
     @property
     def iprop(self) -> np.ndarray:

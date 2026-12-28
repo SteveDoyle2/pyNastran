@@ -20,7 +20,7 @@ from pyNastran.bdfv.cards.base_card import (
 from pyNastran.bdfv.utils import hstack_msg
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str, array_default_int)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, get_tabled_ids
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
@@ -861,7 +861,13 @@ class ROTORD(VectorizedBaseCard):
             used_dict['coord_id'].append(np.unique(cids))
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        tids = get_tabled_ids(self.model)
+        used_tids = self.rspeed_table[self.rspeed_table > 0]
+        used_cids = self.rcord[self.rcord > 0]
+        geom_check(self,
+                   missing,
+                   coord=(self.model.coord.coord_id, used_cids) if len(used_cids) else None,
+                   tabled_id=(tids, used_tids) if len(used_tids) else None)
 
     @property
     def max_id(self) -> int:

@@ -100,6 +100,8 @@ def oef_shells_nodal(op2: OP2, data, ndata, dt, is_magnitude_phase,
             results = floats[:, 2:].reshape(nlayers, 9)[:, 1:].copy()
             #[mx, my, mxy, bmx, bmy, bmxy, tx, ty]
             obj.data[obj.itime, istart:iend, :] = results
+            obj.itotal = iend
+            obj.ielement += nelements
         elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
             n = nelements * ntotal
             ielem = obj.itime

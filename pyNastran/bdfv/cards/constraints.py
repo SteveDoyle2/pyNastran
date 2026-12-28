@@ -19,11 +19,13 @@ from pyNastran.bdfv.cards.base_card import (
     remove_unused_primary, remove_unused_duplicate, parse_check,
     save_ifile_comment,
 )
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.write_utils import (
     #array_default_str,
     array_str, array_default_int, array_float,
-    get_print_card_size)
+    get_print_card_size,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
@@ -251,7 +253,10 @@ class SPC(VectorizedBaseCard):
         self._save(spc_id, node_id, components, enforced)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        model = self.model
+        nid = model.grid.node_id
+        if model.is_thermal and model.spoint.n:
+            nid = np.union1d(nid, model.spoint.spoint_id)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),
@@ -264,27 +269,66 @@ class SPC(VectorizedBaseCard):
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
         if self.max_id >= 100_000_000:
+            self.write_file(bdf_file, size=16, write_card_header=write_card_header)
+            return
+        n = len(self.spc_id)
+        if n == 0:
+            return
+        if bool(np.any(np.isnan(self.enforced))):
             self.write_file(bdf_file, size=8, write_card_header=write_card_header)
             return
-        sids = np.char.rjust(array_str(self.spc_id, size=8), 8).tolist()
-        nids = np.char.rjust(array_str(self.node_id, size=8), 8).tolist()
-        comps = np.char.rjust(array_default_int(self.components, default=0, size=8), 8).tolist()
-
-        no_enforced = self.enforced.max() == 0. and self.enforced.min() == 0.
-        if no_enforced:
-            lines = [f'SPC     {sid}{nid}{comp}\n'
-                     for sid, nid, comp in zip(sids, nids, comps)]
-        else:
-            enfs = np.char.rjust(array_float(self.enforced, size=8, is_double=False), 8).tolist()
-            lines = [f'SPC     {sid}{nid}{comp}{enf}\n'
-                     for sid, nid, comp, enf in zip(sids, nids, comps, enfs)]
-        bdf_file.write(''.join(lines))
+        no_enforced = bool(self.enforced.max() == 0. and self.enforced.min() == 0.)
+        width = 33 if no_enforced else 41
+        chunk = 65_536
+        line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+        line_buf[:, 0:3] = np.frombuffer(b'SPC', dtype=np.uint8)
+        line_buf[:, width - 1] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:16] = array_int_8_ascii(self.spc_id[i0:i1])
+            lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+            lb[:, 24:32] = array_int_8_ascii(self.components[i0:i1], default=0)
+            if not no_enforced:
+                lb[:, 32:40] = array_float_8_ascii(self.enforced[i0:i1])
+            bdf_file.write(lb.tobytes().decode('ascii'))
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.spc_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if not bool(np.any(np.isnan(self.enforced))):
+            if size == 8:
+                self.write_file_8(bdf_file, write_card_header=write_card_header)
+                return
+            no_enforced = bool(self.enforced.max() == 0. and self.enforced.min() == 0.)
+            # Line 1: 'SPC*    '(8) + sid(16) + nid(16) + comp(16) [+ enf(16)] + '\n'(1)
+            # Line 2: '*\n' (2)
+            w1 = 57 if no_enforced else 73
+            width = w1 + 2
+            chunk = 65_536
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = np.frombuffer(b'SPC*', dtype=np.uint8)
+            line_buf[:, w1 - 1] = 10
+            line_buf[:, w1] = 42
+            line_buf[:, w1 + 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.spc_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(self.components[i0:i1], default=0)
+                if not no_enforced:
+                    lb[:, 56:72] = array_float_16_ascii(self.enforced[i0:i1], is_double=is_double)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         spc_str = array_str(self.spc_id, size=size)
         node_str = array_str(self.node_id, size=size)
@@ -304,7 +348,10 @@ class SPC(VectorizedBaseCard):
         return
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        model = self.model
+        nid = model.grid.node_id
+        if model.is_thermal and model.spoint.n:
+            nid = np.union1d(nid, model.spoint.spoint_id)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id))
@@ -470,7 +517,137 @@ class SPC1(VectorizedBaseCard):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.spc_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if self.nnodes.min() > 0:
+            chunk = 65_536
+            k0 = int(self.nnodes[0])
+            is_uniform = bool(np.all(self.nnodes == k0))
+            if size == 8:
+                if is_uniform and k0 <= 6:
+                    # Single-line uniform SPC1 cards
+                    width = 24 + 8 * k0 + 1
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:4] = np.frombuffer(b'SPC1', dtype=np.uint8)
+                    line_buf[:, width - 1] = 10
+                    nodes_2d = self.node_id.reshape(n, k0)
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.spc_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.components[i0:i1], default=0)
+                        lb[:, 24:24 + 8 * k0] = array_int_8_ascii(nodes_2d[i0:i1].ravel()).reshape(m, 8 * k0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+
+                # General vectorized path per card (vectorized across continuation lines)
+                sid_a = array_int_8_ascii(self.spc_id)
+                comp_a = array_int_8_ascii(self.components, default=0)
+                cont_buf: np.ndarray | None = None
+                for icard, (inode0, inode1) in enumerate(self.inode):
+                    nodes = self.node_id[inode0:inode1]
+                    k = len(nodes)
+                    n1 = min(k, 6)
+                    # Header line
+                    hdr = np.full(24 + 8 * n1 + 1, 32, dtype=np.uint8)
+                    hdr[0:4] = np.frombuffer(b'SPC1', dtype=np.uint8)
+                    hdr[8:16] = sid_a[icard]
+                    hdr[16:24] = comp_a[icard]
+                    hdr[24:24 + 8 * n1] = array_int_8_ascii(nodes[:n1]).ravel()
+                    hdr[-1] = 10
+                    bdf_file.write(hdr.tobytes().decode('ascii'))
+                    if k > 6:
+                        rem_nodes = nodes[6:]
+                        n_rem = len(rem_nodes)
+                        n_full = n_rem // 8
+                        if n_full > 0:
+                            if cont_buf is None or cont_buf.shape[0] < min(n_full, chunk):
+                                cont_buf = np.full((min(n_full, chunk), 73), 32, dtype=np.uint8)
+                                cont_buf[:, 72] = 10
+                            for j0 in range(0, n_full, chunk):
+                                j1 = min(j0 + chunk, n_full)
+                                m = j1 - j0
+                                cb = cont_buf[:m]
+                                cb[:, 8:72] = array_int_8_ascii(
+                                    rem_nodes[j0 * 8:j1 * 8]
+                                ).reshape(m, 64)
+                                bdf_file.write(cb.tobytes().decode('ascii'))
+                        tail = n_rem - n_full * 8
+                        if tail > 0:
+                            tb = np.full(8 + 8 * tail + 1, 32, dtype=np.uint8)
+                            tb[8:8 + 8 * tail] = array_int_8_ascii(rem_nodes[n_full * 8:]).ravel()
+                            tb[-1] = 10
+                            bdf_file.write(tb.tobytes().decode('ascii'))
+                return
+            else:
+                if is_uniform and k0 <= 2:
+                    # Single data line + '*\n'
+                    w1 = 40 + 16 * k0 + 1
+                    width = w1 + 2
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'SPC1*', dtype=np.uint8)
+                    line_buf[:, w1 - 1] = 10
+                    line_buf[:, w1] = 42
+                    line_buf[:, w1 + 1] = 10
+                    nodes_2d = self.node_id.reshape(n, k0)
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.spc_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.components[i0:i1], default=0)
+                        lb[:, 40:40 + 16 * k0] = array_int_16_ascii(nodes_2d[i0:i1].ravel()).reshape(m, 16 * k0)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+
+                sid_a = array_int_16_ascii(self.spc_id)
+                comp_a = array_int_16_ascii(self.components, default=0)
+                cont_buf = None
+                for icard, (inode0, inode1) in enumerate(self.inode):
+                    nodes = self.node_id[inode0:inode1]
+                    k = len(nodes)
+                    n1 = min(k, 2)
+                    hdr = np.full(40 + 16 * n1 + 1, 32, dtype=np.uint8)
+                    hdr[0:5] = np.frombuffer(b'SPC1*', dtype=np.uint8)
+                    hdr[8:24] = sid_a[icard]
+                    hdr[24:40] = comp_a[icard]
+                    hdr[40:40 + 16 * n1] = array_int_16_ascii(nodes[:n1]).ravel()
+                    hdr[-1] = 10
+                    bdf_file.write(hdr.tobytes().decode('ascii'))
+                    nlines = 1
+                    if k > 2:
+                        rem_nodes = nodes[2:]
+                        n_rem = len(rem_nodes)
+                        n_full = n_rem // 4
+                        if n_full > 0:
+                            if cont_buf is None or cont_buf.shape[0] < min(n_full, chunk):
+                                cont_buf = np.full((min(n_full, chunk), 73), 32, dtype=np.uint8)
+                                cont_buf[:, 0] = 42
+                                cont_buf[:, 72] = 10
+                            for j0 in range(0, n_full, chunk):
+                                j1 = min(j0 + chunk, n_full)
+                                m = j1 - j0
+                                cb = cont_buf[:m]
+                                cb[:, 8:72] = array_int_16_ascii(
+                                    rem_nodes[j0 * 4:j1 * 4]
+                                ).reshape(m, 64)
+                                bdf_file.write(cb.tobytes().decode('ascii'))
+                            nlines += n_full
+                        tail = n_rem - n_full * 4
+                        if tail > 0:
+                            tb = np.full(8 + 16 * tail + 1, 32, dtype=np.uint8)
+                            tb[0] = 42
+                            tb[8:8 + 16 * tail] = array_int_16_ascii(rem_nodes[n_full * 4:]).ravel()
+                            tb[-1] = 10
+                            bdf_file.write(tb.tobytes().decode('ascii'))
+                            nlines += 1
+                    if nlines % 2 == 1:
+                        bdf_file.write('*\n')
+                return
 
         spc_str = array_str(self.spc_id, size=size)
         node_str = array_str(self.node_id, size=size)
@@ -485,7 +662,10 @@ class SPC1(VectorizedBaseCard):
         return
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        model = self.model
+        nid = model.grid.node_id
+        if model.is_thermal and model.spoint.n:
+            nid = np.union1d(nid, model.spoint.spoint_id)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)
@@ -642,7 +822,186 @@ class MPC(VectorizedBaseCard):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.mpc_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        if self.nnode.min() > 0 and not bool(np.any(np.isnan(self.coefficients))):
+            k0 = int(self.nnode[0])
+            is_uniform = bool(np.all(self.nnode == k0))
+            if size == 8:
+                if is_uniform:
+                    n_pairs = k0 // 2
+                    has_odd = (k0 % 2 == 1)
+                    width = n_pairs * 65 + (41 if has_odd else 0)
+                    chunk = max(1, 65_536 // max(1, k0))
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:3] = np.frombuffer(b'MPC', dtype=np.uint8)
+                    for p in range(n_pairs):
+                        line_buf[:, p * 65 + 64] = 10
+                    if has_odd:
+                        line_buf[:, width - 1] = 10
+                    nodes_2d = self.node_id.reshape(n, k0)
+                    comps_2d = self.components.reshape(n, k0)
+                    coeffs_2d = self.coefficients.reshape(n, k0)
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.mpc_id[i0:i1])
+                        na = array_int_8_ascii(nodes_2d[i0:i1].ravel()).reshape(m, k0, 8)
+                        ca = array_int_8_ascii(comps_2d[i0:i1].ravel(), default=0).reshape(m, k0, 8)
+                        fa = array_float_8_ascii(coeffs_2d[i0:i1].ravel()).reshape(m, k0, 8)
+                        for p in range(n_pairs):
+                            off = p * 65
+                            t0 = 2 * p
+                            t1 = t0 + 1
+                            lb[:, off + 16:off + 24] = na[:, t0, :]
+                            lb[:, off + 24:off + 32] = ca[:, t0, :]
+                            lb[:, off + 32:off + 40] = fa[:, t0, :]
+                            lb[:, off + 40:off + 48] = na[:, t1, :]
+                            lb[:, off + 48:off + 56] = ca[:, t1, :]
+                            lb[:, off + 56:off + 64] = fa[:, t1, :]
+                        if has_odd:
+                            off = n_pairs * 65
+                            t = k0 - 1
+                            lb[:, off + 16:off + 24] = na[:, t, :]
+                            lb[:, off + 24:off + 32] = ca[:, t, :]
+                            lb[:, off + 32:off + 40] = fa[:, t, :]
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+
+                # General mixed-length MPC cards (size=8)
+                mpc_a = array_int_8_ascii(self.mpc_id)
+                node_a = array_int_8_ascii(self.node_id)
+                comp_a = array_int_8_ascii(self.components, default=0)
+                coeff_a = array_float_8_ascii(self.coefficients)
+                for icard, (idim0, idim1) in enumerate(self.idim):
+                    k = idim1 - idim0
+                    n_pairs = k // 2
+                    has_odd = (k % 2 == 1)
+                    na = node_a[idim0:idim1]
+                    ca = comp_a[idim0:idim1]
+                    fa = coeff_a[idim0:idim1]
+                    if n_pairs > 0:
+                        pb = np.full((n_pairs, 65), 32, dtype=np.uint8)
+                        pb[0, 0:3] = np.frombuffer(b'MPC', dtype=np.uint8)
+                        pb[0, 8:16] = mpc_a[icard]
+                        pb[:, 16:24] = na[0:2 * n_pairs:2]
+                        pb[:, 24:32] = ca[0:2 * n_pairs:2]
+                        pb[:, 32:40] = fa[0:2 * n_pairs:2]
+                        pb[:, 40:48] = na[1:2 * n_pairs:2]
+                        pb[:, 48:56] = ca[1:2 * n_pairs:2]
+                        pb[:, 56:64] = fa[1:2 * n_pairs:2]
+                        pb[:, 64] = 10
+                        bdf_file.write(pb.tobytes().decode('ascii'))
+                    if has_odd:
+                        tb = np.full(41, 32, dtype=np.uint8)
+                        if n_pairs == 0:
+                            tb[0:3] = np.frombuffer(b'MPC', dtype=np.uint8)
+                            tb[8:16] = mpc_a[icard]
+                        tb[16:24] = na[-1]
+                        tb[24:32] = ca[-1]
+                        tb[32:40] = fa[-1]
+                        tb[40] = 10
+                        bdf_file.write(tb.tobytes().decode('ascii'))
+                return
+            else:
+                if is_uniform:
+                    n_pairs = k0 // 2
+                    has_odd = (k0 % 2 == 1)
+                    # Each pair is 73 + 57 = 130 bytes; odd trailing term is 73 + 2 ('*\n') = 75 bytes
+                    width = n_pairs * 130 + (75 if has_odd else 0)
+                    chunk = max(1, 65_536 // max(1, k0))
+                    line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                    line_buf[:, 0:4] = np.frombuffer(b'MPC*', dtype=np.uint8)
+                    for p in range(n_pairs):
+                        off = p * 130
+                        if p > 0:
+                            line_buf[:, off] = 42
+                        line_buf[:, off + 72] = 10
+                        line_buf[:, off + 73] = 42
+                        line_buf[:, off + 129] = 10
+                    if has_odd:
+                        off = n_pairs * 130
+                        if n_pairs > 0:
+                            line_buf[:, off] = 42
+                        line_buf[:, off + 72] = 10
+                        line_buf[:, off + 73] = 42
+                        line_buf[:, off + 74] = 10
+                    nodes_2d = self.node_id.reshape(n, k0)
+                    comps_2d = self.components.reshape(n, k0)
+                    coeffs_2d = self.coefficients.reshape(n, k0)
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.mpc_id[i0:i1])
+                        na = array_int_16_ascii(nodes_2d[i0:i1].ravel()).reshape(m, k0, 16)
+                        ca = array_int_16_ascii(comps_2d[i0:i1].ravel(), default=0).reshape(m, k0, 16)
+                        fa = array_float_16_ascii(coeffs_2d[i0:i1].ravel(), is_double=is_double).reshape(m, k0, 16)
+                        for p in range(n_pairs):
+                            off = p * 130
+                            t0 = 2 * p
+                            t1 = t0 + 1
+                            lb[:, off + 24:off + 40] = na[:, t0, :]
+                            lb[:, off + 40:off + 56] = ca[:, t0, :]
+                            lb[:, off + 56:off + 72] = fa[:, t0, :]
+                            lb[:, off + 81:off + 97] = na[:, t1, :]
+                            lb[:, off + 97:off + 113] = ca[:, t1, :]
+                            lb[:, off + 113:off + 129] = fa[:, t1, :]
+                        if has_odd:
+                            off = n_pairs * 130
+                            t = k0 - 1
+                            lb[:, off + 24:off + 40] = na[:, t, :]
+                            lb[:, off + 40:off + 56] = ca[:, t, :]
+                            lb[:, off + 56:off + 72] = fa[:, t, :]
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+
+                # General mixed-length MPC cards (size=16)
+                mpc_a = array_int_16_ascii(self.mpc_id)
+                node_a = array_int_16_ascii(self.node_id)
+                comp_a = array_int_16_ascii(self.components, default=0)
+                coeff_a = array_float_16_ascii(self.coefficients, is_double=is_double)
+                for icard, (idim0, idim1) in enumerate(self.idim):
+                    k = idim1 - idim0
+                    n_pairs = k // 2
+                    has_odd = (k % 2 == 1)
+                    na = node_a[idim0:idim1]
+                    ca = comp_a[idim0:idim1]
+                    fa = coeff_a[idim0:idim1]
+                    if n_pairs > 0:
+                        pb = np.full((n_pairs, 130), 32, dtype=np.uint8)
+                        pb[:, 0] = 42
+                        pb[0, 0:4] = np.frombuffer(b'MPC*', dtype=np.uint8)
+                        pb[0, 8:24] = mpc_a[icard]
+                        pb[:, 24:40] = na[0:2 * n_pairs:2]
+                        pb[:, 40:56] = ca[0:2 * n_pairs:2]
+                        pb[:, 56:72] = fa[0:2 * n_pairs:2]
+                        pb[:, 72] = 10
+                        pb[:, 73] = 42
+                        pb[:, 81:97] = na[1:2 * n_pairs:2]
+                        pb[:, 97:113] = ca[1:2 * n_pairs:2]
+                        pb[:, 113:129] = fa[1:2 * n_pairs:2]
+                        pb[:, 129] = 10
+                        bdf_file.write(pb.tobytes().decode('ascii'))
+                    if has_odd:
+                        tb = np.full(75, 32, dtype=np.uint8)
+                        if n_pairs == 0:
+                            tb[0:4] = np.frombuffer(b'MPC*', dtype=np.uint8)
+                            tb[8:24] = mpc_a[icard]
+                        else:
+                            tb[0] = 42
+                        tb[24:40] = na[-1]
+                        tb[40:56] = ca[-1]
+                        tb[56:72] = fa[-1]
+                        tb[72] = 10
+                        tb[73] = 42
+                        tb[74] = 10
+                        bdf_file.write(tb.tobytes().decode('ascii'))
+                return
 
         mpc_str = array_str(self.mpc_id, size=size)
         node_str = array_str(self.node_id, size=size)
@@ -823,7 +1182,11 @@ class SPCADD(ADD):
         return remove_unused_duplicate(self, spc_ids, self.spc_id, 'spc_id')
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
+        spc_cards = [card for card in self.model.spc_cards if card is not self]
+        spc_id = stack_ids(spc_cards, 'id')
+        geom_check(self,
+                   missing,
+                   spc=(spc_id, self.spc_ids))
 
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool = False,
@@ -1089,9 +1452,11 @@ class CommonSet(VectorizedBaseCard):
             #nnodes = len(nidi)
             node_id_list.extend(nidi)
             component_list.extend(componenti)
-            #if commenti:
-                #comment[i] = commenti
-                #comment[nidi] = commenti
+            if commenti and componenti:
+                key = int(componenti[0])
+                old = comment.get(key, '')
+                if commenti not in old:
+                    comment[key] = old + commenti
         node_id = np.array(node_id_list, dtype=idtype)
         component = np.array(component_list, dtype=idtype)
         self._save(node_id, component, ifile=ifile, comment=comment)

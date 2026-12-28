@@ -11,10 +11,95 @@ from pyNastran.f06.f06_formatting import (
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype, get_sort_element_sizes, set_as_sort1
 from pyNastran.op2.result_objects.element_table_object import RealElementTableArray
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    slice_eids_by_index,)
+    slice_eids_by_index, set_static_case, set_transient_case)
+from pyNastran.op2.op2_interface.sort_bits import SortBits
 from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
 from pyNastran.op2.tables.oef_forces.oef_force_objects import (
-    ForceObject, write_op2_rows, strings_as_fdtype)
+    ForceObject, write_op2_rows, strings_as_fdtype, oef_data_code)
+
+
+# element_name -> (element_type, default 8-char OP2 EL-TYPE string, num_wide)
+_THERMAL_1D_ELEMENT_MAP: dict[str, tuple[int, str, int]] = {
+    'CROD': (1, 'ROD', 9),
+    'CBEAM': (2, 'BEAM', 9),
+    'CTUBE': (3, 'TUBE', 9),
+    'CONROD': (10, 'CONROD', 9),
+    'CBAR': (34, 'BAR', 9),
+    'CBAR-34': (34, 'BAR', 9),
+    'CBEND': (69, 'BEND', 9),
+}
+_THERMAL_2D_3D_ELEMENT_MAP: dict[str, tuple[int, str, int]] = {
+    'CQUAD4': (33, 'QUAD4', 9),
+    'CTRIAX6': (53, 'TRIAX6', 9),
+    'CQUAD8': (64, 'QUAD8', 9),
+    'CTRIA3': (74, 'TRIA3', 9),
+    'CTRIA6': (75, 'TRIA6', 9),
+    'CTETRA': (39, 'TETRA', 10),
+    'CHEXA': (67, 'HEXA', 10),
+    'CPENTA': (68, 'PENTA', 10),
+    'CPYRAM': (255, 'PYRAM', 10),
+}
+_THERMAL_CHBDY_ELEMENT_MAP: dict[str, tuple[int, str, int]] = {
+    'CHBDYE': (107, '', 8),
+    'CHBDYG': (108, '', 8),
+    'CHBDYP': (109, '', 8),
+}
+
+
+def _set_thermal_data_code(table_name: str, element_name: str,
+                           element_map: dict[str, tuple[int, str, int]],
+                           is_sort1: bool, is_random: bool, is_msc: bool,
+                           random_code: int, title: str, subtitle: str,
+                           label: str) -> tuple[dict, str]:
+    if element_name not in element_map:
+        raise ValueError(f'element_name={element_name!r} not in {sorted(element_map)}')
+    element_type, default_etype_str, num_wide = element_map[element_name]
+    data_code = oef_data_code(
+        table_name,
+        is_sort1=is_sort1, is_random=is_random,
+        random_code=random_code,
+        title=title, subtitle=subtitle, label=label,
+        is_msc=is_msc)
+    data_code['thermal'] = 1
+    data_code['sort_code'] = 0 if is_sort1 else 2
+    data_code['sort_bits'] = SortBits.add_from_sort_code(
+        data_code['sort_code'], is_table_1=is_sort1)
+    data_code['loadIDs'] = [1]
+    data_code['data_names'] = []
+    data_code['element_name'] = element_name
+    data_code['element_type'] = element_type
+    data_code['num_wide'] = num_wide
+    return data_code, default_etype_str
+
+
+def _set_thermal_element_case(cls, data_code: dict, is_sort1: bool, isubcase: int,
+                              element: np.ndarray, data: np.ndarray,
+                              element_data_type: Optional[np.ndarray],
+                              default_etype_str: str,
+                              etype_attr: str,
+                              times: np.ndarray):
+    element = np.asarray(element)
+    data = np.asarray(data)
+    assert element.ndim == 1, element.shape
+    ntimes, nelements = data.shape[:2]
+    assert len(element) == nelements, (len(element), data.shape)
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.element = element
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.nelements = nelements
+    obj.ntotal = nelements
+    obj._times = np.asarray(times)
+    if element_data_type is None:
+        etypes = np.full(nelements, default_etype_str, dtype='|U8')
+    else:
+        etypes = np.asarray(element_data_type, dtype='|U8')
+        assert etypes.shape == (nelements,), etypes.shape
+    setattr(obj, etype_attr, etypes)
+    if not is_sort1:
+        set_as_sort1(obj)
+    return obj
 
 
 def _write_thermal_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
@@ -75,8 +160,41 @@ class Real1DHeatFluxArray(BaseElement):
         self.itotal = 0
         self.ielement = 0
 
-        if not is_sort1:
-            raise NotImplementedError('SORT2')
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element, data, isubcase: int,
+                        element_data_type=None,
+                        is_sort1: bool=True, is_random: bool=False,
+                        is_msc: bool=True, random_code: int=0,
+                        title: str='', subtitle: str='', label: str=''):
+        data_code, default_etype = _set_thermal_data_code(
+            table_name, element_name, _THERMAL_1D_ELEMENT_MAP,
+            is_sort1, is_random, is_msc, random_code, title, subtitle, label)
+        return set_static_case(
+            cls, is_sort1, isubcase, data_code, _set_thermal_element_case,
+            (element, data, element_data_type, default_etype, 'element_data_type'))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element, data, isubcase: int, times,
+                           element_data_type=None,
+                           is_sort1: bool=True, is_random: bool=False,
+                           is_msc: bool=True, random_code: int=0,
+                           title: str='', subtitle: str='', label: str=''):
+        times = np.asarray(times)
+        data_code, default_etype = _set_thermal_data_code(
+            table_name, element_name, _THERMAL_1D_ELEMENT_MAP,
+            is_sort1, is_random, is_msc, random_code, title, subtitle, label)
+        data_code['nonlinear_factor'] = times[0]
+        data_code['analysis_method'] = 'time'
+        return set_transient_case(
+            cls, is_sort1, isubcase, data_code, _set_thermal_element_case,
+            (element, data, element_data_type, default_etype, 'element_data_type'),
+            times)
+
+    @property
+    def nnodes_per_element(self) -> int:
+        return 1
 
     def finalize(self) -> None:
         """it's required that the object be in SORT1"""
@@ -125,8 +243,11 @@ class Real1DHeatFluxArray(BaseElement):
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
+
+        ntimes, nelements, ntotal = get_sort_element_sizes(self, debug=False)
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = ntotal
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
@@ -135,7 +256,7 @@ class Real1DHeatFluxArray(BaseElement):
         self.element_data_type = np.empty(self.nelements, dtype='|U8')
 
         #[xgrad, ygrad, zgrad, xflux, yflux, zflux]
-        self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype=fdtype)
+        self.data = np.zeros((self.ntimes, self.nelements, 6), dtype=fdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -224,9 +345,24 @@ class Real1DHeatFluxArray(BaseElement):
         assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
         self._times[self.itime] = dt
         self.element[self.ielement] = eid
+        if isinstance(etype, bytes):
+            etype = etype.decode('latin1').strip()
         self.element_data_type[self.ielement] = etype
         self.data[self.itime, self.ielement, :] = [xgrad, ygrad, zgrad, xflux, yflux, zflux]
         self.ielement += 1
+
+    def add_sort2(self, dt, eid, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime, ielement = self.itotal, self.itime
+        self._times[itime] = dt
+        self.element[ielement] = eid
+        if isinstance(etype, bytes):
+            etype = etype.decode('latin1').strip()
+        self.element_data_type[ielement] = etype
+        self.data[itime, ielement, :] = [xgrad, ygrad, zgrad, xflux, yflux, zflux]
+        self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
@@ -311,6 +447,38 @@ class Real1DHeatFluxArray(BaseElement):
 class RealHeatFlux_2D_3DArray(RealElementTableArray):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealElementTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
+
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element, data, isubcase: int,
+                        element_data_type=None,
+                        is_sort1: bool=True, is_random: bool=False,
+                        is_msc: bool=True, random_code: int=0,
+                        title: str='', subtitle: str='', label: str=''):
+        data_code, default_etype = _set_thermal_data_code(
+            table_name, element_name, _THERMAL_2D_3D_ELEMENT_MAP,
+            is_sort1, is_random, is_msc, random_code, title, subtitle, label)
+        return set_static_case(
+            cls, is_sort1, isubcase, data_code, _set_thermal_element_case,
+            (element, data, element_data_type, default_etype, 'element_data_type'))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element, data, isubcase: int, times,
+                           element_data_type=None,
+                           is_sort1: bool=True, is_random: bool=False,
+                           is_msc: bool=True, random_code: int=0,
+                           title: str='', subtitle: str='', label: str=''):
+        times = np.asarray(times)
+        data_code, default_etype = _set_thermal_data_code(
+            table_name, element_name, _THERMAL_2D_3D_ELEMENT_MAP,
+            is_sort1, is_random, is_msc, random_code, title, subtitle, label)
+        data_code['nonlinear_factor'] = times[0]
+        data_code['analysis_method'] = 'time'
+        return set_transient_case(
+            cls, is_sort1, isubcase, data_code, _set_thermal_element_case,
+            (element, data, element_data_type, default_etype, 'element_data_type'),
+            times)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -632,6 +800,38 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
         self.nelements = 0  # result specific
         self.ielement = 0
         self.itotal = 0
+
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element, data, isubcase: int,
+                        element_data_type=None,
+                        is_sort1: bool=True, is_random: bool=False,
+                        is_msc: bool=True, random_code: int=0,
+                        title: str='', subtitle: str='', label: str=''):
+        data_code, default_etype = _set_thermal_data_code(
+            table_name, element_name, _THERMAL_CHBDY_ELEMENT_MAP,
+            is_sort1, is_random, is_msc, random_code, title, subtitle, label)
+        return set_static_case(
+            cls, is_sort1, isubcase, data_code, _set_thermal_element_case,
+            (element, data, element_data_type, default_etype, 'element_type'))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element, data, isubcase: int, times,
+                           element_data_type=None,
+                           is_sort1: bool=True, is_random: bool=False,
+                           is_msc: bool=True, random_code: int=0,
+                           title: str='', subtitle: str='', label: str=''):
+        times = np.asarray(times)
+        data_code, default_etype = _set_thermal_data_code(
+            table_name, element_name, _THERMAL_CHBDY_ELEMENT_MAP,
+            is_sort1, is_random, is_msc, random_code, title, subtitle, label)
+        data_code['nonlinear_factor'] = times[0]
+        data_code['analysis_method'] = 'time'
+        return set_transient_case(
+            cls, is_sort1, isubcase, data_code, _set_thermal_element_case,
+            (element, data, element_data_type, default_etype, 'element_type'),
+            times)
 
     def finalize(self) -> None:
         """it's required that the object be in SORT1"""

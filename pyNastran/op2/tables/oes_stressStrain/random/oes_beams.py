@@ -85,8 +85,18 @@ class RandomBeamArray(RandomSort2Mixin, OES_Object):
         nnodes_per_element = 10
 
         self.nnodes = nnodes_per_element
-        self.nelements //= self.ntimes
-        self.ntotal = self.nelements  #* 2  # for A/B
+        if self.is_sort1:
+            self.nelements //= self.ntimes
+            self.ntotal = self.nelements  #* 2  # for A/B
+            ntimes = self.ntimes
+            ntotal = self.ntotal
+        else:
+            ntimes = self.ntotal // 11
+            nelements = self.ntimes
+            ntotal = nelements * 11
+            self.ntimes = ntimes
+            self.nelements = nelements
+            self.ntotal = ntotal
         #self.nelements //= nnodes_per_element
         self.itime = 0
         self.ielement = 0
@@ -98,13 +108,6 @@ class RandomBeamArray(RandomSort2Mixin, OES_Object):
             #self.element_name, self.element_type, nnodes_per_element, self.ntimes,
             #self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
-
-        if self.is_sort1:
-            ntimes = self.ntimes
-            ntotal = self.ntotal
-        else:
-            ntimes = self.ntotal
-            ntotal = self.ntimes
 
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element_node = np.zeros((ntotal, 2), dtype=idtype)
@@ -221,8 +224,9 @@ class RandomBeamArray(RandomSort2Mixin, OES_Object):
     def add_eid_sort2(self, dt, eid, grid, sd, sxc, sxd, sxe, sxf):
         assert isinstance(eid, integer_types), eid
         assert eid >= 0, eid
-        itotal = self.itime
-        itime = self.itotal
+        itime = self.itotal // 11
+        istation = self.itotal % 11
+        itotal = self.itime * 11 + istation
         self._times[itime] = dt
         self.element_node[itotal] = [eid, grid]
         self.xxb[itotal] = sd
@@ -234,8 +238,9 @@ class RandomBeamArray(RandomSort2Mixin, OES_Object):
         """unvectorized method for adding SORT2 transient data"""
         assert self.is_sort2, self
         assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
-        itotal = self.itime
-        itime = self.itotal
+        itime = self.itotal // 11
+        istation = self.itotal % 11
+        itotal = self.itime * 11 + istation
         self.element_node[itotal, :] = [eid, grid]
         self.xxb[itotal] = sd
         self.data[itime, itotal, :] = [sxc, sxd, sxe, sxf]

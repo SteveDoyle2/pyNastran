@@ -77,7 +77,7 @@ def oef_shells_composite(op2: OP2,
             ##op2.binary_debug.write('  #                                fd2, sx2, sy2, txy2, angle2, major2, minor2, vm2,)]\n')
             ##op2.binary_debug.write('  #nodeji = [eid, ilayer, o1, o2, t12, t1z, t2z, angle, major, minor, ovm)]\n')
             #op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
-        if op2.use_vector and is_vectorized and op2.sort_method == 1 and op2.size == 4:
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
             n = nelements * ntotal
             ielement = obj.ielement
             ielement2 = ielement + nelements
@@ -94,11 +94,37 @@ def oef_shells_composite(op2: OP2,
                 assert eids.min() > 0, eids.min()
                 obj.element_layer[ielement:ielement2, 0] = eids
                 obj.element_layer[ielement:ielement2, 1] = ints[:, 3]
-                raw = np.frombuffer(
-                    data,
-                    dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S24')]),
-                )
-                obj.failure_theory[ielement:ielement2] = np.char.rstrip(raw['ft'].astype('U8'))
+                if op2.size == 4:
+                    raw = np.frombuffer(
+                        data,
+                        dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S24')]),
+                    )
+                    obj.failure_theory[ielement:ielement2] = np.char.strip(raw['ft'].astype('U8'))
+                elif getattr(op2, 'is_interlaced', True):
+                    # 64-bit NX OP2: words 1-2 are 16-byte interlaced CHAR8
+                    # (matching reshape_bytes_block_strip(..., size=8))
+                    raw = np.frombuffer(
+                        data,
+                        dtype=np.dtype([
+                            ('pad0', 'S8'),
+                            ('ft1', 'S4'), ('pad_ft1', 'S4'),
+                            ('ft2', 'S4'), ('pad_ft2', 'S4'),
+                            ('pad1', 'S48'),
+                        ]),
+                    )
+                    ft = np.char.add(raw['ft1'].astype('U4'), raw['ft2'].astype('U4'))
+                    obj.failure_theory[ielement:ielement2] = np.char.strip(ft)
+                else:
+                    # 64-bit MSC OP2: words 1-2 are non-interlaced CHAR8 + 8-byte pad
+                    raw = np.frombuffer(
+                        data,
+                        dtype=np.dtype([
+                            ('pad0', 'S8'),
+                            ('ft', 'S8'), ('pad_ft', 'S8'),
+                            ('pad1', 'S48'),
+                        ]),
+                    )
+                    obj.failure_theory[ielement:ielement2] = np.char.strip(raw['ft'].astype('U8'))
             max_val = floats[:, 7].copy()
             max_val[ints[:, 7] == -1] = np.nan
             obj.data[obj.itime, ielement:ielement2, 0] = floats[:, 4]

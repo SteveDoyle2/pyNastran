@@ -354,6 +354,27 @@ def oes_csolid(oes: OES,
             obj.data[obj.itime, itotal:itotal2, :] = floats1.copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nnodes_expected
+            row1 = row0 + nnodes_expected
+            set_sort2_times(op2, obj, data, nelements, numwide_random, itime0, itime1)
+            if itime0 == 0:
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random)
+                cid = ints1[0, 1]
+                nids = ints1[0, 4:].reshape(nnodes_expected, 7)[:, 0]
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+                obj.element_cid[ielem, 0] = dt
+                obj.element_cid[ielem, 1] = cid
+
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, numwide_random)[:, 4:].reshape(nelements, nnodes_expected, 7)[:, :, 1:]
+            obj.data[itime0:itime1, row0:row1, :] = floats1.copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector and obj.itime == 0:  # pragma: no cover
                 log.debug(f'vectorize CSolid random SORT{op2.sort_method}')
@@ -599,12 +620,13 @@ def oes_csolid(oes: OES,
             return ndata, None, None
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized:  # pragma: no cover
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:  # pragma: no cover
             is_finished = True
             n = nelements * 4 * op2.num_wide * op2.factor
-            itotal = obj.ielement
-            itotali = obj.itotal + nelements
-            itotal2 = obj.itotal + nelements * nnodes_expected
+            ielement = obj.ielement
+            ielement2 = ielement + nelements
+            itotal = obj.itotal
+            itotal2 = itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
                 # (eid_device, cid, abcd, nnodes)
@@ -634,8 +656,8 @@ def oes_csolid(oes: OES,
                     msg += 'grid_device.shape=%s; size=%s\n' % (str(grid_device.shape), grid_device.size)
                     # msg += 'nids=%s' % nids
                     raise ValueError(msg)
-                obj.element_cid[itotal:itotali, 0] = eids
-                obj.element_cid[itotal:itotali, 1] = cids
+                obj.element_cid[ielement:ielement2, 0] = eids
+                obj.element_cid[ielement:ielement2, 1] = cids
 
             floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_random3)[:, 4:]
 
@@ -645,7 +667,7 @@ def oes_csolid(oes: OES,
 
             obj.data[obj.itime, itotal:itotal2, :] = floats1
             obj.itotal = itotal2
-            obj.ielement = itotali
+            obj.ielement = ielement2
         else:
             if is_vectorized and op2.use_vector and obj.itime == 0:  # pragma: no cover
                 log.debug(f'vectorize CSolid random SORT{op2.sort_method}')

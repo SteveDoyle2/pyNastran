@@ -91,6 +91,8 @@ def oef_cbush(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
             # [fx, fy, fz, mx, my, mz]
             obj.data[obj.itime, istart:iend, :] = results[:, 1:].copy()
+            obj.itotal = iend
+            obj.ielement = iend
         elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
             n = nelements * ntotal
             ielem = obj.itime

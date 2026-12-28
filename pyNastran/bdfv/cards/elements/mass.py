@@ -16,6 +16,8 @@ from pyNastran.bdfv.cards.base_card import (
     Element, parse_check, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii,
     get_print_card_size)
 #from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 if TYPE_CHECKING:  # pragma: no cover
@@ -342,6 +344,61 @@ class CONM1(Element):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+
+        if not np.any(np.isnan(self._mass)):
+            chunk = 65_536
+            tril_r, tril_c = np.tril_indices(6)
+            if size == 8:
+                # Line 1 (73): 'CONM1   '(8) + eid(8) + nid(8) + cid(8) + m[0..4](40) + '\n'(1)
+                # Line 2 (73): '        '(8) + m[5..12](64) + '\n'(1)
+                # Line 3 (73): '        '(8) + m[13..20](64) + '\n'(1)
+                line_buf = np.full((min(n, chunk), 219), 32, dtype=np.uint8)
+                line_buf[:, 0:5] = np.frombuffer(b'CONM1', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 145] = 10
+                line_buf[:, 218] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+                    lb[:, 24:32] = array_int_8_ascii(self.coord_id[i0:i1], default=0)
+                    m21 = self._mass[i0:i1, tril_r, tril_c]
+                    m_ascii = array_float_8_ascii(m21)  # (m, 21, 8)
+                    lb[:, 32:72] = m_ascii[:, 0:5, :].reshape(m, 40)
+                    lb[:, 81:145] = m_ascii[:, 5:13, :].reshape(m, 64)
+                    lb[:, 154:218] = m_ascii[:, 13:21, :].reshape(m, 64)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
+            else:
+                # 6 lines of 73 bytes = 438 bytes (even number of lines)
+                line_buf = np.full((min(n, chunk), 438), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'CONM1*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                for ln in range(1, 6):
+                    line_buf[:, ln * 73] = 42
+                    line_buf[:, (ln + 1) * 73 - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                    lb[:, 40:56] = array_int_16_ascii(self.coord_id[i0:i1], default=0)
+                    m21 = self._mass[i0:i1, tril_r, tril_c]
+                    m_ascii = array_float_16_ascii(m21, is_double=is_double)  # (m, 21, 16)
+                    lb[:, 56:72] = m_ascii[:, 0, :]
+                    lb[:, 81:145] = m_ascii[:, 1:5, :].reshape(m, 64)
+                    lb[:, 154:218] = m_ascii[:, 5:9, :].reshape(m, 64)
+                    lb[:, 227:291] = m_ascii[:, 9:13, :].reshape(m, 64)
+                    lb[:, 300:364] = m_ascii[:, 13:17, :].reshape(m, 64)
+                    lb[:, 373:437] = m_ascii[:, 17:21, :].reshape(m, 64)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
 
         element_ids = array_str(self.element_id, size=size)
         node_ids = array_str(self.node_id, size=size)
@@ -541,43 +598,146 @@ class CONM2(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
-        if self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
-            return
-
-        is_xyz = self.xyz_offset.max() != 0. or self.xyz_offset.min() != 0.
-        is_inertia = self.inertia.max() != 0. or self.inertia.min() != 0.
-
-        if is_inertia:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
-            return
-
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8).tolist()
-        nids = np.char.rjust(array_str(self.node_id, size=8), 8).tolist()
-        cids = np.char.rjust(array_str(self.coord_id, size=8), 8).tolist()
-        masses = np.char.rjust(array_float(self._mass, size=8, is_double=False), 8).tolist()
-
-        if is_xyz:
-            xyz_str = np.char.rjust(array_float(self.xyz_offset, size=8, is_double=False), 8)
-            x1s = xyz_str[:, 0].tolist()
-            x2s = xyz_str[:, 1].tolist()
-            x3s = xyz_str[:, 2].tolist()
-            lines = [f'CONM2   {eid}{nid}{cid}{m}{x1}{x2}{x3}\n'
-                     for eid, nid, cid, m, x1, x2, x3
-                     in zip(eids, nids, cids, masses, x1s, x2s, x3s)]
-        else:
-            lines = [f'CONM2   {eid}{nid}{cid}{m}\n'
-                     for eid, nid, cid, m in zip(eids, nids, cids, masses)]
-        bdf_file.write(''.join(lines))
+        self.write_file(bdf_file, size=8, write_card_header=write_card_header)
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
 
-        is_xyz = self.xyz_offset.max() != 0. or self.xyz_offset.min() != 0.
-        is_inertia = self.inertia.max() != 0. or self.inertia.min() != 0.
+        is_xyz = bool(self.xyz_offset.max() != 0. or self.xyz_offset.min() != 0.)
+        is_inertia = bool(self.inertia.max() != 0. or self.inertia.min() != 0.)
+        has_nan = bool(
+            np.any(np.isnan(self._mass)) or
+            (is_xyz and np.any(np.isnan(self.xyz_offset))) or
+            (is_inertia and np.any(np.isnan(self.inertia)))
+        )
+
+        if not has_nan:
+            chunk = 65_536
+            if size == 8:
+                if is_inertia:
+                    # Line 1 (65): 'CONM2   '(8) + eid(8) + nid(8) + cid(8) + mass(8) + x1..x3(24) + '\n'(1)
+                    # Line 2 (57): '        '(8) + I11..I33(48) + '\n'(1) -> total 122
+                    line_buf = np.full((min(n, chunk), 122), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CONM2', dtype=np.uint8)
+                    line_buf[:, 64] = 10
+                    line_buf[:, 121] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+                        lb[:, 24:32] = array_int_8_ascii(self.coord_id[i0:i1])
+                        lb[:, 32:40] = array_float_8_ascii(self._mass[i0:i1])
+                        lb[:, 40:64] = array_float_8_ascii(self.xyz_offset[i0:i1]).reshape(m, 24)
+                        lb[:, 73:121] = array_float_8_ascii(self.inertia[i0:i1]).reshape(m, 48)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                elif is_xyz:
+                    # Line 1 (65): 'CONM2   '(8) + eid(8) + nid(8) + cid(8) + mass(8) + x1..x3(24) + '\n'(1)
+                    line_buf = np.full((min(n, chunk), 65), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CONM2', dtype=np.uint8)
+                    line_buf[:, 64] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+                        lb[:, 24:32] = array_int_8_ascii(self.coord_id[i0:i1])
+                        lb[:, 32:40] = array_float_8_ascii(self._mass[i0:i1])
+                        lb[:, 40:64] = array_float_8_ascii(self.xyz_offset[i0:i1]).reshape(m, 24)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                else:
+                    # Line 1 (41): 'CONM2   '(8) + eid(8) + nid(8) + cid(8) + mass(8) + '\n'(1)
+                    line_buf = np.full((min(n, chunk), 41), 32, dtype=np.uint8)
+                    line_buf[:, 0:5] = np.frombuffer(b'CONM2', dtype=np.uint8)
+                    line_buf[:, 40] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                        lb[:, 16:24] = array_int_8_ascii(self.node_id[i0:i1])
+                        lb[:, 24:32] = array_int_8_ascii(self.coord_id[i0:i1])
+                        lb[:, 32:40] = array_float_8_ascii(self._mass[i0:i1])
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+            else:
+                if is_inertia:
+                    # Line 1 (73): 'CONM2*  '(8) + eid(16) + nid(16) + cid(16) + mass(16) + '\n'(1)
+                    # Line 2 (57): '*       '(8) + x1(16) + x2(16) + x3(16) + '\n'(1)
+                    # Line 3 (73): '*       '(8) + I11(16) + I21(16) + I22(16) + I31(16) + '\n'(1)
+                    # Line 4 (41): '*       '(8) + I32(16) + I33(16) + '\n'(1) -> total 244
+                    line_buf = np.full((min(n, chunk), 244), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CONM2*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 129] = 10
+                    line_buf[:, 130] = 42
+                    line_buf[:, 202] = 10
+                    line_buf[:, 203] = 42
+                    line_buf[:, 243] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                        lb[:, 40:56] = array_int_16_ascii(self.coord_id[i0:i1])
+                        lb[:, 56:72] = array_float_16_ascii(self._mass[i0:i1], is_double=is_double)
+                        lb[:, 81:129] = array_float_16_ascii(
+                            self.xyz_offset[i0:i1], is_double=is_double).reshape(m, 48)
+                        I_ascii = array_float_16_ascii(
+                            self.inertia[i0:i1], is_double=is_double)  # (m, 6, 16)
+                        lb[:, 138:202] = I_ascii[:, 0:4, :].reshape(m, 64)
+                        lb[:, 211:243] = I_ascii[:, 4:6, :].reshape(m, 32)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                elif is_xyz:
+                    # Line 1 (73) + Line 2 (57) = 130 bytes
+                    line_buf = np.full((min(n, chunk), 130), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CONM2*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 129] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                        lb[:, 40:56] = array_int_16_ascii(self.coord_id[i0:i1])
+                        lb[:, 56:72] = array_float_16_ascii(self._mass[i0:i1], is_double=is_double)
+                        lb[:, 81:129] = array_float_16_ascii(
+                            self.xyz_offset[i0:i1], is_double=is_double).reshape(m, 48)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+                else:
+                    # Line 1 (73) + Line 2 ('*\n', 2) = 75 bytes
+                    line_buf = np.full((min(n, chunk), 75), 32, dtype=np.uint8)
+                    line_buf[:, 0:6] = np.frombuffer(b'CONM2*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 74] = 10
+                    for i0 in range(0, n, chunk):
+                        i1 = min(i0 + chunk, n)
+                        m = i1 - i0
+                        lb = line_buf[:m]
+                        lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                        lb[:, 24:40] = array_int_16_ascii(self.node_id[i0:i1])
+                        lb[:, 40:56] = array_int_16_ascii(self.coord_id[i0:i1])
+                        lb[:, 56:72] = array_float_16_ascii(self._mass[i0:i1], is_double=is_double)
+                        bdf_file.write(lb.tobytes().decode('ascii'))
+                    return
+
         element_str = array_str(self.element_id, size=size)
         node_str = array_str(self.node_id, size=size)
         coord_str = array_str(self.coord_id, size=size)

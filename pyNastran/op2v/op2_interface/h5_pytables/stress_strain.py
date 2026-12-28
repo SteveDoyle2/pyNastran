@@ -1096,7 +1096,7 @@ def _beam_element(result_name: str,
     #DATA = DATA.reshape(nelements, nstations_per_element, nresults)
     mode, eigr, eigi, data_by_group = _get_data_by_group_fiber_element(
         basename, domains_df, index,
-        EID, element_nodes, DATA)
+        element_nodes, xxb, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
         for analysis_code, group in data_analysis.items():
@@ -1105,13 +1105,14 @@ def _beam_element(result_name: str,
             idomain = []
             nelement = []
             #ntimes = len(group)
-            for itime, (idomaini, elementi, element_nodei, datai) in group.items():
+            for itime, (idomaini, element_nodei, xxbi, datai) in group.items():
                 idomain.append(idomaini)
-                nelementi = len(elementi)
+                nelementi = len(element_nodei)
                 nelement.append(nelementi)
                 nstationsi = nstations_per_element * nelementi
                 datas.append(datai.reshape(nstationsi, nresults))
-            element_node = element_nodei[0, :, :]
+            element_node = element_nodei.reshape(nstationsi, 2)
+            xxb_case = xxbi.reshape(nstationsi)
 
             assert max(nelement) == min(nelement)
             (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
@@ -1120,12 +1121,12 @@ def _beam_element(result_name: str,
                 analysis_code, mode, eigr, eigi, idomain)
 
             data = np.stack(datas, axis=0)
-            nelements = len(elementi)
+            nelements = len(element_nodei)
             #assert data.shape == (ntimes, nelements, 9), data.shape
 
             if is_static:
                 disp = class_obj.add_static_case(
-                    table_name, element_name, element_node, xxb, data, isubcase,
+                    table_name, element_name, element_node, xxb_case, data, isubcase,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
             elif is_transient:
@@ -1134,7 +1135,7 @@ def _beam_element(result_name: str,
                     #model.log.warning(f'skipping {result_name} - add_transient_case')
                     #continue
                 disp = class_obj.add_transient_case(
-                    table_name, element_name, element_node, xxb, data, isubcase,
+                    table_name, element_name, element_node, xxb_case, data, isubcase,
                     times,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
@@ -1144,14 +1145,14 @@ def _beam_element(result_name: str,
                     #model.log.warning(f'skipping {result_name} - add_modal_case')
                     #continue
                 disp = class_obj.add_modal_case(
-                    table_name, element_name, element_node, xxb, data, isubcase,
+                    table_name, element_name, element_node, xxb_case, data, isubcase,
                     modes, eigenvalues, freqs,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
             elif is_post_buckling:
                 modes, eigrs, eigis = buckling_data
                 disp = class_obj.add_post_buckling_case(
-                    table_name, element_name, element_node, xxb, data, isubcase,
+                    table_name, element_name, element_node, xxb_case, data, isubcase,
                     modes, eigrs, eigis,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')

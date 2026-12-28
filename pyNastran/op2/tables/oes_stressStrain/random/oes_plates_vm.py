@@ -322,10 +322,17 @@ class RandomPlateVMArray(RandomSort2Mixin, OES_Object):
                   fd2, oxx2, oyy2, txy2, ovm2):
         """unvectorized method for adding SORT2 transient data"""
         assert self.is_sort2, self
-        #self.add_sort2(dt, eid, nid, fd1, oxx1, oyy1, txy1, fd2, oxx2, oyy2, txy2)
-        self.add_sort1(dt, eid, nid,
-                       fd1, oxx1, oyy1, txy1, ovm1,
-                       fd2, oxx2, oyy2, txy2, ovm2)
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime, ie_upper, ie_lower = self._get_sort2_itime_ilower_iupper_from_itotal()
+        self._times[itime] = dt
+        self.element_node[ie_upper, :] = [eid, nid]
+        self.element_node[ie_lower, :] = [eid, nid]
+        self.fiber_distance[ie_upper] = fd1
+        self.fiber_distance[ie_lower] = fd2
+        self.data[itime, ie_upper, :] = [oxx1, oyy1, txy1, ovm1]
+        self.data[itime, ie_lower, :] = [oxx2, oyy2, txy2, ovm2]
+        self.ielement += 1
+        self.itotal += 2
 
     #---------------------------------------------------------------------------
 

@@ -1,9 +1,13 @@
 import copy
 from itertools import cycle
 
+from struct import pack
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
+from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
@@ -91,10 +95,11 @@ class ComplexBendArray(OES_Object):
             #aaa
             self.ntimes = ntimes
             self.nelements = nelements
+        idtype, cfdtype = get_complex_times_dtype(self.size)
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         #self.ntotal = self.nelements * nnodes
 
-        self.element_node = np.zeros((ntotal, 2), dtype='int32')
+        self.element_node = np.zeros((ntotal, 2), dtype=idtype)
 
         # the number is messed up because of the offset for the element's properties
         #if not self.nelements * nnodes * 2 == self.ntotal:
@@ -104,7 +109,7 @@ class ComplexBendArray(OES_Object):
             #raise RuntimeError(msg)
 
         # [angle, sc, sd, se, sf]
-        self.data = np.full((ntimes, ntotal, 5), np.nan, ('complex128' if self.size == 8 else 'complex64'))
+        self.data = np.full((ntimes, ntotal, 5), np.nan, cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -180,7 +185,6 @@ class ComplexBendArray(OES_Object):
         inode = self.itotal % 2
         itime = self.itotal // 2
         itotal = self.itime * 2 + inode
-        print(self.class_name, dt, eid, itime, itotal, inode)
 
         self._times[itime] = dt
         self.data[itime, itotal] = [angle, sc, sd, se, sf]
@@ -289,6 +293,91 @@ class ComplexBendArray(OES_Object):
         else:
             raise NotImplementedError('ComplexBendArray-sort2')
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'<',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (CBEND-69; SORT1 & SORT2)
+
+        record = [eid_device] + 2 * [grid, angle, scr, sdr, ser, sfr, sci, sdi, sei, sfi]
+        (num_wide=21; see oes_cbend_complex_21)
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+
+        ntotal_nodes = self.element_node.shape[0]
+        assert ntotal_nodes % 2 == 0, ntotal_nodes
+        nelements = ntotal_nodes // 2
+        ntotali = self.num_wide
+        assert ntotali == 21, ntotali
+        ntotal = ntotali * nelements
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        element_ids = self.element_node[::2, 0]
+        nids_floats = view_ints_as_fdtype(
+            np.ascontiguousarray(self.element_node[:, 1]).reshape(nelements, 2),
+            fdtype, size)
+
+        if self.is_op2_sort2:
+            data_reshaped = self.data.reshape(self.ntimes, nelements, 2, 5)
+            per_end = np.empty((self.ntimes, nelements, 2, 10), dtype=fdtype)
+            per_end[:, :, :, 0] = nids_floats
+            per_end[:, :, :, 1] = data_reshaped[:, :, :, 0].real
+            per_end[:, :, :, 2:6] = data_reshaped[:, :, :, 1:5].real
+            per_end[:, :, :, 6:10] = data_reshaped[:, :, :, 1:5].imag
+            sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype)
+            sort2_data[:, :, 1:] = per_end.reshape(self.ntimes, nelements, 20)
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     element_ids, sort2_data, size=size)
+
+        if not self.is_sort1:
+            raise NotImplementedError('SORT2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        op2_ascii.write(f'nelements={nelements:d}\n')
+
+        eids_device = element_ids * 10 + self.device_code
+        data_out = np.empty((nelements, ntotali), dtype=fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
+        per_end = np.empty((nelements, 2, 10), dtype=fdtype)
+        per_end[:, :, 0] = nids_floats
+
+        for itime in range(self.ntimes):
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+            # record 4
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write('r4 [4, 0, 4]\n')
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+
+            datai = self.data[itime].reshape(nelements, 2, 5)
+            per_end[:, :, 1] = datai[:, :, 0].real
+            per_end[:, :, 2:6] = datai[:, :, 1:5].real
+            per_end[:, :, 6:10] = datai[:, :, 1:5].imag
+            data_out[:, 1:] = per_end.reshape(nelements, 20)
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
+
+            itable -= 1
+            header = [size * ntotal,]
+            op2_file.write(pack('i', *header))
+            op2_ascii.write('footer = %s\n' % header)
+            new_result = False
+        return itable
 
 def _get_cbend_msg(is_mag_phase, is_sort1):
     """get the header for the CBEND result"""

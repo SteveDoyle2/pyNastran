@@ -487,7 +487,7 @@ PRETABLES = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', 'CLAMA']
 TABLE_ORDER = [
     'OUGV1', 'OUGV2', 'BOUGV1',
     'OUGF1', 'OUGF2', 'OUG1F', 'BOUGF1',
-    'TOUGV1', 'OTEMP1', 'OUG1S',
+    'TOUGV1', 'TOUGV2', 'OTEMP1', 'OUG1S',
 
     'OAG1', 'OVG1', 'OUG1', 'OUGV1PAT',
 
@@ -502,10 +502,10 @@ TABLE_ORDER = [
     'OQP1',
     'OQMG1', 'OQMG2',
     # contact/glue forces
-    'OQGCF1', 'OQGGF1',
+    'OQGCF1', 'OQGCF2', 'OQGGF1', 'OQGGF2',
     'OBC1',
     # load vectors
-    'OPG1', 'OPG2', 'BOPG1', 'OPGV1', 'OPNL1',
+    'OPG1', 'OPG2', 'BOPG1', 'OPGV1', 'OPNL1', 'OPNL2',
 
     # ---------------
     # random displacement-style tables
@@ -529,6 +529,7 @@ TABLE_ORDER = [
     'OPGATO2', 'OPGCRM2', 'OPGNO2', 'OPGPSD2', 'OPGRMS2',
 
     'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1',  # pressure
+    'OPRATO2', 'OPRCRM2', 'OPRNO2', 'OPRPSD2', 'OPRRMS2',
 
     # NX acoustic (pyNastran.op2.tables.acoustic)
     'OACVELO1', 'OACVELO2', 'OACINT1', 'OACINT2',
@@ -553,7 +554,7 @@ TABLE_ORDER = [
     'OES1', 'OES1X', 'OES1X1', 'OES1C', 'OESVM1', 'OESVM1C',
     'OES1XMC',
     'OES1A',
-    'OES2', 'OES2C', 'OESVM2',
+    'OES2', 'OES2C', 'OESVM2', 'OESVM2C',
     'OESCP',
     'OESNL1',
 
@@ -571,9 +572,9 @@ TABLE_ORDER = [
     'OSTR2', 'OSTR2C',
     'OESTRCP',
 
-    'OSTRATO1', 'OSTRCRM1', 'OSTRNO1', 'OSTRPSD1', 'OSTRRMS1',
+    'OSTRATO1', 'OSTRCRM1', 'OSTRNO1', 'OSTRPSD1', 'OSTRRMS1', 'OSTRXNO1', 'OSTRXRMS1',
     'OSTRATO2', 'OSTRCRM2', 'OSTRNO2', 'OSTRPSD2', 'OSTRRMS2',
-    'OSTRVM2',
+    'OSTRVM2', 'OSTRVM2C',
     'OSTR1XMC',
     # ---------------
     # shock response spectra

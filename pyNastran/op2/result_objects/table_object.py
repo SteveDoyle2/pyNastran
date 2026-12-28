@@ -38,6 +38,7 @@ from pyNastran.op2.op2_interface.write_utils import (
 from pyNastran.op2.result_objects.op2_objects import (
     ScalarObject, get_sort_node_sizes, set_as_sort1,
     NULL_GRIDTYPE, SORT1_TABLES, SORT2_TABLES,
+    get_sort2_table_name, get_sort2_tcode,
     # GRID_TYPE_INT_TO_STR,
     recast_gridtype_as_string,
 )
@@ -61,25 +62,41 @@ from pyNastran.op2.result_objects.op2_objects import combination_inplace, _write
 
 table_name_to_table_code = {
     # displacement (msc/nx)
+    'OUG1' : 1,
     'OUGV1' : 1,
+    'OUGV2' : 1,
     'BOUGV1' : 1,
+    'OUG1F' : 1,
+    'OUGF1' : 1,
+    'OUGF2' : 1,
+    'BOUGF1' : 1,
+    'OUXY1' : 1,
+    'OUXY2' : 1,
 
     # eigenvector
     # 7
 
     # velocity
     'OVG1': 10,
+    'OVG2': 10,
 
     # acceleration
     'OAG1': 11,
+    'OAG2': 11,
 
     # load vector (msc/nx)
     'OPG1' : 2,
+    'OPG2' : 2,
+    'OPGV1' : 2,
     'BOPG1' : 2,
     #'BOPHIG1' : 5, # ???
 
     # spc/mpc forces
     'OQG1' : 3,
+    'OQG2' : 3,
+    'OQGV1' : 3,
+    'OQMG1' : 3,
+    'OQMG2' : 3,
 
     # contact / glue forces (nx)
     'OQGCF1': 63,
@@ -150,22 +167,28 @@ def oug_data_code(table_name: str,
 
     if is_real:
         num_wide = 8
-        sort_code = 1  # TODO: what should this be???
+        complex_sort_bit = 0
     elif is_complex:
         num_wide = 14
-        sort_code = 1 # TODO: what should this be???
+        complex_sort_bit = 1
+    else:
+        num_wide = 8
+        complex_sort_bit = 0
+
+    sort_code = complex_sort_bit + 2 * sort1_sort_bit + 4 * random_sort_bit
 
     if table_code == 0:
         table_code = table_name_to_table_code[table_name]
 
     #table_code = tCode % 1000
     #sort_code = tCode // 1000
-    tcode = table_code * 1000 + sort_code
+    tcode = sort_code * 1000 + table_code
 
     device_code = 2  # Plot
     data_code = {
         'nonlinear_factor': None,
-        'sort_bits': [0, sort1_sort_bit, random_sort_bit], # real, sort1, random
+        'sort_bits': [random_sort_bit, sort1_sort_bit, complex_sort_bit],
+        'sort_code': sort_code,
         'sort_method' : sort_method,
         'is_msc': is_msc,
         'format_code': 1, # real
@@ -754,14 +777,21 @@ class TableArray(ScalarObject):  # displacement style table
 
     @property
     def is_op2_sort2(self) -> bool:
-        """was the table read as SORT2 (it's stored as SORT1)?"""
-        return self.data_code.get('sort_method', 1) == 2
+        """should the table be written to OP2 as SORT2 (stored as SORT1)?"""
+        if self.analysis_code == 1 and self.nonlinear_factor is None:
+            return False
+        if self.data_code.get('sort_method', 1) == 2 or getattr(self, 'sort_method', 1) == 2:
+            return True
+        sort_bits = getattr(self, 'sort_bits', None)
+        if sort_bits is not None and len(sort_bits) >= 2 and sort_bits[1] == 1:
+            return True
+        return False
 
     @property
     def op2_table_name(self) -> str:
         """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
         if self.is_op2_sort2:
-            return self.data_code['table_name']
+            return get_sort2_table_name(self.data_code.get('table_name', self.table_name_str))
         return self.table_name_str
 
     def _write_op2_sort2_header(self, op2_file: BinaryIO, fascii: TextIO,
@@ -945,7 +975,7 @@ class TableArray(ScalarObject):  # displacement style table
             field7 = 0
             for ifield in (5, 6, 7):
                 ftable3 = set_table3_field(ftable3, ifield, b'i')
-            table_code = self.data_code['tCode']
+            table_code = get_sort2_tcode(self)
             assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
 
         table3 = [
@@ -1305,25 +1335,32 @@ class RealTableArray(TableArray):
                   size: int=4):
         """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         allowed_tables = [
-            'OUGV1', 'BOUGV1',
+            'OUGV1', 'OUGV2', 'BOUGV1',
             'OPHIG', 'BOPHIG', 'BOPHIGS',
-            'OUPV1', 'OUXY1', # solution set
-            'OQP1', 'OQMG1', 'OQG1', 'OQGV1', 'OPNL1',
-            'OPG1', 'BOPG1',
+            'OUPV1', 'OUXY1', 'OUXY2', # solution set
+            'OQP1', 'OQMG1', 'OQMG2', 'OQG1', 'OQG2', 'OQGV1', 'OPNL1', 'OPNL2',
+            'OPG1', 'OPG2', 'BOPG1',
             'OPHSA',
             'OPGV1',
             'OUGATO1', 'OUGCRM1', 'OUGNO1', 'OUGPSD1', 'OUGRMS1', # disp/vel/acc/eigenvector
+            'OUGATO2', 'OUGCRM2', 'OUGNO2', 'OUGPSD2', 'OUGRMS2',
             'OUGPK1',  # NX peak
-            'OVGATO1', 'OVGCRM1', 'OVGNO1',
+            'OVGATO1', 'OVGCRM1', 'OVGNO1', 'OVGPSD1', 'OVGRMS1',
+            'OVGATO2', 'OVGCRM2', 'OVGNO2', 'OVGPSD2', 'OVGRMS2',
             'OAGATO1', 'OAGCRM1', 'OAGNO1', 'OAGPSD1', 'OAGRMS1', # acceleration
+            'OAGATO2', 'OAGCRM2', 'OAGNO2', 'OAGPSD2', 'OAGRMS2',
             'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1', # load vector
+            'OPGATO2', 'OPGCRM2', 'OPGNO2', 'OPGPSD2', 'OPGRMS2',
             'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1', # pressure
+            'OPRATO2', 'OPRCRM2', 'OPRNO2', 'OPRPSD2', 'OPRRMS2',
             'OQGATO1', 'OQGCRM1', 'OQGNO1', 'OQGPSD1', 'OQGRMS1', # spc force
+            'OQGATO2', 'OQGCRM2', 'OQGNO2', 'OQGPSD2', 'OQGRMS2',
             'OQMATO1', 'OQMCRM1', 'OQMNO1', 'OQMPSD1', 'OQMRMS1', # mpc force
+            'OQMATO2', 'OQMCRM2', 'OQMNO2', 'OQMPSD2', 'OQMRMS2',
             'OCRPG', 'OCRUG', 'OUG1', 'OVG1', 'OAG1',
             'OUGV1PAT',
-            'OUGF1',
-            'OQGCF1', 'OQGGF1',
+            'OUGF1', 'OUGF2',
+            'OQGCF1', 'OQGCF2', 'OQGGF1', 'OQGGF2',
             'RADCONS', 'RADEATC', 'RADEFFM',
         ]
         assert self.table_name in allowed_tables, self.table_name
@@ -1341,7 +1378,7 @@ class RealTableArray(TableArray):
             itable = -3
 
         #print('nonlinear_factor =', self.nonlinear_factor)
-        if not self.is_sort1:
+        if not self.is_sort1 and not (self.analysis_code == 1 and self.nonlinear_factor is None):
             raise NotImplementedError('SORT2')
         #op2_format = endian + b'2i6f'
 
@@ -1927,7 +1964,8 @@ def set_real_table(cls, data_code, is_sort1, isubcase,
     dt = times[0]
     ntimes = data.shape[0]
     nnodes = data.shape[1]
-    data_code['sort_code'] = 0
+    data_code['sort_code'] = data_code.get('sort_code', 0 if is_sort1 else 2)
+    data_code['sort_code'] = data_code.get('sort_code', 1 if is_sort1 else 3)
     obj = cls(data_code, is_sort1, isubcase, dt)
     obj.node_gridtype = node_gridtype
     obj.data = data
@@ -1991,7 +2029,8 @@ class ComplexTableArray(TableArray):
                       is_sort1=True, is_random=False, is_msc=True,
                       random_code=0, title='', subtitle='', label=''):
 
-        table_name = 'OUGV1'
+        if not table_name:
+            table_name = 'OUGV1' if is_sort1 else 'OUGV2'
         #analysis_code = 5 # freq
         data_code = oug_data_code(table_name,
                                   is_complex=True,
@@ -2263,13 +2302,13 @@ class ComplexTableArray(TableArray):
                   size: int=4):
         """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         allowed_tables = [
-            'OUGV1', 'BOUGV1',
-            'OQG1', 'OQMG1',
-            'OPG1',
-            'OUXY1',
+            'OUGV1', 'OUGV2', 'BOUGV1',
+            'OQG1', 'OQG2', 'OQMG1', 'OQMG2',
+            'OPG1', 'OPG2',
+            'OUXY1', 'OUXY2',
             'OUG1F',
             'OUG1',
-            'OUGF1', 'BOUGF1',
+            'OUGF1', 'OUGF2', 'BOUGF1',
             'OAG1', 'OVG1',
         ]
         assert self.table_name in allowed_tables, self.table_name
@@ -2288,7 +2327,7 @@ class ComplexTableArray(TableArray):
             itable = -3
 
         #print('nonlinear_factor =', self.nonlinear_factor)
-        if not self.is_sort1:
+        if not self.is_sort1 and not (self.analysis_code == 1 and self.nonlinear_factor is None):
             raise NotImplementedError('SORT2')
         # op2_format = endian + b'2i 12f'
         # s = Struct(op2_format)
@@ -2544,6 +2583,7 @@ def set_complex_table(cls, data_code, is_sort1: bool, isubcase: int,
     ntimes = data.shape[0]
     nnodes = data.shape[1]
     dt = times[0]
+    data_code['sort_code'] = data_code.get('sort_code', 1 if is_sort1 else 3)
     obj = cls(data_code, is_sort1, isubcase, dt)
     obj.node_gridtype = node_gridtype
     obj.data = data

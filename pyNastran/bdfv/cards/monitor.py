@@ -21,7 +21,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check) # , make_idim, hslice_by_idim
 from pyNastran.bdfv.cards.write_utils import array_str, array_default_int, array_float, get_print_card_size
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -346,8 +346,10 @@ class MONPNT2(VectorizedBaseCard):
                    #)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check element ids by element_type
-        pass
+        all_eids = stack_ids(self.model.element_cards, 'element_id')
+        geom_check(self,
+                   missing,
+                   element_id=(all_eids, self.element_id))
 
     @property
     def max_id(self) -> int:

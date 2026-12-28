@@ -19,7 +19,7 @@ from pyNastran.bdfv.cards.base_card import (
     parse_check, save_ifile_comment) # searchsorted_filter,
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_str, array_default_int, array_float_nan,
-    array_int_8_ascii, get_print_card_size, )
+    array_int_8_ascii, array_int_16_ascii, get_print_card_size, )
 from .utils import get_density_from_material, get_density_from_property, basic_mass_material_id
 
 from .solid_quality import chexa_quality, tetra_quality, penta_quality, pyram_quality, Quality
@@ -369,6 +369,75 @@ class SolidElement(Element):
                         parts.append(trip.tobytes())
                 bdf_file.write(b''.join(parts).decode('ascii'))
 
+    def _write_file_16_base(self, bdf_file: TextIOLike) -> bool:
+        """Vectorized large-field writer for base (non-midside) solid elements.
+
+        Returns True if handled, False if midside nodes are present.
+        """
+        n = len(self.element_id)
+        if n == 0:
+            return True
+        nodes = self.nodes
+        nbase = self.nnode_base
+        ncols = nodes.shape[1]
+        has_midside = (ncols > nbase) and bool(np.any(nodes[:, nbase:] > 0))
+        if has_midside:
+            return False
+        assert nodes[:, :nbase].min() > 0, (nodes[:, :nbase].min(), nodes[:, :nbase].max())
+
+        card_prefix = np.frombuffer(f'{self.type}*'.ljust(8).encode('ascii'), dtype=np.uint8)
+        chunk = 65_536
+        if nbase <= 6:
+            # CTETRA(4): 73+41=114, CPYRAM(5): 73+57=130, CPENTA(6): 73+73=146
+            rem = nbase - 2
+            width = 73 + 8 + 16 * rem + 1
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:8] = card_prefix
+            line_buf[:, 72] = 10
+            line_buf[:, 73] = 42
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(nodes[i0:i1, 0])
+                lb[:, 56:72] = array_int_16_ascii(nodes[i0:i1, 1])
+                for j in range(rem):
+                    c0 = 81 + 16 * j
+                    lb[:, c0:c0 + 16] = array_int_16_ascii(nodes[i0:i1, 2 + j])
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return True
+
+        # CHEXA(8): line1(73) + line2(73) + line3(41) + '*\n'(2) = 189 bytes
+        width = 189
+        line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+        line_buf[:, 0:8] = card_prefix
+        line_buf[:, 72] = 10
+        line_buf[:, 73] = 42
+        line_buf[:, 145] = 10
+        line_buf[:, 146] = 42
+        line_buf[:, 186] = 10
+        line_buf[:, 187] = 42
+        line_buf[:, 188] = 10
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            lb = line_buf[:m]
+            lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+            lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+            lb[:, 40:56] = array_int_16_ascii(nodes[i0:i1, 0])
+            lb[:, 56:72] = array_int_16_ascii(nodes[i0:i1, 1])
+            lb[:, 81:97] = array_int_16_ascii(nodes[i0:i1, 2])
+            lb[:, 97:113] = array_int_16_ascii(nodes[i0:i1, 3])
+            lb[:, 113:129] = array_int_16_ascii(nodes[i0:i1, 4])
+            lb[:, 129:145] = array_int_16_ascii(nodes[i0:i1, 5])
+            lb[:, 154:170] = array_int_16_ascii(nodes[i0:i1, 6])
+            lb[:, 170:186] = array_int_16_ascii(nodes[i0:i1, 7])
+            bdf_file.write(lb.tobytes().decode('ascii'))
+        return True
+
 
 class CTETRA(SolidElement):
     nnode = 10
@@ -431,6 +500,8 @@ class CTETRA(SolidElement):
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+        if self._write_file_16_base(bdf_file):
             return
 
         base_nodes = self.base_nodes
@@ -685,6 +756,8 @@ class SolidPenta(SolidElement):
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
             return
+        if self._write_file_16_base(bdf_file):
+            return
 
         base_nodes = self.base_nodes
         midside_nodes = self.midside_nodes
@@ -865,6 +938,8 @@ class CPYRAM(SolidElement):
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+        if self._write_file_16_base(bdf_file):
             return
 
         base_nodes = self.base_nodes
@@ -1067,6 +1142,8 @@ class SolidHex(SolidElement):
         print_card, size = get_print_card_size(size, self.max_id)
         if size == 8:
             self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
+        if self._write_file_16_base(bdf_file):
             return
 
         base_nodes = self.base_nodes
@@ -1437,7 +1514,51 @@ class PSOLID(Property):
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
+        n = len(self.property_id)
+        if n == 0:
+            return
         print_card, size = get_print_card_size(size, self.max_id)
+
+        is_simple = (
+            bool(np.all(self.integ == '')) and
+            bool(np.all(self.stress == '')) and
+            bool(np.all(self.isop == '')) and
+            bool(np.all((self.fctn == 'SMECH') | (self.fctn == '')))
+        )
+        if is_simple:
+            has_cid = bool(np.any(self.coord_id != 0))
+            chunk = 65_536
+            if size == 8:
+                width = 33 if has_cid else 25
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'PSOLID', dtype=np.uint8)
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.property_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.material_id[i0:i1])
+                    if has_cid:
+                        lb[:, 24:32] = array_int_8_ascii(self.coord_id[i0:i1], default=0)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                width = 59 if has_cid else 43
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'PSOLID*', dtype=np.uint8)
+                line_buf[:, width - 3] = 10
+                line_buf[:, width - 2] = 42
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.property_id[i0:i1])
+                    lb[:, 24:40] = array_int_16_ascii(self.material_id[i0:i1])
+                    if has_cid:
+                        lb[:, 40:56] = array_int_16_ascii(self.coord_id[i0:i1], default=0)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         property_id = array_str(self.property_id, size=size)
         material_id = array_str(self.material_id, size=size)

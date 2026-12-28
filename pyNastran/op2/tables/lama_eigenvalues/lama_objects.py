@@ -211,7 +211,9 @@ class RealEigenvalues(BaseScalarObject):
         nmodes = len(self.mode)
         ntotal = nmodes * 7
 
-        structi = struct_size(endian + b'ii5f', size)
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
 
         self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size)
 
@@ -232,24 +234,16 @@ class RealEigenvalues(BaseScalarObject):
         op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
         op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-        for (imode, mode_num) in enumerate(self.mode):
-            extract_order = self.extraction_order[imode]
-            eigenvalue = self.eigenvalues[imode]
-            #cycle = sqrt(abs(eigenvalue)) / (2. * pi)
-
-            omega = self.radians[imode]
-            freq = self.cycles[imode]
-            gen_mass = self.generalized_mass[imode]
-            gen_stiffness = self.generalized_stiffness[imode]
-            #(mode_num, extract_order, eigenvalue, radian, cycle, gen_mass, gen_stiffness) = data
-            data = [mode_num, extract_order, eigenvalue, omega, freq, gen_mass, gen_stiffness]
-
-            [eigen, omega, freq, gen_mass, gen_stiffness] = write_floats_13e(
-                [eigenvalue, omega, freq, gen_mass, gen_stiffness])
-            op2_ascii.write(' %8s  %8s       %-13s       %-13s       %-13s       %-13s       %s\n' % (
-                mode_num, extract_order, eigen, omega, freq, gen_mass, gen_stiffness))
-
-            op2_file.write(structi.pack(*data))
+        record = np.empty((nmodes, 7), dtype=idtype)
+        recordf = record.view(fdtype)
+        record[:, 0] = self.mode
+        record[:, 1] = self.extraction_order
+        recordf[:, 2] = self.eigenvalues
+        recordf[:, 3] = self.radians
+        recordf[:, 4] = self.cycles
+        recordf[:, 5] = self.generalized_mass
+        recordf[:, 6] = self.generalized_stiffness
+        op2_file.write(record.tobytes())
 
         itable -= 1
         header = [size * ntotal,]
@@ -610,7 +604,9 @@ class ComplexEigenvalues(BaseScalarObject):
         nmodes = len(self.mode)
         ntotal = nmodes * 6
 
-        structi = struct_size(endian + b'ii4f', size)
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
 
         self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size)
 
@@ -631,21 +627,15 @@ class ComplexEigenvalues(BaseScalarObject):
         op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
         op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-        for (imode, mode_num) in enumerate(self.mode):
-            extract_order = self.extraction_order[imode]
-            eigr = self.eigenvalues[imode].real
-            eigi = self.eigenvalues[imode].imag
-
-            freq = self.cycles[imode]
-            damping = self.damping[imode]
-            data = [mode_num, extract_order, eigr, eigi, freq, damping]
-
-            [eigr, eigi, freq, damping] = write_floats_13e([eigr, eigi, freq, damping])
-            #            imode order      eigr     eigi          freq        damping
-            op2_ascii.write(' %22s  %10s         %-15s  %-13s         %-13s         %s\n' % (
-                mode_num, extract_order, eigr, eigi, freq, damping))
-
-            op2_file.write(structi.pack(*data))
+        record = np.empty((nmodes, 6), dtype=idtype)
+        recordf = record.view(fdtype)
+        record[:, 0] = self.mode
+        record[:, 1] = self.extraction_order
+        recordf[:, 2] = self.eigenvalues.real
+        recordf[:, 3] = self.eigenvalues.imag
+        recordf[:, 4] = self.cycles
+        recordf[:, 5] = self.damping
+        op2_file.write(record.tobytes())
 
         itable -= 1
         header = [size * ntotal,]
@@ -878,7 +868,9 @@ class BucklingEigenvalues(BaseScalarObject):
 
         nmodes = len(self.mode)
         ntotal = nmodes * 7
-        structi = struct_size(endian + b'ii5f', size)
+        endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+        idtype = np.dtype(f'{endian_str}i{size}')
+        fdtype = np.dtype(f'{endian_str}f{size}')
         self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size)
 
         itable -= 1
@@ -891,11 +883,16 @@ class BucklingEigenvalues(BaseScalarObject):
             op2_file.write(pack(b'13i', *header))
         else:
             op2_file.write(pack_table4_header(itable, ntotal, size))
-        for imode, mode_num in enumerate(self.mode):
-            data = [mode_num, self.extraction_order[imode], self.eigenvalues[imode],
-                    self.omegas[imode], self.freqs[imode],
-                    self.generalized_mass[imode], self.generalized_stiffness[imode]]
-            op2_file.write(structi.pack(*data))
+        record = np.empty((nmodes, 7), dtype=idtype)
+        recordf = record.view(fdtype)
+        record[:, 0] = self.mode
+        record[:, 1] = self.extraction_order
+        recordf[:, 2] = self.eigenvalues
+        recordf[:, 3] = self.omegas
+        recordf[:, 4] = self.freqs
+        recordf[:, 5] = self.generalized_mass
+        recordf[:, 6] = self.generalized_stiffness
+        op2_file.write(record.tobytes())
 
         itable -= 1
         op2_file.write(pack(b'i', size * ntotal))

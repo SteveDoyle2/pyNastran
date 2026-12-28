@@ -18,6 +18,7 @@ from pyNastran.bdfv.cards.write_utils import (
     array_default_int, array_default_float, array_default_str,
     array_float_nan, get_print_card_size)
 from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
@@ -356,17 +357,10 @@ class GUST(VectorizedBaseCard):
         self.V *= velocity_scale
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        #mids = hstack_msg([prop.material_id for prop in self.allowed_materials],
-                          #msg=f'no materials for {self.type}')
-        #mids.sort()
-        coords = self.model.coord.coord_id
-        #all_aecomp_names = self.model.aecomp.name
-        #aecomp_names = np.unique(self.comp)
-        #ucoords = np.unique(np.hstack([self.cp, self.cd]))
-        #geom_check(self,
-                   #missing,
-                   #coord=(coords, ucoords),
-                   #aecomp=(all_aecomp_names, aecomp_names))
+        dload_ids = stack_ids(self.model.dynamic_load_cards, 'id')
+        geom_check(self,
+                   missing,
+                   dload_id=(dload_ids, self.dload_id))
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         """no references"""
@@ -685,17 +679,14 @@ class FLUTTER(VectorizedBaseCard):
         flutter.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        #mids = hstack_msg([prop.material_id for prop in self.allowed_materials],
-                          #msg=f'no materials for {self.type}')
-        #mids.sort()
-        coords = self.model.coord.coord_id
-        #all_aecomp_names = self.model.aecomp.name
-        #aecomp_names = np.unique(self.comp)
-        #ucoords = np.unique(np.hstack([self.cp, self.cd]))
-        #geom_check(self,
-                   #missing,
-                   #coord=(coords, ucoords),
-                   #aecomp=(all_aecomp_names, aecomp_names))
+        used_flfact = np.hstack([
+            self.density_flfact_id,
+            self.mach_flfact_id,
+            self.rfreq_velocity_flfact_id,
+        ])
+        geom_check(self,
+                   missing,
+                   flfact_id=(self.model.flfact.flfact_id, used_flfact))
 
     def _get_repr_nvalue_omax(self):
         if self.method in ['K', 'KE']:

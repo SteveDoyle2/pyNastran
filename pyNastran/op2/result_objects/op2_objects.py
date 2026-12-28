@@ -144,8 +144,76 @@ SORT1_TABLES.extend([
     'OUG1',
     'OVG1',
     'OAG1',
+    'TOUGV1',
+    'OQGV1',
+    'OPGV1',
+    'BOPG1',
 ])
 SORT2_TABLES = list(SORT2_TABLE_NAME_MAP.keys())
+
+SORT1_TO_SORT2_TABLE_NAME_MAP = {
+    sort1: sort2 for sort2, sort1 in SORT2_TABLE_NAME_MAP.items()
+}
+SORT1_TO_SORT2_TABLE_NAME_MAP.update({
+    # extra SORT1 variants that map to standard SORT2 table names
+    'OUG1': 'OUGV2',
+    'BOUGV1': 'OUGV2',
+    'OUG1F': 'OUGF2',
+    'BOUGF1': 'OUGF2',
+    'OVG1': 'OUGV2',
+    'OAG1': 'OUGV2',
+    'TOUGV1': 'TOUGV2',
+    'OQGV1': 'OQG2',
+    'OPGV1': 'OPG2',
+    'BOPG1': 'OPG2',
+    'OES1X': 'OES2',
+    'OES1X1': 'OES2',
+    'OES1A': 'OES2',
+    'OSTR1X': 'OSTR2',
+    'OEF1X': 'OEF2',
+})
+
+
+def get_sort2_table_name(table_name: str | bytes) -> str:
+    """maps a SORT1 table name to its SORT2 equivalent (e.g., OUGV1 -> OUGV2)"""
+    if isinstance(table_name, bytes):
+        table_name = table_name.decode('latin1')
+    table_name = table_name.strip()
+    if table_name in SORT2_TABLE_NAME_MAP:
+        return table_name
+    if table_name in SORT1_TO_SORT2_TABLE_NAME_MAP:
+        return SORT1_TO_SORT2_TABLE_NAME_MAP[table_name]
+    if table_name.endswith('1'):
+        return table_name[:-1] + '2'
+    if table_name.endswith('1C'):
+        return table_name[:-2] + '2C'
+    return table_name
+
+
+def get_sort2_tcode(obj) -> int:
+    """
+    Returns the SORT2 tCode (word 2 of IDENT / table 3) for ``obj``.
+
+    In Nastran OP2:
+      tCode = sort_code * 1000 + table_code
+    where sort_code values for SORT2 are:
+      2: real, non-random
+      3: complex, non-random
+      6: real, random
+    """
+    orig_tcode = obj.data_code.get('tCode', 0)
+    if isinstance(orig_tcode, integer_types) and orig_tcode // 1000 in (2, 3, 6):
+        return int(orig_tcode)
+    table_code = int(obj.table_code) % 1000
+    is_complex = int(getattr(obj, 'is_complex', False))
+    is_random = int(getattr(obj, 'is_random', False))
+    if not is_random:
+        # check random_code or sort_code in (4, 5, 6)
+        sort_code_orig = getattr(obj, 'sort_code', 0)
+        if isinstance(sort_code_orig, integer_types) and sort_code_orig in (4, 5, 6):
+            is_random = 1
+    sort_code = is_complex + 2 + 4 * is_random
+    return sort_code * 1000 + table_code
 
 
 def h5_deepcopy(self, memo):
@@ -675,6 +743,26 @@ class ScalarObject(BaseScalarObject):
             pass
         _write_table_header(op2_file, fascii, date, self.table_name, subtable_name,
                             include_date=include_date, size=size)
+
+    @property
+    def is_op2_sort2(self) -> bool:
+        """should the table be written to OP2 as SORT2 (data is stored in SORT1 shape)?"""
+        if self.analysis_code == 1 and self.nonlinear_factor is None:
+            return False
+        if self.data_code.get('sort_method', 1) == 2 or getattr(self, 'sort_method', 1) == 2:
+            return True
+        sort_bits = getattr(self, 'sort_bits', None)
+        if sort_bits is not None and len(sort_bits) >= 2 and sort_bits[1] == 1:
+            return True
+        return False
+
+    @property
+    def op2_table_name(self) -> str:
+        """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
+        if self.is_op2_sort2:
+            name = self.data_code.get('table_name', self.table_name_str)
+            return get_sort2_table_name(name)
+        return self.table_name_str
 
 
 def _write_table_header(op2_file, fascii,

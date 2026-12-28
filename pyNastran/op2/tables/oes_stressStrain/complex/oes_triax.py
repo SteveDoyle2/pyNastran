@@ -48,12 +48,14 @@ class ComplexTriaxArray(OES_Object):
             self.subtitle = self.data_code['subtitle']
         nnodes = self.nnodes_per_element
 
-        #self.names = []
-        #self.nelements //= nnodes
-        self.nelements //= self.ntimes
-        #print('****nelements =', self.nelements, self.ntotal, self.element_name)
-        #print('element_type=%r ntimes=%s nelements=%s nnodes=%s ntotal=%s subtitle=%s' % (
-            #self.element_type, self.ntimes, self.nelements, nnodes, self.ntotal, self.subtitle))
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
 
         nlayers = 1
         self.ntotal = self.nelements * nnodes# * 2
@@ -176,9 +178,12 @@ class ComplexTriaxArray(OES_Object):
         return True
 
     def add_element_sort1(self, dt, eid):
-        self._times[self.itime] = dt
-        self.eids[self.ielement] = eid
-        self.ielement += 1
+        if self.is_sort1:
+            self._times[self.itime] = dt
+            self.eids[self.ielement] = eid
+            self.ielement += 1
+        else:
+            self.eids[self.itime] = eid
         #print('eid =', eid)
 
     def add_sort1(self, dt, eid, loc, rs, azs, As, ss):
@@ -199,11 +204,24 @@ class ComplexTriaxArray(OES_Object):
         #self.ielement += 1
         self.itotal += 1
 
+    def add_sort2(self, dt, eid, loc, rs, azs, As, ss):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        nnodes = self.nnodes_per_element
+        inid = self.itotal % nnodes
+        itime = self.itotal // nnodes
+        itotal = self.itime * nnodes + inid
+        self._times[itime] = dt
+        self.data[itime, itotal] = [rs, azs, As, ss]
+        self.element_node[itotal, :] = [eid, loc]
+        self.itotal += 1
+
     def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: str='>',
                   size: int=4) -> int:
         """
-        writes an OP2 (CTRIAX6; SORT1 only)
+        writes an OP2 (CTRIAX6; SORT1 & SORT2)
 
         record = [eid_device, loc, rsr, rsi, azsr, azsi, asr, asi, ssr, ssi]
                  + 3 * [loc, rsr, rsi, azsr, azsi, asr, asi, ssr, ssi]
@@ -216,13 +234,6 @@ class ComplexTriaxArray(OES_Object):
         """
         from struct import Struct
         write_caller(op2_ascii, self, 'write_op2')
-        if not self.is_sort1:  # pragma: no cover
-            # TODO: SORT2 complex CTRIAX6 writing
-            raise NotImplementedError('SORT2')
-
-        if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date, size=size)
-            itable = -3
 
         nnodes = self.nnodes_per_element
         ntotal_nodes = self.element_node.shape[0]
@@ -230,7 +241,6 @@ class ComplexTriaxArray(OES_Object):
         nelements = ntotal_nodes // nnodes
         ntotali = self.num_wide
         assert ntotali == 1 + 9 * nnodes, ntotali
-        ntotal = ntotali * nelements
 
         max_id = self.element_node.max()
         if size == 4 and max_id > 99999999:
@@ -238,16 +248,46 @@ class ComplexTriaxArray(OES_Object):
 
         is_mag_phase_out = self.format_code == 3
         fdtype = np.dtype('float32') if size == 4 else FDTYPE8
-        eids_device = self.element_node[::nnodes, 0] * 10 + self.device_code
+        element_ids = self.element_node[::nnodes, 0]
+
+        if self.is_op2_sort2:
+            locs_floats = view_ints_as_fdtype(
+                np.ascontiguousarray(self.element_node[:, 1]).reshape(nelements, nnodes),
+                fdtype, size)
+            nvalues = self.data.shape[2]
+            data_reshaped = self.data.reshape(self.ntimes, nelements, nnodes, nvalues)
+            per_node = np.empty((self.ntimes, nelements, nnodes, 1 + 2 * nvalues), dtype=fdtype)
+            per_node[:, :, :, 0] = locs_floats
+            if is_mag_phase_out:
+                per_node[:, :, :, 1::2] = np.abs(data_reshaped)
+                per_node[:, :, :, 2::2] = np.angle(data_reshaped, deg=True)
+            else:
+                per_node[:, :, :, 1::2] = data_reshaped.real
+                per_node[:, :, :, 2::2] = data_reshaped.imag
+            sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype)
+            sort2_data[:, :, 1:] = per_node.reshape(self.ntimes, nelements, nnodes * (1 + 2 * nvalues))
+            return self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                     element_ids, sort2_data, size=size)
+
+        if not self.is_sort1:  # pragma: no cover
+            raise NotImplementedError('SORT2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        ntotal = ntotali * nelements
+        eids_device = element_ids * 10 + self.device_code
         eids_device_floats = view_ints_as_fdtype(
             eids_device.reshape(nelements, 1), fdtype, size)
         locs_floats = view_ints_as_fdtype(
-            self.element_node[:, 1].reshape(ntotal_nodes, 1), fdtype, size)
+            np.ascontiguousarray(self.element_node[:, 1]).reshape(ntotal_nodes, 1), fdtype, size)
 
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
         op2_ascii.write(f'nelements={nelements:d}\n')
-        struct_i = Struct(endian + b'i')
-        struct_13i = Struct(endian + b'13i')
+        endian_b = endian.encode('ascii') if isinstance(endian, str) else endian
+        struct_i = Struct(endian_b + b'i')
+        struct_13i = Struct(endian_b + b'13i')
         nvalues = self.data.shape[2]
         for itime in range(self.ntimes):
             self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)

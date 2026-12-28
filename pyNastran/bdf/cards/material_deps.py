@@ -566,7 +566,7 @@ class MATT1(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT1(mid, e_table=None)
+        return MATT1(mid)
 
     def __init__(self, mid: int,
                  e_table: int=0, g_table: int=0, nu_table: int=0,
@@ -838,7 +838,7 @@ class MATT2(MaterialDependenceThermal):
     +-------+-------+--------+--------+--------+--------+--------+--------+--------+
     |   1   |   2   |    3   |   4    |   5    |    6   |    7   |    8   |   9    |
     +=======+=======+========+========+========+========+========+========+========+
-    | MATT2 |  MID  | T(G12) | T(G13) | T(G13) | T(G22) | T(G23) | T(G33) | T(RHO) |
+    | MATT2 |  MID  | T(G11) | T(G12) | T(G13) | T(G22) | T(G23) | T(G33) | T(RHO) |
     +-------+-------+--------+--------+--------+--------+--------+--------+--------+
     |       | T(A1) | T(A2)  | T(A3)  |        | T(GE)  | T(ST)  | T(SC)  |  T(SS) |
     +-------+-------+--------+--------+--------+--------+--------+--------+--------+
@@ -849,7 +849,7 @@ class MATT2(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT2(mid, g11_table=None)
+        return MATT2(mid)
 
     def __init__(self, mid: int,
                  g11_table: int=0, g12_table: int=0, g13_table: int=0,
@@ -1131,7 +1131,7 @@ class MATT3(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT3(mid, ex_table=None)
+        return MATT3(mid)
 
     def __init__(self, mid: int,
                  ex_table: int=0, eth_table: int=0, ez_table: int=0,
@@ -1382,9 +1382,9 @@ class MATT4(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT4(mid, k_table=None)
+        return MATT4(mid)
 
-    def __init__(self, mid: int, k_table: int=0, cp_table: int=0, h_table=None,
+    def __init__(self, mid: int, k_table: int=0, cp_table: int=0, h_table: int=0,
                  mu_table: int=0, hgen_table: int=0, comment: str=''):
         MaterialDependenceThermal.__init__(self)
         if comment:
@@ -1424,7 +1424,7 @@ class MATT4(MaterialDependenceThermal):
         mu_table = integer_or_blank(card, 6, 'T(mu)', default=0)
         hgen_table = integer_or_blank(card, 7, 'T(HGEN)', default=0)
 
-        assert len(card) <= 8, 'len(MATT4 card) = {len(card):d}\ncard={card}'
+        assert len(card) <= 8, f'len(MATT4 card) = {len(card):d}\ncard={card}'
         return MATT4(mid, k_table, cp_table, h_table, mu_table,
                      hgen_table, comment=comment)
 
@@ -1758,7 +1758,7 @@ class MATT8(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT8(mid, e1_table=None)
+        return MATT8(mid)
 
     def __init__(self, mid: int, e1_table: int=0, e2_table: int=0, nu12_table: int=0,
                  g12_table: int=0, g1z_table: int=0, g2z_table: int=0,
@@ -2030,7 +2030,7 @@ class MATT9(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT9(mid, g11_table=None)
+        return MATT9(mid)
 
     def __init__(self, mid: int,
                  g11_table: int=0, g12_table: int=0, g13_table: int=0, g14_table: int=0,
@@ -2219,12 +2219,7 @@ class MATT11(MaterialDependenceThermal):
     @classmethod
     def _init_from_empty(cls):
         mid = 1
-        return MATT11(mid, e1_table=None, e2_table=None, e3_table=None,
-                      nu12_table=None, nu13_table=None, nu23_table=None,
-                      g12_table=None, g13_table=None, g23_table=None,
-                      rho_table=None,
-                      a1_table=None, a2_table=None, a3_table=None,
-                      ge_table=None)
+        return MATT11(mid)
 
     def __init__(self, mid: int,
                  e1_table: int=0, e2_table: int=0, e3_table: int=0,
@@ -2282,22 +2277,22 @@ class MATT11(MaterialDependenceThermal):
 
         """
         mid = integer(card, 1, 'mid')
-        e1_table = integer_or_blank(card, 2, 'T(E1)')
-        e2_table = integer_or_blank(card, 3, 'T(E2)')
-        e3_table = integer_or_blank(card, 4, 'T(E3)')
-        nu12_table = integer_or_blank(card, 5, 'T(NU12)')
-        nu13_table = integer_or_blank(card, 6, 'T(NU13)')
-        nu23_table = integer_or_blank(card, 7, 'T(NU23)')
-        g12_table = integer_or_blank(card, 8, 'T(G12)')
+        e1_table = integer_or_blank(card, 2, 'T(E1)', default=0)
+        e2_table = integer_or_blank(card, 3, 'T(E2)', default=0)
+        e3_table = integer_or_blank(card, 4, 'T(E3)', default=0)
+        nu12_table = integer_or_blank(card, 5, 'T(NU12)', default=0)
+        nu13_table = integer_or_blank(card, 6, 'T(NU13)', default=0)
+        nu23_table = integer_or_blank(card, 7, 'T(NU23)', default=0)
+        g12_table = integer_or_blank(card, 8, 'T(G12)', default=0)
 
-        g13_table = integer_or_blank(card, 9, 'T(G13)')
-        g23_table = integer_or_blank(card, 10, 'T(G23)')
-        rho_table = integer_or_blank(card, 11, 'T(RHO)')
-        a1_table = integer_or_blank(card, 12, 'T(A1)')
-        a2_table = integer_or_blank(card, 13, 'T(A3)')
-        a3_table = integer_or_blank(card, 14, 'T(A3)')
+        g13_table = integer_or_blank(card, 9, 'T(G13)', default=0)
+        g23_table = integer_or_blank(card, 10, 'T(G23)', default=0)
+        rho_table = integer_or_blank(card, 11, 'T(RHO)', default=0)
+        a1_table = integer_or_blank(card, 12, 'T(A1)', default=0)
+        a2_table = integer_or_blank(card, 13, 'T(A2)', default=0)
+        a3_table = integer_or_blank(card, 14, 'T(A3)', default=0)
         #15
-        ge_table = integer_or_blank(card, 16, 'T(GE)')
+        ge_table = integer_or_blank(card, 16, 'T(GE)', default=0)
 
         assert len(card) <= 17, f'len(MATT11 card) = {len(card):d}\ncard={card}'
         return MATT11(mid, e1_table=e1_table, e2_table=e2_table, e3_table=e3_table,

@@ -16,7 +16,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     float_types)
 from pyNastran.bdf.cards.utils import wipe_empty_fields
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check)
@@ -28,6 +28,26 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     from pyNastran.bdfv.bdf import BDF
     from pyNastran.bdfv.types import TextIOLike
+
+
+def _thermal_node_ids(model: BDF) -> np.ndarray:
+    nid = model.grid.node_id
+    if model.spoint.n:
+        nid = np.union1d(nid, model.spoint.spoint_id)
+    return nid
+
+
+def _chbdy_element_ids(model: BDF) -> np.ndarray:
+    eids = []
+    if model.chbdye.n:
+        eids.append(model.chbdye.element_id[:, 0])
+    if model.chbdyg.n:
+        eids.append(model.chbdyg.element_id)
+    if model.chbdyp.n:
+        eids.append(model.chbdyp.element_id)
+    if not eids:
+        return np.array([], dtype='int32')
+    return np.unique(np.hstack(eids))
 
 
 class QHBDY(Load):
@@ -184,10 +204,10 @@ class QHBDY(Load):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _thermal_node_ids(self.model)
         geom_check(self,
                    missing,
-                   node=(nid, self.grids), filter_node0=False,
+                   node=(nid, self.grids), filter_node0=True,
                    )
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
@@ -317,7 +337,7 @@ class QBDY1(VectorizedBaseCard):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        element_id = self.model.shell_element_ids
+        element_id = _chbdy_element_ids(self.model)
         geom_check(self,
                    missing,
                    element_id=(element_id, self.elements),
@@ -443,7 +463,7 @@ class QBDY2(VectorizedBaseCard):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        element_id = self.model.shell_element_ids
+        element_id = _chbdy_element_ids(self.model)
         geom_check(self,
                    missing,
                    element_id=(element_id, self.element_id), filter_node0=False,
@@ -593,10 +613,12 @@ class QBDY3(Load):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _thermal_node_ids(self.model)
+        element_id = _chbdy_element_ids(self.model)
         geom_check(self,
                    missing,
-                   node=(nid, self.control_node), filter_node0=False,
+                   node=(nid, self.control_node), filter_node0=True,
+                   element_id=(element_id, self.elements),
                    )
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
@@ -752,11 +774,12 @@ class QVOL(Load):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
-        element_id = self.model.shell_element_ids
+        model = self.model
+        nid = _thermal_node_ids(model)
+        element_id = stack_ids(model.element_cards, 'element_id')
         geom_check(self,
                    missing,
-                   node=(nid, self.control_node), filter_node0=False,
+                   node=(nid, self.control_node), filter_node0=True,
                    element_id=(element_id, self.elements),
                    )
 
@@ -901,7 +924,7 @@ class TEMPBC(VectorizedBaseCard):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _thermal_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.nodes), filter_node0=False,
@@ -1120,7 +1143,11 @@ class TEMPB3(Load):
         used_dict['element_id'].append(self.elements)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        all_eids = stack_ids(self.model.element_cards, 'element_id')
+        used_eids = np.hstack([self.element_id, self.elements]) if len(self.elements) else self.element_id
+        geom_check(self,
+                   missing,
+                   element_id=(all_eids, used_eids))
 
     @property
     def max_id(self) -> int:
@@ -1348,12 +1375,13 @@ class RADBC(VectorizedBaseCard):
         load.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
-        element_id = self.model.shell_element_ids
+        model = self.model
+        nid = _thermal_node_ids(model)
+        element_id = _chbdy_element_ids(model)
         card_nodes = np.hstack([self.node_id, self.control_node])
         geom_check(self,
                    missing,
-                   node=(nid, card_nodes), filter_node0=False,
+                   node=(nid, card_nodes), filter_node0=True,
                    element_id=(element_id, self.elements),
                    )
 

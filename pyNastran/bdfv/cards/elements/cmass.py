@@ -11,7 +11,10 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdfv.cards.base_card import (
     Element, Property, parse_check, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, array_default_int, get_print_card_size)
+    array_str, array_default_int,
+    array_int_8_ascii, array_int_16_ascii,
+    array_float_8_ascii, array_float_16_ascii,
+    get_print_card_size)
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.utils import hstack_msg
 from .utils import get_mass_from_property
@@ -135,6 +138,58 @@ class CMASS1(Element):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+
+        chunk = 65_536
+        no_g2_c2 = bool(np.all(self.nodes[:, 1] == 0) and np.all(self.components[:, 1] == 0))
+        if size == 8:
+            width = 41 if no_g2_c2 else 57
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:6] = np.frombuffer(b'CMASS1', dtype=np.uint8)
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 24:32] = array_int_8_ascii(self.nodes[i0:i1, 0], default=0)
+                lb[:, 32:40] = array_int_8_ascii(self.components[i0:i1, 0], default=0)
+                if not no_g2_c2:
+                    lb[:, 40:48] = array_int_8_ascii(self.nodes[i0:i1, 1], default=0)
+                    lb[:, 48:56] = array_int_8_ascii(self.components[i0:i1, 1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+        else:
+            if no_g2_c2:
+                # Line 1 (73) + Line 2 ('*\n', 2) = 75 bytes
+                line_buf = np.full((min(n, chunk), 75), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'CMASS1*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 74] = 10
+            else:
+                # Line 1 (73) + Line 2 (41) = 114 bytes
+                line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+                line_buf[:, 0:7] = np.frombuffer(b'CMASS1*', dtype=np.uint8)
+                line_buf[:, 72] = 10
+                line_buf[:, 73] = 42
+                line_buf[:, 113] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                lb[:, 24:40] = array_int_16_ascii(self.property_id[i0:i1])
+                lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0], default=0)
+                lb[:, 56:72] = array_int_16_ascii(self.components[i0:i1, 0], default=0)
+                if not no_g2_c2:
+                    lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                    lb[:, 97:113] = array_int_16_ascii(self.components[i0:i1, 1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
 
         element_id = array_str(self.element_id, size=size)
         property_id = array_str(self.property_id, size=size)
@@ -322,6 +377,59 @@ class CMASS2(Element):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        n = len(self.element_id)
+        if n == 0:
+            return
+
+        if not np.any(np.isnan(self._mass)):
+            chunk = 65_536
+            no_g2_c2 = bool(np.all(self.nodes[:, 1] == 0) and np.all(self.components[:, 1] == 0))
+            if size == 8:
+                width = 41 if no_g2_c2 else 57
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:6] = np.frombuffer(b'CMASS2', dtype=np.uint8)
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_float_8_ascii(self._mass[i0:i1])
+                    lb[:, 24:32] = array_int_8_ascii(self.nodes[i0:i1, 0], default=0)
+                    lb[:, 32:40] = array_int_8_ascii(self.components[i0:i1, 0], default=0)
+                    if not no_g2_c2:
+                        lb[:, 40:48] = array_int_8_ascii(self.nodes[i0:i1, 1], default=0)
+                        lb[:, 48:56] = array_int_8_ascii(self.components[i0:i1, 1], default=0)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
+            else:
+                if no_g2_c2:
+                    # Line 1 (73) + Line 2 ('*\n', 2) = 75 bytes
+                    line_buf = np.full((min(n, chunk), 75), 32, dtype=np.uint8)
+                    line_buf[:, 0:7] = np.frombuffer(b'CMASS2*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 74] = 10
+                else:
+                    # Line 1 (73) + Line 2 (41) = 114 bytes
+                    line_buf = np.full((min(n, chunk), 114), 32, dtype=np.uint8)
+                    line_buf[:, 0:7] = np.frombuffer(b'CMASS2*', dtype=np.uint8)
+                    line_buf[:, 72] = 10
+                    line_buf[:, 73] = 42
+                    line_buf[:, 113] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:24] = array_int_16_ascii(self.element_id[i0:i1])
+                    lb[:, 24:40] = array_float_16_ascii(self._mass[i0:i1], is_double=is_double)
+                    lb[:, 40:56] = array_int_16_ascii(self.nodes[i0:i1, 0], default=0)
+                    lb[:, 56:72] = array_int_16_ascii(self.components[i0:i1, 0], default=0)
+                    if not no_g2_c2:
+                        lb[:, 81:97] = array_int_16_ascii(self.nodes[i0:i1, 1], default=0)
+                        lb[:, 97:113] = array_int_16_ascii(self.components[i0:i1, 1], default=0)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+                return
 
         element_id = array_str(self.element_id, size=size)
         nodes_ = array_default_int(self.nodes, default=0, size=size)

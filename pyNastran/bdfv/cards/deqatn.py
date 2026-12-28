@@ -215,4 +215,4 @@ class DEQATN(BaseCard):  # needs work...
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         msg = write_deqatn(self.equation_id, self.eqs,
                            size=size, is_double=is_double)
-        return msg
+        return self.comment + msg

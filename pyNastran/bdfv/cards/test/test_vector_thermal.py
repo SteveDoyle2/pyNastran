@@ -534,6 +534,340 @@ class TestVectorThermal(unittest.TestCase):
 
         save_load_deck(model)
 
+    def test_pconv_blank_mid_and_thermal_geom_check(self):
+        """tests PCONV with blank MID (TID/TABLEH1), thermal geom_check with SPOINT/CHBDY*,
+        SPC/SPC1 thermal-only SPOINT check, 1D vs 2D thermal materials, and MATT4/MATT5 setup."""
+        bdf_text = (
+            'SOL 153\n'
+            'APP HEAT\n'
+            'CEND\n'
+            'SPC = 1\n'
+            'LOAD = 2\n'
+            'BEGIN BULK\n'
+            'GRID,1,,0.,0.,0.\n'
+            'GRID,2,,1.,0.,0.\n'
+            'GRID,3,,1.,1.,0.\n'
+            'GRID,4,,0.,1.,0.\n'
+            'GRID,5,,0.,0.,1.\n'
+            'GRID,6,,1.,0.,1.\n'
+            'GRID,7,,1.,1.,1.\n'
+            'GRID,8,,0.,1.,1.\n'
+            'SPOINT,99\n'
+            'CHEXA,1,1,1,2,3,4,5,6\n'
+            ',7,8\n'
+            'PSOLID,1,10\n'
+            'CQUAD4,2,2,1,2,3,4\n'
+            'PSHELL,2,11,0.1\n'
+            'CONROD,3,1,2,10,0.5\n'
+            'CROD,4,4,2,3\n'
+            'PROD,4,10,0.5\n'
+            'MAT4,10,50.0,500.,7800.\n'
+            'MAT5,11,50.0,0.,0.,25.0,0.,10.0,500.\n'
+            ',7800.\n'
+            'MATT4,10,301\n'
+            'MATT5,11,301\n'
+            'TABLEM1,301\n'
+            ',0.,1.,100.,2.,ENDT\n'
+            'TABLEH1,201\n'
+            ',0.,10.,100.,20.,ENDT\n'
+            'PCONV,1,,0,0.0,,201\n'
+            'CHBDYE,101,1,1,,,50\n'
+            'RADM,50,0.8,0.8\n'
+            'CONV,101,1,,,99\n'
+            'QBDY1,2,100.0,101\n'
+            'QVOL,2,50.0,,1\n'
+            'RADBC,99,1.0,,101\n'
+            'SPC,1,99,1,20.0\n'
+            'SPC1,1,1,1,99\n'
+            'ENDDATA\n'
+        )
+        # MATT4/MATT5 parsed automatically even under xref=False
+        model_noxref = read_bdf(StringIO(bdf_text), xref=False, debug=False)
+        assert model_noxref.matt4.n == 1
+        assert np.array_equal(model_noxref.matt4.material_id, [10])
+        assert model_noxref.matt5.n == 1
+        assert np.array_equal(model_noxref.matt5.material_id, [11])
+
+        # Full xref + geom_check with zero missing references
+        model = read_bdf(StringIO(bdf_text), xref=True, debug=False)
+        assert model.is_thermal
+        assert model.pconv.n == 1
+        assert model.pconv.material_id[0] == 0
+        assert model.pconv.table_id[0] == 201
+
+        for card in [model.pconv, model.conv, model.chbdye,
+                     model.qbdy1, model.qvol, model.radbc,
+                     model.spc, model.spc1,
+                     model.pshell, model.conrod, model.prod, model.psolid,
+                     model.matt4, model.matt5]:
+            missing = {}
+            card.geom_check(missing)
+            assert missing == {}, f'{card.type} had unexpected missing={missing}'
+
+        # 1D rod elements allow both isotropic MAT4 and anisotropic MAT5
+        assert [m.type for m in model.conrod.allowed_materials] == ['MAT4', 'MAT5']
+        assert [m.type for m in model.prod.allowed_materials] == ['MAT4', 'MAT5']
+        # 2D shell allows both MAT4 and MAT5
+        assert [m.type for m in model.pshell.allowed_materials] == ['MAT4', 'MAT5']
+
+        # Round-trip PCONV with blank MID stays blank (0)
+        buf = StringIO()
+        model.write_bdf(buf, close=False)
+        buf.seek(0)
+        model2 = read_bdf(buf, xref=True, debug=False)
+        assert model2.pconv.material_id[0] == 0
+        assert model2.pconv.table_id[0] == 201
+
+        # Non-thermal SPC/SPC1 still flags SPOINT as missing node_id
+        struct_bdf = (
+            'SOL 101\n'
+            'CEND\n'
+            'SPC = 1\n'
+            'BEGIN BULK\n'
+            'GRID,1,,0.,0.,0.\n'
+            'SPOINT,99\n'
+            'SPC,1,99,1,0.0\n'
+            'SPC1,1,1,99\n'
+            'ENDDATA\n'
+        )
+        smodel = read_bdf(StringIO(struct_bdf), xref=False, debug=False)
+        assert not smodel.is_thermal
+        missing_spc = {}
+        smodel.spc.geom_check(missing_spc)
+        assert np.array_equal(missing_spc['node_id'], [99])
+        missing_spc1 = {}
+        smodel.spc1.geom_check(missing_spc1)
+        assert np.array_equal(missing_spc1['node_id'], [99])
+
+    def test_auto_discover_and_stacking(self):
+        """tests _cards_to_setup auto-discovery (Option B) and stacking across parse_cards calls."""
+        from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
+        model = BDF(debug=False)
+
+        # Auto-discovery: a dynamically attached VectorizedBaseCard appears in _cards_to_setup
+        class _DummyCard(VectorizedBaseCard):
+            _id_name = 'id'
+            def clear(self):
+                self.n = 0
+                self.id = np.array([], dtype='int32')
+        dummy = _DummyCard(model)
+        model._dummy_test_card = dummy
+        assert dummy in model._cards_to_setup
+
+        # Stacking across multiple parse_cards() calls (POINT, MATT4, MATT5, RROD)
+        model.add_point(1, [0., 0., 0.])
+        model.point.parse_cards()
+        model.add_point(2, [1., 2., 3.])
+        model.point.parse_cards()
+        assert model.point.n == 2
+        assert np.array_equal(model.point.point_id, [1, 2])
+        assert np.allclose(model.point.xyz[1], [1., 2., 3.])
+
+        model.add_matt4(10, k_table=101)
+        model.matt4.parse_cards()
+        model.add_matt4(20, k_table=102, cp_table=103)
+        model.matt4.parse_cards()
+        assert model.matt4.n == 2
+        assert np.array_equal(model.matt4.material_id, [10, 20])
+        assert np.array_equal(model.matt4.k_table, [101, 102])
+        assert np.array_equal(model.matt4.cp_table, [0, 103])
+
+        model.add_matt5(11, kxx_table=201)
+        model.matt5.parse_cards()
+        model.add_matt5(21, kyy_table=202)
+        model.matt5.parse_cards()
+        assert model.matt5.n == 2
+        assert np.array_equal(model.matt5.material_id, [11, 21])
+        assert np.array_equal(model.matt5.kxx_table, [201, 0])
+        assert np.array_equal(model.matt5.kyy_table, [0, 202])
+
+        model.add_rrod(1, [1, 2], cma='1')
+        model.rrod.parse_cards()
+        model.add_rrod(2, [2, 3], cma='2')
+        model.rrod.parse_cards()
+        assert model.rrod.n == 2
+        assert np.array_equal(model.rrod.element_id, [1, 2])
+
+    def test_1d_elements_mat4_mat5_thermal(self):
+        """Tests 1D elements/properties with MAT4 and MAT5 in thermal models (SOL 159 / APP HEAT)."""
+        bdf_sol159 = (
+            'SOL 159\n'
+            'CEND\n'
+            'ANALYSIS = HEAT\n'
+            'BEGIN BULK\n'
+            'GRID,1,,0.,0.,0.\n'
+            'GRID,2,,1.,0.,0.\n'
+            'GRID,3,,2.,0.,0.\n'
+            'MAT4,10,50.0,0.5,1.0\n'
+            'MAT5,20,50.0,0.0,0.0,40.0,0.0,30.0\n'
+            ',0.5,1.0\n'
+            # CONROD with MAT4 and MAT5
+            'CONROD,101,1,2,10,1.0\n'
+            'CONROD,102,2,3,20,1.0\n'
+            # CROD / PROD with MAT4 and MAT5
+            'CROD,103,11,1,2\n'
+            'CROD,104,12,2,3\n'
+            'PROD,11,10,1.0\n'
+            'PROD,12,20,1.0\n'
+            # CTUBE / PTUBE with MAT4 and MAT5
+            'CTUBE,105,21,1,2\n'
+            'CTUBE,106,22,2,3\n'
+            'PTUBE,21,10,1.0,0.1\n'
+            'PTUBE,22,20,1.0,0.1\n'
+            # CBAR / PBAR with MAT4 and MAT5
+            'CBAR,107,31,1,2,0.,1.,0.\n'
+            'CBAR,108,32,2,3,0.,1.,0.\n'
+            'PBAR,31,10,1.0,1.0,1.0,1.0\n'
+            'PBAR,32,20,1.0,1.0,1.0,1.0\n'
+            # CBAR / PBARL with MAT4 and MAT5
+            'CBAR,109,41,1,2,0.,1.,0.\n'
+            'CBAR,110,42,2,3,0.,1.,0.\n'
+            'PBARL,41,10,,ROD\n'
+            ',0.5\n'
+            'PBARL,42,20,,ROD\n'
+            ',0.5\n'
+            # CBEAM / PBEAM with MAT4 and MAT5
+            'CBEAM,111,51,1,2,0.,1.,0.\n'
+            'CBEAM,112,52,2,3,0.,1.,0.\n'
+            'PBEAM,51,10,1.0,1.0,1.0,0.0,1.0\n'
+            'PBEAM,52,20,1.0,1.0,1.0,0.0,1.0\n'
+            # CBEAM / PBEAML with MAT4 and MAT5
+            'CBEAM,113,61,1,2,0.,1.,0.\n'
+            'CBEAM,114,62,2,3,0.,1.,0.\n'
+            'PBEAML,61,10,,ROD\n'
+            ',0.5\n'
+            'PBEAML,62,20,,ROD\n'
+            ',0.5\n'
+            # CBEAM / PBCOMP with MAT4 and MAT5
+            'CBEAM,115,71,1,2,0.,1.,0.\n'
+            'CBEAM,116,72,2,3,0.,1.,0.\n'
+            'PBCOMP,71,10,1.0,1.0,1.0,0.0,1.0\n'
+            'PBCOMP,72,20,1.0,1.0,1.0,0.0,1.0\n'
+            # CBEND / PBEND with MAT4 and MAT5
+            'CBEND,117,81,1,2,0.,1.,0.,1\n'
+            'CBEND,118,82,2,3,0.,1.,0.,1\n'
+            'PBEND,81,10,1.0,1.0,1.0,1.0\n'
+            'PBEND,82,20,1.0,1.0,1.0,1.0\n'
+            # QVOL referencing valid elements with blank/0 CNTRLND
+            'QVOL,1,100.0,,101,102\n'
+            'QVOL,2,200.0,0,103,104\n'
+            'ENDDATA\n'
+        )
+        model = read_bdf(StringIO(bdf_sol159), xref=True, debug=False)
+        assert model.is_thermal
+        mat_cards = [
+            model.conrod, model.prod, model.ptube,
+            model.pbar, model.pbarl,
+            model.pbeam, model.pbeaml, model.pbcomp, model.pbend,
+        ]
+        for card in mat_cards:
+            assert [m.type for m in card.allowed_materials] == ['MAT4', 'MAT5'], card.type
+            missing = {}
+            card.geom_check(missing)
+            assert missing == {}, f'{card.type} had unexpected missing={missing}'
+
+        missing_qvol = {}
+        model.qvol.geom_check(missing_qvol)
+        assert missing_qvol == {}, f'QVOL had unexpected missing={missing_qvol}'
+
+        # Also verify APP HEAT with only MAT5 (no MAT4 present)
+        bdf_app_heat_mat5_only = (
+            'APP HEAT\n'
+            'SOL 101\n'
+            'CEND\n'
+            'BEGIN BULK\n'
+            'GRID,1,,0.,0.,0.\n'
+            'GRID,2,,1.,0.,0.\n'
+            'MAT5,20,50.0,0.0,0.0,40.0,0.0,30.0\n'
+            'CONROD,101,1,2,20,1.0\n'
+            'CROD,102,12,1,2\n'
+            'PROD,12,20,1.0\n'
+            'CTUBE,103,22,1,2\n'
+            'PTUBE,22,20,1.0,0.1\n'
+            'CBAR,104,32,1,2,0.,1.,0.\n'
+            'PBAR,32,20,1.0,1.0,1.0,1.0\n'
+            'CBAR,105,42,1,2,0.,1.,0.\n'
+            'PBARL,42,20,,ROD\n'
+            ',0.5\n'
+            'CBEAM,106,52,1,2,0.,1.,0.\n'
+            'PBEAM,52,20,1.0,1.0,1.0,0.0,1.0\n'
+            'CBEAM,107,62,1,2,0.,1.,0.\n'
+            'PBEAML,62,20,,ROD\n'
+            ',0.5\n'
+            'ENDDATA\n'
+        )
+        model2 = read_bdf(StringIO(bdf_app_heat_mat5_only), xref=True, debug=False)
+        assert model2.is_thermal
+        for card in [model2.conrod, model2.prod, model2.ptube,
+                     model2.pbar, model2.pbarl, model2.pbeam, model2.pbeaml]:
+            assert [m.type for m in card.allowed_materials] == ['MAT5'], card.type
+            missing = {}
+            card.geom_check(missing)
+            assert missing == {}, f'{card.type} had unexpected missing={missing}'
+
+    def test_matt5_field_parsing_and_roundtrip(self):
+        """Tests MATT5 field indices (QRG fields 1..8, blank 9, 10) and BDF round-trip."""
+        bdf_text = (
+            'SOL 153\n'
+            'CEND\n'
+            'ANALYSIS = HEAT\n'
+            'BEGIN BULK\n'
+            'MAT5,10,100.0,1.0,2.0,200.0,3.0,300.0,0.5\n'
+            ',1.0,1.0\n'
+            'MATT5,10,101,102,103,104,105,106,107\n'
+            ',,108\n'
+            'TABLEM1,101\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,102\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,103\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,104\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,105\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,106\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,107\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'TABLEM1,108\n'
+            ',0.0,1.0,100.0,2.0,ENDT\n'
+            'ENDDATA\n'
+        )
+        model = read_bdf(StringIO(bdf_text), xref=True, debug=False)
+        matt5 = model.matt5
+        assert matt5.n == 1
+        assert np.array_equal(matt5.material_id, [10])
+        assert np.array_equal(matt5.kxx_table, [101])
+        assert np.array_equal(matt5.kxy_table, [102])
+        assert np.array_equal(matt5.kxz_table, [103])
+        assert np.array_equal(matt5.kyy_table, [104])
+        assert np.array_equal(matt5.kyz_table, [105])
+        assert np.array_equal(matt5.kzz_table, [106])
+        assert np.array_equal(matt5.cp_table, [107])
+        assert np.array_equal(matt5.hgen_table, [108])
+
+        missing = {}
+        matt5.geom_check(missing)
+        assert missing == {}, f'MATT5 had unexpected missing={missing}'
+
+        # Round-trip through write_bdf -> read_bdf
+        buf = StringIO()
+        model.write_bdf(buf, close=False)
+        buf.seek(0)
+        model2 = read_bdf(buf, xref=True, debug=False)
+        matt5_rt = model2.matt5
+        assert matt5_rt.n == 1
+        assert np.array_equal(matt5_rt.material_id, [10])
+        assert np.array_equal(matt5_rt.kxx_table, [101])
+        assert np.array_equal(matt5_rt.kxy_table, [102])
+        assert np.array_equal(matt5_rt.kxz_table, [103])
+        assert np.array_equal(matt5_rt.kyy_table, [104])
+        assert np.array_equal(matt5_rt.kyz_table, [105])
+        assert np.array_equal(matt5_rt.kzz_table, [106])
+        assert np.array_equal(matt5_rt.cp_table, [107])
+        assert np.array_equal(matt5_rt.hgen_table, [108])
+
 
 if __name__ == '__main__':   # pragma: no cover
     np.seterr(all='raise')

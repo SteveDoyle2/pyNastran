@@ -27,7 +27,15 @@ from pyNastran.bdf.cards.contact.msc import _get_bcbody_section_values
 from pyNastran.bdfv.cards.base_card import (
     remove_unused_primary, remove_unused_duplicate)
 from .constraints import ADD
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, get_tabled_ids
+
+
+def _contact_region_ids(model: BDF) -> np.ndarray:
+    """Gets sorted, unique contact/glue region IDs."""
+    return stack_ids([
+        model.bsurf, model.bsurfs, model.bcprop, model.bcprops,
+        model.blseg, model.bcbody, model.bcbody1, model.bedge,
+    ], 'id')
 from pyNastran.bdfv.cards.write_utils import (
     #array_default_str,
     array_str, array_float,
@@ -648,11 +656,13 @@ class BGSET(VectorizedBaseCard):
             ifile = np.zeros(ncards, dtype='int32')
         ncards_existing = len(self.glue_id)
         if ncards_existing != 0:
-            raise RuntimeError(f'stacking of {self.type} is not supported')
             ifile = np.hstack([self.ifile, ifile])
             glue_id = np.hstack([self.glue_id, glue_id])
-            #nelement = np.hstack([self.nelement, nelement])
-            #element_ids = np.hstack([self.element_ids, element_ids])
+            nsource = np.hstack([self.nsource, nsource])
+            source_ids = np.hstack([self.source_ids, source_ids])
+            target_ids = np.hstack([self.target_ids, target_ids])
+            search_distance = np.hstack([self.search_distance, search_distance])
+            extension = np.hstack([self.extension, extension])
         #if comment:
             #self.comment.update(comment)
         save_ifile_comment(self, ifile, comment)
@@ -688,8 +698,11 @@ class BGSET(VectorizedBaseCard):
         return make_idim(self.n, self.nsource)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        # TODO: check source/target BSURF/BSURFS ids
-        pass
+        region_ids = _contact_region_ids(self.model)
+        used_ids = np.union1d(self.source_ids, self.target_ids)
+        geom_check(self,
+                   missing,
+                   contact_region_id=(region_ids, used_ids))
 
     @property
     def max_id(self) -> int:
@@ -893,11 +906,15 @@ class BCTSET(VectorizedBaseCard):
 
         ncards_existing = len(self.contact_id)
         if ncards_existing != 0:
-            raise RuntimeError(f'stacking of {self.type} is not supported')
             ifile = np.hstack([self.ifile, ifile])
             contact_id = np.hstack([self.contact_id, contact_id])
-            #nelement = np.hstack([self.nelement, nelement])
-            #element_ids = np.hstack([self.element_ids, element_ids])
+            desc_id = np.hstack([self.desc_id, desc_id])
+            nsource = np.hstack([self.nsource, nsource])
+            source_ids = np.hstack([self.source_ids, source_ids])
+            target_ids = np.hstack([self.target_ids, target_ids])
+            frictions = np.hstack([self.frictions, frictions])
+            min_search_distances = np.hstack([self.min_search_distances, min_search_distances])
+            max_search_distances = np.hstack([self.max_search_distances, max_search_distances])
         #if comment:
             #self.comment.update(comment)
         self.contact_id = contact_id
@@ -912,11 +929,11 @@ class BCTSET(VectorizedBaseCard):
         self.n = len(self.contact_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        """
-        No-op: SID/TID can be a BSURF, BSURFS, BCPROP, BCPROPS, BLSEG or
-        BCBODY id, so there is no single id list to check against.
-        """
-        return
+        region_ids = _contact_region_ids(self.model)
+        used_ids = np.union1d(self.source_ids, self.target_ids)
+        geom_check(self,
+                   missing,
+                   contact_region_id=(region_ids, used_ids))
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         contact_regions = np.hstack([self.source_ids, self.target_ids])
@@ -1029,10 +1046,9 @@ class BGADD(ADD):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         glue_id = np.unique(self.model.bgset.glue_id)
-        #geom_check(self,
-                   #missing,
-                   #dconstr_id=(dconstr_id, self.dconstr_ids),
-                   #)
+        geom_check(self,
+                   missing,
+                   glue_id=(glue_id, self.glue_ids))
 
 
 class BCTADD(ADD):
@@ -1085,10 +1101,9 @@ class BCTADD(ADD):
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         contact_id = np.unique(self.model.bctset.contact_id)
-        #geom_check(self,
-                   #missing,
-                   #dconstr_id=(dconstr_id, self.dconstr_ids),
-                   #)
+        geom_check(self,
+                   missing,
+                   contact_id=(contact_id, self.contact_ids))
 
 
 class BCONP(VectorizedBaseCard):
@@ -1210,8 +1225,13 @@ class BCONP(VectorizedBaseCard):
 
         ncards_existing = len(self.contact_id)
         if ncards_existing != 0:
-            raise RuntimeError(f'stacking of {self.type} is not supported')
             contact_id = np.hstack([self.contact_id, contact_id])
+            slave_id = np.hstack([self.slave_id, slave_id])
+            master_id = np.hstack([self.master_id, master_id])
+            sfac = np.hstack([self.sfac, sfac])
+            friction_id = np.hstack([self.friction_id, friction_id])
+            ptype = np.hstack([self.ptype, ptype])
+            coord_id = np.hstack([self.coord_id, coord_id])
         #if comment:
             #self.comment.update(comment)
         self.contact_id = contact_id
@@ -2413,10 +2433,25 @@ class BCBODY(VectorizedBaseCard):
         ncards_existing = len(self.bcbody_id)
         if ncards_existing != 0:
             bcbody_id = np.hstack([self.bcbody_id, bcbody_id])
-            #nelement = np.hstack([self.nelement, nelement])
-            #element_id = np.hstack([self.element_id, element_id])
-            #nodes = np.hstack([self.nodes, nodes])
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+            dim = np.hstack([self.dim, dim])
+            behavior = np.hstack([self.behavior, behavior])
+            bsid = np.hstack([self.bsid, bsid])
+            fric_int = np.hstack([self.fric_int, fric_int])
+            fric_float = np.hstack([self.fric_float, fric_float])
+            istype = np.hstack([self.istype, istype])
+            idispl = np.hstack([self.idispl, idispl])
+            control = np.hstack([self.control, control])
+            nload = np.hstack([self.nload, nload])
+            ang_vel = np.hstack([self.ang_vel, ang_vel])
+            dcos = np.vstack([self.dcos, dcos])
+            vel_rb = np.vstack([self.vel_rb, vel_rb])
+            sangle = np.hstack([self.sangle, sangle])
+            coptb = np.hstack([self.coptb, coptb])
+            user = np.hstack([self.user, user])
+            min_node = np.hstack([self.min_node, min_node])
+            cgid = np.hstack([self.cgid, cgid])
+            nent = np.hstack([self.nent, nent])
+            rigid_body_name = np.hstack([self.rigid_body_name, rigid_body_name])
         #if comment:
             #self.comment.update(comment)
         self.bcbody_id = bcbody_id
@@ -2795,10 +2830,12 @@ class BCBODY1(VectorizedBaseCard):
         ncards_existing = len(self.bcbody_id)
         if ncards_existing != 0:
             bcbody_id = np.hstack([self.bcbody_id, bcbody_id])
-            #nelement = np.hstack([self.nelement, nelement])
-            #element_id = np.hstack([self.element_id, element_id])
-            #nodes = np.hstack([self.nodes, nodes])
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+            bpid = np.hstack([self.bpid, bpid])
+            dimension = np.hstack([self.dimension, dimension])
+            behavior = np.hstack([self.behavior, behavior])
+            bsid = np.hstack([self.bsid, bsid])
+            bc_rigid = np.hstack([self.bc_rigid, bc_rigid])
+            bcg_out = np.hstack([self.bcg_out, bcg_out])
         #if comment:
             #self.comment.update(comment)
         self.bcbody_id = bcbody_id
@@ -3270,7 +3307,12 @@ class IMPERF(VectorizedBaseCard):
         used_dict['coord_id'].append(self.coord_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        nid = self.model.grid.node_id
+        cid = self.model.coord.coord_id
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id),
+                   coord=(cid, self.coord_id))
 
     @property
     def max_id(self) -> int:
@@ -3404,7 +3446,10 @@ class IMPRADD(VectorizedBaseCard):
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        imperf_id = np.unique(self.model.imperf.sid)
+        geom_check(self,
+                   missing,
+                   imperf_id=(imperf_id, self.imperf_ids))
 
     @property
     def max_id(self) -> int:
@@ -3535,7 +3580,13 @@ class NLRGAP(VectorizedBaseCard):
         used_dict['node_id'].append(self.nodes.ravel())
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        nid = self.model.grid.node_id
+        tids = get_tabled_ids(self.model)
+        used_tids = np.hstack([np.abs(self.tabk), self.tabg, self.tabu])
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes),
+                   tabled_id=(tids, used_tids))
 
     @property
     def max_id(self) -> int:
@@ -3705,7 +3756,10 @@ class OUTMGT(VectorizedBaseCard):
         used_dict['coord_id'].append(self.coord_id)
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        pass
+        cid = self.model.coord.coord_id
+        geom_check(self,
+                   missing,
+                   coord=(cid, self.coord_id))
 
     @property
     def max_id(self) -> int:
