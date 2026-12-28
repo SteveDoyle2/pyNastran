@@ -327,7 +327,9 @@ class VectorTable:
 
         return replace(self, data=new_data)
 
-    def transform_to_cid(self, cid: int, coords: dict[int, Any] | None = None) -> "VectorTable":
+    def transform_to_cid(self, cid: int, coords: dict[int, Any] | None = None,
+                         node_cds: dict[int, int] | None = None,
+                         nodes: dict[int, np.ndarray] | None = None) -> "VectorTable":
         """Transforms nodal DOFs to target coordinate system CID.
 
         Parameters
@@ -336,25 +338,56 @@ class VectorTable:
             Target coordinate system ID (0 for basic rectangular).
         coords : dict[int, CoordSystem], optional
             Mapping of {cid: CoordSystem}.
+        node_cds : dict[int, int], optional
+            Per-node displacement coordinate system IDs {node_id: cd}.
+            When provided, DOFs are first rotated from each node's CD to basic (CID=0).
+        nodes : dict[int, np.ndarray], optional
+            Per-node basic coordinates {node_id: xyz_basic}, required for
+            cylindrical ('C') or spherical ('S') coordinate systems.
 
         Returns
         -------
         transformed : VectorTable
         """
-        if cid == 0 and not coords:
-            return self
+        vtab = self
+        if node_cds and coords:
+            vtab = vtab.transform_to_global(coords=coords, node_cds=node_cds, nodes=nodes)
 
-        if coords is not None and cid in coords:
-            R_target = coords[cid].rotation_matrix
-            return self.transform(R_target)
-        elif cid == 0:
-            return self
-        else:
+        if cid == 0:
+            return vtab
+
+        if coords is None or cid not in coords:
             raise KeyError(f"Coordinate system {cid} not found in provided coords.")
 
-    def transform_to_global(self, coords: dict[int, Any] | None = None) -> "VectorTable":
-        """Transforms nodal DOFs to the basic/global rectangular coordinate system (CID=0)."""
-        return self.transform_to_cid(0, coords=coords)
+        target = coords[cid]
+        if target.coord_type == "R" or not nodes:
+            return vtab.transform(target.rotation_matrix)
+
+        nnodes = len(vtab.node_ids)
+        R_per_node = np.empty((nnodes, 3, 3), dtype=float)
+        for idx, nid in enumerate(vtab.node_ids):
+            xyz = nodes.get(int(nid))
+            R_per_node[idx] = target.local_to_basic_matrix(xyz).T
+        return vtab.transform(R_per_node)
+
+    def transform_to_global(self, coords: dict[int, Any] | None = None,
+                            node_cds: dict[int, int] | None = None,
+                            nodes: dict[int, np.ndarray] | None = None) -> "VectorTable":
+        """Transforms nodal DOFs from each node's CD to basic/global rectangular (CID=0)."""
+        if not coords or not node_cds:
+            return self
+        nnodes = len(self.node_ids)
+        R_per_node = np.broadcast_to(np.eye(3, dtype=float), (nnodes, 3, 3)).copy()
+        any_nonbasic = False
+        for idx, nid in enumerate(self.node_ids):
+            cd = node_cds.get(int(nid), 0)
+            if cd != 0 and cd in coords:
+                xyz = nodes.get(int(nid)) if nodes is not None else None
+                R_per_node[idx] = coords[cd].local_to_basic_matrix(xyz)
+                any_nonbasic = True
+        if not any_nonbasic:
+            return self
+        return self.transform(R_per_node)
 
     def build_dataframe(self):
         """Builds a pandas DataFrame from nodal vector data."""
@@ -1091,9 +1124,6 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
             raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
 
-            node_ids = (raw_ints[:, 0] // 10).copy()
-            grid_type = raw_ints[:, 1].copy()
-
             if numwide == 8:
                 dofs = raw_flts[:, 2:8].copy()
             elif numwide == 14:
@@ -1106,49 +1136,106 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             else:
                 continue
 
-            grp_key = (subcase, table_code, analysis_code, sort_method, opt_count, superelement, 0)
-            while grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids)
-                                         or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
-                grp_key = grp_key[:-1] + (grp_key[-1] + 1,)
+            if is_sort2:
+                # SORT2: header word 4 is node_id * 10 + device_code; data word 0 is step value across all steps
+                nid = int(ints[4]) // 10
+                gtype = int(raw_ints[0, 1])
+                step_vals = (raw_ints[:, 0].astype(float) if analysis_code in (1, 2, 9)
+                             else raw_flts[:, 0].astype(float))
+                mode_vals = (raw_ints[:, 0].copy() if analysis_code in (2, 9)
+                             else np.zeros(nentries, dtype=int_dtype))
 
-            if grp_key not in tables:
-                tables[grp_key] = {
-                    "subcase": subcase,
-                    "table_name": table_name,
-                    "table_code": table_code,
-                    "analysis_code": analysis_code,
-                    "sort_code": sort_code,
-                    "is_sort1": is_sort1,
-                    "is_sort2": is_sort2,
-                    "is_thermal": is_thermal,
-                    "format_code": format_code,
-                    "steps": [],
-                    "modes": [],
-                    "node_ids": node_ids,
-                    "grid_type": grid_type,
-                    "dofs_list": [],
-                    "superelement": superelement,
-                    "block_index": b_idx,
-                    "design_cycle": design_cycle,
-                    "se_id": se_id,
-                    "title": ident["title"],
-                    "subtitle": ident["subtitle"],
-                    "label": ident["label"],
-                    "step_block": [],
-                    "step_cycle": [],
-                }
+                grp_key = (subcase, table_code, analysis_code, sort_method, opt_count, superelement, 0)
+                while grp_key in tables and (len(tables[grp_key]["steps"]) != len(step_vals)
+                                             or not np.array_equal(tables[grp_key]["steps"], step_vals)):
+                    grp_key = grp_key[:-1] + (grp_key[-1] + 1,)
 
-            tables[grp_key]["step_block"].append(b_idx)
-            tables[grp_key]["step_cycle"].append(design_cycle)
-            tables[grp_key]["steps"].append(step_val)
-            tables[grp_key]["modes"].append(mode_num)
-            tables[grp_key]["dofs_list"].append(dofs)
+                if grp_key not in tables:
+                    tables[grp_key] = {
+                        "subcase": subcase,
+                        "table_name": table_name,
+                        "table_code": table_code,
+                        "analysis_code": analysis_code,
+                        "sort_code": sort_code,
+                        "is_sort1": is_sort1,
+                        "is_sort2": is_sort2,
+                        "is_thermal": is_thermal,
+                        "format_code": format_code,
+                        "steps": step_vals,
+                        "modes": mode_vals,
+                        "node_ids": [],
+                        "grid_type": [],
+                        "dofs_list": [],
+                        "superelement": superelement,
+                        "block_index": b_idx,
+                        "design_cycle": design_cycle,
+                        "se_id": se_id,
+                        "title": ident["title"],
+                        "subtitle": ident["subtitle"],
+                        "label": ident["label"],
+                        "step_block": [b_idx] * nentries,
+                        "step_cycle": [design_cycle] * nentries,
+                    }
+
+                tables[grp_key]["node_ids"].append(nid)
+                tables[grp_key]["grid_type"].append(gtype)
+                tables[grp_key]["dofs_list"].append(dofs)
+            else:
+                node_ids = (raw_ints[:, 0] // 10).copy()
+                grid_type = raw_ints[:, 1].copy()
+
+                grp_key = (subcase, table_code, analysis_code, sort_method, opt_count, superelement, 0)
+                while grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids)
+                                             or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
+                    grp_key = grp_key[:-1] + (grp_key[-1] + 1,)
+
+                if grp_key not in tables:
+                    tables[grp_key] = {
+                        "subcase": subcase,
+                        "table_name": table_name,
+                        "table_code": table_code,
+                        "analysis_code": analysis_code,
+                        "sort_code": sort_code,
+                        "is_sort1": is_sort1,
+                        "is_sort2": is_sort2,
+                        "is_thermal": is_thermal,
+                        "format_code": format_code,
+                        "steps": [],
+                        "modes": [],
+                        "node_ids": node_ids,
+                        "grid_type": grid_type,
+                        "dofs_list": [],
+                        "superelement": superelement,
+                        "block_index": b_idx,
+                        "design_cycle": design_cycle,
+                        "se_id": se_id,
+                        "title": ident["title"],
+                        "subtitle": ident["subtitle"],
+                        "label": ident["label"],
+                        "step_block": [],
+                        "step_cycle": [],
+                    }
+
+                tables[grp_key]["step_block"].append(b_idx)
+                tables[grp_key]["step_cycle"].append(design_cycle)
+                tables[grp_key]["steps"].append(step_val)
+                tables[grp_key]["modes"].append(mode_num)
+                tables[grp_key]["dofs_list"].append(dofs)
 
     results = VectorDict()
     for ordinal, (grp_key, grp) in enumerate(tables.items()):
-        steps_arr = np.array(grp["steps"])
-        modes_arr = np.array(grp["modes"], dtype=int_dtype)
-        dofs_stack = np.stack(grp["dofs_list"], axis=0)
+        if grp["is_sort2"]:
+            steps_arr = np.asarray(grp["steps"])
+            modes_arr = np.asarray(grp["modes"], dtype=int_dtype)
+            node_ids_arr = np.array(grp["node_ids"], dtype=int_dtype)
+            grid_type_arr = np.array(grp["grid_type"], dtype=int_dtype)
+            dofs_stack = np.stack(grp["dofs_list"], axis=1)
+        else:
+            steps_arr = np.array(grp["steps"])
+            modes_arr = np.array(grp["modes"], dtype=int_dtype)
+            node_ids_arr = grp["node_ids"]
+            grid_type_arr = grp["grid_type"]
+            dofs_stack = np.stack(grp["dofs_list"], axis=0)
 
         vtab = VectorTable(
             subcase=grp["subcase"],
@@ -1162,8 +1249,8 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             analysis_code=grp["analysis_code"],
             steps=steps_arr,
             modes=modes_arr,
-            node_ids=grp["node_ids"],
-            grid_type=grp["grid_type"],
+            node_ids=node_ids_arr,
+            grid_type=grid_type_arr,
             data=dofs_stack,
             superelement=grp["superelement"],
             block_index=grp["block_index"],
@@ -1425,14 +1512,21 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
             raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
 
-            raw_eids = raw_ints[:, 0]
-            # Nastran SORT1 element headers encode element_id as eid*10 + device_code
-            eids = (raw_eids // 10).copy() if is_sort1 else raw_eids.copy()
+            if is_sort1:
+                raw_eids = raw_ints[:, 0]
+                # Nastran SORT1 element headers encode element_id as eid*10 + device_code
+                eids = (raw_eids // 10).copy()
+            else:
+                # Nastran SORT2: header word 4 is eid*10 + device_code; data word 0 is step value
+                sort2_eid = int(ints[4]) // 10
+                sort2_steps = (raw_ints[:, 0].astype(float) if analysis_code in (1, 2, 9)
+                               else raw_flts[:, 0].astype(float))
+                eids = np.array([sort2_eid], dtype=int_dtype)
 
             conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code, table_name)
             data_cols = conv_flts[:, 1:].copy()
             layer_ids = None
-            if etype in (95, 97, 232, 233):
+            if etype in (95, 96, 97, 98, 232, 233):
                 layer_ids = raw_ints[:, 1].copy()
             element_node = element_node_ids(etype, numwide, format_code, raw_ints)
 
@@ -1463,7 +1557,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                         # Standard composite stress/strain (OES1C, OSTR1C): [layer, 5 real, 5 imag]
                         data_cols = (data_cols[:, 1:6] + 1j * data_cols[:, 6:11]).copy()
 
-            if analysis_code in (2, 9) and step_val > 0:
+            if is_sort1 and analysis_code in (2, 9) and step_val > 0:
                 cand_key = (subcase, table_code, se_id, 0, ename)
                 if cand_key in grouped and len(grouped[cand_key]["element_ids"]) == len(eids) and np.array_equal(grouped[cand_key]["element_ids"], eids):
                     key = cand_key
@@ -1472,28 +1566,56 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             else:
                 key = (subcase, table_code, se_id, design_cycle, ename)
 
-            if key not in grouped:
-                grouped[key] = {
-                    "subcase": subcase,
-                    "element_type": etype,
-                    "element_name": ename,
-                    "numwide": numwide,
-                    "element_ids": eids,
-                    "layer_ids": layer_ids,
-                    "element_node": element_node,
-                    "steps": [],
-                    "data_list": [],
-                    "is_sort1": is_sort1,
-                    "table_code": table_code,
-                    "format_code": format_code,
-                    "superelement": superelement,
-                    "block_index": b_idx,
-                    "design_cycle": design_cycle,
-                    "se_id": se_id,
-                }
+            if is_sort1:
+                if key not in grouped:
+                    grouped[key] = {
+                        "subcase": subcase,
+                        "element_type": etype,
+                        "element_name": ename,
+                        "numwide": numwide,
+                        "element_ids": eids,
+                        "layer_ids": layer_ids,
+                        "element_node": element_node,
+                        "steps": [],
+                        "data_list": [],
+                        "is_sort1": is_sort1,
+                        "table_code": table_code,
+                        "format_code": format_code,
+                        "superelement": superelement,
+                        "block_index": b_idx,
+                        "design_cycle": design_cycle,
+                        "se_id": se_id,
+                    }
 
-            grouped[key]["steps"].append(step_val)
-            grouped[key]["data_list"].append(data_cols)
+                grouped[key]["steps"].append(step_val)
+                grouped[key]["data_list"].append(data_cols)
+            else:
+                if key not in grouped:
+                    grouped[key] = {
+                        "subcase": subcase,
+                        "element_type": etype,
+                        "element_name": ename,
+                        "numwide": numwide,
+                        "element_ids": [],
+                        "layer_ids": [] if layer_ids is not None else None,
+                        "element_node": [] if element_node is not None else None,
+                        "steps": sort2_steps,
+                        "data_list": [],
+                        "is_sort1": is_sort1,
+                        "table_code": table_code,
+                        "format_code": format_code,
+                        "superelement": superelement,
+                        "block_index": b_idx,
+                        "design_cycle": design_cycle,
+                        "se_id": se_id,
+                    }
+
+                grouped[key]["element_ids"].append(sort2_eid)
+                if grouped[key]["layer_ids"] is not None and layer_ids is not None:
+                    grouped[key]["layer_ids"].append(int(layer_ids[0]))
+                if grouped[key]["element_node"] is not None and element_node is not None:
+                    grouped[key]["element_node"].append(element_node[0])
+                grouped[key]["data_list"].append(data_cols)
 
     results = ElementDict()
     block_tables: dict[tuple, dict[str, ElementTable]] = {}
@@ -1503,13 +1625,27 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
         if blk_key not in block_tables:
             block_tables[blk_key] = CaseElementDict()
 
-        steps_arr = np.array(grp["steps"])
         data_list = grp["data_list"]
-        if len(data_list) == 1:
-            data_arr = data_list[0]
+        if grp["is_sort1"]:
+            steps_arr = np.array(grp["steps"])
+            eids_arr = grp["element_ids"]
+            lids_arr = grp["layer_ids"]
+            enode_arr = grp["element_node"]
+            if len(data_list) == 1:
+                data_arr = data_list[0]
+            else:
+                try:
+                    data_arr = np.stack(data_list, axis=0)
+                except ValueError:
+                    data_arr = np.array(data_list, dtype=object)
         else:
+            steps_arr = np.asarray(grp["steps"])
+            eids_arr = np.array(grp["element_ids"], dtype=int_dtype)
+            lids_arr = np.array(grp["layer_ids"], dtype=int_dtype) if grp["layer_ids"] is not None else None
+            enode_arr = np.stack(grp["element_node"], axis=0) if grp["element_node"] else None
             try:
-                data_arr = np.stack(data_list, axis=0)
+                stacked = np.stack(data_list, axis=1)  # (nsteps, nelems, ncols)
+                data_arr = stacked[0] if len(steps_arr) == 1 else stacked
             except ValueError:
                 data_arr = np.array(data_list, dtype=object)
 
@@ -1518,7 +1654,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             element_type=grp["element_type"],
             element_name=ename,
             numwide=grp["numwide"],
-            element_ids=grp["element_ids"],
+            element_ids=eids_arr,
             steps=steps_arr,
             data=data_arr,
             is_sort1=grp["is_sort1"],
@@ -1528,8 +1664,8 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             block_index=grp["block_index"],
             design_cycle=design_cycle,
             se_id=se_id,
-            layer_ids=grp["layer_ids"],
-            element_node=grp["element_node"],
+            layer_ids=lids_arr,
+            element_node=enode_arr,
         )
         block_tables[blk_key][ename] = elem_table
         for alias in ELEMENT_ALIASES.get(ename, []):
@@ -2473,6 +2609,7 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Element Forces
     "OEF1": read_element_table,
     "OEF1X": read_element_table,
+    "OEF2": read_element_table,
     "RAFCONS": read_element_table,
     "RAFEATC": read_element_table,
 

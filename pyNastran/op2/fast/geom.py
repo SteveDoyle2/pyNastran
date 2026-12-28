@@ -90,7 +90,7 @@ def read_nodes(op2: "FastOP2") -> dict[int, np.ndarray]:
                         cp = int(out[1])
                         xyz = np.array(out[2:5], dtype=float)
                         if cp != 0 and cp in coords_dict:
-                            xyz = coords_dict[cp].transformation_matrix @ xyz + coords_dict[cp].origin
+                            xyz = coords_dict[cp].to_basic(xyz)
                         nodes[nid] = xyz
             if nodes:
                 return nodes
@@ -225,6 +225,68 @@ class CoordSystem:
     def rotation_matrix(self) -> np.ndarray:
         """3x3 rotation matrix R = M.T such that v_local = R @ v_basic."""
         return self.transformation_matrix.T
+
+    def to_basic(self, xyz: np.ndarray) -> np.ndarray:
+        """Converts a point in this coordinate system (R, C, or S) to basic (CID=0)."""
+        p = np.asarray(xyz, dtype=float)
+        if self.coord_type == "C":
+            r, theta_deg, z = p[0], p[1], p[2]
+            th = np.deg2rad(theta_deg)
+            local = np.array([r * np.cos(th), r * np.sin(th), z], dtype=float)
+        elif self.coord_type == "S":
+            rho, theta_deg, phi_deg = p[0], p[1], p[2]
+            th = np.deg2rad(theta_deg)
+            ph = np.deg2rad(phi_deg)
+            sin_th = np.sin(th)
+            local = np.array([
+                rho * sin_th * np.cos(ph),
+                rho * sin_th * np.sin(ph),
+                rho * np.cos(th),
+            ], dtype=float)
+        else:
+            local = p
+        return self.transformation_matrix @ local + self.origin
+
+    def local_to_basic_matrix(self, xyz_basic: Optional[np.ndarray] = None) -> np.ndarray:
+        """Returns 3x3 matrix mapping a vector from local displacement frame to basic (CID=0).
+
+        For rectangular ('R') systems this is constant; for cylindrical ('C') and
+        spherical ('S') systems it depends on the node position ``xyz_basic``.
+        """
+        M = self.transformation_matrix
+        if self.coord_type == "R" or xyz_basic is None:
+            return M
+        local = M.T @ (np.asarray(xyz_basic, dtype=float) - self.origin)
+        xl, yl, zl = float(local[0]), float(local[1]), float(local[2])
+        if self.coord_type == "C":
+            r_xy = np.hypot(xl, yl)
+            if r_xy == 0.0:
+                return M
+            c, s = xl / r_xy, yl / r_xy
+            R_local = np.array([
+                [c, -s, 0.0],
+                [s,  c, 0.0],
+                [0.0, 0.0, 1.0],
+            ], dtype=float)
+            return M @ R_local
+        if self.coord_type == "S":
+            rho = np.sqrt(xl * xl + yl * yl + zl * zl)
+            if rho == 0.0:
+                return M
+            r_xy = np.hypot(xl, yl)
+            cos_th = zl / rho
+            sin_th = r_xy / rho
+            if r_xy == 0.0:
+                cos_ph, sin_ph = 1.0, 0.0
+            else:
+                cos_ph, sin_ph = xl / r_xy, yl / r_xy
+            R_local = np.array([
+                [sin_th * cos_ph, cos_th * cos_ph, -sin_ph],
+                [sin_th * sin_ph, cos_th * sin_ph,  cos_ph],
+                [cos_th,         -sin_th,           0.0],
+            ], dtype=float)
+            return M @ R_local
+        return M
 
     def __repr__(self) -> str:
         return f"CoordSystem(cid={self.cid}, type={self.coord_type!r}, rid={self.rid}, origin={self.origin.tolist()})"
@@ -428,4 +490,58 @@ def read_coords(op2: "FastOP2") -> dict[int, CoordSystem]:
                     z_axis_point=z_pt,
                     xz_plane_point=xz_pt,
                 )
-    return coords
+
+    # Resolve chained coordinate systems (rid != 0) into basic (CID=0)
+    resolved: dict[int, CoordSystem] = {}
+    resolving: set[int] = set()
+
+    def _resolve(cid: int) -> CoordSystem:
+        if cid in resolved:
+            return resolved[cid]
+        c = coords[cid]
+        if c.rid == 0 or c.rid not in coords or cid in resolving:
+            resolved[cid] = c
+            return c
+        resolving.add(cid)
+        ref = _resolve(c.rid)
+        resolving.discard(cid)
+        resolved_c = CoordSystem(
+            cid=c.cid,
+            coord_type=c.coord_type,
+            rid=0,
+            origin=ref.to_basic(c.origin),
+            z_axis_point=ref.to_basic(c.z_axis_point),
+            xz_plane_point=ref.to_basic(c.xz_plane_point),
+        )
+        resolved[cid] = resolved_c
+        return resolved_c
+
+    for cid in list(coords.keys()):
+        _resolve(cid)
+    return resolved
+
+
+def read_node_cds(op2: "FastOP2") -> dict[int, int]:
+    """Reads each grid point's displacement coordinate system ID (CD) from GEOM1/GEOM1S."""
+    w = op2.word_size
+    flt_fmt = "d" if w == 8 else "f"
+    int_fmt = op2.mmap_io.int_fmt
+    fmt = f"{op2.endian}2{int_fmt}3{flt_fmt}3{int_fmt}"
+    entry_bytes = 8 * w
+
+    cds: dict[int, int] = {}
+    for tbl in ("GEOM1", "GEOM1S"):
+        if tbl in op2:
+            for r in op2.records(tbl)[1:]:
+                if r.nbytes < 3 * w:
+                    continue
+                k = struct.unpack_from(f"{op2.endian}3{int_fmt}", op2.read_record_bytes(r, 0, 3 * w), 0)
+                if (k[0], k[1], k[2]) == (4501, 45, 1):
+                    payload = op2.read_record_bytes(r, 3 * w)
+                    nentries = len(payload) // entry_bytes
+                    for j in range(nentries):
+                        out = struct.unpack_from(fmt, payload, j * entry_bytes)
+                        cds[int(out[0])] = int(out[5])
+            if cds:
+                return cds
+    return cds

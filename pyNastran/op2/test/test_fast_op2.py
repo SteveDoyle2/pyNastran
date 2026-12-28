@@ -1422,6 +1422,85 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
         self.assertTrue(mm.closed)
         self.assertTrue(fh.closed)
 
+    def test_coord_transforms_cylindrical_spherical_and_chained(self):
+        """Verify CORD2R/C/S point transforms, chained rid != 0 resolution, and VectorTable CD->basic->CID."""
+        from pyNastran.op2.fast.geom import CoordSystem
+        from pyNastran.op2.fast.tables import VectorTable
+
+        # Rectangular coord rotated 90 deg about Z, shifted by (10, 0, 0)
+        c_rect = CoordSystem(
+            cid=1, coord_type="R", rid=0,
+            origin=np.array([10.0, 0.0, 0.0]),
+            z_axis_point=np.array([10.0, 0.0, 1.0]),
+            xz_plane_point=np.array([10.0, 1.0, 0.0]),  # local +x = basic +y
+        )
+        np.testing.assert_allclose(c_rect.to_basic([2.0, 3.0, 4.0]), [7.0, 2.0, 4.0], atol=1e-12)
+
+        # Cylindrical coord aligned with basic: (R=2, theta=90 deg, z=5) -> (0, 2, 5)
+        c_cyl = CoordSystem(
+            cid=2, coord_type="C", rid=0,
+            origin=np.array([0.0, 0.0, 0.0]),
+            z_axis_point=np.array([0.0, 0.0, 1.0]),
+            xz_plane_point=np.array([1.0, 0.0, 0.0]),
+        )
+        np.testing.assert_allclose(c_cyl.to_basic([2.0, 90.0, 5.0]), [0.0, 2.0, 5.0], atol=1e-12)
+
+        # Spherical coord aligned with basic: (rho=4, theta=90 deg, phi=90 deg) -> (0, 4, 0)
+        c_sph = CoordSystem(
+            cid=3, coord_type="S", rid=0,
+            origin=np.array([0.0, 0.0, 0.0]),
+            z_axis_point=np.array([0.0, 0.0, 1.0]),
+            xz_plane_point=np.array([1.0, 0.0, 0.0]),
+        )
+        np.testing.assert_allclose(c_sph.to_basic([4.0, 90.0, 90.0]), [0.0, 4.0, 0.0], atol=1e-12)
+
+        # VectorTable transform_to_global with per-node CD (node 1 in basic, node 2 in cylindrical at (0, 2, 0))
+        # At (0, 2, 0) (theta=90 deg): local e_r = (0, 1, 0), e_theta = (-1, 0, 0), e_z = (0, 0, 1)
+        # So local radial disp (1, 0, 0) -> basic (0, 1, 0)
+        coords = {1: c_rect, 2: c_cyl}
+        node_cds = {1: 0, 2: 2}
+        nodes = {1: np.array([1.0, 0.0, 0.0]), 2: np.array([0.0, 2.0, 0.0])}
+        vtab = VectorTable(
+            subcase=1, table_name="OUGV1", table_code=1, sort_code=0,
+            is_sort1=True, is_sort2=False, is_thermal=False, format_code=1,
+            steps=np.array([0.0]), modes=np.array([0]),
+            node_ids=np.array([1, 2], dtype=np.int32),
+            grid_type=np.array([1, 1], dtype=np.int32),
+            data=np.array([[[1.0, 2.0, 3.0, 0.0, 0.0, 0.0],
+                            [1.0, 0.0, 5.0, 0.0, 0.0, 0.0]]]),
+        )
+        v_basic = vtab.transform_to_global(coords=coords, node_cds=node_cds, nodes=nodes)
+        np.testing.assert_allclose(v_basic.data[0, 0, :3], [1.0, 2.0, 3.0], atol=1e-12)
+        np.testing.assert_allclose(v_basic.data[0, 1, :3], [0.0, 1.0, 5.0], atol=1e-12)
+
+        # Round-trip node 2 back to cylindrical CID=2
+        v_cyl = v_basic.transform_to_cid(2, coords=coords, nodes=nodes)
+        np.testing.assert_allclose(v_cyl.data[0, 1, :3], [1.0, 0.0, 5.0], atol=1e-12)
+
+    def test_sort2_displacements_and_element_tables(self):
+        """SORT2 OUGV2 and OES2C decode node/element IDs from header and steps from data word 0."""
+        p_disp = self._model("other", "tr1091x.op2")
+        ref_disp = read_op2(p_disp, debug=False)
+        rv = ref_disp.displacements[next(iter(ref_disp.displacements))]
+        with FastOP2(p_disp) as op2:
+            vt = op2["OUGV2"][1]
+            self.assertTrue(vt.is_sort2)
+            np.testing.assert_array_equal(vt.node_ids, rv.node_gridtype[:, 0])
+            np.testing.assert_allclose(vt.steps, rv._times, rtol=1e-6)
+            np.testing.assert_allclose(vt.data, rv.data, rtol=1e-6)
+
+        p_comp = self._model("other", "trncomp12.op2")
+        ref_comp = read_op2(p_comp, debug=False)
+        d = ref_comp.op2_results.stress.cquad8_composite_stress
+        rc = d[next(iter(d))]
+        with FastOP2(p_comp) as op2:
+            ft = op2["OES2C"][1]["CQUAD8_COMPOSITE"]
+            self.assertFalse(ft.is_sort1)
+            np.testing.assert_array_equal(ft.element_ids, rc.element_layer[:, 0])
+            np.testing.assert_array_equal(ft.layer_ids, rc.element_layer[:, 1])
+            np.testing.assert_allclose(ft.steps, rc._times, rtol=1e-6)
+            np.testing.assert_allclose(ft.data[:, :, 1:], rc.data, rtol=1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()
