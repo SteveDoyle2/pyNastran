@@ -1250,9 +1250,6 @@ class TestNX(Tester):
         import struct
         import tempfile
         from pyNastran.op2.result_objects.campbell import CampbellData
-        from pyNastran.op2.op2_interface.hdf5_interface import (
-            export_op2_to_hdf5_filename, load_op2_from_hdf5_filename,
-        )
 
         # 1) CampbellData.__eq__
         c1 = CampbellData(2, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
@@ -1271,6 +1268,9 @@ class TestNX(Tester):
         op2_model = read_op2(op2_filename, debug=False)
         cd_orig = op2_model.op2_results.cddata[2]
         if IS_TABLES:
+            from pyNastran.op2.op2_interface.hdf5_interface import (
+                export_op2_to_hdf5_filename, load_op2_from_hdf5_filename,
+            )
             with tempfile.TemporaryDirectory() as tmpdir:
                 h5_path = os.path.join(tmpdir, 'rotor049_cddata.h5')
                 export_op2_to_hdf5_filename(h5_path, op2_model)
