@@ -165,7 +165,12 @@ def extrude_shells_to_3d(
     xyz = vtk_to_numpy(vtk_pts.GetData()).astype(np.float64, copy=False)
     npoints_orig = xyz.shape[0]
 
-    ct_arr = ugrid.GetCellTypes() if hasattr(ugrid, 'GetCellTypes') else ugrid.GetCellTypesArray()
+    try:
+        # VTK >= 9.6: 0-arg GetCellTypes() replaces deprecated GetCellTypesArray()
+        ct_arr = ugrid.GetCellTypes()
+    except TypeError:
+        # VTK < 9.6: inherited GetCellTypes(vtkCellTypes) requires 1 argument
+        ct_arr = ugrid.GetCellTypesArray()
     cell_types_in = vtk_to_numpy(ct_arr).astype(np.uint8, copy=False)
     vtk_cells = ugrid.GetCells()
     offsets_in = vtk_to_numpy(vtk_cells.GetOffsetsArray()).astype(np.int64, copy=False)
