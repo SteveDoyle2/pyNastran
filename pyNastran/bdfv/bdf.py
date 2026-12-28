@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import sys
 from copy import deepcopy
+from contextlib import contextmanager
 from collections import Counter
 from io import StringIO, IOBase
 from pathlib import PurePath
@@ -4914,6 +4915,74 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         for card, model_card in zip(self._cards_to_setup, model._cards_to_setup):
             assert card.type == model_card.type
             card.assert_equal(model_card)
+
+    def set_writeable(self, writeable: bool=False) -> int:
+        """
+        Recursively sets ``flags.writeable`` on all NumPy arrays in this BDF
+        (including cards, nested containers, and superelements) so arrays such
+        as ``grid.xyz_cid0()`` can be shared without copying.
+
+        Parameters
+        ----------
+        writeable : bool; default=False
+            False : mark all NumPy arrays read-only
+            True  : mark all NumPy arrays writeable again
+
+        Returns
+        -------
+        narrays : int
+            the number of NumPy arrays updated
+        """
+        seen: set[int] = set()
+        arrays: list[np.ndarray] = []
+
+        def _collect(obj: Any) -> None:
+            oid = id(obj)
+            if oid in seen or obj is None or isinstance(obj, (int, float, str, bytes, bool, type)):
+                return
+            seen.add(oid)
+
+            if isinstance(obj, np.ndarray):
+                arrays.append(obj)
+                if isinstance(obj.base, np.ndarray):
+                    _collect(obj.base)
+                return
+            if isinstance(obj, dict):
+                for val in obj.values():
+                    _collect(val)
+            elif isinstance(obj, (list, tuple, set)):
+                for val in obj:
+                    _collect(val)
+            elif hasattr(obj, '__dict__'):
+                for key, val in obj.__dict__.items():
+                    if key == 'log':
+                        continue
+                    _collect(val)
+
+        _collect(self)
+
+        if writeable:
+            # Unfreeze base arrays before views
+            for arr in arrays:
+                if arr.base is None:
+                    arr.flags.writeable = True
+            for arr in arrays:
+                if arr.base is not None:
+                    arr.flags.writeable = True
+        else:
+            for arr in arrays:
+                arr.flags.writeable = False
+
+        return len(arrays)
+
+    @contextmanager
+    def readonly(self):
+        """Context manager that temporarily marks all NumPy arrays read-only."""
+        self.set_writeable(False)
+        try:
+            yield self
+        finally:
+            self.set_writeable(True)
 
 def _echo_card(card, card_obj):
     """echos a card"""

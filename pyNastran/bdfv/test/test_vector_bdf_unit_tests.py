@@ -525,6 +525,48 @@ class TestBdfVectorized3(unittest.TestCase):
             assert b3.coord.slice_card_by_id(np.array([100])).n == 1
             assert b3.load_card.type == 'LOAD' and b3.load_card.n == 1
 
+    def test_set_writeable_and_readonly(self):
+        """Verify BDF.set_writeable() and BDF.readonly() lock arrays without copying."""
+        model = BDFv(debug=False)
+        model.add_cord2r(100, origin=[10., 20., 30.], zaxis=[10., 20., 31.], xzplane=[11., 20., 30.])
+        model.add_grid(1, [0., 0., 0.], cp=0)
+        model.add_grid(2, [1., 2., 3.], cp=100)
+        model.add_grid(3, [1., 1., 0.], cp=0)
+        model.add_grid(4, [0., 1., 0.], cp=0)
+        model.add_mat1(1, 1e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+        model.add_cquad4(1, 1, [1, 2, 3, 4])
+        model.setup(run_geom_check=False)
+
+        xyz_cid0 = model.grid.xyz_cid0()
+        np.testing.assert_allclose(xyz_cid0[1], [11., 22., 33.])
+
+        narrays = model.set_writeable(False)
+        self.assertGreater(narrays, 0)
+        self.assertFalse(model.grid.xyz.flags.writeable)
+        self.assertFalse(model.grid._xyz_cid0.flags.writeable)
+        self.assertFalse(xyz_cid0.flags.writeable)
+        self.assertFalse(model.cquad4.nodes.flags.writeable)
+
+        # In-place writes (including xyz_cid0() with cp != 0) raise ValueError
+        with self.assertRaises(ValueError):
+            xyz_cid0[0, 0] = 999.0
+        with self.assertRaises(ValueError):
+            model.grid.xyz_cid0()
+
+        # Restore writeability
+        model.set_writeable(True)
+        self.assertTrue(model.grid.xyz.flags.writeable)
+        self.assertTrue(model.grid._xyz_cid0.flags.writeable)
+        model.grid.xyz[0, 0] = 0.0
+
+        # Context manager restores writeability even after an exception
+        with self.assertRaises(ValueError):
+            with model.readonly():
+                self.assertFalse(model.grid.xyz.flags.writeable)
+                model.grid.xyz[0, 0] = 1.0
+        self.assertTrue(model.grid.xyz.flags.writeable)
+
 def get_compare_model_vectorized(model, modelv):
     area = defaultdict(list)
     mass = defaultdict(list)
