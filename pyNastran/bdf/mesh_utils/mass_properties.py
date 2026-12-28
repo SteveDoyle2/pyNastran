@@ -20,6 +20,7 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.utils.mathematics import integrate_positive_unit_line
 from pyNastran.bdf.cards.elements.bars import get_bar_end_points
+from pyNastran.bdf.cards.elements.solid import hexa_volume
 
 CHECK_MASS = False  # should additional checks be done
 
@@ -1824,17 +1825,11 @@ def _get_mass_nsm(
             elem = model.elements[eid]
             n1, n2, n3, n4, n5 = elem.node_ids[:5]
             centroid1 = (xyz[n1] + xyz[n2] + xyz[n3] + xyz[n4]) / 4.0
-            area1 = 0.5 * np.linalg.norm(np.cross(xyz[n3] - xyz[n1], xyz[n4] - xyz[n2]))
             centroid5 = xyz[n5]
-
-            # V = (l * w) * h / 3
-            # V = A * h / 3
             centroid = (centroid1 + centroid5) / 2.0
-
-            # (n1, n2, n3, n4, n5) = self.get_node_positions()
-            # area1, c1 = area_centroid(n1, n2, n3, n4)
-            # volume = area1 / 3. * np.linalg.norm(c1 - n5)
-            volume = area1 / 3.0 * np.linalg.norm(centroid1 - centroid5)
+            volume = hexa_volume(
+                xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n5], xyz[n5], xyz[n5]
+            )
             massi = elem.Rho() * volume
             if CHECK_MASS and (
                 massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid())
@@ -1866,12 +1861,12 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5, n6 = elem.node_ids[:6]
-            area1 = 0.5 * np.linalg.norm(np.cross(xyz[n3] - xyz[n1], xyz[n2] - xyz[n1]))
-            area2 = 0.5 * np.linalg.norm(np.cross(xyz[n6] - xyz[n4], xyz[n5] - xyz[n4]))
             centroid1 = (xyz[n1] + xyz[n2] + xyz[n3]) / 3.0
             centroid2 = (xyz[n4] + xyz[n5] + xyz[n6]) / 3.0
             centroid = (centroid1 + centroid2) / 2.0
-            volume = (area1 + area2) / 2.0 * np.linalg.norm(centroid1 - centroid2)
+            volume = hexa_volume(
+                xyz[n1], xyz[n2], xyz[n3], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n6]
+            )
             massi = elem.Rho() * volume
             # if massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid()):  # pragma: no cover
             #     msg = 'mass_new=%s mass_old=%s\n' % (massi, elem.Mass())
@@ -1898,14 +1893,11 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5, n6, n7, n8 = elem.node_ids[:8]
-            # (A1, c1) = area_centroid(n1, n2, n3, n4)
             centroid1 = (xyz[n1] + xyz[n2] + xyz[n3] + xyz[n4]) / 4.0
-            area1 = 0.5 * np.linalg.norm(np.cross(xyz[n3] - xyz[n1], xyz[n4] - xyz[n2]))
-            # (A2, c2) = area_centroid(n5, n6, n7, n8)
             centroid2 = (xyz[n5] + xyz[n6] + xyz[n7] + xyz[n8]) / 4.0
-            area2 = 0.5 * np.linalg.norm(np.cross(xyz[n7] - xyz[n5], xyz[n8] - xyz[n6]))
-
-            volume = (area1 + area2) / 2.0 * np.linalg.norm(centroid1 - centroid2)
+            volume = hexa_volume(
+                xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n7], xyz[n8]
+            )
             massi = elem.Rho() * volume
             centroid = (centroid1 + centroid2) / 2.0
             # if massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid()):  # pragma: no cover
@@ -1914,7 +1906,6 @@ def _get_mass_nsm(
             #         str(centroid), str(elem.Centroid()), str(elem))
             #     raise RuntimeError(msg)
             # print('*centroid1=%s centroid2=%s' % (str(centroid1), str(centroid2)))
-            # print('*area1=%s area2=%s length=%s' % (area1, area2, np.linalg.norm(centroid1 - centroid2)))
             # print('*eid=%s type=%s mass=%s rho=%s V=%s' % (
             #     elem.eid, 'CHEXA', massi, elem.Rho(), volume))
             if eid in element_ids_set:
@@ -4724,22 +4715,10 @@ def _breakdown_chexa(
     p7 = xyz_cid0[inids[:, 6], :]
     p8 = xyz_cid0[inids[:, 7], :]
 
-    v13 = p1 - p3
-    v24 = p2 - p4
-    normal = np.cross(v13, v24)
-    ni = np.linalg.norm(normal, axis=1)
     c1 = (p1 + p2 + p3 + p4) / 4.0
-    area1 = 0.5 * ni
-
-    v57 = p5 - p7
-    v68 = p6 - p8
-    normal = np.cross(v57, v68)
-    ni = np.linalg.norm(normal, axis=1)
     c2 = (p5 + p6 + p7 + p8) / 4.0
-    area2 = 0.5 * ni
-
     centroid = (c1 + c2) / 2.0
-    volume = (area1 + area2) / 2.0 * np.linalg.norm(c1 - c2, axis=1)
+    volume = hexa_volume(p1, p2, p3, p4, p5, p6, p7, p8)
     assert len(volume) == nelementsi, len(volume)
 
     mass = rho * volume
@@ -4775,10 +4754,7 @@ def _breakdown_cpenta(
     c2 = (p4 + p5 + p6) / 3.0
     centroid = (c1 + c2) / 2.0
 
-    area1 = 0.5 * np.linalg.norm(np.cross(p3 - p1, p2 - p1), axis=1)
-    area2 = 0.5 * np.linalg.norm(np.cross(p6 - p4, p5 - p4), axis=1)
-    volume = (area1 + area2) / 2.0 * np.linalg.norm(c1 - c2, axis=1)
-    volume = np.abs(volume)
+    volume = hexa_volume(p1, p2, p3, p3, p4, p5, p6, p6)
 
     mass = rho * volume
     nsm = np.zeros(nelementsi, dtype="float64")
@@ -4808,18 +4784,9 @@ def _breakdown_cpyram(
     p4 = xyz_cid0[inids[:, 3], :]
     p5 = xyz_cid0[inids[:, 4], :]
 
-    v13 = p1 - p3
-    v24 = p2 - p4
-    normal = np.cross(v13, v24)
-    ni = np.linalg.norm(normal, axis=1)
     c1 = (p1 + p2 + p3 + p4) / 4.0
-    area1 = 0.5 * ni
-
     centroid = (c1 + p5) / 2.0
-
-    volume = area1 / 3.0 * np.linalg.norm(c1 - p5, axis=1)
-    # volume = np.abs(volume)
-    # return abs(volume)
+    volume = hexa_volume(p1, p2, p3, p4, p5, p5, p5, p5)
     mass = rho * volume
     nsm = np.zeros(nelementsi, dtype="float64")
     # exx = eyy = ezz = 1.
