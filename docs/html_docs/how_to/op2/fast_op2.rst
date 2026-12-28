@@ -224,3 +224,16 @@ For unspecialized tables, logical records can be extracted and sliced on demand:
         for i, rec in enumerate(records):
             raw_bytes = op2.read_record_bytes(rec)
             print(f"Record {i}: type={rec.rtype}, length={len(raw_bytes)} bytes")
+
+Known Limitations
+-----------------
+
+* **Read-only:** ``FastOP2`` is strictly a read-only reader; use ``OP2`` / ``OP2Writer`` for writing OP2 files.
+* **Dense matrices only:** ``read_matrix()`` allocates dense 2D NumPy arrays (no sparse output yet, which can be memory-intensive for large ``KGG``/``MGG`` matrices) and indexes columns sequentially rather than by GINO column ID.
+* **Element table multi-block grouping:** ``read_element_table()`` currently exposes only the first ``(table_code, se_id, design_cycle)`` entry per subcase in its returned dictionary.
+* **Duplicate block names:** ``op2.blocks[name]`` retains only the last occurrence of a repeated block name; ``read_eigenvalues()``, ``read_matrix()``, ``records(name)``, and ``summary()`` inspect only that last block (use ``op2.get_blocks(name)`` to retrieve all occurrences).
+* **Geometry coverage:** ``read_coords()`` supports ``CORD2R``/``CORD2C``/``CORD2S`` (including chained ``rid != 0``) but not ``CORD1*`` cards; ``read_pcomp()`` does not yet mirror symmetric laminates (``LAM='SYM'``, ``nplies < 0``).
+* **Filter parameters:** ``subcases``, ``include_results``, ``exclude_results``, and ``load_geometry`` are accepted by ``FastOP2`` / ``read_op2(..., method='mmap')`` for API compatibility but do not yet filter decoded tables.
+* **``method='auto'`` fallback:** ``read_op2(..., method='auto')`` only falls back to the legacy ``OP2`` reader if opening/scanning the binary OP2 header fails, not when an unsupported table is accessed later.
+* **Result container API & caching:** ``FastOP2`` returns its own lightweight containers (``VectorTable``, ``ElementTable``, ``VectorDict``, etc.) rather than legacy ``OP2`` result objects. ``VectorDict`` stores multiple alias keys per table and prioritizes mode IDs over subcase IDs on integer lookup. Semantic properties (e.g., ``op2.displacements``, ``op2.matrices``) re-parse on each access rather than caching.
+* **Large-model strain energy alignment:** ``read_strain_energy()`` currently performs linear membership checks when unioning element IDs across steps (``O(N^2)`` on large multi-step models).
