@@ -71,7 +71,6 @@ class TestAero(unittest.TestCase):
      * SPLINE1 / SPLINE2 / SPLINE4 / SPLINE5
     """
 
-    @unittest.skipUnless(IS_SCIPY, 'SPLINE1 verification requires scipy')
     def test_paero1_no_xref(self):
         """the body ids of a PAERO1 are written without cross-referencing"""
         log = SimpleLogger(level='warning')
@@ -79,6 +78,7 @@ class TestAero(unittest.TestCase):
         paero1 = model.add_paero1(1, [1001, 1002])
         self.assertEqual(paero1.raw_fields(), ['PAERO1', 1, 1001, 1002])
 
+    @unittest.skipUnless(IS_SCIPY, 'SPLINE1 verification requires scipy')
     def test_aero_op2(self):
         model = BDF(debug=False)
         model.bdf_filename = 'aero_op2.bdf'
