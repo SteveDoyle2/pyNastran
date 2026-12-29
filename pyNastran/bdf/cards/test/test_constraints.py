@@ -1,3 +1,4 @@
+from io import StringIO
 from itertools import count
 import unittest
 from pyNastran.bdf.bdf import BDF, BDFCard, SUPORT, SUPORT1, MPC
@@ -5,6 +6,14 @@ from pyNastran.bdf.errors import CrossReferenceError
 from pyNastran.bdf.cards.test.utils import save_load_deck, read_write_op2_geom
 
 class TestConstraints(unittest.TestCase):
+    def test_sesup_write(self):
+        """SESUP is written if there are no superelement sets"""
+        model = BDF(debug=False)
+        model.add_sesup([1], ['456'])
+        bdf_file = StringIO()
+        model.write_bdf(bdf_file, close=False)
+        self.assertIn('SESUP          1     456', bdf_file.getvalue())
+
     def test_support_01(self):
         lines = ['SUPORT, 1,      126']
         model = BDF(debug=False)

@@ -16,6 +16,17 @@ LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 class TestContact(unittest.TestCase):
 
+    def test_bctadd_bgadd_id(self):
+        """the set id of BCTADD and BGADD is not one of the contact sets"""
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_card(['BCTADD', 10, 1, 2], 'BCTADD')
+        model.add_card(['BGADD', 20, 3, 4], 'BGADD')
+        self.assertEqual(model.bctadds[10].contact_sets, [1, 2])
+        self.assertEqual(model.bgadds[20].contact_sets, [3, 4])
+        self.assertEqual(model.bctadds[10].raw_fields(), ['BCTADD', 10, 1, 2])
+        self.assertEqual(model.bgadds[20].raw_fields(), ['BGADD', 20, 3, 4])
+
     def test_bctparm(self):
         """tests a BCPARM"""
         log = SimpleLogger(level=LOG_LEVEL)

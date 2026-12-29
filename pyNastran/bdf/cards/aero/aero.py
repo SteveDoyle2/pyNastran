@@ -5287,11 +5287,11 @@ class PAERO1(BaseCard):
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
         self.caero_body_ids = self.get_caero_body_ids()
-        self.caero_body_ids_ref = None
+        self.caero_body_refs = []
 
     def get_caero_body_ids(self) -> list[int]:
-        if self.caero_body_refs is None:
-            return
+        if not self.caero_body_refs:
+            return self.caero_body_ids
 
         caero_body_ids = []
         for caero_body in self.caero_body_refs:
