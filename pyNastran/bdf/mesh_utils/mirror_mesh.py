@@ -53,8 +53,8 @@ def bdf_mirror(bdf_filename: PathLike | BDF,
 
     Parameters
     ----------
-    bdf_filename : str / BDF()
-        str : the bdf filename
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the bdf filename or StringIO
         BDF : the BDF model object
     log : SimpleLogger | None
         the logger
@@ -95,8 +95,8 @@ def write_bdf_symmetric(bdf_filename: PathLike | BDF,
 
     Parameters
     ----------
-    bdf_filename : str / BDF()
-        str : the bdf filename
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the bdf filename or StringIO
         BDF : the BDF model object
     out_filename : varies; default=None
         str        - the name to call the output bdf

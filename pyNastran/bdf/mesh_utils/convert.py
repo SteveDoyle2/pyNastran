@@ -65,14 +65,14 @@ def scale_by_terms(bdf_filename: BDF | str, terms: list[str], scales: list[float
 
     Parameters
     ----------
-    bdf_filename : str / BDF()
-        a BDF filename
+    bdf_filename : PathLike | StringIO | BDF
+        a BDF filename, StringIO, or BDF model
     terms : list[str]; length=3
         the names {M, L, T, F, P, V, A, rho}
         mass, length, time, force, pressure, velocity, area, mass_density
     scales : list[float]; length=3
         the scaling factors
-    bdf_filename_out : str; default=None
+    bdf_filename_out : PathLike | None; default=None
         a BDF filename to write
 
     Returns

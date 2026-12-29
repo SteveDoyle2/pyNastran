@@ -34,9 +34,9 @@ def cut_edge_model_by_coord(bdf_filename: PathLike,
 
     Parameters
     ----------
-    bdf_filename : str / BDF
-        str : the bdf filename
-        model : a properly configurated BDF object
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the bdf filename or StringIO
+        BDF : a properly configured BDF object
     coord : Coord
         the coordinate system to cut the model with
     tol : float

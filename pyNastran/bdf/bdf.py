@@ -1357,7 +1357,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             xref = self._xref
         verify_bdf(self, xref)
 
-    def include_zip(self, bdf_filename: PathLike | None=None,
+    def include_zip(self, bdf_filename: PathLike | StringIO | None=None,
                     punch: bool=False,
                     encoding: Optional[str]=None,
                     ) -> tuple[list[str], np.ndarray]:
@@ -1367,7 +1367,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         Parameters
         ----------
-        bdf_filename : str / None
+        bdf_filename : PathLike | StringIO | None
             the input bdf (default=None; popup a dialog)
         encoding : str; default=None -> system default
             the unicode encoding
@@ -1523,7 +1523,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         Parameters
         ----------
-        bdf_filename : str / None
+        bdf_filename : PathLike | StringIO | None
             the input bdf (default=None; popup a dialog)
         validate : bool; default=True
             runs various checks on the BDF
@@ -4767,7 +4767,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         Parameters
         ----------
-        bdf_filename : str
+        bdf_filename : PathLike | StringIO
             the input filename
 
         ..code-block :: python
@@ -4902,7 +4902,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
 #---------------------------------------------------------------------------------------------------
     # HDF5
-    def _read_bdf_cards(self, bdf_filename: Optional[str]=None,
+    def _read_bdf_cards(self, bdf_filename: Optional[PathLike | StringIO]=None,
                         punch: bool=False,
                         read_includes: bool=True,
                         encoding: Optional[str]=None) -> dict[str, list[Any]]:
@@ -4911,7 +4911,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         Parameters
         ----------
-        bdf_filename : str / None
+        bdf_filename : PathLike | StringIO | None
             the input bdf (default=None; popup a dialog)
         punch : bool; default=False
             indicates whether the file is a punch file
@@ -5232,7 +5232,7 @@ def read_bdf(bdf_filename: Optional[PathLike | StringIO]=None,
 
     Parameters
     ----------
-    bdf_filename : str (default=None -> popup)
+    bdf_filename : PathLike | StringIO | None (default=None -> popup)
         the bdf filename
     debug : bool/None
         used to set the logger if no logger is passed in

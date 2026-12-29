@@ -45,9 +45,9 @@ def bdf_merge(bdf_filenames: list[str],
 
     Parameters
     ----------
-    bdf_filenames : list[str]
-        list of bdf filenames
-    bdf_filename_out : str / None
+    bdf_filenames : list[PathLike | StringIO | BDF]
+        list of bdf filenames or BDF models
+    bdf_filename_out : PathLike | None
         the output bdf filename (default=None; None -> no writing)
     renumber : bool
         should the bdf be renumbered (default=True)

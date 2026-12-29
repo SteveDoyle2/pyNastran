@@ -25,8 +25,8 @@ def get_oml_eids(bdf_filename: str | BDF | PurePath | StringIO,
 
     Parameters
     ----------
-    bdf_filename : str or BDF()
-        the bdf filename
+    bdf_filename : PathLike | StringIO | BDF
+        the bdf filename, StringIO, or BDF model
     eid_start : int
         the element to start from
     theta_tol : float; default=30.

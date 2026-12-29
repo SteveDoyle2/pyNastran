@@ -1294,7 +1294,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             xref = self._xref
         verify_bdf(self, xref)
 
-    def include_zip(self, bdf_filename: PathLike | None=None,
+    def include_zip(self, bdf_filename: PathLike | StringIO | None=None,
                     punch: bool=False,
                     encoding: Optional[str]=None,
                     ) -> tuple[list[str], np.ndarray]:
@@ -1304,7 +1304,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
         Parameters
         ----------
-        bdf_filename : str / None
+        bdf_filename : PathLike | StringIO | None
             the input bdf (default=None; popup a dialog)
         encoding : str; default=None -> system default
             the unicode encoding
@@ -1422,7 +1422,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         self.case_control_deck.rsolmap_to_str = self.rsolmap_to_str
         return bulk_data_lines, bulk_data_ilines, additional_deck_lines
 
-    def read_bdf(self, bdf_filename: Optional[PathLike]=None,
+    def read_bdf(self, bdf_filename: Optional[PathLike | StringIO]=None,
                  validate: bool=True,
                  xref: bool=True,
                  punch: bool=False,
@@ -1434,7 +1434,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
         Parameters
         ----------
-        bdf_filename : str / None
+        bdf_filename : PathLike | StringIO | None
             the input bdf (default=None; popup a dialog)
         validate : bool; default=True
             runs various checks on the BDF
@@ -4410,7 +4410,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
         Parameters
         ----------
-        bdf_filename : str
+        bdf_filename : PathLike | StringIO
             the input filename
 
         ..code-block :: python
@@ -4561,7 +4561,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
 #---------------------------------------------------------------------------------------------------
     # HDF5
-    def _read_bdf_cards(self, bdf_filename: Optional[str]=None,
+    def _read_bdf_cards(self, bdf_filename: Optional[PathLike | StringIO]=None,
                         punch: bool=False,
                         read_includes: bool=True,
                         encoding: Optional[str]=None) -> dict[str, list[Any]]:
@@ -4570,7 +4570,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
         Parameters
         ----------
-        bdf_filename : str / None
+        bdf_filename : PathLike | StringIO | None
             the input bdf (default=None; popup a dialog)
         punch : bool; default=False
             indicates whether the file is a punch file
@@ -4995,7 +4995,7 @@ def _echo_card(card, card_obj):
             print(print_card_16(card_obj).rstrip())
 
 
-def read_bdf(bdf_filename: Optional[PathLike]=None, validate: bool=True,
+def read_bdf(bdf_filename: Optional[PathLike | StringIO]=None, validate: bool=True,
              xref: bool=True, punch: bool=False,
              save_file_structure: bool=False,
              skip_cards: Optional[list[str]]=None,
@@ -5008,7 +5008,7 @@ def read_bdf(bdf_filename: Optional[PathLike]=None, validate: bool=True,
 
     Parameters
     ----------
-    bdf_filename : str (default=None -> popup)
+    bdf_filename : PathLike | StringIO | None (default=None -> popup)
         the bdf filename
     debug : bool/None
         used to set the logger if no logger is passed in

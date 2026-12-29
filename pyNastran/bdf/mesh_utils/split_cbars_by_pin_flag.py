@@ -4,11 +4,12 @@ defines:
        bdf_filename, pin_flags_filename=None, bdf_filename_out=None)
 
 """
+from io import StringIO
 from pyNastran.utils import PathLike
-from pyNastran.bdf.bdf import read_bdf
+from pyNastran.bdf.bdf import BDF, read_bdf
 
 
-def split_cbars_by_pin_flag(bdf_filename: PathLike,
+def split_cbars_by_pin_flag(bdf_filename: PathLike | StringIO | BDF,
                             pin_flags_filename=None, bdf_filename_out=None,
                             punch: bool=False,
                             debug: bool=False):
@@ -19,13 +20,13 @@ def split_cbars_by_pin_flag(bdf_filename: PathLike,
 
     Parameters
     ----------
-    bdf_filename : str; BDF
-        str : use the ``read_bdf`` method
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : use the ``read_bdf`` method
         BDF : assume it's a model
-    pin_flags_filename : str; default=None
+    pin_flags_filename : PathLike | None; default=None
         the pin flag file to write
         this is optional as you may need to define your own map
-    bdf_filename_out : str; default=None
+    bdf_filename_out : PathLike | None; default=None
         write the updated deck
     debug : bool/None; default=True
         used to set the logger if no logger is passed in
@@ -44,10 +45,10 @@ def split_cbars_by_pin_flag(bdf_filename: PathLike,
             the bar pin flag
 
     """
-    if isinstance(bdf_filename, str):
-        model = read_bdf(bdf_filename, xref=False, debug=debug, punch=punch)
-    else:
+    if isinstance(bdf_filename, BDF):
         model = bdf_filename
+    else:
+        model = read_bdf(bdf_filename, xref=False, debug=debug, punch=punch)
     card_types = ['CBAR', 'CBEAM']
     out = model.get_card_ids_by_card_types(card_types=card_types)
     bar_beam_eids = out['CBAR'] + out['CBEAM']

@@ -2838,8 +2838,11 @@ class TestShellCoordinateSystems(unittest.TestCase):
             mv.cquad4.material_coordinate_system()
 
     def test_nx_shell_partial_midside_nodes(self):
-        """NX rejects partial midside nodes on CTRIA6/CQUAD8/CQUAD and missing nodes on CQUADR."""
-        model_nx = BDF(debug=False, mode='nx')
+        """NX warns (version-dependent) on partial midside nodes on CTRIA6/CQUAD8/CQUAD and rejects missing nodes on CQUADR."""
+        from cpylog import SimpleLogger
+        warnings_list: list[str] = []
+        log = SimpleLogger(level='warning', log_func=lambda typ, filename, lineno, msg: warnings_list.append(msg))
+        model_nx = BDF(log=log, debug=False, mode='nx')
         model_nx.add_ctria6(1, 1, [1, 2, 3, 0, 0, 0])
         model_nx.add_ctria6(2, 1, [1, 2, 3, 4, 5, 6])
         model_nx.add_cquad8(3, 1, [1, 2, 3, 4, 0, 0, 0, 0])
@@ -2855,23 +2858,33 @@ class TestShellCoordinateSystems(unittest.TestCase):
         assert model_nx.cquad8.n == 2
         assert model_nx.cquad.n == 2
         assert model_nx.cquadr.n == 1
+        assert warnings_list == [], warnings_list
 
-        cases = [
+        midside_cases = [
             ('add_ctria6', 'ctria6', [1, 2, 3, 4, 0, 0]),          # 4-noded CTRIA6
             ('add_cquad8', 'cquad8', [1, 2, 3, 4, 5, 6, 0, 0]),    # 6-noded CQUAD8
             ('add_cquad', 'cquad', [1, 2, 3, 4, 5, 6, 7, 8, 0]),   # 8-noded CQUAD
-            ('add_cquadr', 'cquadr', [1, 2, 3, 0]),                # 3-noded CQUADR
         ]
-        for add_method, attr, nids in cases:
-            m_msc = BDF(debug=False, mode='msc')
-            getattr(m_msc, add_method)(10, 1, nids)
-            getattr(m_msc, attr).parse_cards()
-            assert getattr(m_msc, attr).n == 1
+        for add_method, attr, nids in midside_cases:
+            for mode in ('msc', 'nx'):
+                warnings_i: list[str] = []
+                log_i = SimpleLogger(level='warning', log_func=lambda typ, filename, lineno, msg, w=warnings_i: w.append(msg))
+                model_i = BDF(log=log_i, debug=False, mode=mode)
+                getattr(model_i, add_method)(10, 1, nids)
+                getattr(model_i, attr).parse_cards()
+                assert getattr(model_i, attr).n == 1
+                assert len(warnings_i) == 1 and 'version-dependent' in warnings_i[0], (mode, warnings_i)
 
-            m_nx = BDF(debug=False, mode='nx')
-            getattr(m_nx, add_method)(10, 1, nids)
-            with self.assertRaises(RuntimeError):
-                getattr(m_nx, attr).parse_cards()
+        # Missing corner node on CQUADR is still rejected in NX
+        m_msc = BDF(debug=False, mode='msc')
+        m_msc.add_cquadr(10, 1, [1, 2, 3, 0])
+        m_msc.cquadr.parse_cards()
+        assert m_msc.cquadr.n == 1
+
+        m_nx = BDF(debug=False, mode='nx')
+        m_nx.add_cquadr(10, 1, [1, 2, 3, 0])
+        with self.assertRaises(RuntimeError):
+            m_nx.cquadr.parse_cards()
 
 
 if __name__ == '__main__':  # pragma: no cover

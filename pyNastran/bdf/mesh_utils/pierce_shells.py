@@ -86,7 +86,7 @@ def pierce_shell_model(bdf_filename: BDF | str, xyz_points: Any,
 
     Parameters
     ----------
-    bdf_filename : str / BDF()
+    bdf_filename : PathLike | StringIO | BDF
         the model to run
     xyz_points : (npoints, 3) float ndarray
         the xyz_points to pierce

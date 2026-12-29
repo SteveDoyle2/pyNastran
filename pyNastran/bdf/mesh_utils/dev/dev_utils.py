@@ -43,10 +43,10 @@ def create_rbe3s_between_close_nodes(bdf_filename: PathLike,
 
     Parameters
     ----------
-    bdf_filename : str / BDF
-        str : bdf file path
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : bdf file path or StringIO
         BDF : a BDF model that is fully valid (see xref)
-    bdf_filename_out : str
+    bdf_filename_out : PathLike
         a bdf_filename to write
     tol : float
         the spherical tolerance
@@ -259,7 +259,7 @@ def extract_surface_patches(bdf_filename, starting_eids, theta_tols=40.):
 
     Parameters
     ----------
-    bdf_filename : str
+    bdf_filename : PathLike | StringIO
         the bdf_filename
     starting_eids : list[int]
         a list of starting element ids
@@ -382,9 +382,9 @@ def split_model_by_material_id(bdf_filename: PathLike,
 
     Parameters
     ----------
-    bdf_filename : str
+    bdf_filename : PathLike | StringIO
         the filename to read (e.g. fem.bdf)
-    bdf_filename_base : str
+    bdf_filename_base : PathLike
         the prefix to the output file (e.g. fem)
     encoding : str
         the unicode encoding

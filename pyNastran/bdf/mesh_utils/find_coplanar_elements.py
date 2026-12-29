@@ -14,9 +14,9 @@ def find_coplanar_triangles(bdf_filename: BDF | str,
 
     Parameters
     ----------
-    bdf_filename : BDF/str
-        BDF: a model
-        str: the path to the bdf input file
+    bdf_filename : PathLike | StringIO | BDF
+        BDF : a model
+        PathLike | StringIO : the path to the bdf input file or StringIO
     eids : list
         the element ids to consider
 

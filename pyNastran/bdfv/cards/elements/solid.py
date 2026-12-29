@@ -22,7 +22,7 @@ from pyNastran.bdfv.cards.write_utils import (
     array_int_8_ascii, array_int_16_ascii, get_print_card_size, )
 from .utils import (
     get_density_from_material, get_density_from_property,
-    basic_mass_material_id, check_nx_partial_midside_nodes,
+    basic_mass_material_id, check_partial_midside_nodes,
 )
 
 from .solid_quality import chexa_quality, tetra_quality, penta_quality, pyram_quality, Quality
@@ -173,8 +173,9 @@ class SolidElement(Element):
         midside_nodes = nodes[:, self.nnode_base:]
         nmid = midside_nodes.shape[1]
         if ncards > 0 and nmid > 0:
-            if self.model.is_nx:
-                check_nx_partial_midside_nodes(self.type, element_id, nodes, self.nnode_base)
+            check_partial_midside_nodes(
+                self.type, element_id, nodes, self.nnode_base,
+                self.model.log, is_version_dependent=False)
             if self.model.filter_midside_nodes and midside_nodes.max() == 0:
                 nodes = nodes[:, :self.nnode_base]
 

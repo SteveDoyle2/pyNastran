@@ -47,12 +47,12 @@ def bdf_remove_comments(bdf_filename: PathLike | BDF | StringIO,
 
     Parameters
     ----------
-    bdf_filename : str / BDF
-        str : a bdf_filename (string; supported)
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : a bdf_filename or StringIO
         BDF : a BDF model that has been cross referenced and is
         fully valid (an equivalenced deck is not valid)
-    bdf_filename_out : str / None
-        str : a bdf_filename to write
+    bdf_filename_out : PathLike | None
+        PathLike : a bdf_filename to write
         None : don't write the BDF
     size : int; {8, 16}; default=8
         the bdf write precision

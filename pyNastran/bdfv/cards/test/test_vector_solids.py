@@ -1432,9 +1432,12 @@ class TestSolidCoordinateSystems(unittest.TestCase):
         self._assert_orthonormal_right_handed(xm, ym, zm)
 
     def test_nx_solid_partial_midside_nodes(self):
-        """NX rejects partial midside nodes on solids; MSC allows them."""
-        # Valid in NX: linear-only, full quadratic, and mixed linear + full quadratic
-        model_nx = BDF(debug=False, mode='nx')
+        """NX warns (not recommended) on partial midside nodes on solids; MSC allows them silently."""
+        from cpylog import SimpleLogger
+        warnings_list: list[str] = []
+        log = SimpleLogger(level='warning', log_func=lambda typ, filename, lineno, msg: warnings_list.append(msg))
+        # Valid without warnings in NX: linear-only, full quadratic, and mixed linear + full quadratic
+        model_nx = BDF(log=log, debug=False, mode='nx')
         model_nx.add_ctetra(1, 1, list(range(1, 5)))
         model_nx.add_ctetra(2, 1, list(range(1, 11)))
         model_nx.add_cpyram(3, 1, list(range(1, 6)))
@@ -1451,8 +1454,9 @@ class TestSolidCoordinateSystems(unittest.TestCase):
         assert model_nx.cpyram.n == 2
         assert model_nx.cpenta.n == 2
         assert model_nx.chexa.n == 2
+        assert warnings_list == [], warnings_list
 
-        # Invalid in NX, valid in MSC: partial midside nodes for each solid type
+        # Partial midside nodes: allowed in both MSC and NX with a not-recommended warning
         cases = [
             ('add_ctetra', 'ctetra', [1, 2, 3, 4, 5]),  # 5-noded tet
             ('add_cpyram', 'cpyram', [1, 2, 3, 4, 5, 6, None, None]),  # 6-noded pyram
@@ -1460,15 +1464,14 @@ class TestSolidCoordinateSystems(unittest.TestCase):
             ('add_chexa', 'chexa', list(range(1, 12))),  # 11-noded hex
         ]
         for add_method, attr, nids in cases:
-            m_msc = BDF(debug=False, mode='msc')
-            getattr(m_msc, add_method)(10, 1, nids)
-            getattr(m_msc, attr).parse_cards()
-            assert getattr(m_msc, attr).n == 1
-
-            m_nx = BDF(debug=False, mode='nx')
-            getattr(m_nx, add_method)(10, 1, nids)
-            with self.assertRaises(RuntimeError):
-                getattr(m_nx, attr).parse_cards()
+            for mode in ('msc', 'nx'):
+                warnings_i: list[str] = []
+                log_i = SimpleLogger(level='warning', log_func=lambda typ, filename, lineno, msg, w=warnings_i: w.append(msg))
+                model_i = BDF(log=log_i, debug=False, mode=mode)
+                getattr(model_i, add_method)(10, 1, nids)
+                getattr(model_i, attr).parse_cards()
+                assert getattr(model_i, attr).n == 1
+                assert len(warnings_i) == 1 and 'not recommended' in warnings_i[0], (mode, warnings_i)
 
 
 if __name__ == '__main__':  # pragma: no cover

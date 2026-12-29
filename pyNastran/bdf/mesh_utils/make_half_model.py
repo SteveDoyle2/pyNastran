@@ -25,8 +25,8 @@ def make_half_model(bdf_filename: PathLike,
 
     Parameters
     ----------
-    bdf_filename : str / BDF()
-        str : the bdf filename
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the bdf filename or StringIO
         BDF : the BDF model object
     plane : str; {'xy', 'yz', 'xz'}; default='xz'
         the plane to mirror about

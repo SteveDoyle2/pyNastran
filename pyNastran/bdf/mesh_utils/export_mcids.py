@@ -43,8 +43,8 @@ def export_mcids(bdf_filename: BDF | str, csv_filename: Optional[str]=None,
 
     Parameters
     ----------
-    bdf_filename : str/BDF
-        a bdf filename or BDF model
+    bdf_filename : PathLike | StringIO | BDF
+        a bdf filename, StringIO, or BDF model
     csv_filename : str; default=None
         str : the path to the output csv
         None : don't write a CSV
@@ -221,8 +221,8 @@ def export_mcids_all(bdf_filename: BDF | str,
 
     Parameters
     ----------
-    bdf_filename : str/BDF
-        a bdf filename or BDF model
+    bdf_filename : PathLike | StringIO | BDF
+        a bdf filename, StringIO, or BDF model
     eids : list[int]
         the element ids to consider
     #csv_filename : str; default=None

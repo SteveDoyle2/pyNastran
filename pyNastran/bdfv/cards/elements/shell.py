@@ -29,7 +29,7 @@ from pyNastran.bdfv.cards.write_utils import (
     print_card_8_comment, print_card_16_comment,
     get_print_card_size,
 )
-from .utils import expanded_mass_material_id, check_nx_partial_midside_nodes
+from .utils import expanded_mass_material_id, check_partial_midside_nodes
 
 from .shell_coords import (
     _cross3 as _shell_cross3,
@@ -2714,8 +2714,9 @@ class CTRIA6(ShellElement):
         assert property_id.min() >= 0, property_id
         assert nodes.min() >= 0, nodes
         ncards = len(element_id)
-        if self.model.is_nx:
-            check_nx_partial_midside_nodes(self.type, element_id, nodes, 3)
+        check_partial_midside_nodes(
+            self.type, element_id, nodes, 3,
+            self.model.log, is_version_dependent=True)
 
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
@@ -3220,8 +3221,9 @@ class CQUAD8(ShellElement):
         assert property_id.min() >= 0, property_id
         assert nodes.min() >= 0, nodes
         ncards = len(element_id)
-        if self.model.is_nx:
-            check_nx_partial_midside_nodes(self.type, element_id, nodes, 4)
+        check_partial_midside_nodes(
+            self.type, element_id, nodes, 4,
+            self.model.log, is_version_dependent=True)
 
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
@@ -3686,8 +3688,9 @@ class CQUAD(ShellElement):
 
     def _save(self, element_id, property_id, nodes, theta, mcid,
               ifile=None, comment=None):
-        if self.model.is_nx:
-            check_nx_partial_midside_nodes(self.type, element_id, nodes, 4)
+        check_partial_midside_nodes(
+            self.type, element_id, nodes, 4,
+            self.model.log, is_version_dependent=True)
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id

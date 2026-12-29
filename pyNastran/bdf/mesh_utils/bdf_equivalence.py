@@ -48,12 +48,12 @@ def bdf_equivalence_nodes(bdf_filename: PathLike,
 
     Parameters
     ----------
-    bdf_filename : str / BDF
-        str : bdf file path
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : bdf file path or StringIO
         BDF : a BDF model that is fully valid (see xref)
-    bdf_filename_out : str
-        str: a bdf_filename to write
-        None: don't write the deck
+    bdf_filename_out : PathLike | None
+        PathLike : a bdf_filename to write
+        None : don't write the deck
     tol : float
         the spherical tolerance
     renumber_nodes : bool

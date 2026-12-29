@@ -33,9 +33,9 @@ def export_caero_mesh(bdf_filename: PathLike | BDF,
 
     Parameters
     ----------
-    model : str | Path | BDF
+    bdf_filename : PathLike | StringIO | BDF
         a valid geometry
-    caero_bdf_filename : str
+    caero_bdf_filename : PathLike
         the file to write
     is_aerobox_model : bool; default=True
         True : write the aeroboxes as CQUAD4s

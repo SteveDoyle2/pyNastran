@@ -1,5 +1,6 @@
 from typing import Any
 import numpy as np
+from cpylog import SimpleLogger
 from pyNastran.bdfv.cards.base_card import searchsorted_filter
 
 def get_density_from_property(property_id: np.ndarray,
@@ -180,11 +181,13 @@ def expanded_mass_material_id(element_id: np.ndarray,
     return element_id, property_id, material_id
 
 
-def check_nx_partial_midside_nodes(element_type: str,
-                                   element_id: np.ndarray,
-                                   nodes: np.ndarray,
-                                   nnode_base: int) -> None:
-    """NX Nastran rejects partial midside nodes (must be all-0 or all->0)."""
+def check_partial_midside_nodes(element_type: str,
+                                element_id: np.ndarray,
+                                nodes: np.ndarray,
+                                nnode_base: int,
+                                log: SimpleLogger,
+                                is_version_dependent: bool=False) -> None:
+    """Warns on partial midside nodes (not recommended; version-dependent for shells)."""
     if len(element_id) == 0:
         return
     nnode = nodes.shape[1]
@@ -197,8 +200,17 @@ def check_nx_partial_midside_nodes(element_type: str,
     if np.any(is_partial):
         bad_eids = element_id[is_partial]
         bad_nnodes = nnode - nzero[is_partial]
-        raise RuntimeError(
-            f'NX Nastran does not support partial midside nodes on {element_type} '
-            f'(must be {nnode_base} or {nnode} nodes); '
-            f'eids={bad_eids[:10].tolist()}, nnodes={bad_nnodes[:10].tolist()}'
-        )
+        if is_version_dependent:
+            msg = (
+                f'Partial midside nodes on {element_type} are Nastran version-dependent '
+                f'(some versions support them, others do not; not recommended, '
+                f'use {nnode_base} or {nnode} nodes); '
+                f'eids={bad_eids[:10].tolist()}, nnodes={bad_nnodes[:10].tolist()}'
+            )
+        else:
+            msg = (
+                f'Partial midside nodes on {element_type} are not recommended '
+                f'(use {nnode_base} or {nnode} nodes); '
+                f'eids={bad_eids[:10].tolist()}, nnodes={bad_nnodes[:10].tolist()}'
+            )
+        log.warning(msg)

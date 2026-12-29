@@ -30,8 +30,8 @@ def extract_bodies(bdf_filename: str | BDF,
 
     Parameters
     ----------
-    bdf_filename : str/BDF
-        str : the path the the *.bdf file
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the path to the *.bdf file or StringIO
         BDF : a BDF() object
     mpc_id : int | None; default=0
         None : ignore MPCs
@@ -181,8 +181,8 @@ def get_free_node_ids(bdf_filename: str | BDF,
 
     Parameters
     ----------
-    bdf_filename : str/BDF
-        str : the path the the *.bdf file
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the path to the *.bdf file or StringIO
         BDF : a BDF() object
     mpc_id : int | None; default=0
         see ``extract_bodies``

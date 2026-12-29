@@ -220,7 +220,7 @@ class BDFInputPy:
 
         Parameters
         ----------
-        bdf_filename : str
+        bdf_filename : PathLike | StringIO
             the main bdf_filename
         punch : bool / None; default=False
             is this a punch file
@@ -432,7 +432,7 @@ class BDFInputPy:
 
         Parameters
         ----------
-        bdf_filename : str / StringIO
+        bdf_filename : PathLike | StringIO
             the main bdf_filename
 
         Returns
