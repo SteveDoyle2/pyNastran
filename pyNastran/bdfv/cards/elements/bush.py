@@ -6,7 +6,7 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double, force_double_or_blank
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string, blank,
-    integer_or_blank, double_or_blank, string_or_blank,
+    integer_or_blank, double_or_blank, doubles_or_blank, string_or_blank,
     integer_double_or_blank,
     fields)
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
@@ -102,6 +102,7 @@ class CBUSH(Element):
 
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', default=eid)
+        nfields = len(card)
         ga = integer(card, 3, 'ga')
         gb = integer_or_blank(card, 4, 'gb', default=0)
 
@@ -109,71 +110,88 @@ class CBUSH(Element):
         #: coordinate system. If CID is blank, then the element coordinate
         #: system is determined from GO or Xi.
         #: (default=blank=element-based)
-        cid = integer_or_blank(card, 8, 'cid', default=-1)
+        cid = integer_or_blank(card, 8, 'cid', default=-1) if nfields > 8 else -1
 
-        x1_g0 = integer_double_or_blank(card, 5, 'x1_g0')
-        if isinstance(x1_g0, integer_types):
-            g0 = x1_g0
-            x = None
-        elif isinstance(x1_g0, float):
-            g0 = None
-            x1 = x1_g0
-            x2 = fdouble_or_blank(card, 6, 'x2', default=0.0)
-            x3 = fdouble_or_blank(card, 7, 'x3', default=0.0)
-            x = [x1, x2, x3]
-            if not isinstance(cid, integer_types):
-                assert max(x) != min(x), 'x=%s' % x
+        if nfields > 5:
+            x1_g0 = integer_double_or_blank(card, 5, 'x1_g0')
+            if type(x1_g0) is int or isinstance(x1_g0, integer_types):
+                g0 = x1_g0
+                x = None
+            elif type(x1_g0) is float or isinstance(x1_g0, float):
+                g0 = None
+                x1 = x1_g0
+                x2 = fdouble_or_blank(card, 6, 'x2', default=0.0)
+                x3 = fdouble_or_blank(card, 7, 'x3', default=0.0)
+                x = [x1, x2, x3]
+                if not isinstance(cid, integer_types):
+                    assert max(x) != min(x), 'x=%s' % x
+            else:
+                g0 = -1
+                x = None
         else:
             g0 = -1
-            x = [None, None, None]
+            x = None
 
-        #: Location of spring damper (0 <= s <= 1.0)
-        s = fdouble_or_blank(card, 9, 's', default=0.5)
+        if nfields > 9:
+            #: Location of spring damper (0 <= s <= 1.0)
+            s = fdouble_or_blank(card, 9, 's', default=0.5)
 
-        #: Coordinate system identification of spring-damper offset. See
-        #: Remark 9. (Integer > -1; Default = -1, which means the offset
-        #: point lies on the line between GA and GB
-        ocid = integer_or_blank(card, 10, 'ocid', default=-1)
+            #: Coordinate system identification of spring-damper offset. See
+            #: Remark 9. (Integer > -1; Default = -1, which means the offset
+            #: point lies on the line between GA and GB
+            ocid = integer_or_blank(card, 10, 'ocid', default=-1)
 
-        #: Components of spring-damper offset in the OCID coordinate system
-        #: if OCID > 0.
-        si = [fdouble_or_blank(card, 11, 's1'),
-              fdouble_or_blank(card, 12, 's2'),
-              fdouble_or_blank(card, 13, 's3'), ]
-        assert len(card) <= 14, f'len(CBUSH card) = {len(card):d}\ncard={card}'
+            #: Components of spring-damper offset in the OCID coordinate system
+            #: if OCID > 0.
+            if nfields > 11:
+                if self.model.is_strict_card_parser:
+                    si = doubles_or_blank(card, 11, 14, 's%d')
+                else:
+                    si = [force_double_or_blank(card, 11, 's1'),
+                          force_double_or_blank(card, 12, 's2'),
+                          force_double_or_blank(card, 13, 's3')]
+            else:
+                si = [None, None, None]
+            assert nfields <= 14, f'len(CBUSH card) = {nfields:d}\ncard={card}'
+        else:
+            s = 0.5
+            ocid = -1
+            si = [None, None, None]
         self.cards.append((eid, pid, [ga, gb], cid, g0, x, s, ocid, si, ifile, comment))
         self.n += 1
         return self.n - 1
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
-        ncards = len(self.cards)
+        cards = self.cards
+        ncards = len(cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
-        nodes = np.zeros((ncards, 2), dtype=idtype)
+        nodes = np.array([c[2] for c in cards], dtype=idtype)
         g0 = np.full(ncards, -1, dtype=idtype)
         x = np.full((ncards, 3), np.nan, dtype='float64')
 
         coord_id = np.zeros(ncards, dtype=idtype)
         s = np.zeros(ncards, dtype='float64')
         ocid = np.zeros(ncards, dtype=idtype)
-        ocid_offset = np.zeros((ncards, 3), dtype='float64')
-        for icard, card in enumerate(self.cards):
-            (eid, pid, nodesi, cidi, g0i, xi, si, ocidi, ocid_offseti, ifilei, comment) = card
+        ocid_offset = np.full((ncards, 3), np.nan, dtype='float64')
+        for icard, card in enumerate(cards):
+            (eid, pid, _nodesi, cidi, g0i, xi, si, ocidi, ocid_offseti, ifilei, comment) = card
             if cidi is None:
                 cidi = -1
 
             s[icard] = si
             coord_id[icard] = cidi
             ocid[icard] = ocidi
-            ocid_offset[icard, :] = ocid_offseti
+            if ocid_offseti is not None and ocid_offseti != [None, None, None]:
+                ocid_offset[icard, :] = ocid_offseti
 
-            ifile[icard] = ifilei
+            if ifilei:
+                ifile[icard] = ifilei
             element_id[icard] = eid
             property_id[icard] = pid
-            nodes[icard, :] = nodesi
             if g0i is None or g0i <= 0:
                 if xi is not None:
                     x[icard, :] = xi

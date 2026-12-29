@@ -287,9 +287,14 @@ class AddMethods:
     def add_node_object(self, node: GRID, allow_overwrites: bool=False) -> None:
         """adds a GRID card"""
         key = node.nid
-        model = self.model
         assert key > 0, 'nid=%s node=%s' % (key, node)
-        add_object_to_dict_no_dupes(model, key, 'node', node, model.nodes,
+        model = self.model
+        nodes = model.nodes
+        if key not in nodes:
+            nodes[key] = node
+            model._type_to_id_map[node.type].append(key)
+            return
+        add_object_to_dict_no_dupes(model, key, 'node', node, nodes,
                                     model._duplicate['nodes'], allow_overwrites)
 
     # def add_gridb_object(self, node: GRIDB, allow_overwrites: bool=False) -> None:
@@ -476,9 +481,14 @@ class AddMethods:
     def add_element_object(self, elem: Element,
                            allow_overwrites: bool=False) -> None:
         key = elem.eid
-        model = self.model
         assert key > 0, 'eid=%s elem=%s' % (key, elem)
-        add_object_to_dict_no_dupes(model, key, 'element', elem, model.elements,
+        model = self.model
+        elements = model.elements
+        if key not in elements:
+            elements[key] = elem
+            model._type_to_id_map[elem.type].append(key)
+            return
+        add_object_to_dict_no_dupes(model, key, 'element', elem, elements,
                                     model._duplicate['elements'], allow_overwrites)
 
         if 0:  # pragma: no cover

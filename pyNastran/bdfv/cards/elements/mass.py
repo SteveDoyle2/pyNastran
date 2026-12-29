@@ -7,7 +7,7 @@ import numpy as np
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, # double,
-    integer_or_blank, double_or_blank,
+    integer_or_blank, double_or_blank, doubles_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
@@ -488,27 +488,38 @@ class CONM2(Element):
         return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
-        fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
         nid = integer(card, 2, 'nid')
         cid = integer_or_blank(card, 3, 'cid', default=0)
-        mass = fdouble_or_blank(card, 4, 'mass', default=0.)
-
-        X = [
-            fdouble_or_blank(card, 5, 'x1', default=0.0),
-            fdouble_or_blank(card, 6, 'x2', default=0.0),
-            fdouble_or_blank(card, 7, 'x3', default=0.0),
-        ]
-
-        I = [
-            fdouble_or_blank(card, 9, 'I11', default=0.0),
-            fdouble_or_blank(card, 10, 'I21', default=0.0),
-            fdouble_or_blank(card, 11, 'I22', default=0.0),
-            fdouble_or_blank(card, 12, 'I31', default=0.0),
-            fdouble_or_blank(card, 13, 'I32', default=0.0),
-            fdouble_or_blank(card, 14, 'I33', default=0.0),
-        ]
-        assert len(card) <= 15, f'len(CONM2 card) = {len(card):d}\ncard={card}'
+        if self.model.is_strict_card_parser:
+            mass = double_or_blank(card, 4, 'mass', default=0.)
+            X = doubles_or_blank(card, 5, 8, 'x%d', default=0.0) if nfields > 5 else None
+            if nfields > 9:
+                I = doubles_or_blank(
+                    card, 9, 15, ('I11', 'I21', 'I22', 'I31', 'I32', 'I33'), default=0.0)
+                assert nfields <= 15, f'len(CONM2 card) = {nfields:d}\ncard={card}'
+            else:
+                I = None
+        else:
+            mass = force_double_or_blank(card, 4, 'mass', default=0.)
+            X = [
+                force_double_or_blank(card, 5, 'x1', default=0.0),
+                force_double_or_blank(card, 6, 'x2', default=0.0),
+                force_double_or_blank(card, 7, 'x3', default=0.0),
+            ] if nfields > 5 else None
+            if nfields > 9:
+                I = [
+                    force_double_or_blank(card, 9, 'I11', default=0.0),
+                    force_double_or_blank(card, 10, 'I21', default=0.0),
+                    force_double_or_blank(card, 11, 'I22', default=0.0),
+                    force_double_or_blank(card, 12, 'I31', default=0.0),
+                    force_double_or_blank(card, 13, 'I32', default=0.0),
+                    force_double_or_blank(card, 14, 'I33', default=0.0),
+                ]
+                assert nfields <= 15, f'len(CONM2 card) = {nfields:d}\ncard={card}'
+            else:
+                I = None
         self.cards.append((eid, nid, cid, mass, X, I, ifile, comment))
         self.n += 1
         return self.n - 1

@@ -12,7 +12,7 @@ from pyNastran.bdf.cards.nodes import compress_xpoints
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru, _format_comment
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank, components_or_blank,
+    integer, integer_or_blank, double_or_blank, doubles_or_blank, components_or_blank,
     integer_or_string, blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     lax_double_or_blank) # force_double_or_blank,
@@ -361,14 +361,15 @@ class GRID(VectorizedBaseCard):
         #: Grid point coordinate system
         cp = integer_or_blank(card, 2, 'cp', default=GRID_CP_DEFAULT)
 
-        fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else lax_double_or_blank
-
         #: node location in local frame
-        xyz = [
-            fdouble_or_blank(card, 3, 'x1', default=0.),
-            fdouble_or_blank(card, 4, 'x2', default=0.),
-            fdouble_or_blank(card, 5, 'x3', default=0.),
-        ]
+        if self.model.is_strict_card_parser:
+            xyz = doubles_or_blank(card, 3, 6, 'x%d', default=0.)
+        else:
+            xyz = [
+                lax_double_or_blank(card, 3, 'x1', default=0.),
+                lax_double_or_blank(card, 4, 'x2', default=0.),
+                lax_double_or_blank(card, 5, 'x3', default=0.),
+            ]
 
         if nfields > 6:
             #: Analysis coordinate system

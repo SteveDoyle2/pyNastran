@@ -2352,6 +2352,39 @@ class TestGeomWriterEdgeCases(unittest.TestCase):
             modelv2 = bdf_to_bdf_vectorized(model2)
             self.assertEqual(modelv2.debug, expected_level)
 
+    def test_op2_and_bdf_to_op2_geom_debug_levels(self):
+        from cpylog import SimpleLogger
+        from pyNastran.bdf.bdf import BDF
+        from pyNastran.bdfv.to_bdf import bdf_vectorized_to_bdf
+        from pyNastran.op2.op2 import OP2
+        from pyNastran.op2.op2_geom import OP2Geom, bdf_to_op2_geom
+        from pyNastran.op2v.op2_geom import OP2Geom as OP2Geomv
+
+        for dbg, expected_level in ((True, 'debug'), (False, 'info'), (None, 'warning'), ('error', 'error')):
+            op2 = OP2(debug=dbg)
+            self.assertEqual(op2.log.level, expected_level)
+            self.assertEqual(op2.debug, expected_level)
+
+            op2_geom = OP2Geom(debug=dbg)
+            self.assertEqual(op2_geom.log.level, expected_level)
+            self.assertEqual(op2_geom.debug, expected_level)
+
+            op2_geomv = OP2Geomv(debug=dbg)
+            self.assertEqual(op2_geomv.log.level, expected_level)
+            self.assertEqual(op2_geomv.debug, expected_level)
+
+            bdf = BDF(debug=dbg)
+            bdf.add_grid(1, [0., 0., 0.])
+            op2_from_bdf = bdf_to_op2_geom(bdf)
+            self.assertEqual(op2_from_bdf.log.level, expected_level)
+            self.assertEqual(op2_from_bdf.debug, expected_level)
+
+        log = SimpleLogger('error')
+        op2_geomv = OP2Geomv(debug=False, log=log)
+        self.assertEqual(op2_geomv.debug, 'error')
+        bdf_from_op2v = bdf_vectorized_to_bdf(op2_geomv, include_grid=False)
+        self.assertEqual(bdf_from_op2v.debug, 'error')
+
 
 if __name__ == '__main__':  # pragma: no cover
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):

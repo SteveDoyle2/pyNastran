@@ -9,7 +9,7 @@ from pyNastran.bdf.field_writer_16 import print_card_16 # , print_scientific_16,
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string,
-    integer_or_blank, double_or_blank, string_or_blank,
+    integer_or_blank, double_or_blank, doubles_or_blank, string_or_blank,
     integer_string_or_blank, fields)
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.utils.numpy_utils import integer_types
@@ -976,47 +976,60 @@ class PLOAD4(Load):
         return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
-        fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
+        nfields = len(card)
         sid = integer(card, 1, 'sid')
         eid = integer(card, 2, 'eid')
-        p1 = fdouble_or_blank(card, 3, 'p1', default=0.0)
-        pressures = [
-            p1,
-            fdouble_or_blank(card, 4, 'p2', default=np.nan),
-            fdouble_or_blank(card, 5, 'p3', default=np.nan),
-            fdouble_or_blank(card, 6, 'p4', default=np.nan),
-        ]
+        if self.model.is_strict_card_parser:
+            p1 = double_or_blank(card, 3, 'p1', default=0.0)
+            pressures = [p1] + doubles_or_blank(card, 4, 7, 'p%d', default=np.nan, istart_name=2)
+        else:
+            p1 = force_double_or_blank(card, 3, 'p1', default=0.0)
+            pressures = [
+                p1,
+                force_double_or_blank(card, 4, 'p2', default=np.nan),
+                force_double_or_blank(card, 5, 'p3', default=np.nan),
+                force_double_or_blank(card, 6, 'p4', default=np.nan),
+            ]
 
-        eids = [eid]
-        g1_thru = integer_string_or_blank(card, 7, 'g1/THRU')
-        if g1_thru == 'THRU' and integer_or_blank(card, 8, 'eid2'):
-            # alternate form
-            eid2 = integer(card, 8, 'eid2')
-            if eid2:
-                eids = list(np.unique(
-                    expand_thru([eid, 'THRU', eid2], set_fields=False, sort_fields=False)
-                ))
+        if nfields > 7:
+            g1_thru = integer_string_or_blank(card, 7, 'g1/THRU')
+            if g1_thru == 'THRU' and integer_or_blank(card, 8, 'eid2'):
+                # alternate form
+                eid2 = integer(card, 8, 'eid2')
+                if eid2:
+                    eids = list(np.unique(
+                        expand_thru([eid, 'THRU', eid2], set_fields=False, sort_fields=False)
+                    ))
+                else:
+                    eids = [eid]
+                g1 = 0
+                g34 = 0
+            else:
+                # standard form
+                eids = [eid]
+                g1 = integer_or_blank(card, 7, 'g1', default=0)
+                g34 = integer_or_blank(card, 8, 'g34', default=0)
+        else:
+            eids = [eid]
             g1 = 0
             g34 = 0
-        else:
-            # standard form
-            eids = [eid]
-            g1 = integer_or_blank(card, 7, 'g1', default=0)
-            g34 = integer_or_blank(card, 8, 'g34', default=0)
 
         # If both (CID, N1, n2, N3) and LDIR are blank, then the default is LDIR=NORM.
-        cid = integer_or_blank(card, 9, 'cid', default=-1)
-        n1 = double_or_blank(card, 10, 'N1', default=0.0)
-        n2 = double_or_blank(card, 11, 'N2', default=0.0)
-        n3 = double_or_blank(card, 12, 'N3', default=0.0)
-
-        surf_or_line = string_or_blank(card, 13, 'sorl', default='SURF')
-        line_load_dir = string_or_blank(card, 14, 'ldir', default='NORM')
-        assert len(card) <= 15, f'len(PLOAD4 card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            cid = integer_or_blank(card, 9, 'cid', default=-1)
+            nvector = doubles_or_blank(card, 10, 13, 'N%d', default=0.0)
+            surf_or_line = string_or_blank(card, 13, 'sorl', default='SURF')
+            line_load_dir = string_or_blank(card, 14, 'ldir', default='NORM')
+            assert nfields <= 15, f'len(PLOAD4 card) = {nfields:d}\ncard={card}'
+        else:
+            cid = -1
+            nvector = [0.0, 0.0, 0.0]
+            surf_or_line = 'SURF'
+            line_load_dir = 'NORM'
         assert isinstance(g1, integer_types), g1
         assert isinstance(g34, integer_types), g34
         self.cards.append((sid, eid, pressures, eids, g1, g34,
-                           cid, [n1, n2, n3], surf_or_line, line_load_dir, comment))
+                           cid, nvector, surf_or_line, line_load_dir, comment))
         self.n += 1
         return self.n - 1
 

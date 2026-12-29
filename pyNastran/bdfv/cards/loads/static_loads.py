@@ -10,7 +10,7 @@ from pyNastran.bdf.field_writer_8 import print_float_8 # set_string8_blank_if_de
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double,
-    integer_or_blank, double_or_blank,
+    integer_or_blank, double_or_blank, doubles_or_blank,
     components_or_blank,
     string, integer_or_string, fields,
 )
@@ -415,16 +415,17 @@ class Load0(Load):
         self.n += 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
-        fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
-        fdouble = double if self.model.is_strict_card_parser else force_double
-
         sid = integer(card, 1, 'sid')
         node = integer(card, 2, 'node')
         cid = integer_or_blank(card, 3, 'cid', default=0)
-        mag = fdouble(card, 4, 'mag')
-        xyz = [fdouble_or_blank(card, 5, 'X1', default=0.0),
-               fdouble_or_blank(card, 6, 'X2', default=0.0),
-               fdouble_or_blank(card, 7, 'X3', default=0.0)]
+        if self.model.is_strict_card_parser:
+            mag = double(card, 4, 'mag')
+            xyz = doubles_or_blank(card, 5, 8, 'X%d', default=0.0)
+        else:
+            mag = force_double(card, 4, 'mag')
+            xyz = [force_double_or_blank(card, 5, 'X1', default=0.0),
+                   force_double_or_blank(card, 6, 'X2', default=0.0),
+                   force_double_or_blank(card, 7, 'X3', default=0.0)]
         assert len(card) <= 8, 'len(%s card) = %d\ncard=%s' % (self.type, len(card), card)
         self.cards.append((sid, node, cid, mag, xyz, comment))
         self.n += 1

@@ -11,7 +11,7 @@ from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string, integer_or_double,
-    integer_or_blank, double_or_blank, string_or_blank,
+    integer_or_blank, double_or_blank, doubles_or_blank, string_or_blank,
     integer_double_or_blank, integer_string_or_blank,
     blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank # , lax_double_or_blank
@@ -141,15 +141,15 @@ def init_x_g0(card: BDFCard, eid: int):
     field5 = integer_double_or_blank(card, 5, 'g0_x1', default=np.nan)
 
     # GO_DEFAULT = -100
-    if isinstance(field5, integer_types):
+    if type(field5) is int or isinstance(field5, integer_types):
         g0 = field5
         x = [np.nan, np.nan, np.nan]
-    elif isinstance(field5, float):
+    elif type(field5) is float or isinstance(field5, float):
         g0 = 0
-        x = np.array([field5,
-                      double_or_blank(card, 6, 'x2', default=np.nan),
-                      double_or_blank(card, 7, 'x3', default=np.nan)], dtype='float64')
-        if np.linalg.norm(x) == 0.0:
+        x2 = double_or_blank(card, 6, 'x2', default=np.nan)
+        x3 = double_or_blank(card, 7, 'x3', default=np.nan)
+        x = [field5, x2, x3]
+        if field5 == 0.0 and x2 == 0.0 and x3 == 0.0:
             msg = 'G0 vector defining plane 1 is not defined.\n'
             msg += f'eid={eid} G0={g0} x={x}\n'
             warnings.warn(msg)
@@ -319,42 +319,32 @@ class CBAR(Element):
         PROPERTY_ID_DEFAULT = 0
         OFFT_DEFAULT = ''
 
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
-
-        # pid_default = eid
-        # if baror is not None:
-        #     if baror.pid is not None:
-        #         pid_default = baror.pid
-        #     if baror.x is None:
-        #         x1_default = baror.g0
-        #         x2_default = None
-        #         x3_default = None
-        #     else:
-        #         x1_default, x2_default, x3_default = baror.x
-        #     offt_default = baror.offt
-
         pid = integer_or_blank(card, 2, 'pid', default=PROPERTY_ID_DEFAULT)
         ga = integer(card, 3, 'ga')
         gb = integer(card, 4, 'gb')
         x, g0 = init_x_g0(card, eid)
 
         # doesn't exist in NX nastran
-        offt = integer_string_or_blank(card, 8, 'offt', default=OFFT_DEFAULT)
-        #print(f'CBAR.offt = {offt!r}; OFFT_DEFAULT={OFFT_DEFAULT!r}')
-        if offt and isinstance(offt, str):
-            assert len(offt) == 3, card
+        if nfields > 8:
+            offt = integer_string_or_blank(card, 8, 'offt', default=OFFT_DEFAULT)
+            if offt and type(offt) is str:
+                assert len(offt) == 3, card
+        else:
+            offt = OFFT_DEFAULT
 
-        pa = integer_or_blank(card, 9, 'pa', default=0)
-        pb = integer_or_blank(card, 10, 'pb', default=0)
-
-        wa = np.array([double_or_blank(card, 11, 'w1a', 0.0),
-                       double_or_blank(card, 12, 'w2a', 0.0),
-                       double_or_blank(card, 13, 'w3a', 0.0)], dtype='float64')
-
-        wb = np.array([double_or_blank(card, 14, 'w1b', 0.0),
-                       double_or_blank(card, 15, 'w2b', 0.0),
-                       double_or_blank(card, 16, 'w3b', 0.0)], dtype='float64')
-        assert len(card) <= 17, f'len(CBAR card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            pa = integer_or_blank(card, 9, 'pa', default=0)
+            pb = integer_or_blank(card, 10, 'pb', default=0)
+            wa = doubles_or_blank(card, 11, 14, 'w%da', default=0.0) if nfields > 11 else None
+            wb = doubles_or_blank(card, 14, 17, 'w%db', default=0.0) if nfields > 14 else None
+            assert nfields <= 17, f'len(CBAR card) = {nfields:d}\ncard={card}'
+        else:
+            pa = 0
+            pb = 0
+            wa = None
+            wb = None
         self.cards.append((eid, pid, [ga, gb], x, g0, offt, pa, pb, wa, wb, ifile, comment))
         self.n += 1
         return self.n - 1
@@ -375,13 +365,17 @@ class CBAR(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
-        ncards = len(self.cards)
+        cards = self.cards
+        ncards = len(cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype='int32')
-        nodes = np.zeros((ncards, 2), dtype=idtype)
-        max_offt_len = max((len(str(c[5])) for c in self.cards), default=3)
+        nodes = np.array([c[2] for c in cards], dtype=idtype)
+        max_offt_len = max(
+            (len(c[5]) if type(c[5]) is str else len(str(c[5])) for c in cards),
+            default=3,
+        )
         offt = np.full(ncards, '', dtype=f'|U{max(3, max_offt_len)}')
         g0 = np.zeros(ncards, dtype=idtype)
         x = np.full((ncards, 3), np.nan, dtype='float64')
@@ -391,24 +385,26 @@ class CBAR(Element):
         wa = np.zeros((ncards, 3), dtype='float64')
         wb = np.zeros((ncards, 3), dtype='float64')
 
-        for icard, card in enumerate(self.cards):
-            (eid, pid, nids, xi, g0i, offti, pai, pbi, wai, wbi, ifilei, comment) = card
-            ifile[icard] = ifilei
+        for icard, card in enumerate(cards):
+            (eid, pid, _nids, xi, g0i, offti, pai, pbi, wai, wbi, ifilei, comment) = card
+            if ifilei:
+                ifile[icard] = ifilei
             element_id[icard] = eid
             property_id[icard] = pid
-            nodes[icard, :] = nids
 
-            if g0i in {None, 0, -1}:
-                g0i = 0
+            if g0i is None or g0i == 0 or g0i == -1:
+                if xi is not None:
+                    x[icard, :] = xi
             else:
                 assert g0i > 0, g0i
-                xi = [np.nan, np.nan, np.nan]
-            g0[icard] = g0i
-            x[icard, :] = xi
-            offt[icard] = offti
+                g0[icard] = g0i
+            if offti:
+                offt[icard] = offti
 
-            pa[icard] = pai
-            pb[icard] = pbi
+            if pai:
+                pa[icard] = pai
+            if pbi:
+                pb[icard] = pbi
             if wai is not None:
                 wa[icard, :] = wai
             if wbi is not None:

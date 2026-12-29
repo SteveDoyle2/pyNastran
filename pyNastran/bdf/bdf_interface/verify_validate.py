@@ -355,6 +355,11 @@ def _validate_dict_list(model: BDF, objects_dict: dict[Any, Any]) -> None:
             raise
 
 
+from pyNastran.bdf.cards.base_card import BaseCard
+
+_BASE_VALIDATE = BaseCard.validate
+
+
 def _validate_dict(model: BDF, objects: dict[Any, Any]) -> None:
     """
     helper method for validate_bdf
@@ -363,7 +368,9 @@ def _validate_dict(model: BDF, objects: dict[Any, Any]) -> None:
     assert isinstance(objects, dict), type(objects)
     ifailed = 0
     nmax_failed = 0
-    for unused_id, obj in sorted(objects.items()):
+    for obj in objects.values():
+        if type(obj).validate is _BASE_VALIDATE:
+            continue
         try:
             obj.validate()
         except (ValueError, AssertionError, RuntimeError, IndexError) as error:

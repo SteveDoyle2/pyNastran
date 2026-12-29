@@ -19,7 +19,7 @@ from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.cards.base_card import BaseCard, Element
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, integer_double_or_blank, double_or_blank,
-    integer_string_or_blank, string, integer_or_double,
+    doubles_or_blank, integer_string_or_blank, string, integer_or_double,
     double)
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
@@ -532,23 +532,24 @@ class CBAR(LineElement):
             a comment for the card
 
         """
-        LineElement.__init__(self)
         if comment:
             self.comment = comment
         if wa is None:
-            wa = np.zeros(3, dtype='float64')
+            wa = np.zeros(3, dtype=np.float64)
         else:
-            wa = np.asarray(wa)
+            wa = np.asarray(wa, dtype=np.float64)
         if wb is None:
-            wb = np.zeros(3, dtype='float64')
+            wb = np.zeros(3, dtype=np.float64)
         else:
-            wb = np.asarray(wb)
+            wb = np.asarray(wb, dtype=np.float64)
 
         if x is not None:
-            x = np.asarray(x)
-        if isinstance(offt, str):
-            offt = offt.replace('E', 'O')
-            offt = int(offt) if offt.isdigit() else offt
+            x = np.asarray(x, dtype=np.float64)
+        if type(offt) is str:
+            if 'E' in offt:
+                offt = offt.replace('E', 'O')
+            if offt.isdigit():
+                offt = int(offt)
 
         self.eid = eid
         self.pid = pid
@@ -570,29 +571,28 @@ class CBAR(LineElement):
     def validate(self):
         msg = ''
         if self.x is None:
-            if not isinstance(self.g0, integer_types):
+            if type(self.g0) is not int and not isinstance(self.g0, integer_types):
                 msg += 'CBAR eid=%s: x is None, so g0=%s must be an integer' % (self.eid, self.g0)
         else:
-            if not isinstance(self.x, (list, np.ndarray)):
+            if type(self.x) is not np.ndarray and not isinstance(self.x, (list, np.ndarray)):
                 msg += 'CBAR eid=%s: x=%s and g0=%s, so x must be a list; type(x)=%s' % (
                     self.eid, self.x, self.g0, type(self.x))
         if msg:
             raise ValueError(msg)
 
-        if self.g0 in [self.ga, self.gb]:
+        if self.g0 is not None and (self.g0 == self.ga or self.g0 == self.gb):
             msg = 'G0=%s cannot be GA=%s or GB=%s' % (self.g0, self.ga, self.gb)
             raise RuntimeError(msg)
 
-        if isinstance(self.offt, integer_types):
+        if type(self.offt) is int or isinstance(self.offt, integer_types):
             # Integer OFFT (legacy BIT flag) is accepted by NX Nastran and
             # behaves identically to 'GGG' for orientation and offsets.
             pass
-        elif not isinstance(self.offt, str):
+        elif type(self.offt) is str:
+            check_offt(self)
+        else:
             raise SyntaxError('invalid offt expected a string of length 3 '
                               'offt=%r; Type=%s' % (self.offt, type(self.offt)))
-
-        if not isinstance(self.offt, integer_types):
-            check_offt(self)
 
     @classmethod
     def add_card(cls, card, baror=None, comment=''):
@@ -609,6 +609,7 @@ class CBAR(LineElement):
             a comment for the card
 
         """
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
         pid_default = eid
         x1_default, x2_default, x3_default = 0., 0., 0.
@@ -630,20 +631,22 @@ class CBAR(LineElement):
         x, g0 = init_x_g0(card, eid, x1_default, x2_default, x3_default)
 
         # doesn't exist in NX nastran
-        offt = integer_string_or_blank(card, 8, 'offt', offt_default)
-        #print('cls.offt = %r' % (cls.offt))
+        if nfields > 8:
+            offt = integer_string_or_blank(card, 8, 'offt', offt_default)
+        else:
+            offt = offt_default
 
-        pa = integer_or_blank(card, 9, 'pa', 0)
-        pb = integer_or_blank(card, 10, 'pb', 0)
-
-        wa = np.array([double_or_blank(card, 11, 'w1a', 0.0),
-                       double_or_blank(card, 12, 'w2a', 0.0),
-                       double_or_blank(card, 13, 'w3a', 0.0)], dtype='float64')
-
-        wb = np.array([double_or_blank(card, 14, 'w1b', 0.0),
-                       double_or_blank(card, 15, 'w2b', 0.0),
-                       double_or_blank(card, 16, 'w3b', 0.0)], dtype='float64')
-        assert len(card) <= 17, f'len(CBAR card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            pa = integer_or_blank(card, 9, 'pa', 0)
+            pb = integer_or_blank(card, 10, 'pb', 0)
+            wa = doubles_or_blank(card, 11, 14, 'w%da', default=0.0) if nfields > 11 else None
+            wb = doubles_or_blank(card, 14, 17, 'w%db', default=0.0) if nfields > 14 else None
+            assert nfields <= 17, f'len(CBAR card) = {nfields:d}\ncard={card}'
+        else:
+            pa = 0
+            pb = 0
+            wa = None
+            wb = None
         return CBAR(eid, pid, [ga, gb], x, g0,
                     offt, pa, pb, wa, wb, comment=comment)
 
@@ -2079,15 +2082,15 @@ def init_x_g0(card, eid, x1_default, x2_default, x3_default):
     """common method to read the x/g0 field for the CBAR, CBEAM, CBEAM3"""
     field5 = integer_double_or_blank(card, 5, 'g0_x1', x1_default)
 
-    if isinstance(field5, integer_types):
+    if type(field5) is int or isinstance(field5, integer_types):
         g0 = field5
         x = None
-    elif isinstance(field5, float):
+    elif type(field5) is float or isinstance(field5, float):
         g0 = None
-        x = np.array([field5,
-                      double_or_blank(card, 6, 'x2', x2_default),
-                      double_or_blank(card, 7, 'x3', x3_default)], dtype='float64')
-        if np.linalg.norm(x) == 0.0:
+        x2 = double_or_blank(card, 6, 'x2', x2_default)
+        x3 = double_or_blank(card, 7, 'x3', x3_default)
+        x = np.array([field5, x2, x3], dtype=np.float64)
+        if field5 == 0.0 and x2 == 0.0 and x3 == 0.0:
             msg = 'G0 vector defining plane 1 is not defined.\n'
             msg += 'G0 = %s\n' % g0
             msg += 'X  = %s\n' % x

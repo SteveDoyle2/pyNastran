@@ -21,7 +21,10 @@ import numpy as np
 from numpy.linalg import norm  # type: ignore
 
 from pyNastran.bdf.cards.elements.elements import Element
-from pyNastran.bdf.bdf_interface.assign_type import integer, integer_or_blank
+from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
+from pyNastran.bdf.bdf_interface.assign_type import (
+    integer, integer_or_blank, integers, integers_or_blank,
+)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
@@ -308,14 +311,15 @@ class CHEXA8(SolidElement):
             node ids; n=8
 
         """
-        SolidElement.__init__(self)
+        self.nodes_ref = None
+        self.pid_ref = None
         if comment:
             self.comment = comment
         #: Element ID
         self.eid = eid
         #: Property ID
         self.pid = pid
-        self.nodes = self.prepare_node_ids(nids)
+        self.nodes = nids
         assert len(self.nodes) == 8
 
     @classmethod
@@ -333,16 +337,7 @@ class CHEXA8(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'),
-            integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'),
-            integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'),
-            integer(card, 8, 'nid6'),
-            integer(card, 9, 'nid7'),
-            integer(card, 10, 'nid8')
-        ]
+        nids = integers(card, 3, 11, 'nid%d')
         assert len(card) == 11, f'len(CHEXA8 card) = {len(card):d}\ncard={card}'
         return CHEXA8(eid, pid, nids, comment=comment)
 
@@ -628,24 +623,10 @@ class CHEXA20(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'), integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'), integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'), integer(card, 8, 'nid6'),
-            integer(card, 9, 'nid7'), integer(card, 10, 'nid8'),
-            integer_or_blank(card, 11, 'nid9'),
-            integer_or_blank(card, 12, 'nid10'),
-            integer_or_blank(card, 13, 'nid11'),
-            integer_or_blank(card, 14, 'nid12'),
-            integer_or_blank(card, 15, 'nid13'),
-            integer_or_blank(card, 16, 'nid14'),
-            integer_or_blank(card, 17, 'nid15'),
-            integer_or_blank(card, 18, 'nid16'),
-            integer_or_blank(card, 19, 'nid17'),
-            integer_or_blank(card, 20, 'nid18'),
-            integer_or_blank(card, 21, 'nid19'),
-            integer_or_blank(card, 22, 'nid20'),
-        ]
+        nids = (
+            integers(card, 3, 11, 'nid%d') +
+            integers_or_blank(card, 11, 23, 'nid%d', istart_name=9)
+        )
         assert len(card) <= 23, f'len(CHEXA20 card) = {len(card):d}\ncard={card}'
         return CHEXA20(eid, pid, nids, comment=comment)
 
@@ -897,14 +878,7 @@ class CPENTA6(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'),
-            integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'),
-            integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'),
-            integer(card, 8, 'nid6'),
-        ]
+        nids = integers(card, 3, 9, 'nid%d')
         assert len(card) == 9, f'len(CPENTA6 card) = {len(card):d}\ncard={card}'
         return CPENTA6(eid, pid, nids, comment=comment)
 
@@ -1312,23 +1286,10 @@ class CPENTA15(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'),
-            integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'),
-            integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'),
-            integer(card, 8, 'nid6'),
-            integer_or_blank(card, 9, 'nid7'),
-            integer_or_blank(card, 10, 'nid8'),
-            integer_or_blank(card, 11, 'nid9'),
-            integer_or_blank(card, 12, 'nid10'),
-            integer_or_blank(card, 13, 'nid11'),
-            integer_or_blank(card, 14, 'nid12'),
-            integer_or_blank(card, 15, 'nid13'),
-            integer_or_blank(card, 16, 'nid14'),
-            integer_or_blank(card, 17, 'nid15'),
-        ]
+        nids = (
+            integers(card, 3, 9, 'nid%d') +
+            integers_or_blank(card, 9, 18, 'nid%d', istart_name=7)
+        )
         assert len(card) <= 18, f'len(CPENTA15 card) = {len(card):d}\ncard={card}'
         return CPENTA15(eid, pid, nids, comment=comment)
 
@@ -1553,9 +1514,7 @@ class CPYRAM5(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [integer(card, 3, 'nid1'), integer(card, 4, 'nid2'),
-                integer(card, 5, 'nid3'), integer(card, 6, 'nid4'),
-                integer(card, 7, 'nid5')]
+        nids = integers(card, 3, 8, 'nid%d')
         assert len(card) == 8, f'len(CPYRAM5 1card) = {len(card):d}\ncard={card}'
         return CPYRAM5(eid, pid, nids, comment=comment)
 
@@ -1734,19 +1693,10 @@ class CPYRAM13(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [
-            integer(card, 3, 'nid1'), integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'), integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'),
-            integer_or_blank(card, 8, 'nid6'),
-            integer_or_blank(card, 9, 'nid7'),
-            integer_or_blank(card, 10, 'nid8'),
-            integer_or_blank(card, 11, 'nid9'),
-            integer_or_blank(card, 12, 'nid10'),
-            integer_or_blank(card, 13, 'nid11'),
-            integer_or_blank(card, 14, 'nid12'),
-            integer_or_blank(card, 15, 'nid13')
-        ]
+        nids = (
+            integers(card, 3, 8, 'nid%d') +
+            integers_or_blank(card, 8, 16, 'nid%d', istart_name=6)
+        )
         assert len(card) <= 16, f'len(CPYRAM13 1card) = {len(card):d}\ncard={card}'
         return CPYRAM13(eid, pid, nids, comment=comment)
 
@@ -2007,10 +1957,7 @@ class CTETRA4(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'nid1'),
-                integer(card, 4, 'nid2'),
-                integer(card, 5, 'nid3'),
-                integer(card, 6, 'nid4'), ]
+        nids = integers(card, 3, 7, 'nid%d')
         assert len(card) == 7, f'len(CTETRA4 card) = {len(card):d}\ncard={card}'
         return CTETRA4(eid, pid, nids, comment=comment)
 
@@ -2254,16 +2201,10 @@ class CTETRA10(SolidElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'nid1'),
-                integer(card, 4, 'nid2'),
-                integer(card, 5, 'nid3'),
-                integer(card, 6, 'nid4'),
-                integer_or_blank(card, 7, 'nid5'),
-                integer_or_blank(card, 8, 'nid6'),
-                integer_or_blank(card, 9, 'nid7'),
-                integer_or_blank(card, 10, 'nid8'),
-                integer_or_blank(card, 11, 'nid9'),
-                integer_or_blank(card, 12, 'nid10'), ]
+        nids = (
+            integers(card, 3, 7, 'nid%d') +
+            integers_or_blank(card, 7, 13, 'nid%d', istart_name=5)
+        )
         assert len(card) <= 13, f'len(CTETRA10 card) = {len(card):d}\ncard={card}'
         return CTETRA10(eid, pid, nids, comment=comment)
 

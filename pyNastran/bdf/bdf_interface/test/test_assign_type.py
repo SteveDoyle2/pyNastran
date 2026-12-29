@@ -1656,6 +1656,82 @@ class TestAssignTypeEdgeCases(unittest.TestCase):
         self.assertEqual(string_multifield_dollar_int_or_blank(card, (4,), 'fn'), 42)
         self.assertEqual(string_multifield_dollar_int_or_blank(card, (3, 5), 'fn', default=''), '')
 
+    def test_integers_and_integers_or_blank(self):
+        """Tests integers() and integers_or_blank() including validation error messages."""
+        from pyNastran.bdf.bdf_interface.assign_type import integers, integers_or_blank
+
+        # Valid required integers
+        card = BDFCard(['CHEXA', '1', '2', '10', '20', '30', '40'], has_none=False)
+        self.assertEqual(integers(card, 3, 7, 'nid%d'), [10, 20, 30, 40])
+        self.assertEqual(integers(_FieldOnlyCard(['CHEXA', '1', '2', '10', '20']), 3, 5, 'nid%d'), [10, 20])
+
+        # Invalid required integers: float string, blank, float, non-numeric, out-of-range
+        bad_card = BDFCard(['CHEXA', '1', '2', '10', '20.0', '30'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers(bad_card, 3, 6, 'nid%d')
+        self.assertIn('nid2', str(ctx.exception))
+
+        blank_card = BDFCard(['CHEXA', '1', '2', '10', None, '30'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers(blank_card, 3, 6, 'nid%d')
+        self.assertIn('nid2', str(ctx.exception))
+
+        float_card = BDFCard(['CHEXA', '1', '2', '10', 20.0, '30'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers(float_card, 3, 6, 'nid%d')
+        self.assertIn('nid2', str(ctx.exception))
+
+        short_card = BDFCard(['CHEXA', '1', '2', '10'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers(short_card, 3, 5, 'nid%d')
+        self.assertIn('nid2', str(ctx.exception))
+
+        # Valid integers_or_blank with internal Nones, '' blanks, and trailing beyond nfields
+        card2 = BDFCard(['CARD', '1', '2', '10', '', None, '30'], has_none=False)
+        self.assertEqual(integers_or_blank(card2, 3, 9, 'nid%d', default=None), [10, None, None, 30, None, None])
+        self.assertEqual(integers_or_blank(card2, 3, 9, 'nid%d', default=0), [10, 0, 0, 30, 0, 0])
+        self.assertEqual(integers_or_blank(card2, 10, 13, 'nid%d', default=0), [0, 0, 0])
+        self.assertEqual(integers_or_blank(BDFCard(['CARD', 0], has_none=False), 1, 2, 'nid%d', default=5), [0])
+
+        # Invalid integers_or_blank preserves istart_name counter
+        bad_card2 = BDFCard(['CARD', '1', '2', '10', '', 'bad'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers_or_blank(bad_card2, 3, 6, 'nid%d', istart_name=9)
+        self.assertIn('nid11', str(ctx.exception))
+
+        float_card2 = BDFCard(['CARD', '1', '2', '10', 2.5], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers_or_blank(float_card2, 3, 5, 'nid%d', istart_name=5)
+        self.assertIn('nid6', str(ctx.exception))
+
+        # Multiple invalid fields report ALL errors, not just the first
+        multi_bad = BDFCard(['CHEXA', '1', '2', 'bad1', '20', '3.5', None], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers(multi_bad, 3, 7, 'nid%d')
+        msg = str(ctx.exception)
+        self.assertIn('nid1', msg)
+        self.assertIn('nid3', msg)
+        self.assertIn('nid4', msg)
+
+        # doubles_or_blank valid & invalid (including '' blanks, 0.0, and multi-error reporting)
+        from pyNastran.bdf.bdf_interface.assign_type import doubles_or_blank
+        gcard = BDFCard(['GRID', '1', '', '1.0', '', '-2.5'], has_none=False)
+        self.assertEqual(doubles_or_blank(gcard, 3, 6, 'x%d', default=0.0), [1.0, 0.0, -2.5])
+        self.assertEqual(doubles_or_blank(BDFCard(['GRID', 0.0], has_none=False), 1, 2, 'x%d', default=5.0), [0.0])
+        self.assertEqual(doubles_or_blank(BDFCard(['GRID', '1'], has_none=False), 3, 6, 'x%d', default=0.0), [0.0, 0.0, 0.0])
+
+        # Nastran short-form exponent still works via fallback
+        gcard_short = BDFCard(['GRID', '1', None, '1.0-3', '2.0D+1', '.'], has_none=False)
+        self.assertEqual(doubles_or_blank(gcard_short, 3, 6, 'x%d', default=0.0), [1.0e-3, 20.0, 0.0])
+
+        # Multiple invalid float fields report all errors
+        gcard_bad = BDFCard(['GRID', '1', None, '5', '2.0', 'abc'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            doubles_or_blank(gcard_bad, 3, 6, 'x%d', default=0.0)
+        msg = str(ctx.exception)
+        self.assertIn('x1', msg)
+        self.assertIn('x3', msg)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

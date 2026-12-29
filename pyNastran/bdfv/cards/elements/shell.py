@@ -10,7 +10,7 @@ from pyNastran.bdf.field_writer_16 import print_field_16, print_card_16
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, # string, # double,
-    integer_or_blank, double_or_blank,
+    integer_or_blank, integers, integers_or_blank, double_or_blank,
     integer_double_or_blank, blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
@@ -797,11 +797,7 @@ class CTRIA3(ShellElement):
         #: Property ID
         pid = integer_or_blank(card, 2, 'pid', default=eid)
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-        ]
+        nids = integers(card, 3, 6, 'n%d')
         if len(card) > 6:
             fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
             theta_mcid = integer_double_or_blank(card, 6, 'theta_mcid', default=0.0)
@@ -1282,11 +1278,7 @@ class CTRIAR(ShellElement):
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-        ]
+        nids = integers(card, 3, 6, 'n%d')
 
         fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
         theta_mcid = integer_double_or_blank(card, 6, 'theta_mcid', default=0.0)
@@ -1637,10 +1629,7 @@ class CQUAD4(ShellElement):
             self.model.log.debug(f'adding card {card}')
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', default=eid)
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),]
+        nids = integers(card, 3, 7, 'n%d')
         if len(card) > 7:
             fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
             theta_mcid = integer_double_or_blank(card, 7, 'theta_mcid', default=0.0)
@@ -2259,10 +2248,7 @@ class CQUADR(ShellElement):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer_or_blank(card, 3, 'n1'),
-                integer_or_blank(card, 4, 'n2'),
-                integer_or_blank(card, 5, 'n3'),
-                integer_or_blank(card, 6, 'n4'),]
+        nids = integers_or_blank(card, 3, 7, 'n%d')
 
         fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
         theta_mcid = integer_double_or_blank(card, 7, 'theta_mcid', default=0.0)
@@ -2635,14 +2621,10 @@ class CTRIA6(ShellElement):
         #: Property ID
         pid = integer(card, 2, 'pid')
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-            integer_or_blank(card, 6, 'n4', default=0),
-            integer_or_blank(card, 7, 'n5', default=0),
-            integer_or_blank(card, 8, 'n6', default=0),
-        ]
+        nids = (
+            integers(card, 3, 6, 'n%d') +
+            integers_or_blank(card, 6, 9, 'n%d', default=0, istart_name=4)
+        )
         if len(card) > 9:
             fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
             theta_mcid = integer_double_or_blank(card, 9, 'theta_mcid', default=0.0)
@@ -3114,14 +3096,10 @@ class CQUAD8(ShellElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),
-                integer_or_blank(card, 7, 'n5', default=0),
-                integer_or_blank(card, 8, 'n6', default=0),
-                integer_or_blank(card, 9, 'n7', default=0),
-                integer_or_blank(card, 10, 'n8', default=0),]
+        nids = (
+            integers(card, 3, 7, 'n%d') +
+            integers_or_blank(card, 7, 11, 'n%d', default=0, istart_name=5)
+        )
         if len(card) > 11:
             fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
             T1 = fdouble_or_blank(card, 11, 'T1')
@@ -3646,15 +3624,10 @@ class CQUAD(ShellElement):
 
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),
-                integer_or_blank(card, 7, 'n5', default=0),
-                integer_or_blank(card, 8, 'n6', default=0),
-                integer_or_blank(card, 9, 'n7', default=0),
-                integer_or_blank(card, 10, 'n8', default=0),
-                integer_or_blank(card, 11, 'n9', default=0),]
+        nids = (
+            integers(card, 3, 7, 'n%d') +
+            integers_or_blank(card, 7, 12, 'n%d', default=0, istart_name=5)
+        )
         theta_mcid = integer_double_or_blank(card, 12, 'theta_mcid', default=0.)
         assert len(card) <= 13, f'len(CQUAD card) = {len(card):d}\ncard={card}'
         #return CQUAD(eid, pid, nids, theta_mcid=theta_mcid, comment=comment)

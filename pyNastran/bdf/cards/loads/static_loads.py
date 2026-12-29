@@ -32,7 +32,7 @@ from pyNastran.bdf.cards.collpase_card import collapse_thru_by
 from pyNastran.bdf.bdf_interface.internal_get import coord_id
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double, double_or_blank, string, string_or_blank,
+    integer, integer_or_blank, double, double_or_blank, doubles_or_blank, string, string_or_blank,
     integer_or_string, fields, integer_string_or_blank,)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_double, force_double_or_blank)
@@ -1010,9 +1010,7 @@ class Load0(BaseCard):
         node = integer(card, 2, 'node')
         cid = integer_or_blank(card, 3, 'cid', default=0)
         mag = double(card, 4, 'mag')
-        xyz = np.array([double_or_blank(card, 5, 'X1', default=0.0),
-                        double_or_blank(card, 6, 'X2', default=0.0),
-                        double_or_blank(card, 7, 'X3', default=0.0)])
+        xyz = np.array(doubles_or_blank(card, 5, 8, 'X%d', default=0.0), dtype=np.float64)
         assert len(card) <= 8, 'len(%s card) = %i\ncard=%s' % (cls.type, len(card), card)
         return cls(sid, node, mag, xyz, cid=cid, comment=comment)
 
@@ -2598,43 +2596,48 @@ class PLOAD4(Load):
             a comment for the card
 
         """
+        nfields = len(card)
         sid = integer(card, 1, 'sid')
         eid = integer(card, 2, 'eid')
         p1 = double_or_blank(card, 3, 'p1', 0.0)
-        pressures = [
-            p1,
-            double_or_blank(card, 4, 'p2'),
-            double_or_blank(card, 5, 'p3'),
-            double_or_blank(card, 6, 'p4'),]
+        pressures = [p1] + doubles_or_blank(card, 4, 7, 'p%d', istart_name=2)
 
-        eids = [eid]
-        g1_thru = integer_string_or_blank(card, 7, 'g1/THRU')
-        if g1_thru == 'THRU' and integer_or_blank(card, 8, 'eid2'):
-            # alternate form
-            eid2 = integer(card, 8, 'eid2')
-            if eid2:
-                eids = list(np.unique(
-                    expand_thru([eid, 'THRU', eid2], set_fields=False, sort_fields=False)
-                ))
+        if nfields > 7:
+            g1_thru = integer_string_or_blank(card, 7, 'g1/THRU')
+            if g1_thru == 'THRU' and integer_or_blank(card, 8, 'eid2'):
+                # alternate form
+                eid2 = integer(card, 8, 'eid2')
+                if eid2:
+                    eids = list(np.unique(
+                        expand_thru([eid, 'THRU', eid2], set_fields=False, sort_fields=False)
+                    ))
+                else:
+                    eids = [eid]
+                g1 = None
+                g34 = None
+            else:
+                # standard form
+                eids = [eid]
+                g1 = integer_or_blank(card, 7, 'g1')
+                g34 = integer_or_blank(card, 8, 'g34')
+        else:
+            eids = [eid]
             g1 = None
             g34 = None
-        else:
-            # standard form
-            eids = [eid]
-            g1 = integer_or_blank(card, 7, 'g1')
-            g34 = integer_or_blank(card, 8, 'g34')
 
         # If both (CID, N1, n2, N3) and LDIR are blank, then the default is
         # LDIR=NORM.
-        cid = integer_or_blank(card, 9, 'cid')
-        n1 = double_or_blank(card, 10, 'N1', default=0.)
-        n2 = double_or_blank(card, 11, 'N2', default=0.)
-        n3 = double_or_blank(card, 12, 'N3', default=0.)
-        nvector = np.array([n1, n2, n3])
-
-        surf_or_line = string_or_blank(card, 13, 'sorl', default='SURF')
-        line_load_dir = string_or_blank(card, 14, 'ldir', default='NORM')
-        assert len(card) <= 15, f'len(PLOAD4 card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            cid = integer_or_blank(card, 9, 'cid')
+            nvector = np.array(doubles_or_blank(card, 10, 13, 'N%d', default=0.), dtype=np.float64)
+            surf_or_line = string_or_blank(card, 13, 'sorl', default='SURF')
+            line_load_dir = string_or_blank(card, 14, 'ldir', default='NORM')
+            assert nfields <= 15, f'len(PLOAD4 card) = {nfields:d}\ncard={card}'
+        else:
+            cid = None
+            nvector = np.zeros(3, dtype=np.float64)
+            surf_or_line = 'SURF'
+            line_load_dir = 'NORM'
         return PLOAD4(sid, eids, pressures, g1, g34, cid, nvector,
                       surf_or_line, line_load_dir, comment=comment)
 

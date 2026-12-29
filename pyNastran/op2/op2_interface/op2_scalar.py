@@ -535,17 +535,18 @@ class OP2_Scalar(OP2Common, FortranFormat):
         self.is_optistruct = True
         self._nastran_format = 'optistruct'
 
-    def __init__(self, debug: bool=False, log=None, debug_file=None):
+    def __init__(self, debug: str | bool | None=False, log=None, debug_file=None):
         """
         Initializes the OP2_Scalar object
 
         Parameters
         ----------
-        debug : bool/None; default=True
+        debug : str/bool/None; default=False
             used to set the logger if no logger is passed in
                 True:  logs debug/info/warning/error messages
                 False: logs info/warning/error messages
                 None:  logs warning/error messages
+                str:   one of: 'debug', 'info', 'warning', 'error', 'critical'
         log : Log()
             a logging object to write debug messages to
             (.. seealso:: import logging)
@@ -553,7 +554,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             sets the filename that will be written to
 
         """
-        assert debug is None or isinstance(debug, bool), 'debug=%r' % debug
+        assert isinstance(debug, str) or debug in [True, False, None], f'debug={debug!r}'
 
         self.log = get_logger(log, debug, encoding='utf-8')
         self._count = 0
@@ -579,7 +580,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
 
         self.grid_point_weight: dict[str, GridPointWeight] = {}
         self.words = []
-        self.debug = debug
+        self.debug = self.log.level
         self._last_comment = None
         #self.debug = True
         #self.debug = False

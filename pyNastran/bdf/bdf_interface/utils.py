@@ -11,6 +11,7 @@ from collections import defaultdict
 from typing import Optional, Any, TYPE_CHECKING
 
 from pyNastran.bdf.errors import CardParseSyntaxError
+from pyNastran.bdf.cards.utils import wipe_empty_fields_str
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.utils import PathLike
     from pyNastran.bdf.bdf import BDF
@@ -382,25 +383,22 @@ def to_fields(card_lines: list[str], card_name: str,
         if not allow_tabs and '\t' in joined_lines:
             raise RuntimeError(f'There are tabs in:\n{joined_lines}')
 
-    if card_name in ['MONPNT1', 'MONDSP1']:
-        return _to_fields_mntpnt1(card_lines)
-    elif card_name in ['MONPNT3', 'MONSUMT']:
-        return _to_fields_mntpnt3(card_lines)
-    elif card_name == 'GROUP':
-        return _to_fields_group(card_lines)
-    elif card_name == 'AMLREG':
-        return _to_fields_amlreg(card_lines)
-    elif card_name == 'MICPNT':
-        return _to_fields_micpnt(card_lines)
-    elif card_name == 'TRIMFNC':
-        return _to_fields_trimfnc(card_lines)
-    elif card_name == 'EXTFILE':
-        return _to_fields_extfile(card_lines)
-    elif card_name == 'MKAEROZ':
+    fn = _SPECIAL_TO_FIELDS.get(card_name)
+    if fn is not None:
+        return fn(card_lines)
+    if card_name == 'MKAEROZ':
         return _to_fields_dollar(card_lines, card_name)
-    #elif card_name == 'SET1':
-        #return _to_fields_set1(card_lines, card_name)
     return _to_fields_standard(card_lines, card_name)
+
+
+def _is_continuation_marker(last: str) -> bool:
+    """Returns True if a stripped field 10/5 string is a continuation marker."""
+    if not last or last[0] not in ('+', '*'):
+        return False
+    if len(last) == 1:
+        return True
+    ch = last[1]
+    return not (ch.isdigit() or ch == '.')
 
 
 def _strip_continuation_marker(new_fields: list[str]) -> None:
@@ -635,6 +633,192 @@ def _to_fields_standard(card_lines: list[str], card_name: str) -> list[str]:
                 raise RuntimeError(msg)
         fields += new_fields
     return fields
+
+
+def to_fields_and_wipe(card_lines: list[str], card_name: str) -> list[str | None]:
+    """Fused to_fields + wipe_empty_fields_str for BDF card loading.
+
+    For standard fixed-width 8-character small-field cards (the common case),
+    slices and strips each field directly without allocating unstripped
+    intermediate lists or scanning trailing empty fields. Falls back to
+    to_fields + wipe_empty_fields_str for special cards, large-field (*),
+    free-field (,), and tab-containing lines.
+    """
+    if card_name in _SPECIAL_TO_FIELDS or card_name == 'MKAEROZ':
+        return wipe_empty_fields_str(to_fields(card_lines, card_name))
+
+    line0 = card_lines[0]
+    if line0 and line0[-1] <= ' ':
+        line0 = line0.rstrip()
+    if '=' in line0:
+        msg = 'card_name=%r\nequal signs are not supported...line=%r' % (card_name, line0)
+        raise CardParseSyntaxError(msg)
+    if '*' in line0 or ',' in line0 or '\t' in line0:
+        return wipe_empty_fields_str(_to_fields_standard(card_lines, card_name))
+
+    nlines = len(card_lines)
+    n0 = len(line0)
+    if nlines == 1:
+        # Fast path for single-line small-field cards (GRID, CQUAD4, CTRIA3, SPC, FORCE, ...)
+        if n0 == 0:
+            return [None]
+        if n0 <= 48:
+            if n0 <= 24:
+                fields = [line0[0:8].strip() or None, line0[8:16].strip() or None, line0[16:24].strip() or None]
+            elif n0 <= 40:
+                fields = [
+                    line0[0:8].strip() or None, line0[8:16].strip() or None,
+                    line0[16:24].strip() or None, line0[24:32].strip() or None,
+                    line0[32:40].strip() or None,
+                ]
+            else:
+                fields = [
+                    line0[0:8].strip() or None, line0[8:16].strip() or None,
+                    line0[16:24].strip() or None, line0[24:32].strip() or None,
+                    line0[32:40].strip() or None, line0[40:48].strip() or None,
+                ]
+        elif n0 <= 56:
+            fields = [
+                line0[0:8].strip() or None, line0[8:16].strip() or None,
+                line0[16:24].strip() or None, line0[24:32].strip() or None,
+                line0[32:40].strip() or None, line0[40:48].strip() or None,
+                line0[48:56].strip() or None,
+            ]
+        elif n0 <= 64:
+            fields = [
+                line0[0:8].strip() or None, line0[8:16].strip() or None,
+                line0[16:24].strip() or None, line0[24:32].strip() or None,
+                line0[32:40].strip() or None, line0[40:48].strip() or None,
+                line0[48:56].strip() or None, line0[56:64].strip() or None,
+            ]
+        else:
+            f8 = line0[64:72].strip()
+            if f8 and _is_continuation_marker(f8):
+                f8 = ''
+            fields = [
+                line0[0:8].strip() or None, line0[8:16].strip() or None,
+                line0[16:24].strip() or None, line0[24:32].strip() or None,
+                line0[32:40].strip() or None, line0[40:48].strip() or None,
+                line0[48:56].strip() or None, line0[56:64].strip() or None,
+                f8 or None,
+            ]
+        while len(fields) > 1 and fields[-1] is None:
+            fields.pop()
+        return fields
+
+    # Multi-line small-field card (e.g. CHEXA, CTETRA10, PCOMP, ...)
+    # Line 0 always occupies 9 fields when continuation lines follow.
+    f8 = line0[64:72].strip()
+    if f8 and (f8[0] == '+' or f8[0] == '*') and _is_continuation_marker(f8):
+        f8 = ''
+    if nlines == 2:
+        line1 = card_lines[1]
+        if '=' in line1 and card_name != 'EIGRL':
+            msg = 'card_name=%r\nequal signs are not supported...\nline=%r' % (card_name, line1)
+            raise CardParseSyntaxError(msg)
+        if '*' in line1 or ',' in line1 or '\t' in line1:
+            return wipe_empty_fields_str(_to_fields_standard(card_lines, card_name))
+        n1 = len(line1)
+        if n1 <= 24:
+            if n1 > 16:
+                fields = [
+                    line0[0:8].strip() or None, line0[8:16].strip() or None,
+                    line0[16:24].strip() or None, line0[24:32].strip() or None,
+                    line0[32:40].strip() or None, line0[40:48].strip() or None,
+                    line0[48:56].strip() or None, line0[56:64].strip() or None,
+                    f8 or None,
+                    line1[8:16].strip() or None, line1[16:24].strip() or None,
+                ]
+            elif n1 > 8:
+                fields = [
+                    line0[0:8].strip() or None, line0[8:16].strip() or None,
+                    line0[16:24].strip() or None, line0[24:32].strip() or None,
+                    line0[32:40].strip() or None, line0[40:48].strip() or None,
+                    line0[48:56].strip() or None, line0[56:64].strip() or None,
+                    f8 or None,
+                    line1[8:16].strip() or None,
+                ]
+            else:
+                fields = [
+                    line0[0:8].strip() or None, line0[8:16].strip() or None,
+                    line0[16:24].strip() or None, line0[24:32].strip() or None,
+                    line0[32:40].strip() or None, line0[40:48].strip() or None,
+                    line0[48:56].strip() or None, line0[56:64].strip() or None,
+                    f8 or None,
+                ]
+            while len(fields) > 1 and fields[-1] is None:
+                fields.pop()
+            return fields
+
+    fields = [
+        line0[0:8].strip() or None,
+        line0[8:16].strip() or None,
+        line0[16:24].strip() or None,
+        line0[24:32].strip() or None,
+        line0[32:40].strip() or None,
+        line0[40:48].strip() or None,
+        line0[48:56].strip() or None,
+        line0[56:64].strip() or None,
+        f8 or None,
+    ]
+
+    last_idx = nlines - 1
+    for i in range(1, nlines):
+        line = card_lines[i]
+        if '=' in line and card_name != 'EIGRL':
+            msg = 'card_name=%r\nequal signs are not supported...\nline=%r' % (card_name, line)
+            raise CardParseSyntaxError(msg)
+        if '*' in line or ',' in line or '\t' in line:
+            return wipe_empty_fields_str(_to_fields_standard(card_lines, card_name))
+
+        ni = len(line)
+        if i < last_idx:
+            # Intermediate continuation line: must emit all 8 fields
+            f_end = line[64:72].strip()
+            if f_end and _is_continuation_marker(f_end):
+                f_end = ''
+            fields.extend((
+                line[8:16].strip() or None,
+                line[16:24].strip() or None,
+                line[24:32].strip() or None,
+                line[32:40].strip() or None,
+                line[40:48].strip() or None,
+                line[48:56].strip() or None,
+                line[56:64].strip() or None,
+                f_end or None,
+            ))
+        else:
+            # Last continuation line: only slice up to len(line) (capped at 72)
+            if ni > 8:
+                if ni <= 24:
+                    fields.append(line[8:16].strip() or None)
+                    if ni > 16:
+                        fields.append(line[16:24].strip() or None)
+                else:
+                    end = ni if ni < 72 else 72
+                    for pos in range(8, end, 8):
+                        fields.append(line[pos:pos + 8].strip() or None)
+                    if ni > 64:
+                        last = fields[-1]
+                        if last is not None and _is_continuation_marker(last):
+                            fields[-1] = None
+
+    while len(fields) > 1 and fields[-1] is None:
+        fields.pop()
+    return fields
+
+
+_SPECIAL_TO_FIELDS = {
+    'MONPNT1': _to_fields_mntpnt1,
+    'MONDSP1': _to_fields_mntpnt1,
+    'MONPNT3': _to_fields_mntpnt3,
+    'MONSUMT': _to_fields_mntpnt3,
+    'GROUP': _to_fields_group,
+    'AMLREG': _to_fields_amlreg,
+    'MICPNT': _to_fields_micpnt,
+    'TRIMFNC': _to_fields_trimfnc,
+    'EXTFILE': _to_fields_extfile,
+}
 
 
 def expand_tabs(line: str) -> str:

@@ -9,7 +9,7 @@ import numpy as np
 #from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, double, integer_or_blank, double_or_blank,
+    integer, double, integer_or_blank, integers, integers_or_blank, double_or_blank,
     integer_string_or_blank, string_or_blank)
 
 from pyNastran.bdfv.utils import hstack_msg
@@ -449,16 +449,10 @@ class CTETRA(SolidElement):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'nid1'),
-                integer(card, 4, 'nid2'),
-                integer(card, 5, 'nid3'),
-                integer(card, 6, 'nid4'),
-                integer_or_blank(card, 7, 'nid5', default=0),
-                integer_or_blank(card, 8, 'nid6', default=0),
-                integer_or_blank(card, 9, 'nid7', default=0),
-                integer_or_blank(card, 10, 'nid8', default=0),
-                integer_or_blank(card, 11, 'nid9', default=0),
-                integer_or_blank(card, 12, 'nid10', default=0), ]
+        nids = (
+            integers(card, 3, 7, 'nid%d') +
+            integers_or_blank(card, 7, 13, 'nid%d', default=0, istart_name=5)
+        )
         assert len(card) <= 13, f'len(CTETRA card) = {len(card):d}\ncard={card}'
         self.cards.append((eid, pid, nids, ifile, comment))
         self.n += 1
@@ -696,23 +690,10 @@ class SolidPenta(SolidElement):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'),
-            integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'),
-            integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'),
-            integer(card, 8, 'nid6'),
-            integer_or_blank(card, 9, 'nid7', default=0),
-            integer_or_blank(card, 10, 'nid8', default=0),
-            integer_or_blank(card, 11, 'nid9', default=0),
-            integer_or_blank(card, 12, 'nid10', default=0),
-            integer_or_blank(card, 13, 'nid11', default=0),
-            integer_or_blank(card, 14, 'nid12', default=0),
-            integer_or_blank(card, 15, 'nid13', default=0),
-            integer_or_blank(card, 16, 'nid14', default=0),
-            integer_or_blank(card, 17, 'nid15', default=0),
-        ]
+        nids = (
+            integers(card, 3, 9, 'nid%d') +
+            integers_or_blank(card, 9, 18, 'nid%d', default=0, istart_name=7)
+        )
         assert len(card) <= 18, f'len(CPENTA card) = {len(card):d}\ncard={card}'
         self.cards.append((eid, pid, nids, ifile, comment))
         self.n += 1
@@ -884,19 +865,10 @@ class CPYRAM(SolidElement):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'), integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'), integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'),
-            integer_or_blank(card, 8, 'nid6', default=0),
-            integer_or_blank(card, 9, 'nid7', default=0),
-            integer_or_blank(card, 10, 'nid8', default=0),
-            integer_or_blank(card, 11, 'nid9', default=0),
-            integer_or_blank(card, 12, 'nid10', default=0),
-            integer_or_blank(card, 13, 'nid11', default=0),
-            integer_or_blank(card, 14, 'nid12', default=0),
-            integer_or_blank(card, 15, 'nid13', default=0)
-        ]
+        nids = (
+            integers(card, 3, 8, 'nid%d') +
+            integers_or_blank(card, 8, 16, 'nid%d', default=0, istart_name=6)
+        )
         assert len(card) <= 16, f'len(CPYRAM13 1card) = {len(card):d}\ncard={card}'
         self.cards.append((eid, pid, nids, ifile, comment))
         self.n += 1
@@ -1047,24 +1019,10 @@ class SolidHex(SolidElement):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [
-            integer(card, 3, 'nid1'), integer(card, 4, 'nid2'),
-            integer(card, 5, 'nid3'), integer(card, 6, 'nid4'),
-            integer(card, 7, 'nid5'), integer(card, 8, 'nid6'),
-            integer(card, 9, 'nid7'), integer(card, 10, 'nid8'),
-            integer_or_blank(card, 11, 'nid9', default=0),
-            integer_or_blank(card, 12, 'nid10', default=0),
-            integer_or_blank(card, 13, 'nid11', default=0),
-            integer_or_blank(card, 14, 'nid12', default=0),
-            integer_or_blank(card, 15, 'nid13', default=0),
-            integer_or_blank(card, 16, 'nid14', default=0),
-            integer_or_blank(card, 17, 'nid15', default=0),
-            integer_or_blank(card, 18, 'nid16', default=0),
-            integer_or_blank(card, 19, 'nid17', default=0),
-            integer_or_blank(card, 20, 'nid18', default=0),
-            integer_or_blank(card, 21, 'nid19', default=0),
-            integer_or_blank(card, 22, 'nid20', default=0),
-        ]
+        nids = (
+            integers(card, 3, 11, 'nid%d') +
+            integers_or_blank(card, 11, 23, 'nid%d', default=0, istart_name=9)
+        )
         assert len(card) <= 23, f'len(CHEXA20 card) = {len(card):d}\ncard={card}'
         self.cards.append((eid, pid, nids, ifile, comment))
         self.n += 1

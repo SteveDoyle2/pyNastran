@@ -19,8 +19,8 @@ from pyNastran.bdf.cards.elements.bars import (
     LineElement, init_x_g0, rotate_v_wa_wb, check_offt, get_bar_end_points)
 from pyNastran.bdf.bdf_interface.internal_get import node_id
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank, integer_double_string_or_blank,
-    integer_double_or_blank, integer_string_or_blank,
+    integer, integer_or_blank, double_or_blank, doubles_or_blank,
+    integer_double_string_or_blank, integer_double_or_blank, integer_string_or_blank,
 )
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.field_writer_8 import print_card_8
@@ -250,21 +250,22 @@ class CBEAM(LineElement):
         offt/bit are MSC specific fields
 
         """
-        LineElement.__init__(self)
         if comment:
             self.comment = comment
         if wa is None:
-            wa = np.zeros(3, dtype='float64')
+            wa = np.zeros(3, dtype=np.float64)
         else:
-            wa = np.asarray(wa)
+            wa = np.asarray(wa, dtype=np.float64)
         if wb is None:
-            wb = np.zeros(3, dtype='float64')
+            wb = np.zeros(3, dtype=np.float64)
         else:
-            wb = np.asarray(wb)
+            wb = np.asarray(wb, dtype=np.float64)
 
-        if isinstance(offt, str):
-            offt = offt.replace('E', 'O')
-            offt = int(offt) if offt.isdigit() else offt
+        if type(offt) is str:
+            if 'E' in offt:
+                offt = offt.replace('E', 'O')
+            if offt.isdigit():
+                offt = int(offt)
         self.eid = eid
         self.pid = pid
         self.nodes = nids
@@ -373,6 +374,7 @@ class CBEAM(LineElement):
             a comment for the card
 
         """
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
 
         pid_default = eid
@@ -396,21 +398,27 @@ class CBEAM(LineElement):
         x, g0 = init_x_g0(card, eid, x1_default, x2_default, x3_default)
         # offt doesn't exist in older NX nastran
         # bit doesn't exist in NX nastran
-        offt, bit = _init_offt_bit(card, eid, offt_default)
-        pa = integer_or_blank(card, 9, 'pa', default=0)
-        pb = integer_or_blank(card, 10, 'pb', default=0)
+        if nfields > 8:
+            offt, bit = _init_offt_bit(card, eid, offt_default)
+        else:
+            offt = offt_default
+            bit = None
 
-        wa = np.array([double_or_blank(card, 11, 'w1a', default=0.0),
-                       double_or_blank(card, 12, 'w2a', default=0.0),
-                       double_or_blank(card, 13, 'w3a', default=0.0)], 'float64')
-
-        wb = np.array([double_or_blank(card, 14, 'w1b', default=0.0),
-                       double_or_blank(card, 15, 'w2b', default=0.0),
-                       double_or_blank(card, 16, 'w3b', default=0.0)], 'float64')
-
-        sa = integer_or_blank(card, 17, 'sa', default=0)
-        sb = integer_or_blank(card, 18, 'sb', default=0)
-        assert len(card) <= 19, f'len(CBEAM card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            pa = integer_or_blank(card, 9, 'pa', default=0)
+            pb = integer_or_blank(card, 10, 'pb', default=0)
+            wa = doubles_or_blank(card, 11, 14, 'w%da', default=0.0) if nfields > 11 else None
+            wb = doubles_or_blank(card, 14, 17, 'w%db', default=0.0) if nfields > 14 else None
+            sa = integer_or_blank(card, 17, 'sa', default=0) if nfields > 17 else 0
+            sb = integer_or_blank(card, 18, 'sb', default=0) if nfields > 18 else 0
+            assert nfields <= 19, f'len(CBEAM card) = {nfields:d}\ncard={card}'
+        else:
+            pa = 0
+            pb = 0
+            wa = None
+            wb = None
+            sa = 0
+            sb = 0
         return CBEAM(eid, pid, [ga, gb], x, g0, offt, bit,
                      pa=pa, pb=pb, wa=wa, wb=wb, sa=sa, sb=sb, comment=comment)
 

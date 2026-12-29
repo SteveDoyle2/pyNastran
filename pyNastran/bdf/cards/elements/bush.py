@@ -21,7 +21,7 @@ from pyNastran.bdf.bdf_interface.internal_get import (
     node_id, coord_id_negative, coord_id_blank)
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, integer_double_or_blank, double_or_blank,
-    string_or_blank)
+    doubles_or_blank, string_or_blank)
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.cards.coordinate_systems import CORD2R
 if TYPE_CHECKING:  # pragma: no cover
@@ -285,6 +285,7 @@ class CBUSH(BushElement):
         comment : str; default=''
             a comment for the card
         """
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
         ga = integer(card, 3, 'ga')
@@ -294,37 +295,43 @@ class CBUSH(BushElement):
         #: coordinate system. If CID is blank, then the element coordinate
         #: system is determined from GO or Xi.
         #: (default=blank=element-based)
-        cid = integer_or_blank(card, 8, 'cid')
+        cid = integer_or_blank(card, 8, 'cid') if nfields > 8 else None
 
-        x1_g0 = integer_double_or_blank(card, 5, 'x1_g0')
-        if isinstance(x1_g0, integer_types):
-            g0 = x1_g0
-            x = None
-        elif isinstance(x1_g0, float):
-            g0 = None
-            x1 = x1_g0
-            x2 = double_or_blank(card, 6, 'x2', default=0.0)
-            x3 = double_or_blank(card, 7, 'x3', default=0.0)
-            x = [x1, x2, x3]
-            if not isinstance(cid, integer_types):
-                x_norm = np.linalg.norm(x)
-                assert x_norm != 0.0, 'x=%s' % x
+        if nfields > 5:
+            x1_g0 = integer_double_or_blank(card, 5, 'x1_g0')
+            if type(x1_g0) is int or isinstance(x1_g0, integer_types):
+                g0 = x1_g0
+                x = None
+            elif type(x1_g0) is float or isinstance(x1_g0, float):
+                g0 = None
+                x1 = x1_g0
+                x2 = double_or_blank(card, 6, 'x2', default=0.0)
+                x3 = double_or_blank(card, 7, 'x3', default=0.0)
+                x = [x1, x2, x3]
+                if not isinstance(cid, integer_types):
+                    assert x1 != 0.0 or x2 != 0.0 or x3 != 0.0, 'x=%s' % x
+            else:
+                g0 = None
+                x = [None, None, None]
         else:
             g0 = None
             x = [None, None, None]
 
-        #: Location of spring damper (0 <= s <= 1.0)
-        s = double_or_blank(card, 9, 's', default=0.5)
-        #: Coordinate system identification of spring-damper offset. See
-        #: Remark 9. (Integer > -1; Default = -1, which means the offset
-        #: point lies on the line between GA and GB
-        ocid = integer_or_blank(card, 10, 'ocid', default=-1)
-        #: Components of spring-damper offset in the OCID coordinate system
-        #: if OCID > 0.
-        si = [double_or_blank(card, 11, 's1'),
-              double_or_blank(card, 12, 's2'),
-              double_or_blank(card, 13, 's3')]
-        assert len(card) <= 14, f'len(CBUSH card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            #: Location of spring damper (0 <= s <= 1.0)
+            s = double_or_blank(card, 9, 's', default=0.5)
+            #: Coordinate system identification of spring-damper offset. See
+            #: Remark 9. (Integer > -1; Default = -1, which means the offset
+            #: point lies on the line between GA and GB
+            ocid = integer_or_blank(card, 10, 'ocid', default=-1)
+            #: Components of spring-damper offset in the OCID coordinate system
+            #: if OCID > 0.
+            si = doubles_or_blank(card, 11, 14, 's%d') if nfields > 11 else None
+            assert nfields <= 14, f'len(CBUSH card) = {nfields:d}\ncard={card}'
+        else:
+            s = 0.5
+            ocid = -1
+            si = None
         return CBUSH(eid, pid, [ga, gb], x, g0, cid=cid, s=s, ocid=ocid, si=si, comment=comment)
 
     @classmethod

@@ -505,17 +505,45 @@ class BDFInputPy:
         #bdf_filenames = [self.bdf_filename]
 
         make_ilines = True
+        # Fast scan: skip lines that cannot contain 'INCLUDE' (case-insensitive)
+        # without allocating the Python list-of-lists ilines unless an INCLUDE is found.
+        i = 0
+        for idx, raw_line in enumerate(lines):
+            if ('L' not in raw_line and 'l' not in raw_line) or (
+                'U' not in raw_line and 'u' not in raw_line
+            ):
+                continue
+            line = raw_line.rstrip('\r\n\t')
+            line_upper = line.upper()
+            if 'INCLUDE' in line_upper and is_prefixed_include(line_upper):
+                raise SyntaxError(
+                    f'invalid INCLUDE (stray characters before INCLUDE): {line!r}\n'
+                    f'  source file: {os.path.abspath(self.loaded_filenames[0])}\n'
+                    f'  source line: {idx+1}')
+            if line_upper.startswith('INCLUDE'):
+                i = idx
+                break
+        else:
+            # No INCLUDE statements in the deck
+            bdf_dump_filename = os.path.join(self.include_dir, 'pyNastran_dump.bdf')
+            if self.dumplines:
+                _dump_file(bdf_dump_filename, lines, nlines, self.encoding)
+            ilines_arr = np.zeros((nlines, 2), dtype='int32')
+            ilines_arr[:, 1] = np.arange(nlines, dtype='int32')
+            return lines, ilines_arr
+
         # use a Python list during include-resolution to avoid O(n^2) np.vstack
         ilines = [[0, iline] for iline in range(nlines)]
 
-        i = 0
         ifile = 1
         while i < nlines:
             try:
                 raw_line = lines[i]
             except IndexError:
                 break
-            if 'U' not in raw_line and 'u' not in raw_line:
+            if ('L' not in raw_line and 'l' not in raw_line) or (
+                'U' not in raw_line and 'u' not in raw_line
+            ):
                 i += 1
                 continue
             line = raw_line.rstrip('\r\n\t')
@@ -2243,7 +2271,7 @@ def lines_to_decks2(lines: list[str],
         ilines = np.zeros((nlines, 2), dtype='int32')
         ilines[:, 1] = np.arange(nlines)
     assert ilines is not None, ilines
-    ilines_list = ilines.tolist() if isinstance(ilines, np.ndarray) else ilines
+    is_ndarray_ilines = isinstance(ilines, np.ndarray)
 
     system_lines: list[str] = []
     executive_control_lines: list[str] = []   # flag = 1
@@ -2263,92 +2291,60 @@ def lines_to_decks2(lines: list[str],
     # flag = -1 (dunno)
     flag = 'N/A'
 
-    # AFPM = afpmid
-    # ARBMODEL = arbmid
-    # AUXMODEL = auxmind
-    # MASSID = massidLABEL = masslabel
-    # MODULE= moduleidAPPENDLABEL = modlabel
-    # FLXBDY = flexbody
-    # SUPER = seid
-    # TRMC = trimid
-    # UDS
-
-    #AFPM = afpmid
-    #ARBMODEL = arbmid
-    #AUXMODEL = auxmind
-    #MASSID = massid LABEL = masslabel
-    #MODULE= moduleid APPENDLABEL = modlabel
-    #FLXBDY = flexbody
-    #SUPER = seid
-    #TRMC = trimid
-    #UDS
-
-    #isol_line = -1
-    #sol_line = ''
-    #is_sol = False
     guess_deck_sections = punch is None
-    flags = []
-    executive_control_ilines_list = []
-    case_control_ilines_list = []
-    bulk_data_ilines_list = []
-    active_ilines = executive_control_ilines_list
+    executive_control_idx: list[int] = []
+    case_control_idx: list[int] = []
+    bulk_data_idx: list[int] = []
+    active_idx = executive_control_idx
     active_lines = executive_control_lines
     ibulk0 = -1
     save_comment_flag = False
     for i, line in enumerate(lines):
-        # handle empty comments
-        file_iline = ilines_list[i]
-        line = line.rstrip()
-        if '$' in line:
-            idollar = line.index('$')
-            line_upper = line[:idollar].rstrip().upper()
-            comment = line[idollar:].rstrip()
-            #log.debug(f'comment={comment!r}')
-
-            if len(line_upper) == 0:
-                # don't drop the comment line if it goes in the bulk section
-                # if it goes in the executive/case control, we need to drop it
-                if comment and save_comment_flag:  # bulk or super
-                    active_lines.append(comment)
-                    active_ilines.append(file_iline)
-                    #log.info(f'{i}: skipping {flag}: {line.rstrip()!r}')
-                elif comment:
-                    # log.debug(f'{i}: skipping {flag}: {line.rstrip()!r}')
-                    # don't forget to reset it
-                    comment = ''
+        # Fast path for the common case: bulk data line without '$'
+        if flag == 'bulk' and '$' not in line:
+            line = line.rstrip()
+            if not line:
                 continue
+            c0 = line[0]
+            if c0 != 'B' and c0 != 'b' and c0 != 'C' and c0 != 'c':
+                active_lines.append(line)
+                active_idx.append(i)
+                continue
+            if (c0 == 'C' or c0 == 'c') and (len(line) < 4 or (line[1] != 'E' and line[1] != 'e')):
+                active_lines.append(line)
+                active_idx.append(i)
+                continue
+            line_upper = line.upper()
         else:
-            line_upper = line.rstrip().upper()
-            if len(line_upper) == 0:  # no comment
-                continue
+            line = line.rstrip()
+            if '$' in line:
+                idollar = line.index('$')
+                line_upper = line[:idollar].rstrip().upper()
+                comment = line[idollar:].rstrip()
+
+                if len(line_upper) == 0:
+                    # don't drop the comment line if it goes in the bulk section
+                    # if it goes in the executive/case control, we need to drop it
+                    if comment and save_comment_flag:  # bulk or super
+                        active_lines.append(comment)
+                        active_idx.append(i)
+                    elif comment:
+                        comment = ''
+                    continue
+            else:
+                line_upper = line.upper()
+                if len(line_upper) == 0:  # no comment
+                    continue
         #----------------------------------------------------------------------
-        #log.info(f'i={i} flag={flag!r} guess={guess_deck_sections} line={line_upper!r}')
-        #assert len(bulk_data_lines) == len(bulk_data_ilines_list)
-        #if line_upper.startswith('SOL '):
-            #isol_line = i+1
-            #sol_line = line
-            #assert flag == -1, flag
-            #executive_control_lines.append(line)
-        #if line_upper.startswith(FILE_MANAGEMENT):
-            #assert flag == -1, flag
-            #executive_control_lines.append(line)
         if line_upper.startswith('CEND'):
-            #log.debug('CEND')
-            # start of case control deck
-            #executive_control_lines = lines[:i]
-            #log.warning(f'{i}: found CEND -> case_control')
-            #active_lines.append(line)
             if flag != 'N/A':
                 warnings.warn('No Executive Control Deck')
             flag = 'case_control'
-            #active_lines.append(line)
             active_lines = case_control_lines
-            active_ilines = case_control_ilines_list
+            active_idx = case_control_idx
             save_comment_flag = False
 
         elif line_upper.startswith('BEGIN'):
-            #log.debug(f'***BEGIN; {i}')
-            #active_lines.append(line)
             begin_tags = _get_begin_flag(line_upper)
             assert len(begin_tags) == 1, begin_tags
             begin_tag = begin_tags[0]
@@ -2358,36 +2354,27 @@ def lines_to_decks2(lines: list[str],
             begin_flag_old = f'{begin_flag}={idi:d}'
 
             if ibulk0 != -1:  # save last set of lines
-                #if flag == 'bulk':
-                # log.debug(f'flag={flag!r}; begin_tag={begin_tag!r}')
-                #log.info(f'flag={flag!r}; begin_tag={begin_tag!r}')
                 additional_deck_ilines[flag] = ilines[ibulk0:i]
-                #log.info(f'additional_deck_ilines.keys = {list(additional_deck_ilines.keys())}')
             save_comment_flag = True
             ibulk0 = i
 
-            #log.warning(f'{i}: ibulk0={ibulk0}; found begin_flag_old={begin_flag_old!r} -> begin_flag={begin_flag!r}')
             if begin_flag == 'BULK':
                 assert flag in {'N/A', 'case_control'} or flag.startswith(DECK_TAGS), flag
                 flag = 'bulk'
                 active_lines = bulk_data_lines
-                active_ilines = bulk_data_ilines_list
+                active_idx = bulk_data_idx
             elif begin_flag.startswith(DECK_TAGS):
                 log.info(f'{i}: found deck_tag -> {begin_tag}')
-                #tag = (begin_flag, idi, label)
                 active_lines = []
-                active_ilines = []
+                active_idx = []
                 additional_deck_lines[begin_tag] = active_lines
-                additional_deck_ilines[begin_tag] = active_ilines
+                additional_deck_ilines[begin_tag] = active_idx
                 flag = begin_flag_old
             else:  # pragma: no cover
                 raise RuntimeError(begin_flag)
-            flags.append(' '.join(str(value) for value in begin_tag))
-            #log.info(f'begin_tag={begin_tag!r}')
             continue
 
         elif guess_deck_sections and _is_bulk_data_line(line) and flag in {'N/A', 'case_control'}:  # and flag in [1, 2]
-            #log.debug('bulk')
             section_name = flag
             log.warning(f'currently in {section_name} deck and skipping directly '
                         f'to bulk data section\n{line}')
@@ -2395,31 +2382,34 @@ def lines_to_decks2(lines: list[str],
             flag = 'bulk'
             save_comment_flag = True
             active_lines = bulk_data_lines
-            active_ilines = bulk_data_ilines_list
-            active_ilines.append(file_iline)
+            active_idx = bulk_data_idx
+            active_idx.append(i)
             active_lines.append(line)
         else:
-            #log.debug('else')
-            #is_flag = flag in {'N/A', 'case_control'}
-            #log.debug(f'  line={line!r}')
-            #log.debug(f'  guess_deck_sections={guess_deck_sections}')
-            #log.debug(f'  _is_bulk_data_line(line)={_is_bulk_data_line(line)}')
-            #log.debug(f'  flag={flag!r} in N/A, case_control={is_flag}')
-            #mytag = line_upper.startswith('BEGIN')
-            #log.warning(f'{i}: {flag} -> {line_upper!r}; {mytag}')
-            active_ilines.append(file_iline)
+            active_idx.append(i)
             active_lines.append(line)
 
-        assert isinstance(flag, str), flag
-        #print(flag)
-        flags.append(flag)
-        #log.debug('end; unhandled?')
-
     bulk_data_ilines = np.zeros((0, 2), dtype='int32')
-    if len(bulk_data_ilines_list):
-        bulk_data_ilines = np.array(bulk_data_ilines_list, dtype='int32')
+    if len(bulk_data_idx):
+        if is_ndarray_ilines:
+            i0 = bulk_data_idx[0]
+            i1 = bulk_data_idx[-1]
+            if len(bulk_data_idx) == i1 - i0 + 1:
+                bulk_data_ilines = ilines[i0:i1 + 1]
+            else:
+                bulk_data_ilines = ilines[bulk_data_idx]
+        else:
+            bulk_data_ilines = np.array([ilines[k] for k in bulk_data_idx], dtype='int32')
         assert len(bulk_data_lines) == len(bulk_data_ilines)
-        del bulk_data_ilines_list
+        del bulk_data_idx
+
+    # Convert any additional_deck_ilines index lists to ilines slices/arrays
+    for dkey, dval in list(additional_deck_ilines.items()):
+        if isinstance(dval, list):
+            if is_ndarray_ilines:
+                additional_deck_ilines[dkey] = ilines[dval] if dval else np.zeros((0, 2), dtype='int32')
+            else:
+                additional_deck_ilines[dkey] = np.array([ilines[k] for k in dval], dtype='int32') if dval else np.zeros((0, 2), dtype='int32')
 
     if ibulk0 != -1:
         #if flag == 'bulk':

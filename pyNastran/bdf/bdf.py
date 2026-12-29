@@ -34,7 +34,7 @@ from pyNastran.utils import PathLike, object_attributes, check_path, deprecated 
 from .utils import parse_patran_syntax
 from .bdf_interface.add_methods import _get_add_tag
 from .bdf_interface.utils import (
-    _parse_pynastran_header, to_fields, to_fields_line0, wrap_free_field_lines,
+    _parse_pynastran_header, to_fields, to_fields_and_wipe, to_fields_line0, wrap_free_field_lines,
     parse_executive_control_deck,
     fill_dmigs, DMIG_FAST_CARDS, try_defer_dmig_raw,
     _get_card_name, _parse_dynamic_syntax,
@@ -567,6 +567,11 @@ def load_bdf_object(obj_filename: str, xref: bool=True, log=None, debug: bool=Tr
                           xref_sets=True,
                           xref_optimization=True)
     return model
+
+
+_RAW_LINE_CARDS = frozenset({
+    'DEQATN', 'PBRSECT', 'PBMSECT', 'GMCURV', 'GMSURF', 'OUTPUT', 'ADAPT', 'MONDSP1',
+})
 
 
 class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
@@ -1930,35 +1935,35 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 bulk_data_lines, bulk_data_ilines, use_dict)
             return cards_list, cards_dict, card_count
 
+        nlines = len(bulk_data_lines)
         if bulk_data_ilines is None:
-            bulk_data_ilines = np.zeros((len(bulk_data_lines), 2), dtype='int32')
-
-        # convert numpy array to list for faster per-row access in the loop
-        bulk_data_ilines_list = bulk_data_ilines.tolist()
+            ifile_list = [0] * nlines
+            iline_list = [0] * nlines
+        elif isinstance(bulk_data_ilines, np.ndarray) and len(bulk_data_ilines):
+            ifile_list = bulk_data_ilines[:, 0].tolist()
+            iline_list = bulk_data_ilines[:, 1].tolist()
+        elif len(bulk_data_ilines):
+            ifile_list = [row[0] for row in bulk_data_ilines]
+            iline_list = [row[1] for row in bulk_data_ilines]
+        else:
+            ifile_list = [0] * nlines
+            iline_list = [0] * nlines
 
         cards_list: list[Any] = []
         cards_dict: dict[str, list[Any]] = defaultdict(list)
-        dict_cards = ['BAROR', 'BEAMOR']
-        #cards = defaultdict(list)
+        dict_cards = {'BAROR', 'BEAMOR'} if use_dict else ()
         card_count: dict[str, int] = defaultdict(int)
         full_comment = ''
-        card_lines = []
-        card_ilines = []
-        old_ifile_iline = None
+        card_lines: list[str] = []
+        last_iline_bulk = 0
         old_card_name = None
         backup_comment = ''
-        nlines = len(bulk_data_lines)
-
-        # self.echo = True
-        # self.force_echo_off = False
 
         allow_tabs = self.allow_tabs
+        echo_on = self.echo and not self.force_echo_off
         has_tab = False
+        head_cache: dict[str, str] = {}
         for iline_bulk, line in enumerate(bulk_data_lines):
-            ifile_iline = bulk_data_ilines_list[iline_bulk]
-            # print(iline_bulk, ifile_iline)
-            # print(iline_bulk, ifile_iline, line)
-            # print('    backup={backup_comment!r}')
             comment = ''
             if '$' in line:
                 line, comment = line.split('$', 1)
@@ -1967,9 +1972,6 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                     continue_flag = self._store_group(strip_comment)
                     if continue_flag:
                         continue
-            #if not self.allow_tabs and '\t' in line:
-                #raise RuntimeError(f'There are tabs in:\n{line}')
-                #self.log.warning(f'There are tabs in:\n{line}')
 
             # Fast continuation check avoids two .split() calls on every line
             is_new_card = False
@@ -1978,56 +1980,69 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 c0 = line[0]
                 if c0 == '*' or c0 == '+':
                     pass
-                elif c0 == ' ' and ',' not in line[:8] and '\t' not in line[:8] and not line[:8].strip():
-                    pass
+                elif c0 == ' ':
+                    head = line[:8]
+                    if head != '        ' and (',' in head or '\t' in head or head.strip()):
+                        if ',' not in head and '\t' not in head:
+                            card_name = head.rstrip().upper()
+                        else:
+                            card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
+                        if card_name and card_name[0] not in ('+', '*'):
+                            is_new_card = True
+                            card_name = card_name.rstrip(' *')
                 else:
                     head = line[:8]
-                    if ',' not in head and '\t' not in head:
-                        card_name = head.rstrip().upper()
-                    else:
-                        card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
-                    if card_name and card_name[0] not in ('+', '*'):
+                    cached = head_cache.get(head)
+                    if cached is not None:
+                        card_name = cached
                         is_new_card = True
+                    else:
+                        if ',' not in head and '\t' not in head:
+                            card_name = head.rstrip().upper()
+                            if card_name and card_name[0] not in ('+', '*'):
+                                card_name = card_name.rstrip(' *')
+                                head_cache[head] = card_name
+                                is_new_card = True
+                        else:
+                            card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
+                            if card_name and card_name[0] not in ('+', '*'):
+                                card_name = card_name.rstrip(' *')
+                                is_new_card = True
 
             if is_new_card:
                 if old_card_name:
                     # multiline card is finished
-
                     if has_tab:
                         joined_lines_n = '\n'.join(card_lines)
-                        tag = get_file_tag(self, ifile_iline)
+                        tag = get_file_tag(self, (ifile_list[iline_bulk], iline_list[iline_bulk]))
                         raise RuntimeError(f'There are tabs in:\n{joined_lines_n}{tag}')
 
-                    if self.echo and not self.force_echo_off:
+                    if echo_on:
                         self.log.info('Reading %s:\n' %
                                       old_card_name + full_comment + ''.join(card_lines))  # noqa: E501
 
-                    # old dictionary version
-                    # cards_list[old_card_name].append([full_comment, card_lines, ifile_iline])
-
-                    # new list version
-                    #if full_comment:
-                        #print('full_comment = ', full_comment)
                     prepped_comment = _prep_comment(full_comment) if full_comment else ''
-                    if old_card_name in dict_cards and use_dict:
-                        cards_dict[old_card_name].append([prepped_comment,
-                                                          card_lines, ifile_iline])
+                    if old_card_name in dict_cards:
+                        cards_dict[old_card_name].append([
+                            prepped_comment, card_lines,
+                            (ifile_list[iline_bulk], iline_list[iline_bulk])])
                     else:
-                        cards_list.append([old_card_name, prepped_comment,
-                                           card_lines, card_ilines[-1]])
+                        cards_list.append([
+                            old_card_name, prepped_comment, card_lines,
+                            (ifile_list[last_iline_bulk], iline_list[last_iline_bulk])])
 
                     card_count[old_card_name] += 1
                     card_lines = []
-                    card_ilines = []
                     full_comment = ''
                     has_tab = False
 
                     if old_card_name == 'ECHOON':
                         self.echo = True
+                        echo_on = not self.force_echo_off
                     elif old_card_name == 'ECHOOFF':
                         self.echo = False
-                old_ifile_iline = ifile_iline
-                old_card_name = card_name.rstrip(' *')
+                        echo_on = False
+                old_card_name = card_name
 
                 if old_card_name == 'ENDDATA':
                     self.card_count['ENDDATA'] = 1
@@ -2036,18 +2051,15 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                         msg = f'exiting due to ENDDATA found with {nleftover:d} lines left'
                         self.log.warning(msg)
                     return cards_list, cards_dict, card_count
-                #print("card_name = %s" % card_name)
 
             if comment:
                 comment = _clean_comment(comment)
 
-            #TODO: these additional \n need to be there for rejected cards
-            #      but not parsed cards
-            if line.rstrip():
+            if line and (('!' <= line[-1] <= '~') or line.rstrip()):
                 if not allow_tabs and '\t' in line:
                     has_tab = True
                 card_lines.append(line)
-                card_ilines.append(ifile_iline)
+                last_iline_bulk = iline_bulk
                 if backup_comment:
                     if comment:
                         full_comment += backup_comment + comment + '\n'
@@ -2056,34 +2068,25 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                     backup_comment = ''
                 elif comment:
                     full_comment += comment + '\n'
-                    backup_comment = ''
-
             elif comment:
                 backup_comment += comment + '\n'
-            #elif comment:
-                #backup_comment += '$' + comment + '\n'
 
         if card_lines:
             if has_tab:
                 joined_lines_n = '\n'.join(card_lines)
                 raise RuntimeError(f'There are tabs in:\n{joined_lines_n}')
 
-            if self.echo and not self.force_echo_off:
+            if echo_on:
                 self.log.info('Reading %s:\n' % old_card_name + full_comment + ''.join(card_lines))
-            #print('end_add %s' % card_lines)
 
-            # old dictionary version
-            #cards[old_card_name].append([backup_comment + full_comment, card_lines])
-
-            # new list version
-            #if backup_comment + full_comment:
-                #print('backup_comment + full_comment = ', backup_comment + full_comment)
             if old_card_name in dict_cards:
-                cards_dict[old_card_name].append([_prep_comment(
-                    backup_comment + full_comment), card_lines, ifile_iline])
+                cards_dict[old_card_name].append([
+                    _prep_comment(backup_comment + full_comment), card_lines,
+                    (ifile_list[last_iline_bulk], iline_list[last_iline_bulk])])
             else:
-                cards_list.append([old_card_name, _prep_comment(
-                    backup_comment + full_comment), card_lines, card_ilines[-1]])
+                cards_list.append([
+                    old_card_name, _prep_comment(backup_comment + full_comment), card_lines,
+                    (ifile_list[last_iline_bulk], iline_list[last_iline_bulk])])
             card_count[old_card_name] += 1
         self.echo = False
         return cards_list, cards_dict, card_count
@@ -2420,10 +2423,12 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         """
         card_name = card_name.upper()
         self.increase_card_count(card_name)
-        if card_name in ['DEQATN', 'PBRSECT', 'PBMSECT', 'GMCURV', 'GMSURF', 'OUTPUT', 'ADAPT',
-                         'MONDSP1']:
+        if card_name in _RAW_LINE_CARDS:
             card_obj = card_lines
             card = card_lines
+        elif not is_list and not has_none and not self._is_dynamic_syntax:
+            card = self._to_fields_and_wipe(card_lines, card_name)
+            card_obj = BDFCard(card, has_none=False)
         else:
             if is_list:
                 fields = card_lines
@@ -2446,6 +2451,22 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 card = wipe_empty_fields(fields)
             card_obj = BDFCard(card, has_none=False)
         return card_obj, card
+
+    def _to_fields_and_wipe(self, card_lines: list[str], card_name: str) -> list[str | None]:
+        """``to_fields_and_wipe`` that follows ``is_strict_card_parser``."""
+        try:
+            return to_fields_and_wipe(card_lines, card_name)
+        except CardParseSyntaxError:
+            if self.is_strict_card_parser:
+                raise
+            wrapped_lines = wrap_free_field_lines(card_lines)
+            if wrapped_lines == card_lines:
+                raise
+            self.log.warning(
+                f'lax: {card_name} has an overlong free-field line; split it into '
+                f'continuation lines like NX Nastran:\n'
+                f'  {card_lines}\n  -> {wrapped_lines}')
+            return to_fields_and_wipe(wrapped_lines, card_name)
 
     def _to_fields(self, card_lines: list[str], card_name: str) -> list[str]:
         """
@@ -4642,9 +4663,51 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 frozenset(c for c in DMIG_FAST_CARDS if not self.is_reject(c))
                 if not self._is_dynamic_syntax else frozenset()
             )
+            fast_strict = self.is_strict_card_parser and not self._is_dynamic_syntax
+            cards_to_read = self.cards_to_read
+            card_count = self.card_count
+
+            # Single-lookup dispatch table for strict non-dynamic standard cards
+            fast_parser: dict[str, tuple[bool, Any, Any]] = {}
+            if fast_strict:
+                skip_fast = dmig_fast | _RAW_LINE_CARDS | {'ECHOON', 'ECHOOFF'}
+                for name, (card_class, add_fn) in self._card_parser.items():
+                    if name in cards_to_read and name not in skip_fast:
+                        fast_parser[name] = (False, card_class, add_fn)
+                for name, prep_fn in self._card_parser_prepare.items():
+                    if name in cards_to_read and name not in skip_fast and name not in fast_parser:
+                        fast_parser[name] = (True, prep_fn, None)
+
             for icard, card in enumerate(cards_list):
                 card_name, comment, card_lines, (ifile, iline) = card
-                # print(iline, card_lines[0])
+                if not self.echo:
+                    entry = fast_parser.get(card_name)
+                    if entry is not None:
+                        card_count[card_name] = card_count.get(card_name, 0) + 1
+                        fields = to_fields_and_wipe(card_lines, card_name)
+                        card_obj = BDFCard(fields, has_none=False)
+                        is_prepare, fn1, fn2 = entry
+                        if not is_prepare:
+                            try:
+                                class_instance = fn1.add_card(card_obj, comment=comment)
+                                class_instance.ifile = ifile
+                                fn2(class_instance)
+                            except TypeError:
+                                print('problem adding %s' % card_obj)
+                                raise
+                            except (SyntaxError, AssertionError, KeyError, ValueError) as exception:
+                                print('problem adding %s' % card_obj)
+                                self._iparse_errors += 1
+                                save_traceback_file(self, card_obj, fields, ifile, exception)
+                        else:
+                            try:
+                                obj = fn1(fields, card_obj, comment=comment)
+                                _set_ifile(obj, ifile)
+                            except (SyntaxError, AssertionError, KeyError, ValueError) as exception:
+                                self._iparse_errors += 1
+                                save_traceback_file(self, card_obj, fields, ifile, exception)
+                        continue
+
                 if card_name is None:
                     msg = f'card_name = {card_name!r}\n'
                     msg += f'card_lines = {card_lines}'
@@ -4655,7 +4718,6 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                         continue
 
                 if '=' in card_name:
-                    # print(card)
                     try:
                         replicated_cards = expand_replication(
                             card_name, icard, cards_list, card_lines,
@@ -4671,19 +4733,21 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                                  is_list=True, has_none=True)
                     continue
 
-                if self.is_reject(card_name):
-                    try:
-                        self.reject_card_lines(card_name, card_lines, comment=comment,
-                                               ifile=ifile, iline=iline)
-                    except:
-                        card_old = cards_list[icard-1]
-                        old_card_name, old_comment, old_card_lines, unused_ifile_iline = card_old
-                        self.log.error('Last card was:\n%s' % '\n'.join(old_card_lines))
-                        print('Last card was:\n%s' % '\n'.join(old_card_lines))
-                        raise
-                else:
-                    add_card(card_lines, card_name, comment=comment, ifile=ifile,
-                             is_list=False, has_none=False)
+                if card_name not in cards_to_read:
+                    if self.is_reject(card_name):
+                        try:
+                            self.reject_card_lines(card_name, card_lines, comment=comment,
+                                                   ifile=ifile, iline=iline)
+                        except:
+                            card_old = cards_list[icard - 1]
+                            old_card_name, old_comment, old_card_lines, unused_ifile_iline = card_old
+                            self.log.error('Last card was:\n%s' % '\n'.join(old_card_lines))
+                            print('Last card was:\n%s' % '\n'.join(old_card_lines))
+                            raise
+                        continue
+
+                add_card(card_lines, card_name, comment=comment, ifile=ifile,
+                         is_list=False, has_none=False)
 
     #def _is_case_control_deck(self, line):
         #line_upper = line.upper().strip()
@@ -5133,11 +5197,13 @@ def _set_ifile(obj: Any, ifile: int | None) -> None:
     The prepare parsers return a card, a list of cards (e.g. SPOINTs), -1
     (nothing to tag), or None (they added the card themselves).
     """
-    if obj is None or (isinstance(obj, int) and obj == -1):
+    if obj is None or (type(obj) is int and obj == -1):
         return
-    objs = obj if isinstance(obj, list) else [obj]
-    for obji in objs:
-        obji.ifile = ifile
+    if type(obj) is list:
+        for obji in obj:
+            obji.ifile = ifile
+    else:
+        obj.ifile = ifile
 
 
 def _echo_card(card, card_obj):

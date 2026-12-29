@@ -34,7 +34,8 @@ from pyNastran.bdf.cards.base_card import Element, BaseCard
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.internal_get import coord_id
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank, integer_double_or_blank, blank,
+    integer, integer_or_blank, integers, integers_or_blank,
+    double_or_blank, integer_double_or_blank, blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_integer,
@@ -666,11 +667,7 @@ class CTRIA3(TriShell):
         #: Property ID
         pid = integer_or_blank(card, 2, 'pid', eid)
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-        ]
+        nids = integers(card, 3, 6, 'n%d')
         if len(card) > 6:
             theta_mcid = integer_double_or_blank(card, 6, 'theta_mcid', 0.0)
             zoffset = double_or_blank(card, 7, 'zoffset', 0.0)
@@ -973,11 +970,7 @@ class CPLSTx3(TriShell):
         #: Property ID
         pid = integer_or_blank(card, 2, 'pid', eid)
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-        ]
+        nids = integers(card, 3, 6, 'n%d')
         if len(card) > 5:
             theta = double_or_blank(card, 6, 'theta', 0.0)
             assert len(card) <= 14, f'len(CPLSTN3 card) = {len(card):d}\ncard={card}'
@@ -1220,14 +1213,10 @@ class CTRIA6(TriShell):
         #: Property ID
         pid = integer(card, 2, 'pid')
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-            integer_or_blank(card, 6, 'n4', default=0),
-            integer_or_blank(card, 7, 'n5', default=0),
-            integer_or_blank(card, 8, 'n6', default=0),
-        ]
+        nids = (
+            integers(card, 3, 6, 'n%d') +
+            integers_or_blank(card, 6, 9, 'n%d', default=0, istart_name=4)
+        )
         if len(card) > 9:
             theta_mcid = integer_double_or_blank(card, 9, 'theta_mcid', default=0.0)
             zoffset = double_or_blank(card, 10, 'zoffset', default=0.0)
@@ -1584,11 +1573,7 @@ class CTRIAR(TriShell):
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-        ]
+        nids = integers(card, 3, 6, 'n%d')
 
         theta_mcid = integer_double_or_blank(card, 6, 'theta_mcid', default=0.0)
         zoffset = double_or_blank(card, 7, 'zoffset', default=0.0)
@@ -2133,10 +2118,7 @@ class CSHEAR(QuadShell):
         """
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [integer_or_blank(card, 3, 'n1'),
-                integer_or_blank(card, 4, 'n2'),
-                integer_or_blank(card, 5, 'n3'),
-                integer_or_blank(card, 6, 'n4')]
+        nids = integers_or_blank(card, 3, 7, 'n%d')
         assert len(card) <= 7, f'len(CSHEAR card) = {len(card):d}\ncard={card}'
         return CSHEAR(eid, pid, nids, comment=comment)
 
@@ -2450,7 +2432,8 @@ class CQUAD4(QuadShell):
             a comment for the card
 
         """
-        QuadShell.__init__(self)
+        self.nodes_ref = None
+        self.pid_ref = None
         if comment:
             self.comment = comment
         #: Element ID
@@ -2458,7 +2441,7 @@ class CQUAD4(QuadShell):
         #: Property ID
         self.pid = pid
         assert len(nids) == 4, nids
-        self.nodes = self.prepare_node_ids(nids)
+        self.nodes = nids
         self.zoffset = zoffset
         self.theta_mcid = theta_mcid
         self.tflag = tflag
@@ -2469,7 +2452,9 @@ class CQUAD4(QuadShell):
         self.theta_mcid_ref: Optional[Any] = None
 
     def validate(self):
-        assert len(set(self.nodes)) == 4, 'nodes=%s\n%s' % (self.nodes, str(self))
+        n1, n2, n3, n4 = self.nodes
+        if n1 == n2 or n1 == n3 or n1 == n4 or n2 == n3 or n2 == n4 or n3 == n4:
+            raise AssertionError('nodes=%s\n%s' % (self.nodes, str(self)))
 
     @classmethod
     def add_card(cls, card, comment=''):
@@ -2484,13 +2469,11 @@ class CQUAD4(QuadShell):
             a comment for the card
 
         """
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),]
-        if len(card) > 7:
+        nids = integers(card, 3, 7, 'n%d')
+        if nfields > 7:
             theta_mcid = integer_double_or_blank(card, 7, 'theta_mcid', 0.0)
             zoffset = double_or_blank(card, 8, 'zoffset', 0.0)
             blank(card, 9, 'blank')
@@ -2499,7 +2482,7 @@ class CQUAD4(QuadShell):
             T2 = double_or_blank(card, 12, 'T2')
             T3 = double_or_blank(card, 13, 'T3')
             T4 = double_or_blank(card, 14, 'T4')
-            assert len(card) <= 15, f'len(CQUAD4 card) = {len(card):d}\ncard={card}'
+            assert nfields <= 15, f'len(CQUAD4 card) = {nfields:d}\ncard={card}'
         else:
             theta_mcid = 0.0
             zoffset = 0.0
@@ -3078,10 +3061,7 @@ class CPLSTx4(QuadShell):
         """
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),]
+        nids = integers(card, 3, 7, 'n%d')
 
         theta = double_or_blank(card, 7, 'theta', 0.0)
         assert len(card) <= 8, 'len(%s card) = %i\ncard=%s' % (cls.type, len(card), card)
@@ -3239,12 +3219,7 @@ class CPLSTS4(CPLSTx4):
         #: Property ID
         pid = integer_or_blank(card, 2, 'pid', default=eid)
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-            integer(card, 6, 'n4'),
-        ]
+        nids = integers(card, 3, 7, 'n%d')
         if len(card) > 6:
             theta = double_or_blank(card, 7, 'theta', default=0.0)
             blank(card, 8, 'blank')
@@ -3452,14 +3427,10 @@ class CPLSTx6(TriShell):
         #: Property ID
         pid = integer(card, 2, 'pid')
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-            integer_or_blank(card, 6, 'n4', 0),
-            integer_or_blank(card, 7, 'n5', 0),
-            integer_or_blank(card, 8, 'n6', 0),
-        ]
+        nids = (
+            integers(card, 3, 6, 'n%d') +
+            integers_or_blank(card, 6, 9, 'n%d', default=0, istart_name=4)
+        )
         if len(card) > 9:
             theta = double_or_blank(card, 9, 'theta', 0.0)
             assert len(card) <= 15, 'len(%s card) = %i\ncard=%s' % (cls.type, len(card), card)
@@ -3696,14 +3667,10 @@ class CPLSTx8(QuadShell):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),
-                integer_or_blank(card, 7, 'n5', default=0),
-                integer_or_blank(card, 8, 'n6', default=0),
-                integer_or_blank(card, 9, 'n7', default=0),
-                integer_or_blank(card, 10, 'n8', default=0),]
+        nids = (
+            integers(card, 3, 7, 'n%d') +
+            integers_or_blank(card, 7, 11, 'n%d', default=0, istart_name=5)
+        )
         if len(card) > 11:
             theta = double_or_blank(card, 15, 'theta', default=0.0)
             assert len(card) <= 18, 'len(%s card) = %i\ncard=%s' % (cls.type, len(card), card)
@@ -4032,10 +3999,7 @@ class CQUADR(QuadShell):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer_or_blank(card, 3, 'n1'),
-                integer_or_blank(card, 4, 'n2'),
-                integer_or_blank(card, 5, 'n3'),
-                integer_or_blank(card, 6, 'n4'),]
+        nids = integers_or_blank(card, 3, 7, 'n%d')
 
         theta_mcid = integer_double_or_blank(card, 7, 'theta_mcid', default=0.0)
         zoffset = double_or_blank(card, 8, 'zoffset', default=0.0)
@@ -4292,11 +4256,7 @@ class CPLSTS3(TriShell):
         #: Property ID
         pid = integer_or_blank(card, 2, 'pid', eid)
 
-        nids = [
-            integer(card, 3, 'n1'),
-            integer(card, 4, 'n2'),
-            integer(card, 5, 'n3'),
-        ]
+        nids = integers(card, 3, 6, 'n%d')
         if len(card) > 5:
             theta = double_or_blank(card, 6, 'theta', 0.0)
             blank(card, 8, 'blank')
@@ -4531,15 +4491,10 @@ class CQUAD(QuadShell):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer_or_blank(card, 5, 'n3'),
-                integer_or_blank(card, 6, 'n4'),
-                integer_or_blank(card, 7, 'n5'),
-                integer_or_blank(card, 8, 'n6'),
-                integer_or_blank(card, 9, 'n7'),
-                integer_or_blank(card, 10, 'n8'),
-                integer_or_blank(card, 11, 'n9'),]
+        nids = (
+            integers(card, 3, 5, 'n%d') +
+            integers_or_blank(card, 5, 12, 'n%d', istart_name=3)
+        )
         theta_mcid = integer_double_or_blank(card, 12, 'theta_mcid', default=0.)
         assert len(card) <= 13, f'len(CQUAD card) = {len(card):d}\ncard={card}'
         return CQUAD(eid, pid, nids, theta_mcid=theta_mcid, comment=comment)
@@ -4777,14 +4732,10 @@ class CQUAD8(QuadShell):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),
-                integer_or_blank(card, 7, 'n5', default=0),
-                integer_or_blank(card, 8, 'n6', default=0),
-                integer_or_blank(card, 9, 'n7', default=0),
-                integer_or_blank(card, 10, 'n8', default=0),]
+        nids = (
+            integers(card, 3, 7, 'n%d') +
+            integers_or_blank(card, 7, 11, 'n%d', default=0, istart_name=5)
+        )
         if len(card) > 11:
             T1 = double_or_blank(card, 11, 'T1')
             T2 = double_or_blank(card, 12, 'T2')

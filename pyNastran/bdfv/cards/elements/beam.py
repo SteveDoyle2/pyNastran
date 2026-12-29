@@ -13,7 +13,7 @@ from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string, blank,
     integer_or_double,
-    integer_or_blank, double_or_blank, string_or_blank,
+    integer_or_blank, double_or_blank, doubles_or_blank, string_or_blank,
     integer_double_or_blank, integer_string_or_blank, double_string_or_blank)
 from pyNastran.bdf.cards.elements.bars import init_x_g0_cbeam3, set_blank_if_default # init_x_g0,
 from pyNastran.bdf.cards.properties.bars import _bar_areaL # PBARL as pbarl, A_I1_I2_I12
@@ -195,30 +195,34 @@ class CBEAM(Element):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         PROPERTY_ID_DEFAULT = 0
         OFFT_DEFAULT = ''
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
 
         pid = integer_or_blank(card, 2, 'pid', default=PROPERTY_ID_DEFAULT)
         ga = integer(card, 3, 'ga')
         gb = integer(card, 4, 'gb')
-        #x, g0 = init_x_g0(card, eid, x1_default, x2_default, x3_default)
         x, g0 = init_x_g0(card, eid)
         # doesn't exist in NX nastran
-        offt = integer_string_or_blank(card, 8, 'offt', default=OFFT_DEFAULT)
+        if nfields > 8:
+            offt = integer_string_or_blank(card, 8, 'offt', default=OFFT_DEFAULT)
+        else:
+            offt = OFFT_DEFAULT
 
-        pa = integer_or_blank(card, 9, 'pa', default=0)
-        pb = integer_or_blank(card, 10, 'pb', default=0)
-
-        wa = np.array([double_or_blank(card, 11, 'w1a', default=0.0),
-                       double_or_blank(card, 12, 'w2a', default=0.0),
-                       double_or_blank(card, 13, 'w3a', default=0.0)], dtype='float64')
-
-        wb = np.array([double_or_blank(card, 14, 'w1b', 0.0),
-                       double_or_blank(card, 15, 'w2b', 0.0),
-                       double_or_blank(card, 16, 'w3b', 0.0)], dtype='float64')
-        sa = integer_or_blank(card, 17, 'sa', default=0)
-        sb = integer_or_blank(card, 18, 'sb', default=0)
-
-        assert len(card) <= 19, f'len(CBEAM card) = {len(card):d}\ncard={card}'
+        if nfields > 9:
+            pa = integer_or_blank(card, 9, 'pa', default=0)
+            pb = integer_or_blank(card, 10, 'pb', default=0)
+            wa = doubles_or_blank(card, 11, 14, 'w%da', default=0.0) if nfields > 11 else None
+            wb = doubles_or_blank(card, 14, 17, 'w%db', default=0.0) if nfields > 14 else None
+            sa = integer_or_blank(card, 17, 'sa', default=0) if nfields > 17 else 0
+            sb = integer_or_blank(card, 18, 'sb', default=0) if nfields > 18 else 0
+            assert nfields <= 19, f'len(CBEAM card) = {nfields:d}\ncard={card}'
+        else:
+            pa = 0
+            pb = 0
+            wa = None
+            wb = None
+            sa = 0
+            sb = 0
         self.cards.append((eid, pid, [ga, gb], g0, x, offt, [pa, pb], wa, wb, sa, sb,
                            ifile, comment))
         self.n += 1
@@ -226,12 +230,13 @@ class CBEAM(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
-        ncards = len(self.cards)
+        cards = self.cards
+        ncards = len(cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
-        nodes = np.zeros((ncards, 2), dtype=idtype)
+        nodes = np.array([c[2] for c in cards], dtype=idtype)
         offt = np.full(ncards, '', dtype='|U3')
         bit = np.full(ncards, -1, dtype='int32')
         g0 = np.zeros(ncards, dtype=idtype)
@@ -244,31 +249,39 @@ class CBEAM(Element):
         sa = np.zeros(ncards, dtype='int32')
         sb = np.zeros(ncards, dtype='int32')
         comment = {}
-        for icard, card in enumerate(self.cards):
-            (eid, pid, nids, g0i, xi, offti, [pai, pbi],
+        for icard, card in enumerate(cards):
+            (eid, pid, _nids, g0i, xi, offti, [pai, pbi],
              wai, wbi, sai, sbi, ifilei, commenti) = card
-            ifile[icard] = ifilei
+            if ifilei:
+                ifile[icard] = ifilei
             if commenti:
                 comment[eid] = commenti
             element_id[icard] = eid
             property_id[icard] = pid
-            nodes[icard, :] = nids
-            if g0i in {None, 0, -1}:
-                x[icard, :] = xi
+            if g0i is None or g0i == 0 or g0i == -1:
+                if xi is not None:
+                    x[icard, :] = xi
             else:
                 assert g0i > 0, card
                 g0[icard] = g0i
-            if isinstance(offti, str):
-                offt[icard] = offti
+            if type(offti) is str:
+                if offti:
+                    offt[icard] = offti
             else:
                 assert isinstance(offti, integer_types), f'offt/bit={offti!r} and should be an integer'
                 bit[icard] = offti
-            pa[icard] = pai
-            pb[icard] = pbi
-            wa[icard, :] = wai
-            wb[icard, :] = wbi
-            sa[icard] = sai
-            sb[icard] = sbi
+            if pai:
+                pa[icard] = pai
+            if pbi:
+                pb[icard] = pbi
+            if wai is not None:
+                wa[icard, :] = wai
+            if wbi is not None:
+                wb[icard, :] = wbi
+            if sai:
+                sa[icard] = sai
+            if sbi:
+                sb[icard] = sbi
 
         self._save(element_id, property_id, nodes,
                    offt, bit,

@@ -25,7 +25,7 @@ from pyNastran.bdf.cards.base_card import Element
 from pyNastran.bdf.cards.nodes import GRID
 from pyNastran.bdf.bdf_interface.internal_get import coord_id
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank)
+    integer, integer_or_blank, double_or_blank, doubles_or_blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_double_or_blank)
 from pyNastran.bdf.field_writer_16 import print_card_16
@@ -1329,17 +1329,18 @@ class CONM2(PointMassElement):
         assert len(self.I) == 6, self.I
 
         i11, i12, i22, i13, i23, i33 = self.I
-        inertia = np.array([
-            [i11, -i12, -i13],
-            [-i12, i22, -i23],
-            [-i13, -i23, i33],
-        ], dtype='float32')
-        is_psd, eigi = is_positive_semi_definite(inertia)
-        if not is_psd:
-            msg = (f'The eig(I) >= 0. for CONM2 eid={self.eid:d}\n'
-                   f'I=\n{inertia}\n'
-                   f'eigenvalues={eigi}')
-            warnings.warn(msg)
+        if i11 != 0. or i12 != 0. or i22 != 0. or i13 != 0. or i23 != 0. or i33 != 0.:
+            inertia = np.array([
+                [i11, -i12, -i13],
+                [-i12, i22, -i23],
+                [-i13, -i23, i33],
+            ], dtype='float32')
+            is_psd, eigi = is_positive_semi_definite(inertia)
+            if not is_psd:
+                msg = (f'The eig(I) >= 0. for CONM2 eid={self.eid:d}\n'
+                       f'I=\n{inertia}\n'
+                       f'eigenvalues={eigi}')
+                warnings.warn(msg)
 
     @classmethod
     def add_card(cls, card: BDFCard, comment: str=''):
@@ -1354,26 +1355,19 @@ class CONM2(PointMassElement):
             a comment for the card
 
         """
+        nfields = len(card)
         eid = integer(card, 1, 'eid')
         nid = integer(card, 2, 'nid')
         cid = integer_or_blank(card, 3, 'cid', 0)
         mass = double_or_blank(card, 4, 'mass', 0.)
 
-        offset = [
-            double_or_blank(card, 5, 'x1', 0.0),
-            double_or_blank(card, 6, 'x2', 0.0),
-            double_or_blank(card, 7, 'x3', 0.0),
-        ]
-
-        inertia = [
-            double_or_blank(card, 9, 'I11', 0.0),
-            double_or_blank(card, 10, 'I21', 0.0),
-            double_or_blank(card, 11, 'I22', 0.0),
-            double_or_blank(card, 12, 'I31', 0.0),
-            double_or_blank(card, 13, 'I32', 0.0),
-            double_or_blank(card, 14, 'I33', 0.0),
-        ]
-        assert len(card) <= 15, f'len(CONM2 card) = {len(card):d}\ncard={card}'
+        offset = doubles_or_blank(card, 5, 8, 'x%d', default=0.0) if nfields > 5 else None
+        if nfields > 9:
+            inertia = doubles_or_blank(
+                card, 9, 15, ('I11', 'I21', 'I22', 'I31', 'I32', 'I33'), default=0.0)
+            assert nfields <= 15, f'len(CONM2 card) = {nfields:d}\ncard={card}'
+        else:
+            inertia = None
         return CONM2(eid, nid, mass, cid=cid, X=offset, I=inertia, comment=comment)
 
     @classmethod

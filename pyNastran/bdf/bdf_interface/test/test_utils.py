@@ -380,6 +380,52 @@ class TestNastranFreeFieldDifferences(unittest.TestCase):
         model = read_bdf(StringIO(bdf), xref=False, debug=None)
         self.assertEqual(model.nodes[500].xyz.tolist(), [1., 2., 3.])
 
+    def test_to_fields_and_wipe_equivalence(self):
+        """Verifies to_fields_and_wipe matches wipe_empty_fields_str(to_fields(...)) on valid and invalid cards."""
+        from pyNastran.bdf.bdf_interface.utils import to_fields, to_fields_and_wipe
+        from pyNastran.bdf.cards.utils import wipe_empty_fields_str
+
+        cases = [
+            ('GRID', ['GRID           1             1.0     2.0     3.0']),
+            ('GRID', ['GRID           1       0     1.0     2.0     3.0       0     123       5']),
+            ('GRID', ['GRID           1             1.0     2.0     3.0                        +CONT']),
+            ('GRID', ['GRID           1             1.0     2.0     3.0                +1.5']),
+            ('GRID', ['GRID           1             1.0     2.0     3.0                +ABC']),
+            ('CQUAD4', ['CQUAD4         1       1       1       2       3       4']),
+            ('CHEXA', [
+                'CHEXA          1       1       1       2       3       4       5       6',
+                '               7       8',
+            ]),
+            ('CHEXA', [
+                'CHEXA          1       1       1       2       3       4       5       6+C1',
+                '+C1            7       8       9      10      11      12      13      14+C2',
+                '+C2           15      16      17      18      19      20',
+            ]),
+            ('GRID', ['GRID*                  1                       0             1.0',
+                      '*                    2.0             3.0']),
+            ('GRID', ['GRID,1,,1.0,2.0,3.0']),
+            ('EIGRL', ['EIGRL          1                             10',
+                       '        MAXSET=7']),
+        ]
+        for card_name, lines in cases:
+            with self.subTest(card_name=card_name, lines=lines):
+                expected = wipe_empty_fields_str(to_fields(lines, card_name))
+                actual = to_fields_and_wipe(lines, card_name)
+                self.assertEqual(actual, expected)
+
+        # Invalid cards must still raise CardParseSyntaxError
+        for card_name, lines in [
+            ('GRID', ['GRID    =1']),
+            ('CHEXA', [
+                'CHEXA          1       1       1       2       3       4       5       6',
+                '              =7       8',
+            ]),
+            ('SPC1', ['SPC1,1,123456,109,110,111,112,113,114,115,116,117']),
+        ]:
+            with self.subTest(invalid=lines):
+                with self.assertRaises(CardParseSyntaxError):
+                    to_fields_and_wipe(lines, card_name)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

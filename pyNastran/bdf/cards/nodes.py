@@ -38,9 +38,10 @@ from pyNastran.bdf.field_writer_16 import set_string16_blank_if_default
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru, write_card
 from pyNastran.bdf.cards.collpase_card import collapse_thru_packs
+from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.internal_get import coord_id
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank, blank, integer_or_string,
+    integer, integer_or_blank, double_or_blank, doubles_or_blank, blank, integer_or_string,
     integer_or_double, components_or_blank, parse_components_or_blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_double_or_blank)
@@ -1017,7 +1018,6 @@ class GRID(BaseCard):
             a comment for the card
 
         """
-        BaseCard.__init__(self)
         if comment:
             self.comment = comment
         self.nid = nid
@@ -1025,7 +1025,7 @@ class GRID(BaseCard):
         if xyz is None:
             warnings.warn('xyz=None is deprecated')
             xyz = [0., 0., 0.]
-        self.xyz = np.asarray(xyz, dtype='float64')
+        self.xyz = np.asarray(xyz, dtype=np.float64)
         self.cd = cd
         self.ps = ps
         self.seid = seid
@@ -1054,10 +1054,7 @@ class GRID(BaseCard):
         cp = integer_or_blank(card, 2, 'cp', default=0)
 
         #: node location in local frame
-        xyz = [
-            double_or_blank(card, 3, 'x1', default=0.),
-            double_or_blank(card, 4, 'x2', default=0.),
-            double_or_blank(card, 5, 'x3', default=0.)]
+        xyz = doubles_or_blank(card, 3, 6, 'x%d', default=0.)
 
         if nfields > 6:
             #: Analysis coordinate system
@@ -1068,7 +1065,7 @@ class GRID(BaseCard):
 
             #: Superelement ID
             seid = integer_or_blank(card, 8, 'seid', default=0)
-            assert len(card) <= 9, f'len(GRID card) = {len(card):d}\ncard={card}'
+            assert nfields <= 9, f'len(GRID card) = {nfields:d}\ncard={card}'
         else:
             cd = 0
             ps = ''
@@ -1118,7 +1115,8 @@ class GRID(BaseCard):
         return GRID(nid, xyz, cp, cd, ps, seid, comment=comment)
 
     def validate(self) -> None:
-        assert isinstance(self.cp, integer_types), f'cp={self.cp:d}'
+        if type(self.cp) is not int:
+            assert isinstance(self.cp, integer_types), f'cp={self.cp:d}'
         assert self.nid > 0, f'nid={self.nid:d}'
         assert self.cp >= 0, f'cp={self.cp:d}'
         assert self.cd >= -1, f'cd={self.cd:d}'
