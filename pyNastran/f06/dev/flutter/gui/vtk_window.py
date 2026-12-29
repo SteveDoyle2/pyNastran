@@ -89,7 +89,7 @@ from qtpy.QtWidgets import (
 from qtpy.QtGui import QStandardItemModel, QStandardItem
 from qtpy.QtCore import QTimer, Qt
 
-from pyNastran.utils import PathLike
+from pyNastran.utils import PathLike, set_log_level
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdfv.bdf import BDF
 from pyNastran.bdfv.nastran_io3 import (
@@ -800,14 +800,14 @@ class VtkWindow(QMainWindow):
     def _reload_results(self, op2_filename: PathLike,
                         log: SimpleLogger):
         # creates result_cases
-        log.level = 'info'
+        set_log_level(log, 'INFO')
         if not hasattr(self, 'model'):
             log.error('missing model...')
         get_element_table(self.analysis_model)
         get_property_table(self.analysis_model)
         get_material_table(self.analysis_model)
         self.analysis.load_nastranv_results(op2_filename)
-        log.level = 'debug'
+        set_log_level(log, 'DEBUG')
         for key, (case, case_tag) in self.result_cases.items():
             # if cae.titles[0] == ['Eigenvector']
             i, name = case_tag

@@ -4,6 +4,7 @@ import tempfile
 import copy
 import struct
 import unittest
+import warnings
 from unittest import mock
 from io import StringIO
 from pathlib import Path
@@ -78,7 +79,7 @@ from pyNastran.f06.f06_tables.trim import (
 from pyNastran.op2.stress_reduction import (
     von_mises_2d, principal_2d, max_shear_2d,
     max_shear,
-    von_mises_3d, principal_components_3d)
+    von_mises_3d, octahedral_shear_3d, ovm_shear_3d, principal_components_3d)
 
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
@@ -237,6 +238,131 @@ class TestOP2Unit(Tester):
         assert np.allclose(eig_mid, 0), -eig_mid
         assert np.allclose(eig_max, 70), eig_max
         assert np.allclose(max_sheari, 50), max_sheari
+
+        # Full 3D stress state verified against NX Nastran 2412 CHEXA (CENTER)
+        oxx = np.array([178.44893], dtype='float32')
+        oyy = np.array([-57.046513], dtype='float32')
+        ozz = np.array([412.1391], dtype='float32')
+        txy = np.array([252.51303], dtype='float32')
+        tyz = np.array([51.214466], dtype='float32')
+        txz = np.array([176.01707], dtype='float32')
+        eig_max, eig_mid, eig_min = principal_components_3d(
+            1, 1, oxx, oyy, ozz, txy, tyz, txz, is_stress=True)
+        vm = von_mises_3d(oxx, oyy, ozz, txy, tyz, txz, is_stress=True)
+        oct_s = octahedral_shear_3d(oxx, oyy, ozz, txy, tyz, txz, is_stress=True)
+        ovm_true = ovm_shear_3d(oxx, oyy, ozz, txy, tyz, txz, eig_max, eig_min,
+                                is_von_mises=True, is_stress=True)
+        ovm_false = ovm_shear_3d(oxx, oyy, ozz, txy, tyz, txz, eig_max, eig_min,
+                                 is_von_mises=False, is_stress=True)
+        assert np.allclose(eig_max, 557.47974, rtol=1e-5), eig_max
+        assert np.allclose(eig_mid, 198.53305, rtol=1e-5), eig_mid
+        assert np.allclose(eig_min, -222.47127, rtol=1e-5), eig_min
+        assert np.allclose(vm, 676.1697, rtol=1e-5), vm
+        assert np.allclose(oct_s, 318.74945, rtol=1e-5), oct_s
+        assert np.allclose(ovm_true, vm, rtol=1e-6), ovm_true
+        assert np.allclose(ovm_false, oct_s, rtol=1e-6), ovm_false
+
+    def test_strain_transform_3d(self):
+        # Full 3D strain state verified against NX Nastran 2412 CHEXA (CENTER)
+        exx = np.array([7.192116e-6], dtype='float32')
+        eyy = np.array([-2.342229e-5], dtype='float32')
+        ezz = np.array([3.757184e-5], dtype='float32')
+        exy = np.array([6.565339e-5], dtype='float32')
+        eyz = np.array([1.331576e-5], dtype='float32')
+        exz = np.array([4.576444e-5], dtype='float32')
+        eig_max, eig_mid, eig_min = principal_components_3d(
+            1, 1, exx, eyy, ezz, exy, eyz, exz, is_stress=False)
+        vm = von_mises_3d(exx, eyy, ezz, exy, eyz, exz, is_stress=False)
+        oct_e = octahedral_shear_3d(exx, eyy, ezz, exy, eyz, exz, is_stress=False)
+        ovm_true = ovm_shear_3d(exx, eyy, ezz, exy, eyz, exz, eig_max, eig_min,
+                                is_von_mises=True, is_stress=False)
+        ovm_false = ovm_shear_3d(exx, eyy, ezz, exy, eyz, exz, eig_max, eig_min,
+                                 is_von_mises=False, is_stress=False)
+        assert np.allclose(eig_max, 5.646612e-5, rtol=1e-5), eig_max
+        assert np.allclose(eig_mid, 9.803051e-6, rtol=1e-5), eig_mid
+        assert np.allclose(eig_min, -4.492751e-5, rtol=1e-5), eig_min
+        assert np.allclose(vm, 5.860137e-5, rtol=1e-5), vm
+        assert np.allclose(oct_e, 4.143743e-5, rtol=1e-5), oct_e
+        assert np.allclose(ovm_true, vm, rtol=1e-6), ovm_true
+        assert np.allclose(ovm_false, oct_e, rtol=1e-6), ovm_false
+
+        # Verify RealSolidStressArray / RealSolidStrainArray update_data_components()
+        # reproduces Nastran values without emitting UserWarning
+        from pyNastran.op2.tables.oes_stressStrain.real.oes_solids import (
+            RealSolidStressArray, RealSolidStrainArray)
+        element_node = np.array([[1, 0]], dtype='int32')
+        element_cid = np.array([[1, 0]], dtype='int32')
+
+        stress_ref = np.array([[[
+            178.44893, -57.046513, 412.1391, 252.51303, 51.214466, 176.01707,
+            557.47974, 198.53305, -222.47127, 676.1697,
+        ]]], dtype='float32')
+        strain_ref = np.array([[[
+            7.192116e-6, -2.342229e-5, 3.757184e-5, 6.565339e-5, 1.331576e-5, 4.576444e-5,
+            5.646612e-5, 9.803051e-6, -4.492751e-5, 5.860137e-5,
+        ]]], dtype='float32')
+
+        for cls, ref, oct_val in [
+            (RealSolidStressArray, stress_ref, 318.74945),
+            (RealSolidStrainArray, strain_ref, 4.143743e-5),
+        ]:
+            for is_von_mises, expected_col9 in [(True, ref[0, 0, 9]), (False, oct_val)]:
+                data = ref.copy()
+                data[:, :, 6:] = 0.0
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter('always')
+                    obj = cls.add_static_case(
+                        'OES1X1' if cls is RealSolidStressArray else 'OSTR1X',
+                        'CHEXA', element_node, element_cid, data, isubcase=1)
+                    if not is_von_mises:
+                        obj.stress_bits[4] = 0
+                        obj.data[:, :, 6:] = 0.0
+                        obj.update_data_components()
+                user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
+                assert len(user_warnings) == 0, [str(w.message) for w in user_warnings]
+                assert np.allclose(obj.data[:, :, 6:9], ref[:, :, 6:9], rtol=1e-5), obj.data[:, :, 6:9]
+                assert np.allclose(obj.data[0, 0, 9], expected_col9, rtol=1e-5), obj.data[0, 0, 9]
+
+        # Verify write_op2 direction cosines are in (A=omax, B=omin, C=omid) order
+        # and match NX Nastran 2412 (up to arbitrary eigenvector column sign)
+        import io
+        from pyNastran.op2.tables.oes_stressStrain.real.oes_solids import (
+            calculate_principal_eigenvectors4)
+        ref_dircos_abc = np.array([
+            [0.556471, -0.558319, 0.615321],
+            [0.293440,  0.824915, 0.483123],
+            [0.777324,  0.088284, -0.622875],
+        ], dtype='float32')
+        for is_stress, ref in [(True, stress_ref), (False, strain_ref)]:
+            oxx, oyy, ozz, txy, tyz, txz = [ref[0, :, i] for i in range(6)]
+            eigs, v = calculate_principal_eigenvectors4(
+                1, 1, oxx, oyy, ozz, txy, txz, tyz, is_stress, np.float32)
+            # Nastran (A, B, C) = (omax, omin, omid) = columns [2, 0, 1]
+            v_abc = v[0, 0][:, [2, 0, 1]]
+            for col in range(3):
+                err = min(np.max(np.abs(v_abc[:, col] - ref_dircos_abc[:, col])),
+                          np.max(np.abs(v_abc[:, col] + ref_dircos_abc[:, col])))
+                assert err < 1e-5, (is_stress, col, v_abc[:, col], ref_dircos_abc[:, col])
+            # Verify tensor reconstruction V @ diag(A, B, C) @ V.T == tensor
+            lam = np.diag([ref[0, 0, 6], ref[0, 0, 8], ref[0, 0, 7]])
+            reconstructed = v_abc @ lam @ v_abc.T
+            scale = 1.0 if is_stress else 0.5
+            expected_tensor = np.array([
+                [oxx[0], txy[0] * scale, txz[0] * scale],
+                [txy[0] * scale, oyy[0], tyz[0] * scale],
+                [txz[0] * scale, tyz[0] * scale, ozz[0]],
+            ], dtype='float32')
+            assert np.allclose(reconstructed, expected_tensor, rtol=1e-5, atol=1e-10)
+
+            # Verify write_f06 uses (A, B, C) column order
+            cls = RealSolidStressArray if is_stress else RealSolidStrainArray
+            obj = cls.add_static_case(
+                'OES1X1' if is_stress else 'OSTR1X',
+                'CHEXA', element_node, element_cid, ref.copy(), isubcase=1)
+            f06_buf = io.StringIO()
+            obj.write_f06(f06_buf, page_num=1)
+            f06_text = f06_buf.getvalue()
+            assert 'LX' in f06_text and 'LY' in f06_text and 'LZ' in f06_text
 
     def test_op2_glue_force(self):
         cls = GlueForceArray

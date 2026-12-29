@@ -5,7 +5,8 @@ from typing import Optional, Any, TYPE_CHECKING
 import numpy as np
 #from pyNastran.bdf.cards.superelements import SEEXCLD  # type: ignore
 
-from pyNastran.utils import object_attributes, object_methods, deprecated
+from pyNastran.utils import (
+    object_attributes, object_methods, deprecated, temporary_log_level)
 from pyNastran.bdf.bdf_interface.cross_reference_obj import CrossReference
 #from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.bdf.cards.coordinate_systems import CORD2R
@@ -601,12 +602,10 @@ class BDFAttributes:
             'object_methods', 'object_attributes',
         ]
         # get rid of deprecation warnings
-        backup_level = self.log.level
-        self.log.level = 'error'
-        out = object_attributes(
-            self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip,
-            filter_properties=filter_properties)
-        self.log.level = backup_level
+        with temporary_log_level(self.log, 'ERROR'):
+            out = object_attributes(
+                self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip,
+                filter_properties=filter_properties)
         return out
 
     def object_methods(self, mode: str='public',
@@ -649,11 +648,8 @@ class BDFAttributes:
             'object_methods', 'object_attributes',
         ]
         # get rid of deprecation warnings
-        backup_level = self.log.level
-        self.log.level = 'error'
-        out = object_methods(self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip)
-        # get rid of deprecation warnings
-        self.log.level = backup_level
+        with temporary_log_level(self.log, 'ERROR'):
+            out = object_methods(self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip)
         return out
 
     def deprecated(self, old_name: str, new_name: str, deprecated_version: str) -> None:

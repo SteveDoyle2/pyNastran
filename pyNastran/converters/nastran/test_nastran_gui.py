@@ -28,7 +28,7 @@ from vtk import vtkRenderLargeImage, vtkAxesActor, vtkOrientationMarkerWidget
 from cpylog import SimpleLogger
 
 import pyNastran
-from pyNastran.utils import PathLike
+from pyNastran.utils import PathLike, set_log_level
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.bdf.cards.test.test_zaero import get_zaero_model
@@ -2060,7 +2060,7 @@ class TestNastranGUI(unittest.TestCase):
         assert np.array_equal(imag, disp.imag)
 
         gui = NastranGUI()
-        gui.log.level = 'error'
+        set_log_level(gui.log, 'ERROR')
         gui.load_nastran_geometry(op2_filename)
         gui.load_nastran_results(op2_filename)
         narrays0 = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()

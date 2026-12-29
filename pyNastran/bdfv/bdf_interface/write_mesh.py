@@ -1002,7 +1002,6 @@ class Writer:
         model.aecompl.write_file(bdf_file, size=size, is_double=is_double)  # helper for AECOMPL
         model.aelist.write_file(bdf_file, size=size, is_double=is_double)  # aero boxes for AESURF
         model.flfact.write_file(bdf_file, size=flfact_size, is_double=is_double)  # Mach, vel, rho for FLUTTER
-        model.aefact.write_file(bdf_file, size=size, is_double=is_double)
 
         if (write_aero_in_flutter and model.aero) or len(model.flutter) or model.mkaeros:
             bdf_file.write('$FLUTTER\n')

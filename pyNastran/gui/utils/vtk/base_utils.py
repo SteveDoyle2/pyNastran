@@ -19,6 +19,19 @@ if VTK_VERSION_SPLIT[0] == 9:
 else:  # pragma: no cover
     raise NotImplementedError(_VTK_ERROR_MESSAGE)
 
+_USE_LEGACY_CELL_TYPES = tuple(VTK_VERSION_SPLIT[:2]) < (9, 6)
+
+
+def get_cell_types_array(ugrid):
+    """Return the VTK cell-types array for a ``vtkUnstructuredGrid``.
+
+    VTK >= 9.6 deprecated ``GetCellTypesArray()`` in favor of 0-arg
+    ``GetCellTypes()``; VTK 9.4-9.5 requires ``GetCellTypesArray()``.
+    """
+    if _USE_LEGACY_CELL_TYPES:
+        return ugrid.GetCellTypesArray()
+    return ugrid.GetCellTypes()
+
 
 def numpy_to_vtk_idtype(ids: np.ndarray, deep: int=1) -> vtkIdTypeArray:
     #self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)

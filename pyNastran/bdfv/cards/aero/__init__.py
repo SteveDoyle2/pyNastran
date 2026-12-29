@@ -8,10 +8,10 @@ from pyNastran.utils.numpy_utils import integer_types # , cast_ints
 from pyNastran.bdf.field_writer_8 import print_card_8, set_blank_if_default # print_float_8,
 from pyNastran.bdf.field_writer_16 import print_float_16
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, integer_or_string,
-    double, double_or_blank,
+    integer, integer_or_blank, integers_or_blank, integer_or_string, integers_or_strings,
+    double, doubles, double_or_blank, doubles_or_blank,
     string, double_string_or_blank, string_or_blank, # integer_double_or_blank,
-    fields, interpret_value)
+    interpret_value)
 
 from pyNastran.bdf.cards.base_card import expand_thru
 from pyNastran.bdf.cards.aero.utils import (
@@ -517,24 +517,14 @@ class CAERO1(VectorizedBaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
-        nspan = integer_or_blank(card, 4, 'nspan', default=0)
-        nchord = integer_or_blank(card, 5, 'nchord', default=0)
-        lspan = integer_or_blank(card, 6, 'lspan', default=0)
-        lchord = integer_or_blank(card, 7, 'lchord', default=0)
+        cp, nspan, nchord, lspan, lchord = integers_or_blank(
+            card, 3, 8, ('cp', 'nspan', 'nchord', 'lspan', 'lchord'), default=0)
         igroup = integer(card, 8, 'igid')
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
-
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', default=0.0),
-            double_or_blank(card, 14, 'y4', default=0.0),
-            double_or_blank(card, 15, 'z4', default=0.0)])
-        x43 = double_or_blank(card, 16, 'x43', default=0.)
+        x1, y1, z1, x12, x4, y4, z4, x43 = doubles_or_blank(
+            card, 9, 17, ('x1', 'y1', 'z1', 'x12', 'x4', 'y4', 'z4', 'x43'), default=0.0)
+        p1 = [x1, y1, z1]
+        p4 = [x4, y4, z4]
 
         assert len(card) <= 17, f'len(CAERO1 card) = {len(card):d}\ncard={card}'
         #return CAERO1(eid, pid, igroup, p1, x12, p4, x43,
@@ -1030,19 +1020,13 @@ class CAERO2(VectorizedBaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
-        nsb = integer_or_blank(card, 4, 'nsb', default=0)
-        nint = integer_or_blank(card, 5, 'nint', default=0)
-
-        lsb = integer_or_blank(card, 6, 'nsb=%s lsb' % nsb, default=0)
-        lint = integer_or_blank(card, 7, 'nint=%s lint' % nint, default=0)
+        cp, nsb, nint, lsb, lint = integers_or_blank(
+            card, 3, 8, ('cp', 'nsb', 'nint', 'lsb', 'lint'), default=0)
         igroup = integer(card, 8, 'igroup')
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
+        x1, y1, z1, x12 = doubles_or_blank(
+            card, 9, 13, ('x1', 'y1', 'z1', 'x12'), default=0.0)
+        p1 = [x1, y1, z1]
         assert len(card) <= 13, f'len(CAERO2 card) = {len(card):d}\ncard={card}'
         #return CAERO2(eid, pid, igroup, p1, x12,
                       #cp=cp, nsb=nsb, nint=nint, lsb=lsb, lint=lint,
@@ -1463,23 +1447,13 @@ class CAERO3(VectorizedBaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
+        cp, list_w, list_c1, list_c2 = integers_or_blank(
+            card, 3, 7, ('cp', 'list_w', 'list_c1', 'list_c2'), default=0)
 
-        list_w = integer_or_blank(card, 4, 'list_w', default=0)
-        list_c1 = integer_or_blank(card, 5, 'list_c1', default=0)  ## TODO: should this have a default?
-        list_c2 = integer_or_blank(card, 6, 'list_c2', default=0)  ## TODO: should this have a default?
-
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
-
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', default=0.0),
-            double_or_blank(card, 14, 'y4', default=0.0),
-            double_or_blank(card, 15, 'z4', default=0.0)])
-        x43 = double_or_blank(card, 16, 'x43', default=0.)
+        x1, y1, z1, x12, x4, y4, z4, x43 = doubles_or_blank(
+            card, 9, 17, ('x1', 'y1', 'z1', 'x12', 'x4', 'y4', 'z4', 'x43'), default=0.0)
+        p1 = [x1, y1, z1]
+        p4 = [x4, y4, z4]
 
         assert len(card) <= 17, f'len(CAERO3 card) = {len(card):d}\ncard={card}'
         card = (eid, pid, p1, x12, p4, x43, cp, list_w, list_c1, list_c2, ifile, comment)
@@ -1851,21 +1825,13 @@ class CAERO4(VectorizedBaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
-        nspan = integer_or_blank(card, 4, 'nspan', default=0)
-        lspan = integer_or_blank(card, 5, 'lspan', default=0)
+        cp, nspan, lspan = integers_or_blank(
+            card, 3, 6, ('cp', 'nspan', 'lspan'), default=0)
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
-
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', default=0.0),
-            double_or_blank(card, 14, 'y4', default=0.0),
-            double_or_blank(card, 15, 'z4', default=0.0)])
-        x43 = double_or_blank(card, 16, 'x43', default=0.)
+        x1, y1, z1, x12, x4, y4, z4, x43 = doubles_or_blank(
+            card, 9, 17, ('x1', 'y1', 'z1', 'x12', 'x4', 'y4', 'z4', 'x43'), default=0.0)
+        p1 = [x1, y1, z1]
+        p4 = [x4, y4, z4]
 
         assert len(card) <= 17, f'len(CAERO4 card) = {len(card):d}\ncard={card}'
         #return CAERO1(eid, pid, igroup, p1, x12, p4, x43,
@@ -2265,23 +2231,13 @@ class CAERO5(VectorizedBaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
-        nspan = integer_or_blank(card, 4, 'nspan', default=0)
-        lspan = integer_or_blank(card, 5, 'lspan', default=0)
-        ntheory = integer_or_blank(card, 6, 'ntheory', default=0)
-        nthick = integer_or_blank(card, 7, 'nthick', default=0)
+        cp, nspan, lspan, ntheory, nthick = integers_or_blank(
+            card, 3, 8, ('cp', 'nspan', 'lspan', 'ntheory', 'nthick'), default=0)
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
-
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', 0.0),
-            double_or_blank(card, 14, 'y4', 0.0),
-            double_or_blank(card, 15, 'z4', 0.0)])
-        x43 = double_or_blank(card, 16, 'x43', 0.)
+        x1, y1, z1, x12, x4, y4, z4, x43 = doubles_or_blank(
+            card, 9, 17, ('x1', 'y1', 'z1', 'x12', 'x4', 'y4', 'z4', 'x43'), default=0.0)
+        p1 = [x1, y1, z1]
+        p4 = [x4, y4, z4]
 
         assert len(card) <= 17, f'len(CAERO5 card) = {len(card):d}\ncard={card}'
         card = (eid, pid, p1, x12, p4, x43, cp, nspan, lspan, ntheory, nthick, ifile, comment)
@@ -3653,7 +3609,7 @@ class AELIST(VectorizedBaseCard):
 
         """
         sid = integer(card, 1, 'sid')
-        elements = fields(integer_or_string, card, 'eid', i=2, j=len(card))
+        elements = integers_or_strings(card, 2, len(card), 'eid%d')
         #print(f'sid={sid} elements={elements}')
         self.cards.append((sid, elements, ifile, comment))
         self.n += 1
@@ -4021,11 +3977,8 @@ class AEFACT(VectorizedBaseCard):
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> None:
         sid = integer(card, 1, 'sid')
-        fractions = []
-        for i in range(2, len(card)):
-            fraction = double(card, i, 'factor_%d' % (i - 1))
-            fractions.append(fraction)
         assert len(card) > 2, 'len(AEFACT card) = %i\n%s' % (len(card), card)
+        fractions = doubles(card, 2, len(card), 'factor_%d')
         self.cards.append((sid, fractions, ifile, comment))
         self.n += 1
         #return AEFACT(sid, fractions, comment=comment)

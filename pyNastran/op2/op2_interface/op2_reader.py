@@ -205,7 +205,9 @@ class OP2Reader:
             b'EXTDB': (fread_extdb, 'external superelement data block (EXTSEOUT DMIGOP2: geometry, DMIG, or OTM)'),
             b'OMM2': (self.read_omm2, 'output max/min summary table'),
             b'STDISP': (self.read_stdisp, 'structural displacement monitor point table (MONDSP1)'),
+            b'AEDISP': (self.read_stdisp, 'aerodynamic displacement monitor point table (MONDSP1)'),
             b'TOL': (self.read_tol, 'transient response time step output list'),
+            b'TOLD': (self.read_tol, 'transient response time step output list (displacement)'),
             b'PCOMPT': (self._read_pcompts, 'NX: LAM option input from the PCOMP bulk entry'),
             b'PCOMPTS': (self._read_pcompts, 'NX: LAM option input from the PCOMP bulk entry (superelement)'),
             b'MONITOR': (self.read_monitor, 'structural monitor point table (MONPNT1/MONPNT3)'),
@@ -2205,7 +2207,7 @@ class OP2Reader:
         nfields = self.get_marker1(rewind=False)
 
     def read_stdisp(self):
-        """reads the STDISP table"""
+        """reads the STDISP and AEDISP tables (MONDSP1 monitor points)"""
         #C:\NASA\m4\formats\git\examples\backup\aeroelasticity\loadf.op2
         op2: OP2 = self.op2
         op2.table_name = self._read_table_name(rewind=False)
@@ -2216,19 +2218,35 @@ class OP2Reader:
 
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
-        assert Struct('8s').unpack(data)[0] == b'STDISP  '
+        subtable_name, = Struct('8s').unpack(data)
+        assert subtable_name in (b'STDISP  ', b'AEDISP  '), subtable_name
 
         self.read_3_markers([-3, 1, 0])
-        data = self._read_record()
-        # Header record layout: 64s (description) + 5i + 12s (table/set name) + 3i
-        # Values are model-specific (e.g. b'DISPSTWING  ', b'DISPG38     ').
-        if len(data) == 108:
-            a, b1, b2, b3, b4, b5, b6, b7, b8, b9 = Struct(op2._endian + b'64s 5i 12s 3i').unpack(data)
-            if op2.is_debug_file:
-                op2.binary_debug.write(f'  STDISP header: {a!r} ({b1}, {b2}, {b3}, {b4}, {b5}, {b6!r}, {b7}, {b8}, {b9})\n')
-        op2.log.info('skipping STDISP table')
-
-        self.read_3_markers([-4, 1, 0])
+        structi = Struct(self._endian + b'8s 56s 2i 3f 4s 8s 3i')
+        itable = -4
+        markers = self.get_nmarkers(1, rewind=True)
+        while markers[0] != 0:
+            if op2.read_mode == 1:
+                self._skip_record()
+            else:
+                data = self._read_record()
+                # Record layout: 8s (name) + 56s (label) + 2i (comps, cp) +
+                # 3f (x, y, z) + 4s (class='DISP') + 8s (comp/set) + 3i (column, cd, ind_dof)
+                if len(data) == 108:
+                    (name_bytes, label_bytes, comps, cp, x, y, z, coeff,
+                     word_bytes, column, cd, ind_dof) = structi.unpack(data)
+                    if op2.is_debug_file:
+                        name = name_bytes.decode('latin1').rstrip()
+                        label = label_bytes.decode('latin1').rstrip()
+                        word = word_bytes.decode('latin1').rstrip()
+                        op2.binary_debug.write(
+                            f'  {op2.table_name.decode("latin1")}: name={name!r} label={label!r} '
+                            f'comps={comps} cp={cp} xyz=({x}, {y}, {z}) coeff={coeff!r} '
+                            f'word={word!r} (column,cd,ind_dof)=({column},{cd},{ind_dof})\n'
+                        )
+            self.read_3_markers([itable, 1, 0])
+            markers = self.get_nmarkers(1, rewind=True)
+            itable -= 1
         self.read_markers([0])
 
     def read_omm2(self):
@@ -2530,22 +2548,43 @@ class OP2Reader:
 
     def read_tol(self):
         """
-        This is probably broken for MSC Nastran
+        Reads the TOL / TOLD table (transient response time step output list).
 
-        TOL
-        ---
-        -2 - nitimes?
-        -3 - list of times?
+        +------+---------+-------+-----------------+
+        | Word |  Name   | Type  |   Description   |
+        +======+=========+=======+=================+
+        |  1   | NAME(2) | CHAR4 | Data block name |
+        +------+---------+-------+-----------------+
+        |  3   |  TIME   |  RS   |      Time       |
+        +------+---------+-------+-----------------+
+        | Word 3 repeats until End of Record       |
+        +------------------------------------------+
 
         """
-        unused_table_name = self._read_table_name(rewind=False, stop_on_failure=True)
+        op2: OP2 = self.op2
+        op2.table_name = self._read_table_name(rewind=False, stop_on_failure=True)
         self.read_markers([-1])
         unused_data = self._read_record()
         #self.show_data(data)
 
         self.read_3_markers([-2, 1, 0])
         #op2.show_ndata(440, types='if')
-        unused_data = self._read_record()
+        data = self._read_record()
+        ndata = len(data)
+        nname = 8 * self.factor
+        if ndata >= nname and (ndata - nname) % self.size == 0:
+            subtable_name_raw = data[:nname]
+            if self.size == 8:
+                subtable_name_raw = subtable_name_raw[:4] + subtable_name_raw[8:12]
+            subtable_name = subtable_name_raw.strip()
+            if subtable_name in (b'TOL', b'TOLD', b'TOLB2'):
+                times = np.frombuffer(data[nname:], dtype=op2.fdtype8).copy()
+                if op2.read_mode == 2:
+                    op2._times = times
+                    if self.is_debug_file:
+                        self.binary_debug.write(f'  recordi = [{subtable_name_raw!r}, times]\n')
+                        self.binary_debug.write(f'  subtable_name={subtable_name!r}\n')
+                        self.binary_debug.write(f'  times = {times}\n')
         #print('----')
         self.read_3_markers([-3, 1, 0])
         #op2.show_ndata(440, types='if')

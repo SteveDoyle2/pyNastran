@@ -17,7 +17,7 @@ from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 
 from pyNastran.gui.vtk_common_core import vtkPoints, vtkTypeFloat32Array, VTK_ID_TYPE
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
-from pyNastran.gui.utils.vtk.base_utils import VTK_VERSION_SPLIT
+from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array, VTK_VERSION_SPLIT
 
 _USE_LEGACY_SET_CELLS = (VTK_VERSION_SPLIT[0] == 9 and VTK_VERSION_SPLIT[1] < 6)
 from pyNastran.gui.gui_objects.types import Cases, Form, Formi
@@ -137,7 +137,7 @@ class VtkIO:
         grid = self.gui.grid
         grid.SetPoints(ugrid.GetPoints())
         vtk_cells = ugrid.GetCells()
-        vtk_cell_types = ugrid.GetCellTypesArray()
+        vtk_cell_types = get_cell_types_array(ugrid)
         cell_types = vtk_to_numpy(vtk_cell_types)
         #vtk_cell_offsets = ugrid.GetC
 

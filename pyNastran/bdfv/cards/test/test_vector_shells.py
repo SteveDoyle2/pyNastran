@@ -2837,6 +2837,42 @@ class TestShellCoordinateSystems(unittest.TestCase):
         with self.assertRaises(ValueError):
             mv.cquad4.material_coordinate_system()
 
+    def test_nx_shell_partial_midside_nodes(self):
+        """NX rejects partial midside nodes on CTRIA6/CQUAD8/CQUAD and missing nodes on CQUADR."""
+        model_nx = BDF(debug=False, mode='nx')
+        model_nx.add_ctria6(1, 1, [1, 2, 3, 0, 0, 0])
+        model_nx.add_ctria6(2, 1, [1, 2, 3, 4, 5, 6])
+        model_nx.add_cquad8(3, 1, [1, 2, 3, 4, 0, 0, 0, 0])
+        model_nx.add_cquad8(4, 1, [1, 2, 3, 4, 5, 6, 7, 8])
+        model_nx.add_cquad(5, 1, [1, 2, 3, 4, 0, 0, 0, 0, 0])
+        model_nx.add_cquad(6, 1, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        model_nx.add_cquadr(7, 1, [1, 2, 3, 4])
+        model_nx.ctria6.parse_cards()
+        model_nx.cquad8.parse_cards()
+        model_nx.cquad.parse_cards()
+        model_nx.cquadr.parse_cards()
+        assert model_nx.ctria6.n == 2
+        assert model_nx.cquad8.n == 2
+        assert model_nx.cquad.n == 2
+        assert model_nx.cquadr.n == 1
+
+        cases = [
+            ('add_ctria6', 'ctria6', [1, 2, 3, 4, 0, 0]),          # 4-noded CTRIA6
+            ('add_cquad8', 'cquad8', [1, 2, 3, 4, 5, 6, 0, 0]),    # 6-noded CQUAD8
+            ('add_cquad', 'cquad', [1, 2, 3, 4, 5, 6, 7, 8, 0]),   # 8-noded CQUAD
+            ('add_cquadr', 'cquadr', [1, 2, 3, 0]),                # 3-noded CQUADR
+        ]
+        for add_method, attr, nids in cases:
+            m_msc = BDF(debug=False, mode='msc')
+            getattr(m_msc, add_method)(10, 1, nids)
+            getattr(m_msc, attr).parse_cards()
+            assert getattr(m_msc, attr).n == 1
+
+            m_nx = BDF(debug=False, mode='nx')
+            getattr(m_nx, add_method)(10, 1, nids)
+            with self.assertRaises(RuntimeError):
+                getattr(m_nx, attr).parse_cards()
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

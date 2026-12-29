@@ -3388,6 +3388,78 @@ class TestVectorAero(unittest.TestCase):
         aepress.write(size=16)
         save_load_deck(model)
 
+    def test_aefact_single_write(self):
+        """verifies AEFACT is written exactly once (not dropped or doubled) across SOL 144/145/146"""
+        for sol in (144, 145, 146):
+            model = BDF(debug=False)
+            model.sol = sol
+            model.add_aefact(101, [0.0, 0.5, 1.0])
+            model.add_caero1(1000, 1000, 1, [0., 0., 0.], 1.0, [0., 1., 0.], 1.0,
+                             lspan=101, nchord=2)
+            model.add_paero1(1000)
+            if sol == 144:
+                model.add_aeros(1.0, 2.0, 2.0)
+            elif sol == 145:
+                model.add_aero(100.0, 1.0, 1.225)
+                model.add_flfact(1, [1.0])
+                model.add_flfact(2, [0.5])
+                model.add_flfact(3, [100.0])
+                model.add_flutter(10, 'PK', 1, 2, 3)
+            elif sol == 146:
+                model.add_aero(100.0, 1.0, 1.225)
+                model.add_gust(10, 20, 1.0, x0=0.0, V=100.0)
+            model.setup()
+
+            bdf_file = StringIO()
+            model.write_bdf(bdf_file, close=False)
+            written = bdf_file.getvalue()
+            aefact_lines = [line for line in written.splitlines() if line.startswith('AEFACT')]
+            self.assertEqual(len(aefact_lines), 1, f'SOL {sol}:\n{written}')
+            if sol in (145, 146):
+                aero_lines = [line for line in written.splitlines() if line.startswith('AERO ')]
+                self.assertEqual(len(aero_lines), 1, f'SOL {sol}:\n{written}')
+            save_load_deck(model, run_renumber=False)
+
+    def test_spline5(self):
+        """checks SPLINE5 read/write, slicing, and append"""
+        model = BDF(debug=False)
+        model.add_caero1(1000, 1000, 1, [0., 0., 0.], 1.0, [0., 1., 0.], 1.0,
+                         nspan=2, nchord=2)
+        model.add_paero1(1000)
+        model.add_aelist(200, [1000, 1001, 1002, 1003])
+        model.add_set1(300, [1, 2, 3, 4])
+        for nid, xyz in enumerate([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]], 1):
+            model.add_grid(nid, xyz)
+
+        # via add_card (with rcore and 5-char usage='FORCE')
+        card1 = [
+            'SPLINE5', 501, 1000, 200, None, 300, 0.1, 1.5, 0,
+            10.0, 20.0, None, 'FORCE', 'RIS', None, 'WF0', 0.25,
+        ]
+        model.add_card(card1, 'SPLINE5', is_list=True)
+        model.setup()
+
+        # append a second SPLINE5 via add_spline5 (tests _save append branch and default rcore=None)
+        model.add_spline5(502, 1000, 200, 300, 5.0, 6.0, dz=0.0, dtor=1.0, cid=0)
+        model.setup()
+
+        sp5 = model.spline5
+        self.assertEqual(sp5.n, 2)
+        self.assertTrue(np.array_equal(sp5.spline_id, [501, 502]))
+        self.assertEqual(list(sp5.usage), ['FORCE', 'BOTH'])
+        self.assertEqual(list(sp5.method), ['RIS', 'BEAM'])
+        self.assertEqual(list(sp5.ftype), ['WF0', 'WF2'])
+        self.assertAlmostEqual(sp5.rcore[0], 0.25)
+        self.assertTrue(np.isnan(sp5.rcore[1]))
+        self.assertTrue(np.allclose(sp5.thx, [10.0, 5.0]))
+        self.assertTrue(np.allclose(sp5.thy, [20.0, 6.0]))
+
+        sp5_one = sp5.slice_card_by_id(501)
+        self.assertEqual(sp5_one.n, 1)
+        self.assertAlmostEqual(sp5_one.rcore[0], 0.25)
+
+        save_load_deck(model, run_renumber=False)
+
 
 def build_structure_from_caero(model: BDF,
                                caero_bdf_filename: str,

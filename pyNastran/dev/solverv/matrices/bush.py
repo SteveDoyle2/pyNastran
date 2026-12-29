@@ -5,6 +5,7 @@ from itertools import count
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import dok_matrix #, csc_matrix, lil_matrix, issparse
+from pyNastran.utils import set_log_level
 if TYPE_CHECKING:
     from pyNastran.bdfv.bdf import BDF
 
@@ -57,7 +58,7 @@ def assemble_cbush_matrices(
 
     """
     log = model.log
-    log.level = 'debug'
+    set_log_level(log, 'DEBUG')
 
     ndof = Kgg.shape[0]
     extra_mass = extra_mass if include_mass else None

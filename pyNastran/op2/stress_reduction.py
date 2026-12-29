@@ -153,33 +153,46 @@ def von_mises_3d(oxx: npt.NDArray,
     return vm
 
 
+def octahedral_shear_3d(oxx: npt.NDArray,
+                        oyy: npt.NDArray,
+                        ozz: npt.NDArray,
+                        txy: npt.NDArray,
+                        tyz: npt.NDArray,
+                        txz: npt.NDArray,
+                        is_stress: bool) -> npt.NDArray:
+    """
+    verified for octahedral shear stress/strain against NX Nastran 2412
+    """
+    if is_stress:
+        # tau_oct = 1/3 * sqrt((oxx - oyy)**2 + (oyy - ozz)**2 + (oxx - ozz)**2 +
+        #                      6 * (txy**2 + tyz**2 + txz**2))
+        s6 = 6. ** 0.5
+        with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+            oct_shear = _hypot(oxx - oyy, oyy - ozz, oxx - ozz,
+                               s6 * txy, s6 * tyz, s6 * txz) / 3.
+    else:
+        # eps_oct = 1/3 * sqrt((exx - eyy)**2 + (eyy - ezz)**2 + (exx - ezz)**2 +
+        #                      3/2 * (gxy**2 + gyz**2 + gzx**2))
+        s15 = 1.5 ** 0.5
+        with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+            oct_shear = _hypot(oxx - oyy, oyy - ozz, oxx - ozz,
+                               s15 * txy, s15 * tyz, s15 * txz) / 3.
+    return oct_shear
+
+
 def ovm_shear_3d(oxx: npt.NDArray, oyy: npt.NDArray, ozz: npt.NDArray,
                  txy: npt.NDArray, tyz: npt.NDArray, txz: npt.NDArray,
                  o1: npt.NDArray, o3: npt.NDArray,
                  is_von_mises: bool,
                  is_stress: bool):
     """
-    not verified for max shear stress/strain
-    octehedral stress/strain not supported
+    verified for von mises and octahedral shear stress/strain against NX Nastran 2412
     """
-    if is_stress:
-        if is_von_mises:
-            # von mises
-            # ovm_shear = np.sqrt((oxx - oyy)**2 + (oyy - ozz)**2 + (oxx - ozz)**2 +
-            #                     3. * (txy**2 + tyz**2 + txz ** 2))
-            # octehedral = 1/3 * np.sqrt((oxx - oyy)**2 + (oyy - ozz)**2 + (oxx - ozz)**2 +
-            #                     6. * (txy**2 + tyz**2 + txz ** 2))
-            # ovm_shear = 3 * octehedral / 2 ** 0.5
-            ovm_shear = von_mises_3d(oxx, oyy, ozz, txy, tyz, txz, is_stress)
-        else:
-            # max shear
-            ovm_shear = (o1 - o3) / 2.
+    if is_von_mises:
+        ovm_shear = von_mises_3d(oxx, oyy, ozz, txy, tyz, txz, is_stress)
     else:
-        if is_von_mises:
-            ovm_shear = von_mises_3d(oxx, oyy, ozz, txy, tyz, txz, is_stress)
-        else:
-            # max shear
-            ovm_shear = (o1 - o3) / 2.
+        # Nastran outputs octahedral shear for solid STRESS(SHEAR) / STRAIN(SHEAR)
+        ovm_shear = octahedral_shear_3d(oxx, oyy, ozz, txy, tyz, txz, is_stress)
     return ovm_shear
 
 def max_shear_3d(omax: np.ndarray, omin: np.ndarray,
@@ -196,7 +209,7 @@ def principal_components_3d(ntimes: int, nelements_nnodes: int,
                             txy: np.ndarray, tyz: np.ndarray, txz: np.ndarray,
                             is_stress: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    is this validated for stress and strain?
+    verified for principal stress and strain against NX Nastran 2412
 
     # seems we should use no negative signs on the cross terms
     https://www.engapplets.vt.edu/Mohr/java/nsfapplets/MohrCircles2-3D/Theory/theory.htm

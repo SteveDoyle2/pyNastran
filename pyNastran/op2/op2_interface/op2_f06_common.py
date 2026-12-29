@@ -202,6 +202,9 @@ class OP2_F06_Common:
         #: but we need this for the FOL frequencies for the MONPNT1 and MONPNT3
         self._frequencies = None
 
+        #: transient output times from TOL / TOLD tables
+        self._times = None
+
         #: LAMA
         self.eigenvalues = {}  # LAMA, CLAMA, BLAMA, LAMAS
         self.eigenvalues_fluid = {}  # LAMAF

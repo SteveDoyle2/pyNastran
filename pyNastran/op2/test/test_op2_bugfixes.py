@@ -2134,15 +2134,30 @@ class TestOp2PElementCardSkip(unittest.TestCase):
 
 
 class TestOp2StdispAndMonitor(unittest.TestCase):
-    """Tests for STDISP, AEMONPT, and MONITOR table reading in op2_reader.py."""
+    """Tests for STDISP, AEDISP, TOLD, TOL, AEMONPT, and MONITOR table reading in op2_reader.py."""
 
     def test_aero_loads_op2(self):
-        """OP2 reads aero/loads.op2 containing STDISP, AEMONPT, and MONITOR tables."""
+        """OP2 reads aero/loads.op2 containing STDISP, AEDISP, TOLD, TOL, AEMONPT, and MONITOR tables."""
+        import contextlib
+        from cpylog import SimpleLogger
+
+        warnings_list = []
+        log = SimpleLogger(level='warning', log_func=lambda typ, msg: warnings_list.append((typ, msg)))
         op2_filename = MODEL_PATH / 'aero' / 'loads.op2'
-        model = read_op2(op2_filename, debug=False)
+        buf = StringIO()
+        with contextlib.redirect_stdout(buf):
+            model = read_op2(op2_filename, log=log, debug=False)
+        assert buf.getvalue() == '', f'Unexpected stdout: {buf.getvalue()[:200]!r}'
+        assert warnings_list == [], f'Unexpected warnings: {warnings_list}'
         assert len(model.monitor_data) == 5
         assert 'SDT' in model.matrices
         assert 'ADSPT' in model.matrices
+        assert model._times is not None
+        assert len(model._times) == 151
+        assert np.isclose(model._times[0], 0.0)
+        assert np.isclose(model._times[-1], 1.5, atol=1e-5)
+
+
 class TestGridPointForcesKaaxWhitelist(unittest.TestCase):
     """Tests for KAAX DMIG element name support in GridPointForces."""
 

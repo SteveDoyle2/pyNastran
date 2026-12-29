@@ -6,6 +6,8 @@ defines:
  - object_methods(obj, mode='public', keys_to_skip=None)
 """
 # -*- coding: utf-8 -*-
+from contextlib import contextmanager
+from collections.abc import Iterator
 from types import MethodType, FunctionType
 import os
 import io
@@ -399,3 +401,28 @@ def deprecated(old_name: str, new_name: str, deprecated_version: str,
         raise NotImplementedError(msg)
     #elif user_name not in ['travis']:
     warnings.warn(msg, DeprecationWarning)
+
+
+def set_log_level(log: Any, level: str | int) -> None:
+    """
+    Sets a logger's level; compatible with ``logging.Logger``,
+    ``cpylog`` 1.6 (``.level`` only), and ``cpylog`` 1.7+ (``setLevel``).
+    """
+    if hasattr(log, 'setLevel'):
+        log.setLevel(level.upper() if isinstance(level, str) else level)
+    else:
+        log.level = level.lower() if isinstance(level, str) else level
+
+
+@contextmanager
+def temporary_log_level(log: Any, level: str | int) -> Iterator[None]:
+    """
+    Temporarily set a logger's level; compatible with ``logging.Logger``,
+    ``cpylog`` 1.6 (``.level`` only), and ``cpylog`` 1.7+ (``setLevel``).
+    """
+    backup_level = log.level
+    set_log_level(log, level)
+    try:
+        yield
+    finally:
+        set_log_level(log, backup_level)

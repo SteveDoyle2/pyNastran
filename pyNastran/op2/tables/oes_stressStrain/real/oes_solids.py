@@ -164,10 +164,6 @@ class RealSolidArray(OES_Object):
             oxx, oyy, ozz, txy, tyz, txz,
             self.is_stress)
 
-        if self.is_strain:
-            import warnings
-            warnings.warn('verify solid principal stress/strains; solid von-mises stress/strain')
-
         ovm_sheari = ovm_shear_3d(oxx, oyy, ozz, txy, tyz, txz, omax, omin,
                                   self.is_von_mises, self.is_stress)
         ovm_sheari2 = ovm_sheari.reshape(ntimes, nelements_nnodes)
@@ -992,9 +988,10 @@ class RealSolidArray(OES_Object):
                 # assert domax >= domid >= domin, 'o1 >= o2 >= o3; eid=%s o1=%e o2=%e o3=%e' % (deid, domax, domid, domin)
                 [oxxi, oyyi, ozzi, txyi, tyzi, txzi, omaxi, omidi, omini, pii, ovmi] = write_floats_13e(
                     [doxx, doyy, dozz, dtxy, dtyz, dtxz, domax, domid, domin, dp, dovm])
-                i0 = 0
-                i1 = 1
-                i2 = 2
+                # eigh returns eigenvalues in ascending order: 0=omin (B), 1=omid (C), 2=omax (A)
+                ia = 2
+                ib = 0
+                ic = 1
                 if i % cnnodes == 0:
                     j = np.where(eids3 == deid)[0][0]
                     cid = cids3[j]
@@ -1003,17 +1000,17 @@ class RealSolidArray(OES_Object):
                         '0              %8s  X  %-13s  XY  %-13s   A  %-13s  LX%5.2f%5.2f%5.2f  %-13s   %s\n'
                         '               %8s  Y  %-13s  YZ  %-13s   B  %-13s  LY%5.2f%5.2f%5.2f\n'
                         '               %8s  Z  %-13s  ZX  %-13s   C  %-13s  LZ%5.2f%5.2f%5.2f\n'
-                        % ('CENTER', oxxi, txyi, omaxi, dv[0, i0], dv[0, i2], dv[0, i1], pii, ovmi,
-                                 '', oyyi, tyzi, omini, dv[1, i0], dv[1, i2], dv[1, i1],
-                                 '', ozzi, txzi, omidi, dv[2, i0], dv[2, i2], dv[2, i1]))
+                        % ('CENTER', oxxi, txyi, omaxi, dv[0, ia], dv[0, ib], dv[0, ic], pii, ovmi,
+                                 '', oyyi, tyzi, omini, dv[1, ia], dv[1, ib], dv[1, ic],
+                                 '', ozzi, txzi, omidi, dv[2, ia], dv[2, ib], dv[2, ic]))
                 else:
                     f06_file.write(
                         '0              %8s  X  %-13s  XY  %-13s   A  %-13s  LX%5.2f%5.2f%5.2f  %-13s   %s\n'
                         '               %8s  Y  %-13s  YZ  %-13s   B  %-13s  LY%5.2f%5.2f%5.2f\n'
                         '               %8s  Z  %-13s  ZX  %-13s   C  %-13s  LZ%5.2f%5.2f%5.2f\n'
-                        % (node_id, oxxi, txyi, omaxi, dv[0, i0], dv[0, i2], dv[0, i1], pii, ovmi,
-                                '', oyyi, tyzi, omini, dv[1, i0], dv[1, i2], dv[1, i1],
-                                '', ozzi, txzi, omidi, dv[2, i0], dv[2, i2], dv[2, i1]))
+                        % (node_id, oxxi, txyi, omaxi, dv[0, ia], dv[0, ib], dv[0, ic], pii, ovmi,
+                                '', oyyi, tyzi, omini, dv[1, ia], dv[1, ib], dv[1, ic],
+                                '', ozzi, txzi, omidi, dv[2, ia], dv[2, ib], dv[2, ic]))
                 i += 1
             f06_file.write(page_stamp % page_num)
             page_num += 1
@@ -1243,11 +1240,13 @@ class RealSolidArray(OES_Object):
                 op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
                 op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
+            # eigh returns eigenvalues in ascending order: 0=omin (B), 1=omid (C), 2=omax (A)
+            # Nastran OP2 stores direction cosines in (A, B, C) order: [2, 0, 1]
             col_inputs = [
                 nodes.astype('<i4' if size == 4 else '<i8', copy=False),  # ints are viewed (not cast) as floats
-                oxx[itime, :], txy[itime, :], omax[itime, :], vi[:, 0, 1], vi[:, 0, 2], vi[:, 0, 0], p[itime, :], ovm[itime, :],
-                oyy[itime, :], tyz[itime, :], omin[itime, :], vi[:, 1, 1], vi[:, 1, 2], vi[:, 1, 0],
-                ozz[itime, :], txz[itime, :], omid[itime, :], vi[:, 2, 1], vi[:, 2, 2], vi[:, 2, 0],
+                oxx[itime, :], txy[itime, :], omax[itime, :], vi[:, 0, 2], vi[:, 0, 0], vi[:, 0, 1], p[itime, :], ovm[itime, :],
+                oyy[itime, :], tyz[itime, :], omin[itime, :], vi[:, 1, 2], vi[:, 1, 0], vi[:, 1, 1],
+                ozz[itime, :], txz[itime, :], omid[itime, :], vi[:, 2, 2], vi[:, 2, 0], vi[:, 2, 1],
             ]
 
             # stack each output by columns and fix any dtypes
@@ -1444,21 +1443,19 @@ def calculate_principal_eigenvectors4(ntimes: int, nelements: int,
     >>> (ntimes, nelements*nnodes, 3, 3)
     >>> (2,      10*5,             3, 3)
 
-    TODO: scale by 2 for strain
-
     Parameters
     ----------
     oxx : (ntimes, nnodes) np.ndarray
 
     Returns
     -------
-    eigenvalues : (ntimes*nnodes, 3)
-        the eigenvalues
-    eigenvectors : (ntimes*nnodes, 3, 3)
-        the eigenvectors
+    eigenvalues : (ntimes, nnodes, 3)
+        the eigenvalues in ascending order [min (B), mid (C), max (A)]
+    eigenvectors : (ntimes, nnodes, 3, 3)
+        the eigenvectors (columns correspond to [min (B), mid (C), max (A)])
 
     """
-    a_matrix = np.zeros((ntimes*nelements, 3, 3), dtype=dtype)
+    a_matrix = np.zeros((ntimes*nelements, 3, 3), dtype='float64')
 
     # we're only filling the lower part of the A matrix
     a_matrix[:, 0, 0] = oxx
@@ -1476,9 +1473,8 @@ def calculate_principal_eigenvectors4(ntimes: int, nelements: int,
     # eigenvalues:  ntimes, nnodes, (3)
     # eigenvectors: ntimes, nnodes, (3, 3)
     eigenvalues, eigenvectors = eigh(a_matrix)  # a hermitian matrix is a symmetric-real matrix
-    eigenvalues = eigenvalues.reshape(ntimes, nelements, 3)
-    eigenvectors = eigenvectors.reshape(ntimes, nelements, 3, 3)
-    # eigenvectors[np.where(eigenvectors < 0.1)] = 0.
+    eigenvalues = eigenvalues.reshape(ntimes, nelements, 3).astype(dtype)
+    eigenvectors = eigenvectors.reshape(ntimes, nelements, 3, 3).astype(dtype)
     return eigenvalues, eigenvectors
 
 

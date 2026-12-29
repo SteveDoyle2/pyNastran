@@ -13,7 +13,7 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru, _format_comment
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double_or_blank, doubles_or_blank, components_or_blank,
-    integer_or_string, blank)
+    integers_or_strings, blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     lax_double_or_blank) # force_double_or_blank,
 
@@ -68,10 +68,7 @@ class XPOINT(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug(f'adding card {card}')
 
-        ids = []
-        for i in range(1, len(card)):
-            field = integer_or_string(card, i, 'ID%d' % i)
-            ids.append(field)
+        ids = integers_or_strings(card, 1, len(card), 'ID%d')
         self.cards.append((ids, comment))
         self.n += len(ids)
         return self.n - 1
@@ -919,10 +916,7 @@ class POINT(VectorizedBaseCard):
         nid = integer(card, 1, 'nid')
         cp = integer_or_blank(card, 2, 'cp', default=0)
 
-        xyz = np.array([
-            double_or_blank(card, 3, 'x1', default=0.),
-            double_or_blank(card, 4, 'x2', default=0.),
-            double_or_blank(card, 5, 'x3', default=0.)], dtype='float64')
+        xyz = doubles_or_blank(card, 3, 6, ('x1', 'x2', 'x3'), default=0.0)
 
         assert len(card) <= 9, f'len(POINT card) = {len(card):d}\ncard={card}'
         self.cards.append((nid, xyz, cp, comment))

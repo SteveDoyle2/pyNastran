@@ -34,7 +34,8 @@ from pyNastran.bdf.field_writer_8 import set_blank_if_default, print_card_8, pri
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard  # runtime: MONDSP1.add_card builds one
 from pyNastran.bdf.bdf_interface.assign_type import (
-    fields, integer, integer_or_blank, double, double_or_blank, string,
+    fields, integer, integer_or_blank, integers_or_blank,
+    double, doubles, double_or_blank, doubles_or_blank, string,
     string_or_blank, integer_or_string, integer_string_or_blank,
     interpret_value, parse_components, components_or_blank, blank)
 from pyNastran.bdf.bdf_interface.internal_get import (
@@ -417,11 +418,8 @@ class AEFACT(BaseCard):
 
         """
         sid = integer(card, 1, 'sid')
-        fractions = []
-        for i in range(2, len(card)):
-            fraction = double(card, i, 'factor_%d' % (i - 1))
-            fractions.append(fraction)
         assert len(card) > 2, 'len(AEFACT card) = %i\n%s' % (len(card), card)
+        fractions = doubles(card, 2, len(card), 'factor_%d')
         return AEFACT(sid, fractions, comment=comment)
 
     #def cross_reference(self, model: BDF) -> None:
@@ -1796,24 +1794,14 @@ class CAERO1(BaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', 0)
-        nspan = integer_or_blank(card, 4, 'nspan', 0)
-        nchord = integer_or_blank(card, 5, 'nchord', 0)
-        lspan = integer_or_blank(card, 6, 'lspan', 0)
-        lchord = integer_or_blank(card, 7, 'lchord', 0)
+        cp, nspan, nchord, lspan, lchord = integers_or_blank(
+            card, 3, 8, ('cp', 'nspan', 'nchord', 'lspan', 'lchord'), default=0)
         igroup = integer(card, 8, 'igid')
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', 0.0),
-            double_or_blank(card, 10, 'y1', 0.0),
-            double_or_blank(card, 11, 'z1', 0.0)])
-        x12 = double_or_blank(card, 12, 'x12', 0.)
-
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', 0.0),
-            double_or_blank(card, 14, 'y4', 0.0),
-            double_or_blank(card, 15, 'z4', 0.0)])
-        x43 = double_or_blank(card, 16, 'x43', 0.)
+        x1, y1, z1, x12, x4, y4, z4, x43 = doubles_or_blank(
+            card, 9, 17, ('x1', 'y1', 'z1', 'x12', 'x4', 'y4', 'z4', 'x43'), default=0.0)
+        p1 = np.array([x1, y1, z1])
+        p4 = np.array([x4, y4, z4])
 
         assert len(card) <= 17, f'len(CAERO1 card) = {len(card):d}\ncard={card}'
         return CAERO1(eid, pid, igroup, p1, x12, p4, x43,
@@ -2969,19 +2957,13 @@ class CAERO2(BaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
-        nsb = integer_or_blank(card, 4, 'nsb', default=0)
-        nint = integer_or_blank(card, 5, 'nint', default=0)
-
-        lsb = integer_or_blank(card, 6, 'nsb=%s lsb' % nsb, default=0)
-        lint = integer_or_blank(card, 7, 'nint=%s lint' % nint, default=0)
+        cp, nsb, nint, lsb, lint = integers_or_blank(
+            card, 3, 8, ('cp', 'nsb', 'nint', 'lsb', 'lint'), default=0)
         igroup = integer(card, 8, 'igroup')
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
+        x1, y1, z1, x12 = doubles_or_blank(
+            card, 9, 13, ('x1', 'y1', 'z1', 'x12'), default=0.0)
+        p1 = np.array([x1, y1, z1])
         assert len(card) <= 13, f'len(CAERO2 card) = {len(card):d}\ncard={card}'
         return CAERO2(eid, pid, igroup, p1, x12,
                       cp=cp, nsb=nsb, nint=nint, lsb=lsb, lint=lint,
@@ -3499,16 +3481,10 @@ class CAERO3(BaseCard):
         list_w = integer(card, 4, 'list_w')
         list_c1 = integer_or_blank(card, 5, 'list_c1')
         list_c2 = integer_or_blank(card, 6, 'list_c2')
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', 0.0),
-            double_or_blank(card, 10, 'y1', 0.0),
-            double_or_blank(card, 11, 'z1', 0.0)])
+        p1 = np.array(doubles_or_blank(card, 9, 12, ('x1', 'y1', 'z1'), default=0.0))
         x12 = double(card, 12, 'x12')
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', 0.0),
-            double_or_blank(card, 14, 'y4', 0.0),
-            double_or_blank(card, 15, 'z4', 0.0)])
-        x43 = double_or_blank(card, 16, 'x43', 0.0)
+        x4, y4, z4, x43 = doubles_or_blank(card, 13, 17, ('x4', 'y4', 'z4', 'x43'), default=0.0)
+        p4 = np.array([x4, y4, z4])
         assert len(card) <= 17, f'len(CAERO3 card) = {len(card):d}\ncard={card}'
         return CAERO3(eid, pid, list_w, p1, x12, p4, x43,
                       cp=cp, list_c1=list_c1, list_c2=list_c2, comment=comment)
@@ -3865,21 +3841,13 @@ class CAERO4(BaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', default=0)
-        nspan = integer_or_blank(card, 4, 'nspan', default=0)
-        lspan = integer_or_blank(card, 5, 'lspan', default=0)
+        cp, nspan, lspan = integers_or_blank(
+            card, 3, 6, ('cp', 'nspan', 'lspan'), default=0)
 
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', default=0.0),
-            double_or_blank(card, 10, 'y1', default=0.0),
-            double_or_blank(card, 11, 'z1', default=0.0)])
-        x12 = double_or_blank(card, 12, 'x12', default=0.)
-
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', default=0.0),
-            double_or_blank(card, 14, 'y4', default=0.0),
-            double_or_blank(card, 15, 'z4', default=0.0)])
-        x43 = double_or_blank(card, 16, 'x43', default=0.)
+        x1, y1, z1, x12, x4, y4, z4, x43 = doubles_or_blank(
+            card, 9, 17, ('x1', 'y1', 'z1', 'x12', 'x4', 'y4', 'z4', 'x43'), default=0.0)
+        p1 = np.array([x1, y1, z1])
+        p4 = np.array([x4, y4, z4])
         assert len(card) <= 17, f'len(CAERO4 card) = {len(card):d}\ncard={card}'
         return CAERO4(eid, pid, p1, x12, p4, x43,
                       cp=cp, nspan=nspan, lspan=lspan, comment=comment)
@@ -4215,22 +4183,14 @@ class CAERO5(BaseCard):
         """
         eid = integer(card, 1, 'eid')
         pid = integer(card, 2, 'pid')
-        cp = integer_or_blank(card, 3, 'cp', 0)
-        nspan = integer_or_blank(card, 4, 'nspan', 0)
-        lspan = integer_or_blank(card, 5, 'lspan', 0)
-        ntheory = integer_or_blank(card, 6, 'ntheory', 0)
+        cp, nspan, lspan, ntheory = integers_or_blank(
+            card, 3, 7, ('cp', 'nspan', 'lspan', 'ntheory'), default=0)
         nthick = integer_or_blank(card, 7, 'nthick')
         # 8 - blank
-        p1 = np.array([
-            double_or_blank(card, 9, 'x1', 0.0),
-            double_or_blank(card, 10, 'y1', 0.0),
-            double_or_blank(card, 11, 'z1', 0.0)])
+        p1 = np.array(doubles_or_blank(card, 9, 12, ('x1', 'y1', 'z1'), default=0.0))
         x12 = double(card, 12, 'x12')
-        p4 = np.array([
-            double_or_blank(card, 13, 'x4', 0.0),
-            double_or_blank(card, 14, 'y4', 0.0),
-            double_or_blank(card, 15, 'z4', 0.0)])
-        x43 = double_or_blank(card, 16, 'x43', 0.0)
+        x4, y4, z4, x43 = doubles_or_blank(card, 13, 17, ('x4', 'y4', 'z4', 'x43'), default=0.0)
+        p4 = np.array([x4, y4, z4])
         assert len(card) <= 17, f'len(CAERO3 card) = {len(card):d}\ncard={card}'
         return CAERO5(eid, pid, p1, x12, p4, x43,
                       cp=cp, nspan=nspan, lspan=lspan, ntheory=ntheory, nthick=nthick,
@@ -4525,11 +4485,7 @@ class MONPNT1(BaseCard):
         axes = parse_components(card, 9, 'axes')
         comp = string(card, 10, 'comp')
         cp = integer_or_blank(card, 11, 'cp', 0)
-        xyz = [
-            double_or_blank(card, 12, 'x', default=0.0),
-            double_or_blank(card, 13, 'y', default=0.0),
-            double_or_blank(card, 14, 'z', default=0.0),
-        ]
+        xyz = doubles_or_blank(card, 12, 15, ('x', 'y', 'z'), default=0.0)
         cd = integer_or_blank(card, 15, 'cd', cp)
         return MONPNT1(name, label, axes, comp, xyz, cp=cp, cd=cd, comment=comment)
 
@@ -4863,11 +4819,7 @@ class MONPNT3(BaseCard):
         # else:
         #     elem_set = string_or_blank(card, 11, 'elem_set/group', default='')
         cp = integer_or_blank(card, 12, 'cp', default=0)
-        xyz = [
-            double_or_blank(card, 13, 'x', default=0.0),
-            double_or_blank(card, 14, 'y', default=0.0),
-            double_or_blank(card, 15, 'z', default=0.0),
-        ]
+        xyz = doubles_or_blank(card, 13, 16, ('x', 'y', 'z'), default=0.0)
         xflag = string_or_blank(card, 16, 'xflag', default='')
         cd = integer_or_blank(card, 17, 'cd', default=cp)
         return MONPNT3(name, label, axes, xyz,
@@ -5100,11 +5052,7 @@ class MONDSP1(BaseCard):
         #comp = str(integer(card, 10, 'comp'))
         comp = str(integer_or_string(card, 10, 'comp'))
         cp = integer_or_blank(card, 11, 'cp', default=0)
-        xyz = [
-            double_or_blank(card, 12, 'x', default=0.0),
-            double_or_blank(card, 13, 'y', default=0.0),
-            double_or_blank(card, 14, 'z', default=0.0),
-        ]
+        xyz = doubles_or_blank(card, 12, 15, ('x', 'y', 'z'), default=0.0)
         cd = integer_or_blank(card, 15, 'cd', default=cp)
         ind_dof = components_or_blank(card, 16, 'ind_dof', default='123')
         return MONDSP1(name, label, axes, comp, xyz, cp=cp, cd=cd, ind_dof=ind_dof, comment=comment)

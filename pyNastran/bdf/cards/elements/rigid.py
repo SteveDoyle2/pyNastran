@@ -24,7 +24,7 @@ from pyNastran.bdf.field_writer_8 import set_blank_if_default, print_card_8
 from pyNastran.bdf.cards.base_card import Element, write_card
 from pyNastran.bdf.bdf_interface.internal_get import node_id
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_double, integer_double_or_blank, integer_or_blank,
+    integer, integers, integer_or_double, integer_double_or_blank, integer_or_blank,
     double_or_blank, integer_double_or_string, parse_components, components_or_blank,
     blank, string)
 from pyNastran.bdf.field_writer_16 import print_card_16
@@ -1042,11 +1042,7 @@ class RBE2(RigidElementBase):
             n = 0
             alpha = 0.0
 
-        j = 4
-        Gmi = []
-        for i in range(len(card) - 4 - n):
-            gmi = integer(card, j + i, 'Gm%i' % (i + 1))
-            Gmi.append(gmi)
+        Gmi = integers(card, 4, len(card) - n, 'Gm%i')
         return RBE2(eid, gn, cm, Gmi, alpha=alpha, tref=tref, comment=comment, sort=True)
 
     @classmethod

@@ -53,7 +53,7 @@ class TestBdfUtils(unittest.TestCase):
           - ``get_femap_property_comments_dict``
           - ``get_femap_material_comments_dict``
         """
-        model = BDF(log=False)
+        model = BDF(debug=False)
         model.add_pshell(2, 1, 0.1, comment='Femap Property: fake property')
         model.add_mat1(1, 3.0e7, None, 0.3, comment= 'Femap Material: fake material')
         model.add_mat1(2, 3.0e7, None, 0.3, comment= 'other comment')

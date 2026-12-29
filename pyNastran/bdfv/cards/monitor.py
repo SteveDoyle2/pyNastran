@@ -10,7 +10,7 @@ from pyNastran.utils.numpy_utils import integer_types # , cast_ints
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, # integer_or_string,
-    double_or_blank,
+    doubles_or_blank,
     string, string_or_blank, parse_components,
     components_or_blank,
 )
@@ -122,11 +122,7 @@ class MONPNT1(VectorizedBaseCard):
         axes = parse_components(card, 9, 'axes')
         comp = string(card, 10, 'comp')
         cp = integer_or_blank(card, 11, 'cp', default=0)
-        xyz = [
-            double_or_blank(card, 12, 'x', default=0.0),
-            double_or_blank(card, 13, 'y', default=0.0),
-            double_or_blank(card, 14, 'z', default=0.0),
-        ]
+        xyz = doubles_or_blank(card, 12, 15, ('x', 'y', 'z'), default=0.0)
         cd = integer_or_blank(card, 15, 'cd', default=cp)
         self.cards.append((name, label, axes, comp, cp, xyz, cd, comment))
         self.n += 1
@@ -421,11 +417,7 @@ class MONPNT3(VectorizedBaseCard):
         grid_set = integer(card, 10, 'grid_set')
         elem_set = integer_or_blank(card, 11, 'elem_set', default=0)
         cp = integer_or_blank(card, 12, 'cp', default=0)
-        xyz = [
-            double_or_blank(card, 13, 'x', default=0.0),
-            double_or_blank(card, 14, 'y', default=0.0),
-            double_or_blank(card, 15, 'z', default=0.0),
-        ]
+        xyz = doubles_or_blank(card, 13, 16, ('x', 'y', 'z'), default=0.0)
         xflag = string_or_blank(card, 16, 'xflag', default='')
         cd = integer_or_blank(card, 17, 'cd', default=cp)
         #return MONPNT3(name, label, axes, grid_set, elem_set, xyz,
@@ -619,11 +611,7 @@ class MONDSP1(VectorizedBaseCard):
         # grid points over which the monitor point is defined.
         component = string(card, 10, 'AECOMP/AECOMPL component')
         cp = integer_or_blank(card, 11, 'cp', default=0)
-        xyz = [
-            double_or_blank(card, 12, 'x', default=0.0),
-            double_or_blank(card, 13, 'y', default=0.0),
-            double_or_blank(card, 14, 'z', default=0.0),
-        ]
+        xyz = doubles_or_blank(card, 12, 15, ('x', 'y', 'z'), default=0.0)
         cd = integer_or_blank(card, 15, 'cd', default=cp)
         ind_dof = components_or_blank(card, 16, 'ind_dof', default='123')
         #return MONDSP1(name, label, axes, comp, xyz, cp=cp,

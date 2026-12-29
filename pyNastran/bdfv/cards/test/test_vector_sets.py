@@ -134,39 +134,49 @@ class TestVectorSets(unittest.TestCase):
         #set1b.write_card()
         str(set1.write())
 
-    def _test_set2_01(self):
+    def test_set2_01(self):
         """checks the SET2 card"""
-        bdf = BDF(debug=False)
+        model = BDF(debug=False)
         lines = ['SET2,     110,      10,   -0.1,    1.1,   -0.1,     1.1']
-        card = bdf._process_card(lines)
-        card = BDFCard(card)
+        model.add_card(lines, 'SET2', is_list=False)
+        model.add_set2(111, 10, 0.0, 0.75, 0.0, 0.667, zmax=3.51, zmin=-1.0, comment='set2')
+        model.setup()
 
-        size = 8
-        card = SET2.add_card(card, ifile=0)
-        card.write_card(size, 'dummy')
-        card.raw_fields()
+        set2 = model.set2
+        self.assertEqual(set2.n, 2)
+        self.assertTrue(np.array_equal(set2.set_id, [110, 111]))
+        self.assertTrue(np.array_equal(set2.macro_id, [10, 10]))
+        self.assertTrue(np.allclose(set2.sp1, [-0.1, 0.0]))
+        self.assertTrue(np.allclose(set2.sp2, [1.1, 0.75]))
+        self.assertTrue(np.allclose(set2.ch1, [-0.1, 0.0]))
+        self.assertTrue(np.allclose(set2.ch2, [1.1, 0.667]))
+        self.assertTrue(np.allclose(set2.zmax, [0.0, 3.51]))
+        self.assertTrue(np.allclose(set2.zmin, [0.0, -1.0]))
 
-        card2 = SET2(110, 10, -0.1, 1.1, -0.1, 1.1, comment='')
-        card2.write_card(size, 'dummy')
-        card2.raw_fields()
+        # test append branch of _save
+        model.add_set2(112, 10, 0.1, 0.9, 0.2, 0.8)
+        model.setup()
+        self.assertEqual(set2.n, 3)
 
-        card3 = bdf.add_set2(110, 10, -0.1, 1.1, -0.1, 1.1)
-        card3.write_card(size, 'dummy')
-        card3.raw_fields()
+        set2_111 = set2.slice_card_by_id(111)
+        self.assertEqual(set2_111.n, 1)
+        self.assertAlmostEqual(set2_111.zmax[0], 3.51)
 
-    def _test_set2_02(self):
-        """checks the SET2 card"""
-        bdf = BDF(debug=False)
+        set2.write(size=8)
+        set2.write(size=16)
+        save_load_deck(model, run_renumber=False)
 
-        set2 = bdf.add_set2(110, 10, -0.1, 1.1, -0.1, 1.1)
-        caero = bdf.add_caero4(10, 10, [.0, .0, .0], 1., [.0, 1., .0], 1.)
-        spline2 = bdf.add_spline2(10, 10, 10, 11, 110)
-        bdf.pop_parse_errors()
-
-        spline2.cross_reference(bdf)
-
-        self.assertEqual(spline2.setg_ref, set2)
-        self.assertEqual(set2.macro_ref, caero)
+    def test_set2_02(self):
+        """checks SET2 with CAERO4 and SPLINE2"""
+        model = BDF(debug=False)
+        model.add_set2(110, 10, -0.1, 1.1, -0.1, 1.1)
+        model.add_paero4(10, docs=[0.0], caocs=[0.0], gapocs=[0.0])
+        model.add_caero4(10, 10, [.0, .0, .0], 1., [.0, 1., .0], 1., nspan=2)
+        model.add_spline2(10, 10, 10, 11, 110)
+        model.setup(run_geom_check=True)
+        self.assertEqual(model.set2.n, 1)
+        self.assertEqual(model.set2.macro_id[0], 10)
+        save_load_deck(model, run_renumber=False)
 
     def test_set3_01(self):
         """checks the SET3 card"""

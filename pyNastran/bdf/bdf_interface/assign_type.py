@@ -556,7 +556,7 @@ def _raise_type_error() -> int:
 
 
 def integers(card: BDFCard, ifield_start: int, ifield_end: int,
-             fieldname: str,
+             fieldname: str | tuple[str, ...],
              istart_name: int=1) -> list[int]:
     """
     Casts consecutive fields ``card[ifield_start:ifield_end]`` to a list of integers.
@@ -569,8 +569,9 @@ def integers(card: BDFCard, ifield_start: int, ifield_end: int,
         starting field index (inclusive)
     ifield_end : int
         ending field index (exclusive)
-    fieldname : str; default='nid%d'
-        field name or '%d' format string used on failure (e.g., 'nid%d' -> 'nid1', 'nid2', ...)
+    fieldname : str | tuple[str, ...]
+        field name, '%d' format string (e.g., 'nid%d' -> 'nid1', 'nid2', ...), or
+        a sequence of explicit field names used on failure
     istart_name : int; default=1
         starting counter value for '%d' formatting on failure
 
@@ -584,11 +585,17 @@ def integers(card: BDFCard, ifield_start: int, ifield_end: int,
             ]
         except (ValueError, TypeError):
             pass
-    has_fmt = '%' in fieldname
+    is_str = isinstance(fieldname, str)
+    has_fmt = is_str and '%' in fieldname
     out_vals: list[int] = []
     errors: list[str] = []
     for i in range(ifield_start, ifield_end):
-        name = (fieldname % (istart_name + i - ifield_start)) if has_fmt else fieldname
+        if not is_str:
+            name = fieldname[i - ifield_start]
+        elif has_fmt:
+            name = fieldname % (istart_name + i - ifield_start)
+        else:
+            name = fieldname
         try:
             out_vals.append(integer(card, i, name))
         except SyntaxError as exc:
@@ -599,7 +606,7 @@ def integers(card: BDFCard, ifield_start: int, ifield_end: int,
 
 
 def integers_or_blank(card: BDFCard, ifield_start: int, ifield_end: int,
-                      fieldname: str,
+                      fieldname: str | tuple[str, ...],
                       default: Optional[int]=None,
                       istart_name: int=1) -> list[Optional[int]]:
     """
@@ -613,8 +620,9 @@ def integers_or_blank(card: BDFCard, ifield_start: int, ifield_end: int,
         starting field index (inclusive)
     ifield_end : int
         ending field index (exclusive)
-    fieldname : str; default='nid%d'
-        field name or '%d' format string used on failure (e.g., 'nid%d' -> 'nid1', 'nid2', ...)
+    fieldname : str | tuple[str, ...]
+        field name, '%d' format string (e.g., 'nid%d' -> 'nid1', 'nid2', ...), or
+        a sequence of explicit field names used on failure
     default : int | None; default=None
         default value for blank fields
     istart_name : int; default=1
@@ -637,11 +645,17 @@ def integers_or_blank(card: BDFCard, ifield_start: int, ifield_end: int,
             return out
         except (ValueError, TypeError):
             pass
-    has_fmt = '%' in fieldname
+    is_str = isinstance(fieldname, str)
+    has_fmt = is_str and '%' in fieldname
     out_vals: list[Optional[int]] = []
     errors: list[str] = []
     for i in range(ifield_start, ifield_end):
-        name = (fieldname % (istart_name + i - ifield_start)) if has_fmt else fieldname
+        if not is_str:
+            name = fieldname[i - ifield_start]
+        elif has_fmt:
+            name = fieldname % (istart_name + i - ifield_start)
+        else:
+            name = fieldname
         try:
             out_vals.append(integer_or_blank(card, i, name, default=default))
         except SyntaxError as exc:
@@ -748,6 +762,56 @@ def double(card: BDFCard, ifield: int, fieldname: str,
     if isinstance(svalue, float_types):
         return svalue
     _double_error(card, ifield, fieldname, svalue, end)
+
+
+def doubles(card: BDFCard, ifield_start: int, ifield_end: int,
+            fieldname: str | tuple[str, ...],
+            istart_name: int=1) -> list[float]:
+    """
+    Casts consecutive fields ``card[ifield_start:ifield_end]`` to a list of floats.
+
+    Parameters
+    ----------
+    card : BDFCard
+        BDF card as a list
+    ifield_start : int
+        starting field index (inclusive)
+    ifield_end : int
+        ending field index (exclusive)
+    fieldname : str | tuple[str, ...]
+        field name, '%d' format string (e.g., 'f%d' -> 'f1', 'f2', ...), or
+        a sequence of explicit field names used on failure
+    istart_name : int; default=1
+        starting counter value for '%d' formatting on failure
+
+    """
+    if type(card) is BDFCard and ifield_end <= card.nfields:
+        fields = card.card
+        try:
+            return [
+                float(s) if (type(s) is str and '.' in s) else _raise_type_error()
+                for s in fields[ifield_start:ifield_end]
+            ]
+        except (ValueError, TypeError):
+            pass
+    is_str = isinstance(fieldname, str)
+    has_fmt = is_str and '%' in fieldname
+    out_vals: list[float] = []
+    errors: list[str] = []
+    for i in range(ifield_start, ifield_end):
+        if not is_str:
+            name = fieldname[i - ifield_start]
+        elif has_fmt:
+            name = fieldname % (istart_name + i - ifield_start)
+        else:
+            name = fieldname
+        try:
+            out_vals.append(double(card, i, name))
+        except SyntaxError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise SyntaxError('\n'.join(errors))
+    return out_vals
 
 
 def double_from_str(svalue: str) -> float:
@@ -1257,6 +1321,60 @@ def integer_or_string(card: BDFCard, ifield: int, fieldname: str) -> int | str:
     dtype = _get_dtype(svalue)
     raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
                       'card=%s' % (fieldname, svalue, ifield, dtype, card))
+
+
+_INT_OR_STR_FAST_KEYWORDS = frozenset(('THRU', 'BY', 'EXCEPT', 'ALL'))
+
+
+def integers_or_strings(card: BDFCard, ifield_start: int, ifield_end: int,
+                        fieldname: str | tuple[str, ...],
+                        istart_name: int=1) -> list[int | str]:
+    """
+    Casts consecutive fields ``card[ifield_start:ifield_end]`` to a list of ints or strings.
+
+    Parameters
+    ----------
+    card : BDFCard
+        BDF card as a list
+    ifield_start : int
+        starting field index (inclusive)
+    ifield_end : int
+        ending field index (exclusive)
+    fieldname : str | tuple[str, ...]
+        field name, '%d' format string (e.g., 'id%d' -> 'id1', 'id2', ...), or
+        a sequence of explicit field names used on failure
+    istart_name : int; default=1
+        starting counter value for '%d' formatting on failure
+
+    """
+    if type(card) is BDFCard and ifield_end <= card.nfields:
+        fields = card.card
+        try:
+            return [
+                (s if s in _INT_OR_STR_FAST_KEYWORDS else int(s))
+                if type(s) is str else _raise_type_error()
+                for s in fields[ifield_start:ifield_end]
+            ]
+        except (ValueError, TypeError):
+            pass
+    is_str = isinstance(fieldname, str)
+    has_fmt = is_str and '%' in fieldname
+    out_vals: list[int | str] = []
+    errors: list[str] = []
+    for i in range(ifield_start, ifield_end):
+        if not is_str:
+            name = fieldname[i - ifield_start]
+        elif has_fmt:
+            name = fieldname % (istart_name + i - ifield_start)
+        else:
+            name = fieldname
+        try:
+            out_vals.append(integer_or_string(card, i, name))
+        except SyntaxError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise SyntaxError('\n'.join(errors))
+    return out_vals
 
 
 def integer_string_or_blank(card: BDFCard, ifield: int, fieldname: str, default=None):

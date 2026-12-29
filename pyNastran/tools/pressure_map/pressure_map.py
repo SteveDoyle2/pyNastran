@@ -370,7 +370,7 @@ except ImportError:
     IS_MATPLOTLIB = False
 
 from cpylog import SimpleLogger
-from pyNastran.utils import PathLike
+from pyNastran.utils import PathLike, temporary_log_level
 from pyNastran.bdf.bdf import BDF, PLOAD2, FORCE, read_bdf
 from pyNastran.bdf.write_path import write_include
 from pyNastran.bdf.mesh_utils.bdf_equivalence import _get_tree
@@ -1147,10 +1147,8 @@ def _write_pressure_file(
     log.debug(f"writing main_bdf_filename: {main_bdf_filename}")
     with open(main_bdf_filename, "w") as bdf_file:
         bdf_file.write(msg)
-    level = log.level
-    log.level = "info"
-    model.write_bdf(pressure_filename, write_header=write_header)
-    log.level = level
+    with temporary_log_level(log, 'INFO'):
+        model.write_bdf(pressure_filename, write_header=write_header)
 
     bdf_filename2 = pressure_filename
     base = os.path.splitext(bdf_filename2)[0]
@@ -1304,10 +1302,8 @@ def _write_lcp_pressure_file(
     log.debug(f"writing main_bdf_filename: {main_bdf_filename}")
     with open(main_bdf_filename, "w") as bdf_file:
         bdf_file.write(msg)
-    level = log.level
-    log.level = "info"
-    model.write_bdf(pressure_filename, write_header=write_header)
-    log.level = level
+    with temporary_log_level(log, 'INFO'):
+        model.write_bdf(pressure_filename, write_header=write_header)
 
     bdf_filename2 = pressure_filename
     base = os.path.splitext(bdf_filename2)[0]

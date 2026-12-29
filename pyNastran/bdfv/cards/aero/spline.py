@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.field_writer_8 import set_blank_if_default # print_float_8,
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double, double_or_blank,
+    integer, integers, integer_or_blank, double, double_or_blank,
     string_or_blank, parse_components)
 
 from pyNastran.bdfv.cards.base_card import (
@@ -121,11 +121,8 @@ class SPLINE1(VectorizedBaseCard):
             a comment for the card
 
         """
-        eid = integer(card, 1, 'eid')
-        caero = integer(card, 2, 'caero')
-        box1 = integer(card, 3, 'box1')
-        box2 = integer(card, 4, 'box2')
-        setg = integer(card, 5, 'setg')
+        eid, caero, box1, box2, setg = integers(
+            card, 1, 6, ('eid', 'caero', 'box1', 'box2', 'setg'))
         dz = double_or_blank(card, 6, 'dz', default=0.0)
         method = string_or_blank(card, 7, 'method', default='IPS')
         usage = string_or_blank(card, 8, 'usage', default='BOTH')
@@ -406,11 +403,8 @@ class SPLINE2(VectorizedBaseCard):
             a comment for the card
 
         """
-        eid = integer(card, 1, 'eid')
-        caero = integer(card, 2, 'caero')
-        box1 = integer(card, 3, 'box1')
-        box2 = integer(card, 4, 'box2')
-        setg = integer(card, 5, 'setg')
+        eid, caero, box1, box2, setg = integers(
+            card, 1, 6, ('eid', 'caero', 'box1', 'box2', 'setg'))
         dz = double_or_blank(card, 6, 'dz', default=0.0)
         dtor = double_or_blank(card, 7, 'dtor', default=1.0)
         cid = integer_or_blank(card, 8, 'cid', default=0)
@@ -674,12 +668,8 @@ class SPLINE3(VectorizedBaseCard):
             a comment for the card
 
         """
-        eid = integer(card, 1, 'eid')
-        caero = integer(card, 2, 'caero')
-        box_id = integer(card, 3, 'box_id')
-        components = integer(card, 4, 'comp')
-        node = integer(card, 5, 'G1')
-        displacement_component = integer(card, 6, 'C1')
+        eid, caero, box_id, components, node, displacement_component = integers(
+            card, 1, 7, ('eid', 'caero', 'box_id', 'comp', 'G1', 'C1'))
         coeff = double(card, 7, 'A1')
         usage = string_or_blank(card, 8, 'usage', default='BOTH')
 
@@ -1005,9 +995,7 @@ class SPLINE4(VectorizedBaseCard):
         return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
-        eid = integer(card, 1, 'eid')
-        caero = integer(card, 2, 'caero')
-        aelist = integer(card, 3, 'aelist')
+        eid, caero, aelist = integers(card, 1, 4, ('eid', 'caero', 'aelist'))
         # None
         setg = integer(card, 5, 'setg')
         dz = double_or_blank(card, 6, 'dz', default=0.0)
@@ -1189,21 +1177,25 @@ class SPLINE5(VectorizedBaseCard):
 
         self.aelist_id = np.array([], dtype='int32')
         self.set_id = np.array([], dtype='int32')
+        self.thx = np.array([], dtype='float64')
+        self.thy = np.array([], dtype='float64')
         self.dz = np.array([], dtype='float64')
         self.dtor = np.array([], dtype='float64')
         self.coord_id = np.array([], dtype='int32')
 
-        self.usage = np.array([], dtype='|U4')
+        self.usage = np.array([], dtype='|U5')
         self.method = np.array([], dtype='|U4')
         self.ftype = np.array([], dtype='|U4')
         self.rcore = np.array([], dtype='float64')
 
-    def add(self, eid: int, caero: int, aelist: int, setg: int, thx, thy,
+    def add(self, eid: int, caero: int, aelist: int, setg: int, thx: float, thy: float,
             dz: float=0.0, dtor: float=1.0, cid: int=0,
             usage: str='BOTH', method: str='BEAM',
-            ftype: str='WF2', rcore=None,
+            ftype: str='WF2', rcore: Optional[float]=None,
             ifile: int=0, comment: str='') -> int:
         """Creates a SPLINE5 card"""
+        if rcore is None:
+            rcore = np.nan
         card = (eid, caero, aelist, setg, thx, thy, dz, dtor, cid,
                 usage, method, ftype, rcore, ifile, comment)
         self.cards.append(card)
@@ -1222,26 +1214,21 @@ class SPLINE5(VectorizedBaseCard):
             a comment for the card
 
         """
-        eid = integer(card, 1, 'eid')
-        caero = integer(card, 2, 'caero')
-        aelist = integer(card, 3, 'aelist')
+        eid, caero, aelist = integers(card, 1, 4, ('eid', 'caero', 'aelist'))
         # None
-        setg = integer(card, 5, 'setq')
+        setg = integer(card, 5, 'setg')
         dz = double_or_blank(card, 6, 'dz', default=0.0)
         dtor = double_or_blank(card, 7, 'dtor', default=1.0)
         cid = integer_or_blank(card, 8, 'cid', default=0)
-        thx = double(card, 9, 'thx')
-        thy = double(card, 10, 'thy')
+        thx = double_or_blank(card, 9, 'thx', default=0.0)
+        thy = double_or_blank(card, 10, 'thy', default=0.0)
         usage = string_or_blank(card, 12, 'usage', default='BOTH')
         # per nast/tpl/fmondsp.dat, METH can be a double(0.0) ???
         method = string_or_blank(card, 13, 'meth', default='BEAM')
         ftype = string_or_blank(card, 15, 'ftype', default='WF2')
-        rcore = double_or_blank(card, 16, 'rcore')
+        rcore = double_or_blank(card, 16, 'rcore', default=np.nan)
 
-        usage = string_or_blank(card, 12, 'usage', default='BOTH')
-        assert len(card) <= 16, 'len(SPLINE5 card) = %i\n%s' % (len(card), card)
-        #return SPLINE5(eid, caero, aelist, setg, thx, thy, dz=dz, dtor=dtor, cid=cid,
-                       #usage=usage, method=method, ftype=ftype, rcore=rcore, comment=comment)
+        assert len(card) <= 17, 'len(SPLINE5 card) = %i\n%s' % (len(card), card)
         card = (eid, caero, aelist, setg, thx, thy, dz, dtor, cid,
                 usage, method, ftype, rcore, ifile, comment)
         self.cards.append(card)
@@ -1262,7 +1249,7 @@ class SPLINE5(VectorizedBaseCard):
         dtor = np.zeros(ncards, dtype='float64')
         coord_id = np.zeros(ncards, dtype='int32')
 
-        usage = np.zeros(ncards, dtype='|U4')
+        usage = np.zeros(ncards, dtype='|U5')
         method = np.zeros(ncards, dtype='|U4')
         ftype = np.zeros(ncards, dtype='|U4')
         rcore = np.zeros(ncards, dtype='float64')
@@ -1285,7 +1272,7 @@ class SPLINE5(VectorizedBaseCard):
             method[icard] = methodi
             usage[icard] = usagei
             ftype[icard] = ftypei
-            rcore[icard] = rcorei
+            rcore[icard] = np.nan if rcorei is None else rcorei
         self._save(spline_id, caero_id, aelist_id, set_id,
                    thx, thy, dz, dtor,
                    coord_id, method, usage, ftype, rcore,
@@ -1295,14 +1282,26 @@ class SPLINE5(VectorizedBaseCard):
 
     def _save(self, spline_id, caero_id, aelist_id, set_id,
               thx, thy, dz, dtor,
-              coord_id, method, usage, ftype, rcord,
+              coord_id, method, usage, ftype, rcore,
               ifile=None, comment=None):
         ncards = len(spline_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.spline_id):
-            ifile = np.stack([self.ifile, ifile])
-            afd
+            ifile = np.hstack([self.ifile, ifile])
+            spline_id = np.hstack([self.spline_id, spline_id])
+            caero_id = np.hstack([self.caero_id, caero_id])
+            aelist_id = np.hstack([self.aelist_id, aelist_id])
+            set_id = np.hstack([self.set_id, set_id])
+            thx = np.hstack([self.thx, thx])
+            thy = np.hstack([self.thy, thy])
+            dz = np.hstack([self.dz, dz])
+            dtor = np.hstack([self.dtor, dtor])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            method = np.hstack([self.method, method])
+            usage = np.hstack([self.usage, usage])
+            ftype = np.hstack([self.ftype, ftype])
+            rcore = np.hstack([self.rcore, rcore])
         save_ifile_comment(self, ifile, comment)
         self.spline_id = spline_id
         self.caero_id = caero_id
@@ -1316,11 +1315,12 @@ class SPLINE5(VectorizedBaseCard):
         self.method = method
         self.usage = usage
         self.ftype = ftype
-        self.rcord = rcord
+        self.rcore = rcore
         self.n = len(spline_id)
 
     def __apply_slice__(self, elem: SPLINE5, i: np.ndarray) -> None:
         elem.n = len(i)
+        elem.ifile = self.ifile[i]
         elem.spline_id = self.spline_id[i]
         elem.caero_id = self.caero_id[i]
         elem.aelist_id = self.aelist_id[i]
@@ -1333,23 +1333,22 @@ class SPLINE5(VectorizedBaseCard):
         elem.method = self.method[i]
         elem.usage = self.usage[i]
         elem.ftype = self.ftype[i]
-        elem.rcord = self.rcord[i]
+        elem.rcore = self.rcore[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
-        #mids = hstack_msg([prop.material_id for prop in self.allowed_materials],
-                          #msg=f'no materials for {self.type}')
-        #mids.sort()
-        #coords = self.model.coord.coord_id
         ucaero_ids = np.unique(self.caero_id)
-
-        #set1_ids = np.unique(set1_ids)
+        all_caero_ids = np.hstack([
+            model.caero1.element_id,
+            model.caero2.element_id,
+            model.caero3.element_id,
+            model.caero4.element_id,
+            model.caero5.element_id,
+        ])
         geom_check(
             self,
             missing,
-            #coord=(model.coord.coord_id, ucoords),
-            #aelist=(model.aelist.aelist_id, aelist_ids),
-            caero=(model.caero1.element_id, ucaero_ids),
+            caero=(all_caero_ids, ucaero_ids),
         )
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
@@ -1358,8 +1357,8 @@ class SPLINE5(VectorizedBaseCard):
 
     @property
     def max_id(self) -> int:
-        return max(self.spline_id.max(), self.caero_id.max(), self.set_id.max(),
-                   self.coord_id.max())
+        return max(self.spline_id.max(), self.caero_id.max(), self.aelist_id.max(),
+                   self.set_id.max(), self.coord_id.max())
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike, size: int=8,
@@ -1370,19 +1369,22 @@ class SPLINE5(VectorizedBaseCard):
         spline_ids = array_str(self.spline_id, size=size)
         caero_ids = array_str(self.caero_id, size=size)
         aelists = array_str(self.aelist_id, size=size)
-        cids = array_str(self.coord_id, size=size)
+        cids = array_default_int(self.coord_id, default=0, size=size)
         set_ids = array_str(self.set_id, size=size)
 
         thxs = array_float(self.thx, size=size, is_double=False)
         thys = array_float(self.thy, size=size, is_double=False)
         dzs = array_default_float(self.dz, default=0., size=size, is_double=False)
+        dtors = array_float(self.dtor, size=size, is_double=False)
+        rcores = array_float_nan(self.rcore, size=size, is_double=False)
         for eid, caero, aelist, setg, thx, thy, dz, dtor, \
-            cid, method, usage, ftype, rcore in zip_longest(
-                spline_ids, caero_ids, aelists, set_ids, thxs, thys, dzs, self.dtor,
-                cids, self.method, self.usage, self.ftype, self.rcore):
+            cid, method, usage, ftype, rcore in zip(
+                spline_ids, caero_ids, aelists, set_ids, thxs, thys, dzs, dtors,
+                cids, self.method, self.usage, self.ftype, rcores):
 
-            #dz = set_blank_if_default(dz, 0.)
             usage = set_blank_if_default(usage, 'BOTH')
+            method = set_blank_if_default(method, 'BEAM')
+            ftype = set_blank_if_default(ftype, 'WF2')
 
             list_fields = ['SPLINE5', eid, caero, aelist, None,
                            setg, dz, dtor, cid, thx, thy,

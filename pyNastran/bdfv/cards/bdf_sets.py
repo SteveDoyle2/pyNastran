@@ -10,17 +10,19 @@ from pyNastran.bdf.cards.base_card import (
 from pyNastran.bdf.cards.collpase_card import collapse_thru, collapse_thru_packs
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, string, parse_components,
-    integer_or_string, fields,
-    #integer_or_blank, double_or_blank, # components_or_blank,
+    double, double_or_blank,
+    integer_or_string, integers_or_strings,
+    #integer_or_blank, # components_or_blank,
     integer_string_or_blank, parse_components_or_blank,
     components_or_blank as fcomponents_or_blank)
 
 #from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, stack_node_ids
 from pyNastran.bdfv.cards.base_card import (
-    VectorizedBaseCard, parse_check,
+    VectorizedBaseCard, parse_check, save_ifile_comment,
     hslice_by_idim, make_idim, remove_unused_duplicate)
 from pyNastran.bdfv.cards.write_utils import (
-    get_print_card_size, array_str, array_default_int)
+    get_print_card_size, array_str, array_default_int,
+    array_float, array_default_float)
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids, stack_node_ids
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -1943,7 +1945,7 @@ class SET1(VectorizedBaseCard):
 
         """
         sid = integer(card, 1, 'sid')
-        ids = fields(integer_or_string, card, 'ID', i=2, j=len(card))
+        ids = integers_or_strings(card, 2, len(card), 'ID%d')
 
         is_skin = False
         i = 0
@@ -2073,34 +2075,47 @@ class SET1(VectorizedBaseCard):
 
 
 class SET2(VectorizedBaseCard):
+    """
+    Defines a list of structural grid points in terms of aerodynamic
+    macro elements.
+
+    +------+--------+-------+-----+------+-----+-----+------+------+
+    |  1   |    2   |    3  |  4  |   5  |  6  |  7  |   8  |  9   |
+    +======+========+=======+=====+======+=====+=====+======+======+
+    | SET2 |  SID   | MACRO | SP1 | SP2  | CH1 | CH2 | ZMAX | ZMIN |
+    +------+--------+-------+-----+------+-----+-----+------+------+
+    | SET2 |   3    |  111  | 0.0 | 0.75 | 0.0 |0.667| 3.51 |      |
+    +------+--------+-------+-----+------+-----+-----+------+------+
+    | SET2 |   6    |  222  | 0.0 | 0.75 | 0.0 |0.667| 3.51 | -1.0 |
+    +------+--------+-------+-----+------+-----+-----+------+------+
+
+    SET2 entries are referenced by:
+    - SPLINEi
+
+    """
     _id_name = 'set_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
         self.set_id = np.array([], dtype='int32')
-        self.desc = np.array([], dtype='|U5')  #  POINT
-        self.ids = np.array([], dtype='int32')
-        self.num_ids = np.array([], dtype='int32')
+        self.macro_id = np.array([], dtype='int32')
+        self.sp1 = np.array([], dtype='float64')
+        self.sp2 = np.array([], dtype='float64')
+        self.ch1 = np.array([], dtype='float64')
+        self.ch2 = np.array([], dtype='float64')
+        self.zmax = np.array([], dtype='float64')
+        self.zmin = np.array([], dtype='float64')
 
-    #def slice_card_by_set_id(self, ids: np.ndarray) -> SET1:
-        #assert self.n > 0, self.n
-        #assert len(self.set_id) > 0, self.set_id
-        #i = self.index(ids)
-        #cls_obj = self.slice_card_by_index(i)
-        #assert cls_obj.n > 0, cls_obj
-        #return cls_obj
+    def add(self, sid: int, macro: int,
+            sp1: float, sp2: float,
+            ch1: float, ch2: float,
+            zmax: float=0.0, zmin: float=0.0,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a SET2 card"""
+        self.cards.append((sid, macro, sp1, sp2, ch1, ch2, zmax, zmin, ifile, comment))
+        self.n += 1
+        return self.n - 1
 
-    #def index(self, set_id: np.ndarray) -> np.ndarray:
-        #assert len(self.set_id) > 0, self.set_id
-        #set_id = np.atleast_1d(np.asarray(set_id, dtype=self.set_id.dtype))
-        #i = np.searchsorted(self.set_id, set_id)
-        #return i
-
-    #def add(self, sid: int, desc: str, ids: list[int], comment: str='') -> SET3:
-        #self.cards.append((sid, desc, ids, comment))
-        #self.n += 1
-        #return self.n - 1
-
-    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> None:
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         """
         Adds a SET2 card from ``BDF.add_card(...)``
 
@@ -2112,12 +2127,16 @@ class SET2(VectorizedBaseCard):
             a comment for the card
 
         """
-        set2_add
         sid = integer(card, 1, 'sid')
-        desc = string(card, 2, 'desc')
-        ids = read_ids_thru(card, ifield0=3, base_str='ID%d')
-        #return SET3(sid, desc, ids, comment=comment)
-        self.cards.append((sid, desc, ids, comment))
+        macro = integer(card, 2, 'macro')
+        sp1 = double(card, 3, 'sp1')
+        sp2 = double(card, 4, 'sp2')
+        ch1 = double(card, 5, 'ch1')
+        ch2 = double(card, 6, 'ch2')
+        zmax = double_or_blank(card, 7, 'zmax', default=0.0)
+        zmin = double_or_blank(card, 8, 'zmin', default=0.0)
+        assert len(card) <= 9, f'len(SET2 card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, macro, sp1, sp2, ch1, ch2, zmax, zmin, ifile, comment))
         self.n += 1
         return self.n - 1
 
@@ -2126,84 +2145,115 @@ class SET2(VectorizedBaseCard):
         ncards = len(self.cards)
         idtype = self.model.idtype
 
-        set_id = np.zeros(ncards, dtype='int32')
-        desc = np.zeros(ncards, dtype='|U5')  #  POINT
-        num_ids = np.zeros(ncards, dtype='int32')
+        ifile = np.zeros(ncards, dtype='int32')
+        set_id = np.zeros(ncards, dtype=idtype)
+        macro_id = np.zeros(ncards, dtype=idtype)
+        sp1 = np.zeros(ncards, dtype='float64')
+        sp2 = np.zeros(ncards, dtype='float64')
+        ch1 = np.zeros(ncards, dtype='float64')
+        ch2 = np.zeros(ncards, dtype='float64')
+        zmax = np.zeros(ncards, dtype='float64')
+        zmin = np.zeros(ncards, dtype='float64')
+        comment = {}
 
-        all_ids = []
         for icard, card in enumerate(self.cards):
-            sid, desci, idsi, comment = card
-            if desci == 'ELEM':
-                desci = 'ELEMENT'
-            elif desci == 'RBEIN':
-                desci = 'RBEin'
-            elif desci == 'RBEEX':
-                desci = 'RBEex'
-
+            sid, macroi, sp1i, sp2i, ch1i, ch2i, zmaxi, zmini, ifilei, commenti = card
+            ifile[icard] = ifilei
+            if commenti:
+                comment[sid] = commenti
             set_id[icard] = sid
-            desc[icard] = desci
-            ids2 = split_set3_ids(idsi)
-            num_ids[icard] = len(ids2)
-            all_ids.extend(ids2)
-        ids = np.array(all_ids, dtype=idtype)
-        self._save(set_id, desc, num_ids, ids)
+            macro_id[icard] = macroi
+            sp1[icard] = sp1i
+            sp2[icard] = sp2i
+            ch1[icard] = ch1i
+            ch2[icard] = ch2i
+            zmax[icard] = zmaxi
+            zmin[icard] = zmini
+        self._save(set_id, macro_id, sp1, sp2, ch1, ch2, zmax, zmin,
+                   ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
-    def _save(self, set_id, desc, num_ids, ids):
+    def _save(self, set_id, macro_id, sp1, sp2, ch1, ch2, zmax, zmin,
+              ifile=None, comment=None) -> None:
+        ncards = len(set_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
         if len(self.set_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
             set_id = np.hstack([self.set_id, set_id])
-            desc = np.hstack([self.desc, desc])
-            num_ids = np.hstack([self.num_ids, num_ids])
-            ids = np.hstack([self.ids, ids])
+            macro_id = np.hstack([self.macro_id, macro_id])
+            sp1 = np.hstack([self.sp1, sp1])
+            sp2 = np.hstack([self.sp2, sp2])
+            ch1 = np.hstack([self.ch1, ch1])
+            ch2 = np.hstack([self.ch2, ch2])
+            zmax = np.hstack([self.zmax, zmax])
+            zmin = np.hstack([self.zmin, zmin])
+        save_ifile_comment(self, ifile, comment)
         self.set_id = set_id
-        self.desc = desc
-        self.num_ids = num_ids
-        self.ids = ids
+        self.macro_id = macro_id
+        self.sp1 = sp1
+        self.sp2 = sp2
+        self.ch1 = ch1
+        self.ch2 = ch2
+        self.zmax = zmax
+        self.zmin = zmin
         self.n = len(set_id)
 
-    def __apply_slice__(self, set_card: SET3, i: np.ndarray) -> None:
-        assert self.num_ids.sum() == len(self.ids)
+    def __apply_slice__(self, set_card: SET2, i: np.ndarray) -> None:
+        self._slice_comment(set_card, i)
         set_card.n = len(i)
+        set_card.ifile = self.ifile[i]
         set_card.set_id = self.set_id[i]
-        set_card.desc = self.desc[i]
-
-        inid = self.inid # [i, :]
-        set_card.ids = hslice_by_idim(i, inid, self.ids)
-
-        set_card.num_ids = self.num_ids[i]
-        #assert isinstance(prop.ndim, np.ndarray), prop.ndim
-        #assert prop.ndim.sum() == len(prop.dims), f'prop.ndim={prop.ndim} len(prop.dims)={len(prop.dims)}'
+        set_card.macro_id = self.macro_id[i]
+        set_card.sp1 = self.sp1[i]
+        set_card.sp2 = self.sp2[i]
+        set_card.ch1 = self.ch1[i]
+        set_card.ch2 = self.ch2[i]
+        set_card.zmax = self.zmax[i]
+        set_card.zmin = self.zmin[i]
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         pass
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
-
-    @property
-    def inid(self) -> np.ndarray:
-        return make_idim(self.n, self.num_ids)
+        model = self.model
+        umacro_ids = np.unique(self.macro_id)
+        all_caero_ids = np.hstack([
+            model.caero1.element_id,
+            model.caero2.element_id,
+            model.caero3.element_id,
+            model.caero4.element_id,
+            model.caero5.element_id,
+        ])
+        geom_check(
+            self,
+            missing,
+            caero=(all_caero_ids, umacro_ids),
+        )
 
     @property
     def max_id(self) -> int:
-        return max(self.set_id.max(), self.ids.max())
+        return max(self.set_id.max(), self.macro_id.max())
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike,
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
-        asdf
         print_card, size = get_print_card_size(size, self.max_id)
 
-        set_id = array_str(self.set_id, size=size).tolist()
-        ids_ = array_str(self.ids, size=size).tolist()
+        set_ids = array_str(self.set_id, size=size)
+        macro_ids = array_str(self.macro_id, size=size)
+        sp1s = array_float(self.sp1, size=size, is_double=is_double)
+        sp2s = array_float(self.sp2, size=size, is_double=is_double)
+        ch1s = array_float(self.ch1, size=size, is_double=is_double)
+        ch2s = array_float(self.ch2, size=size, is_double=is_double)
+        zmaxs = array_default_float(self.zmax, default=0.0, size=size, is_double=is_double)
+        zmins = array_default_float(self.zmin, default=0.0, size=size, is_double=is_double)
 
-        for sid, desc, inid in zip(set_id, self.desc, self.inid):
-            inid0, inid1 = inid
-            ids = ids_[inid0:inid1]
-
-            list_fields = ['SET3', sid, desc] + ids
+        for sid, macro, sp1, sp2, ch1, ch2, zmax, zmin in zip(
+                set_ids, macro_ids, sp1s, sp2s, ch1s, ch2s, zmaxs, zmins):
+            list_fields = ['SET2', sid, macro, sp1, sp2, ch1, ch2, zmax, zmin]
             bdf_file.write(print_card(list_fields))
         return
 
@@ -2573,13 +2623,7 @@ class SESET(VectorizedBaseCard):
         seid = integer(card, 1, 'seid')
 
         nfields = len(card)
-        nids = []
-        i = 1
-        for ifield in range(2, nfields):
-            idi = integer_or_string(card, ifield, 'GRID%d' % i)
-            if idi:
-                i += 1
-                nids.append(idi)
+        nids = [idi for idi in integers_or_strings(card, 2, nfields, 'GRID%d') if idi]
         nids = expand_thru(nids, set_fields=True, sort_fields=True)
         #return cls(ids, components, comment=comment)
 

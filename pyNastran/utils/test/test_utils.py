@@ -1,16 +1,18 @@
 # -*- coding: utf-8 -*-
 
 import io
+import logging
 import os
 import sys
 import unittest
 
 import numpy as np
+from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.utils import (
     is_binary_file, object_methods, object_attributes, object_stats,
-    print_bad_path, int_version)
+    print_bad_path, int_version, set_log_level, temporary_log_level)
 from pyNastran.utils.dev import list_print
 from pyNastran.utils.mathematics import (
     get_abs_max, get_max_index, get_min_index, get_abs_index,
@@ -369,6 +371,62 @@ class TestIndexOf(unittest.TestCase):
             index_of(ids, np.array([10, 99, 7]), name='element')
         with self.assertRaises(KeyError):
             index_of(np.array([], dtype='int32'), np.array([1]))
+
+
+class TestTemporaryLogLevel(unittest.TestCase):
+    def test_set_log_level(self):
+        log = SimpleLogger(level='debug')
+        set_log_level(log, 'ERROR')
+        self.assertEqual(log.level, 'error')
+        set_log_level(log, 'info')
+        self.assertEqual(log.level, 'info')
+
+        class LegacyLogger:
+            def __init__(self, level: str) -> None:
+                self.level = level
+
+        legacy = LegacyLogger('debug')
+        set_log_level(legacy, 'WARNING')
+        self.assertEqual(legacy.level, 'warning')
+
+        std_log = logging.getLogger('pyNastran.test.set_log_level')
+        set_log_level(std_log, 'error')
+        self.assertEqual(std_log.level, logging.ERROR)
+        set_log_level(std_log, logging.DEBUG)
+        self.assertEqual(std_log.level, logging.DEBUG)
+
+    def test_simple_logger(self):
+        log = SimpleLogger(level='debug')
+        with temporary_log_level(log, 'ERROR'):
+            self.assertEqual(log.level, 'error')
+        self.assertEqual(log.level, 'debug')
+
+    def test_cpylog_16_style_logger(self):
+        class LegacyLogger:
+            def __init__(self, level: str) -> None:
+                self.level = level
+
+        log = LegacyLogger('info')
+        with temporary_log_level(log, 'ERROR'):
+            self.assertEqual(log.level, 'error')
+        self.assertEqual(log.level, 'info')
+
+    def test_stdlib_logging_logger(self):
+        for initial_level in (logging.NOTSET, logging.INFO):
+            log = logging.getLogger(f'pyNastran.test.temp_level.{initial_level}')
+            log.setLevel(initial_level)
+            with temporary_log_level(log, 'ERROR'):
+                self.assertEqual(log.level, logging.ERROR)
+                log.warning('should not raise TypeError')
+            self.assertEqual(log.level, initial_level)
+
+    def test_restores_on_exception(self):
+        log = SimpleLogger(level='info')
+        with self.assertRaises(RuntimeError):
+            with temporary_log_level(log, 'ERROR'):
+                self.assertEqual(log.level, 'error')
+                raise RuntimeError('boom')
+        self.assertEqual(log.level, 'info')
 
 
 if __name__ == '__main__':  # pragma: no cover

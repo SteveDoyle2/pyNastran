@@ -41,7 +41,8 @@ from pyNastran.bdf.cards.collpase_card import collapse_thru_packs
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.internal_get import coord_id
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank, doubles_or_blank, blank, integer_or_string,
+    integer, integer_or_blank, double_or_blank, doubles_or_blank, blank,
+    integer_or_string, integers_or_strings,
     integer_or_double, components_or_blank, parse_components_or_blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_double_or_blank)
@@ -427,10 +428,7 @@ class XPoints(BaseCard):
             a comment for the card
 
         """
-        points = []
-        for i in range(1, len(card)):
-            field = integer_or_string(card, i, 'ID%i' % i)
-            points.append(field)
+        points = integers_or_strings(card, 1, len(card), 'ID%i')
         return cls(points, comment=comment)
 
     @classmethod
@@ -1660,10 +1658,9 @@ class POINT(BaseCard):
         nid = integer(card, 1, 'nid')
         cp = integer_or_blank(card, 2, 'cp', default=0)
 
-        xyz = np.array([
-            double_or_blank(card, 3, 'x1', default=0.),
-            double_or_blank(card, 4, 'x2', default=0.),
-            double_or_blank(card, 5, 'x3', default=0.)], dtype='float64')
+        xyz = np.array(
+            doubles_or_blank(card, 3, 6, ('x1', 'x2', 'x3'), default=0.0),
+            dtype='float64')
 
         assert len(card) <= 9, f'len(POINT card) = {len(card):d}\ncard={card}'
         return POINT(nid, xyz, cp=cp, comment=comment)

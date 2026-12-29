@@ -32,7 +32,7 @@ from pyNastran.bdf.cards.collpase_card import collapse_thru_by
 from pyNastran.bdf.bdf_interface.internal_get import coord_id
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double, double_or_blank, doubles_or_blank, string, string_or_blank,
+    integer, integers, integer_or_blank, double, double_or_blank, doubles_or_blank, string, string_or_blank,
     integer_or_string, fields, integer_string_or_blank,)
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_double, force_double_or_blank)
@@ -2307,7 +2307,7 @@ class PLOAD2(Load):
             assert len(card) == 6, f'len(PLOAD2 card) = {len(card):d}\ncard={card}'
         else:
             # Otherwise just assign the list of element ids
-            eids = fields(integer, card, 'eid', i=3, j=len(card))
+            eids = integers(card, 3, len(card), 'eid%d')
         return PLOAD2(sid, pressure, eids, comment=comment)
 
     @classmethod

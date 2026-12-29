@@ -6,7 +6,7 @@ from typing import Optional
 
 import numpy as np
 from cpylog import SimpleLogger
-from pyNastran.utils import PathLike, print_bad_path
+from pyNastran.utils import PathLike, print_bad_path, set_log_level
 from pyNastran.op2.op2 import read_op2, OP2
 
 #--------------------------
@@ -486,7 +486,7 @@ def _load_models(op2_filenames: dict[int, PathLike | OP2],
                 try:
                     model.displacements[subcase]
                 except KeyError:
-                    log.level = 'info'
+                    set_log_level(log, 'INFO')
                     log.info(str(model.get_op2_stats(short=True)))
                     raise KeyError(f'cant find subcase={subcase} in {subcases_in}; allowed={disp_keys}')
     return models, imodel

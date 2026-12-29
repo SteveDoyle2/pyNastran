@@ -4,7 +4,7 @@ import os
 from typing import Optional, TYPE_CHECKING
 
 import pyNastran
-from pyNastran.utils import PathLike
+from pyNastran.utils import PathLike, set_log_level
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid, write_vtk_ugrid
@@ -94,7 +94,7 @@ def nastran_to_vtk(bdf_filename: PathLike | BDF,
     gui.create_secondary_actors = False
 
     log = gui.log
-    log.level = log_level
+    set_log_level(log, log_level)
 
     gui.load_nastran_geometry(bdf_filename)
     if gui.grid is None:

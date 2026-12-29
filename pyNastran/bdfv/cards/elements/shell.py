@@ -10,7 +10,7 @@ from pyNastran.bdf.field_writer_16 import print_field_16, print_card_16
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, # string, # double,
-    integer_or_blank, integers, integers_or_blank, double_or_blank,
+    integer_or_blank, integers, integers_or_blank, double_or_blank, doubles_or_blank,
     integer_double_or_blank, blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
@@ -29,7 +29,7 @@ from pyNastran.bdfv.cards.write_utils import (
     print_card_8_comment, print_card_16_comment,
     get_print_card_size,
 )
-from .utils import expanded_mass_material_id
+from .utils import expanded_mass_material_id, check_nx_partial_midside_nodes
 
 from .shell_coords import (
     _cross3 as _shell_cross3,
@@ -139,11 +139,10 @@ class SNORM(VectorizedBaseCard):
         """
         nid = integer(card, 1, 'nid')
         cid = integer_or_blank(card, 2, 'cid', default=0)
-        normal = np.array([
-            double_or_blank(card, 3, 'n1', default=0.0),
-            double_or_blank(card, 4, 'n2', default=0.0),
-            double_or_blank(card, 5, 'n3', default=0.0),
-        ], dtype='float64')
+        normal = np.array(
+            doubles_or_blank(card, 3, 6, ('n1', 'n2', 'n3'), default=0.0),
+            dtype='float64',
+        )
         assert len(card) <= 6, f'len(SNORM card) = {len(card):d}\ncard={card}'
         self.cards.append((nid, cid, normal, ifile, comment))
         self.n += 1
@@ -1699,6 +1698,16 @@ class CQUAD4(ShellElement):
     def _save(self, element_id: np.ndarray, property_id: np.ndarray, nodes: np.ndarray,
               zoffset=None, theta=None, mcid=None,
               tflag=None, T=None, ifile=None) -> None:
+        if self.model.is_nx and len(element_id) > 0:
+            is_missing = np.any(nodes == 0, axis=1)
+            if np.any(is_missing):
+                bad_eids = element_id[is_missing]
+                bad_nnodes = np.count_nonzero(nodes[is_missing] > 0, axis=1)
+                raise RuntimeError(
+                    f'NX Nastran does not support missing nodes on {self.type} '
+                    f'(must be 4 nodes); '
+                    f'eids={bad_eids[:10].tolist()}, nnodes={bad_nnodes[:10].tolist()}'
+                )
         _save_quad(self, element_id, property_id, nodes,
                    zoffset=zoffset, theta=theta, mcid=mcid,
                    tflag=tflag, T=T, ifile=ifile)
@@ -2301,6 +2310,16 @@ class CQUADR(ShellElement):
     def _save(self, element_id: np.ndarray, property_id: np.ndarray, nodes: np.ndarray,
               zoffset=None, theta=None, mcid=None,
               tflag=None, T=None, ifile=None) -> None:
+        if self.model.is_nx and len(element_id) > 0:
+            is_missing = np.any(nodes == 0, axis=1)
+            if np.any(is_missing):
+                bad_eids = element_id[is_missing]
+                bad_nnodes = np.count_nonzero(nodes[is_missing] > 0, axis=1)
+                raise RuntimeError(
+                    f'NX Nastran does not support missing nodes on {self.type} '
+                    f'(must be 4 nodes); '
+                    f'eids={bad_eids[:10].tolist()}, nnodes={bad_nnodes[:10].tolist()}'
+                )
         _save_quad(self, element_id, property_id, nodes,
                    zoffset=zoffset, theta=theta, mcid=mcid,
                    tflag=tflag, T=T, ifile=ifile)
@@ -2695,6 +2714,8 @@ class CTRIA6(ShellElement):
         assert property_id.min() >= 0, property_id
         assert nodes.min() >= 0, nodes
         ncards = len(element_id)
+        if self.model.is_nx:
+            check_nx_partial_midside_nodes(self.type, element_id, nodes, 3)
 
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
@@ -3199,6 +3220,8 @@ class CQUAD8(ShellElement):
         assert property_id.min() >= 0, property_id
         assert nodes.min() >= 0, nodes
         ncards = len(element_id)
+        if self.model.is_nx:
+            check_nx_partial_midside_nodes(self.type, element_id, nodes, 4)
 
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
@@ -3663,6 +3686,8 @@ class CQUAD(ShellElement):
 
     def _save(self, element_id, property_id, nodes, theta, mcid,
               ifile=None, comment=None):
+        if self.model.is_nx:
+            check_nx_partial_midside_nodes(self.type, element_id, nodes, 4)
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id

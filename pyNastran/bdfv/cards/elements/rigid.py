@@ -9,7 +9,7 @@ from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check, remove_unused_primary, save_ifile_comment)
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, string, blank,
+    integer, integers, string, blank,
     integer_or_blank, double_or_blank,
     integer_or_double, integer_double_or_blank, integer_double_or_string,
     parse_components, components_or_blank,
@@ -825,11 +825,7 @@ class RBE2(RigidElement):
             n = 0
             alpha = 0.0
 
-        j = 4
-        Gmi = []
-        for i in range(len(card) - 4 - n):
-            gmi = integer(card, j + i, 'Gm%d' % (i + 1))
-            Gmi.append(gmi)
+        Gmi = integers(card, 4, len(card) - n, 'Gm%d')
         self.cards.append((eid, gn, cm, Gmi, alpha, tref, ifile, comment))
         self.n += 1
         return self.n - 1

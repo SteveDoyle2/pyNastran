@@ -11,7 +11,7 @@ from pyNastran.bdfv.cards.base_card import (
     parse_check, save_ifile_comment)
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, double,
+    integer, integers, double,
     integer_or_blank, double_or_blank)
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 from pyNastran.bdfv.cards.write_utils import (
@@ -70,10 +70,7 @@ class CSHEAR(Element):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [integer(card, 3, 'n1'),
-                integer(card, 4, 'n2'),
-                integer(card, 5, 'n3'),
-                integer(card, 6, 'n4'),]
+        nids = integers(card, 3, 7, 'n%d')
         self.cards.append((eid, pid, nids, ifile, comment))
         self.n += 1
         return self.n - 1

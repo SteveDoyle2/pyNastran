@@ -30,7 +30,7 @@ from pyNastran.utils.atmosphere_sweep import (
     make_flfacts_tas_sweep_constant_alt,
     make_flfacts_alt_sweep_constant_tas,)
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double, double_or_blank,
+    integer, integer_or_blank, double, doubles, double_or_blank,
     fields, string_or_blank, double_string_or_blank)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -440,7 +440,7 @@ class FLFACT(BaseCard):
             factors = [f1]
             assert len(card) == 3, 'len(FLFACT card)=%s; card=%s' % (len(card), card)
         elif isinstance(field3, float):
-            factors = fields(double, card, 'factors', i=2, j=len(card))
+            factors = doubles(card, 2, len(card), 'factors%d')
         elif isinstance(field3, str) and field3 == 'THRU':
             f1 = double(card, 2, 'f1')
             fnf = double(card, 4, 'fnf')

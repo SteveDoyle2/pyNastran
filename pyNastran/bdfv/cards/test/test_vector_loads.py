@@ -10,6 +10,7 @@ from cpylog import get_logger
 set_printoptions(suppress=True, precision=3)
 
 import pyNastran
+from pyNastran.utils import set_log_level
 from pyNastran.bdf.bdf import read_bdf as read_bdf_old
 from pyNastran.bdfv.bdf import BDF, read_bdf
 from pyNastran.bdfv.bdf import CaseControlDeck, BDFCard # , DAREA, PLOAD4,
@@ -274,14 +275,14 @@ class TestVectorLoads(unittest.TestCase):
         eids = [4]
         p0 = [0., 0., 0.]
         loadcase_id = sid
-        model.log.level = 'error'
+        set_log_level(model.log, 'ERROR')
         force_moment1, subcase_loads2 = sum_forces_moments(model, p0, loadcase_id,
                                                include_grav=False)
         force_moment2, subcase_loads2 = sum_forces_moments_elements(model, p0, loadcase_id, eids, nids,
                                                         include_grav=False)
         assert np.array_equal(force_moment1[1], force_moment2[1])
 
-        model.log.level = 'warning'
+        set_log_level(model.log, 'WARNING')
         force_moment1, subcase_loads2 = sum_forces_moments(model, p0, loadcase_id,
                                                            include_grav=True)
         force_moment2, subcase_loads2 = sum_forces_moments_elements(model, p0, loadcase_id, eids, nids,

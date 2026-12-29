@@ -1108,9 +1108,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'PVT' : [self._read_pvto_3, self._read_pvto_4, 'PARAM cards'], # PVT - Parameter Variable Table
             b'PVTS' : [self._read_pvto_3, self._read_pvto_4, 'PARAM cards'], # ???
             b'PVT0' : [self._read_pvto_3, self._read_pvto_4, 'PARAM cards'],  # user parameter value table
-            b'TOLD' : [self._table_passer, self._table_passer, '???'],
-
-            b'AEDISP' : [self._table_passer, self._table_passer, '???'], # matrix?
+            # in op2_reader
+            #b'TOLD' : [self._table_passer, self._table_passer, '???'],
+            #b'AEDISP' : [self._table_passer, self._table_passer, '???'], # matrix?
             #b'TOLB2' : [self._table_passer, self._table_passer], # matrix?
 
             # in op2_reader

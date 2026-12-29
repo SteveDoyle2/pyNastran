@@ -178,3 +178,27 @@ def expanded_mass_material_id(element_id: np.ndarray,
     property_id = np.hstack(property_ids_list)
     material_id = np.hstack(material_ids_list)
     return element_id, property_id, material_id
+
+
+def check_nx_partial_midside_nodes(element_type: str,
+                                   element_id: np.ndarray,
+                                   nodes: np.ndarray,
+                                   nnode_base: int) -> None:
+    """NX Nastran rejects partial midside nodes (must be all-0 or all->0)."""
+    if len(element_id) == 0:
+        return
+    nnode = nodes.shape[1]
+    midside_nodes = nodes[:, nnode_base:]
+    nmid = midside_nodes.shape[1]
+    if nmid == 0:
+        return
+    nzero = np.count_nonzero(midside_nodes == 0, axis=1)
+    is_partial = (nzero > 0) & (nzero < nmid)
+    if np.any(is_partial):
+        bad_eids = element_id[is_partial]
+        bad_nnodes = nnode - nzero[is_partial]
+        raise RuntimeError(
+            f'NX Nastran does not support partial midside nodes on {element_type} '
+            f'(must be {nnode_base} or {nnode} nodes); '
+            f'eids={bad_eids[:10].tolist()}, nnodes={bad_nnodes[:10].tolist()}'
+        )

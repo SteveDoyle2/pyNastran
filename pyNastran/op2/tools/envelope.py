@@ -42,7 +42,7 @@ from typing import cast, Any, Optional, Callable
 import numpy as np
 
 from cpylog import SimpleLogger
-from pyNastran.utils import PathLike
+from pyNastran.utils import PathLike, set_log_level
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.data_in_material_coord import data_in_material_coord
@@ -901,7 +901,7 @@ def _setup_models(
         model = bdf_filename
     else:
         model = read_bdf(bdf_filename, log=log)
-    log.level = "debug"
+    set_log_level(log, 'DEBUG')
 
     node_id = np.array(list(model.nodes), dtype=idtype)
     assert node_id is not None, node_id

@@ -5,8 +5,8 @@ import numpy as np
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank,
-    double, double_or_blank,
-    double_string_or_blank, string_or_blank, fields,)
+    double, doubles, double_or_blank,
+    double_string_or_blank, string_or_blank,)
 
 from pyNastran.bdf.cards.base_card import expand_thru
 
@@ -115,7 +115,7 @@ class FLFACT(VectorizedBaseCard):
             factors = [f1]
             assert len(card) == 3, 'len(FLFACT card)=%s; card=%s' % (len(card), card)
         elif isinstance(field3, float):
-            factors = fields(double, card, 'factors', i=2, j=len(card))
+            factors = doubles(card, 2, len(card), 'factors%d')
         elif isinstance(field3, str) and field3 == 'THRU':
             f1 = double(card, 2, 'f1')
             fnf = double(card, 4, 'fnf')

@@ -1732,6 +1732,57 @@ class TestAssignTypeEdgeCases(unittest.TestCase):
         self.assertIn('x1', msg)
         self.assertIn('x3', msg)
 
+        # Tuple field names on integers and integers_or_blank
+        bad_tuple_int = BDFCard(['CAERO1', '1', 'bad_pid', 'bad_cp'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers(bad_tuple_int, 1, 3, ('eid', 'pid'))
+        self.assertIn('pid', str(ctx.exception))
+        with self.assertRaises(SyntaxError) as ctx:
+            integers_or_blank(bad_tuple_int, 2, 4, ('pid', 'cp'), default=0)
+        self.assertIn('pid', str(ctx.exception))
+        self.assertIn('cp', str(ctx.exception))
+
+        # doubles() valid, short-form fallback, and invalid multi-error reporting
+        from pyNastran.bdf.bdf_interface.assign_type import doubles, integers_or_strings
+        fcard = BDFCard(['AEFACT', '10', '0.0', '0.5', '1.0'], has_none=False)
+        self.assertEqual(doubles(fcard, 2, 5, 'factor_%d'), [0.0, 0.5, 1.0])
+        self.assertEqual(doubles(_FieldOnlyCard(['AEFACT', '10', '0.0', '1.0']), 2, 4, 'factor_%d'), [0.0, 1.0])
+        fcard_short = BDFCard(['AEFACT', '10', '1.0-3', '2.0D+1', '1-2', 3.5], has_none=False)
+        self.assertEqual(doubles(fcard_short, 2, 6, 'factor_%d'), [1.0e-3, 20.0, 0.01, 3.5])
+
+        fcard_bad = BDFCard(['AEFACT', '10', '5', '1.0', '', 'abc'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            doubles(fcard_bad, 2, 6, ('f1', 'f2', 'f3', 'f4'))
+        msg = str(ctx.exception)
+        self.assertIn('f1', msg)
+        self.assertIn('f3', msg)
+        self.assertIn('f4', msg)
+
+        fcard_short_len = BDFCard(['AEFACT', '10', '1.0'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            doubles(fcard_short_len, 2, 4, 'factor_%d')
+        self.assertIn('factor_2', str(ctx.exception))
+
+        # integers_or_strings() valid (fast-path keywords + fallback strings/ints) & invalid
+        scard = BDFCard(['SET1', '1', '10', 'THRU', '50', 'BY', '2', 'EXCEPT', '20', 'ALL'], has_none=False)
+        self.assertEqual(
+            integers_or_strings(scard, 2, 10, 'id%d'),
+            [10, 'THRU', 50, 'BY', 2, 'EXCEPT', 20, 'ALL'],
+        )
+        scard_mixed = BDFCard(['SET1', '1', 10, 'thru', 'foo', '20'], has_none=False)
+        self.assertEqual(integers_or_strings(scard_mixed, 2, 6, 'id%d'), [10, 'THRU', 'FOO', 20])
+        self.assertEqual(
+            integers_or_strings(_FieldOnlyCard(['SET1', '1', '10', 'THRU', '20']), 2, 5, 'id%d'),
+            [10, 'THRU', 20],
+        )
+
+        scard_bad = BDFCard(['SET1', '1', '10', '1.5', '', '20'], has_none=False)
+        with self.assertRaises(SyntaxError) as ctx:
+            integers_or_strings(scard_bad, 2, 6, 'id%d')
+        msg = str(ctx.exception)
+        self.assertIn('id2', msg)
+        self.assertIn('id3', msg)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

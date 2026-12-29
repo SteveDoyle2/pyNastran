@@ -32,7 +32,7 @@ import numpy as np
 #import pyNastran
 from pyNastran import IS_CI
 from pyNastran.utils import (
-    object_attributes, object_methods, ipython_info, PathLike)
+    object_attributes, object_methods, ipython_info, PathLike, temporary_log_level)
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.scipy_sparse_utils import USE_SPARRAY_DEFAULT
 
@@ -199,11 +199,9 @@ class OP2(OP2_Scalar, OP2Writer):
         my_keys_to_skip = _get_keys_to_skip(self)
 
         # get rid of deprecation warnings
-        backup_level = self.log.level
-        self.log.level = 'error'
-        out = object_attributes(self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip,
-                                filter_properties=filter_properties)
-        self.log.level = backup_level
+        with temporary_log_level(self.log, 'ERROR'):
+            out = object_attributes(self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip,
+                                    filter_properties=filter_properties)
         return out
 
     def object_methods(self, mode: str='public',
@@ -238,10 +236,8 @@ class OP2(OP2_Scalar, OP2Writer):
         my_keys_to_skip = _get_keys_to_skip(self)
 
         # get rid of deprecation warnings
-        backup_level = self.log.level
-        self.log.level = 'error'
-        out = object_methods(self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip)
-        self.log.level = backup_level
+        with temporary_log_level(self.log, 'ERROR'):
+            out = object_methods(self, mode=mode, keys_to_skip=keys_to_skip+my_keys_to_skip)
         return out
 
     def __eq__(self, op2_model: OP2) -> bool:

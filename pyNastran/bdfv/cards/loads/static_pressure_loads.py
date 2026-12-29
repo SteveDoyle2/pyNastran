@@ -8,9 +8,9 @@ from pyNastran.bdf.field_writer_8 import (
 from pyNastran.bdf.field_writer_16 import print_card_16 # , print_scientific_16, print_field_16
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, double, string,
+    integer, integers, double, string,
     integer_or_blank, double_or_blank, doubles_or_blank, string_or_blank,
-    integer_string_or_blank, fields)
+    integer_string_or_blank)
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.utils.numpy_utils import integer_types
 
@@ -732,7 +732,7 @@ class PLOAD2(Load):
             eids = [i for i in range(e1, e2 + 1)]
             assert len(card) == 6, f'len(PLOAD2 card) = {len(card):d}\ncard={card}'
         else:
-            eids = fields(integer, card, 'eid', i=3, j=len(card))
+            eids = integers(card, 3, len(card), 'eid%d')
             assert len(eids) <= 6, f'A maximum of 6 eids may be on the PLOAD2; n={len(eids)}\ncard={card}'
         self.cards.append((sid, pressure, eids, comment))
         self.n += 1

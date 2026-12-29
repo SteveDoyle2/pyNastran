@@ -25,7 +25,7 @@ from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import create_headless_gui
-from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk_idtype
+from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array, numpy_to_vtk_idtype
 from pyNastran.gui.utils.vtk.shell_thickness import (
     ShellThicknessData, extrude_shells_to_3d,
     register_shell_thickness, set_shell_thickness,
@@ -96,7 +96,7 @@ class TestShellThicknessVTK(unittest.TestCase):
         out = extrude_shells_to_3d(ugrid, data, scale=2.0, use_offset=True)
 
         self.assertEqual(out.GetNumberOfCells(), 3)
-        ctypes = vtk_to_numpy(out.GetCellTypesArray())
+        ctypes = vtk_to_numpy(get_cell_types_array(out))
         self.assertEqual(int(ctypes[0]), VTK_HEXAHEDRON)
         self.assertEqual(int(ctypes[1]), VTK_LINE)
         self.assertEqual(int(ctypes[2]), VTK_WEDGE)
@@ -174,7 +174,7 @@ class TestShellThicknessGui(unittest.TestCase):
                 self.assertAlmostEqual(gui.geometry_properties['main'].shell_scale, 2.0)
                 self.assertIn('main', gui.shell_thickness_grids)
                 grid_3d = gui.shell_thickness_grids['main']
-                ctypes = set(vtk_to_numpy(grid_3d.GetCellTypesArray()).tolist())
+                ctypes = set(vtk_to_numpy(get_cell_types_array(grid_3d)).tolist())
                 self.assertIn(VTK_HEXAHEDRON, ctypes)
                 self.assertIn(VTK_WEDGE, ctypes)
 
@@ -197,7 +197,7 @@ class TestShellThicknessGui(unittest.TestCase):
                     self.assertTrue(gui.geometry_properties['caero_boxes'].has_shell_thickness)
                     u3d = set_shell_thickness(gui, 'caero_boxes', show=True, scale=5.0, render=False)
                     self.assertIsNotNone(u3d)
-                    self.assertTrue(np.all(vtk_to_numpy(u3d.GetCellTypesArray()) == VTK_HEXAHEDRON))
+                    self.assertTrue(np.all(vtk_to_numpy(get_cell_types_array(u3d)) == VTK_HEXAHEDRON))
                     vals = np.arange(nc, dtype=float)
                     gui.set_alt_grid_cell_scalars('caero_boxes', vals)
                     cd3d = vtk_to_numpy(u3d.GetCellData().GetScalars())

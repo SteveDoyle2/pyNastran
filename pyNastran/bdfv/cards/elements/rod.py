@@ -4,7 +4,7 @@ from typing import Optional, Any, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, double, integer_or_blank, double_or_blank)
+    integer, integers, double, integer_or_blank, double_or_blank, doubles_or_blank)
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 #from pyNastran.bdf.cards.properties.bars import _bar_areaL # PBARL as pbarl, A_I1_I2_I12
 
@@ -83,14 +83,9 @@ class CONROD(Element):
         return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
-        eid = integer(card, 1, 'eid')
-        nodes = [integer(card, 2, 'n1'),
-                 integer(card, 3, 'n2')]
-        mid = integer(card, 4, 'mid')
-        A = double_or_blank(card, 5, 'A', default=0.0)
-        j = double_or_blank(card, 6, 'j', default=0.0)
-        c = double_or_blank(card, 7, 'c', default=0.0)
-        nsm = double_or_blank(card, 8, 'nsm', default=0.0)
+        eid, n1, n2, mid = integers(card, 1, 5, ('eid', 'n1', 'n2', 'mid'))
+        nodes = [n1, n2]
+        A, j, c, nsm = doubles_or_blank(card, 5, 9, ('A', 'j', 'c', 'nsm'), default=0.0)
         assert len(card) <= 9, 'len(CONROD card) = %i\ncard=%s' % (len(card), str(card))
         self.cards.append((eid, nodes, mid, A, j, c, nsm, ifile, comment))
         self.n += 1

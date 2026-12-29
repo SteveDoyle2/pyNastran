@@ -1431,6 +1431,45 @@ class TestSolidCoordinateSystems(unittest.TestCase):
         assert np.allclose(xm[2], [0., 0., -1.], atol=1e-12)
         self._assert_orthonormal_right_handed(xm, ym, zm)
 
+    def test_nx_solid_partial_midside_nodes(self):
+        """NX rejects partial midside nodes on solids; MSC allows them."""
+        # Valid in NX: linear-only, full quadratic, and mixed linear + full quadratic
+        model_nx = BDF(debug=False, mode='nx')
+        model_nx.add_ctetra(1, 1, list(range(1, 5)))
+        model_nx.add_ctetra(2, 1, list(range(1, 11)))
+        model_nx.add_cpyram(3, 1, list(range(1, 6)))
+        model_nx.add_cpyram(4, 1, list(range(1, 14)))
+        model_nx.add_cpenta(5, 1, list(range(1, 7)))
+        model_nx.add_cpenta(6, 1, list(range(1, 16)))
+        model_nx.add_chexa(7, 1, list(range(1, 9)))
+        model_nx.add_chexa(8, 1, list(range(1, 21)))
+        model_nx.ctetra.parse_cards()
+        model_nx.cpyram.parse_cards()
+        model_nx.cpenta.parse_cards()
+        model_nx.chexa.parse_cards()
+        assert model_nx.ctetra.n == 2
+        assert model_nx.cpyram.n == 2
+        assert model_nx.cpenta.n == 2
+        assert model_nx.chexa.n == 2
+
+        # Invalid in NX, valid in MSC: partial midside nodes for each solid type
+        cases = [
+            ('add_ctetra', 'ctetra', [1, 2, 3, 4, 5]),  # 5-noded tet
+            ('add_cpyram', 'cpyram', [1, 2, 3, 4, 5, 6, None, None]),  # 6-noded pyram
+            ('add_cpenta', 'cpenta', [1, 2, 3, 4, 5, 6, 7, 8, 9, None, None, None, 13, 14, 15]),
+            ('add_chexa', 'chexa', list(range(1, 12))),  # 11-noded hex
+        ]
+        for add_method, attr, nids in cases:
+            m_msc = BDF(debug=False, mode='msc')
+            getattr(m_msc, add_method)(10, 1, nids)
+            getattr(m_msc, attr).parse_cards()
+            assert getattr(m_msc, attr).n == 1
+
+            m_nx = BDF(debug=False, mode='nx')
+            getattr(m_nx, add_method)(10, 1, nids)
+            with self.assertRaises(RuntimeError):
+                getattr(m_nx, attr).parse_cards()
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

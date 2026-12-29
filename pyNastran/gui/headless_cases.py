@@ -12,6 +12,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array
 from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from pyNastran.gui.menus.clipping.clip_utils import keep_mask
 
@@ -1293,7 +1294,7 @@ def shell_normal_check(gui: MainWindow,
     """
     grid = gui.grid
     ncells = grid.GetNumberOfCells()
-    cell_types = vtk_to_numpy(grid.GetCellTypesArray()).astype('int64')
+    cell_types = vtk_to_numpy(get_cell_types_array(grid)).astype('int64')
     cells = grid.GetCells()
     offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
     connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')

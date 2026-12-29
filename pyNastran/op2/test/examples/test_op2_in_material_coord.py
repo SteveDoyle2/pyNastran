@@ -5,7 +5,7 @@ import numpy as np
 from cpylog import get_logger
 
 import pyNastran
-from pyNastran.utils import print_bad_path
+from pyNastran.utils import print_bad_path, set_log_level
 from pyNastran.bdf.bdf import BDF
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.test.test_op2 import IS_PANDAS
@@ -79,7 +79,7 @@ class TestMaterialCoordReal(unittest.TestCase):
         f06_filename = basepath / 'coord_sys_new.test.f06'
         bdf.read_bdf(bdf_filename)
         op2.read_op2(op2_filename)
-        log.level = 'debug'
+        set_log_level(log, 'DEBUG')
         op2_new = data_in_material_coord(bdf, op2)
         op2_new.write_f06(f06_filename)
 
@@ -190,10 +190,10 @@ class TestMaterialCoordReal(unittest.TestCase):
 def _check_theta(model: BDF, eid_to_theta_deg_expected: dict[int, float]):
     model.cross_reference()
 
-    model.log.level = 'warning'
+    set_log_level(model.log, 'WARNING')
     eid_to_theta_rad1 = get_eid_to_theta_rad(model, debug=True)
     eid_to_theta_rad2 = get_eid_to_theta_rad2(model, debug=True)
-    model.log.level = 'info'
+    set_log_level(model.log, 'INFO')
 
     for eid, theta in eid_to_theta_rad1.items():
         theta_deg_expected = eid_to_theta_deg_expected[eid]
