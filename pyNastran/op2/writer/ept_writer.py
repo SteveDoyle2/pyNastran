@@ -1568,7 +1568,11 @@ def write_pcompg(name: str, pids: np.ndarray, itable: int,
     struct_i5 = struct_size(endian + b'5i', size)
 
     lam_map = {
-        None : 0,
+        None: 0,
+        'MEM': 1,
+        'BEND': 2,
+        'SMEAR': 3,
+        'SMCORE': 4,
     }
     ft_to_int_map = {
         None: 0,

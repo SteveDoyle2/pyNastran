@@ -121,7 +121,7 @@ class CELAS1(SpringElement):
         """
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', eid)
-        nids = [integer(card, 3, 'g1'), integer_or_blank(card, 5, 'g2', 0)]
+        nids = [integer_or_blank(card, 3, 'g1', 0), integer_or_blank(card, 5, 'g2', 0)]
 
         #: component number
         c1 = integer_or_blank(card, 4, 'c1', 0)

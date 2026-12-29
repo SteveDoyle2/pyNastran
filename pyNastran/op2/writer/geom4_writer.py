@@ -675,7 +675,7 @@ def write_spc1(card_type: str, cards, unused_ncards: int,
     fields: list[int] = []
     for spc in cards:
         conid = spc.conid
-        components = int(spc.components)
+        components = int(spc.components) if spc.components else 0
         nodes = list(spc.node_ids)
         singles, doubles = collapse_thru_packs(nodes)
         if len(singles) == 0 and len(doubles) == 1:

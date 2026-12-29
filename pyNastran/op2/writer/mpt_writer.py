@@ -366,7 +366,8 @@ def write_mat4(model: BDF, name, mids, nmaterials,
         #(mid, k, cp, rho, h, mu, hgen, refenth, tch, tdelta, qlat) = out
         data = [
             mid,
-            mat.k, mat.cp, mat.rho,
+            0.0 if mat.k is None else mat.k,
+            mat.cp, mat.rho,
             #  not sure
             0.0 if mat.H is None else mat.H,
             0.0 if mat.mu is None else mat.mu,

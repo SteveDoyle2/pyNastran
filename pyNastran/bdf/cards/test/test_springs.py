@@ -116,6 +116,18 @@ class TestSprings(unittest.TestCase):
         elem = model.elements[615]
         str(elem)
 
+    def test_celas1_grounded_g1(self):
+        """CELAS1 with blank G1 (grounded) and non-blank G2."""
+        model = BDF(debug=False)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_pelas(10, 100.)
+        model.add_card(['CELAS1', 1, 10, None, None, 1, 1], 'CELAS1')
+        elem = model.elements[1]
+        self.assertEqual(elem.nodes, [None, 1])
+        self.assertEqual(elem.c1, 0)
+        self.assertEqual(elem.c2, 1)
+        save_load_deck(model)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

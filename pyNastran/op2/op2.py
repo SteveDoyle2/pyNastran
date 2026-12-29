@@ -700,6 +700,7 @@ class OP2(OP2_Scalar, OP2Writer):
             # TODO: stuff to figure out objects
             # TODO: stuff to show gui of table names
             # TODO: clear out objects the user doesn't want
+            self._resolve_expected_times()
             self.read_mode = 2
             self._close_op2 = True
             self.log.debug('-------- reading op2 with read_mode=2 (array filling) --------')
@@ -720,6 +721,55 @@ class OP2(OP2_Scalar, OP2Writer):
         str(self.op2_results)
         if len(self.op2_results.thermal_load):
             self.app = 'HEAT'
+
+    def _resolve_expected_times(self) -> None:
+        """Map requested expected_times to the closest observed OP2 times/modes/freqs.
+
+        If multiple requested values map to the same closest OP2 point, that
+        point is kept once (yielding fewer points than requested).
+        """
+        seen_map = getattr(self, '_expected_times_seen', None)
+        if not self.expected_times or not seen_map:
+            return
+
+        matched_indices: dict[tuple, set[int]] = {}
+        for slot_key, obj_map in seen_map.items():
+            isubcase = slot_key[2]
+            if isubcase not in self.expected_times:
+                continue
+            req = np.asarray(self.expected_times[isubcase], dtype=float)
+            if req.size == 0:
+                continue
+            slot_matched = matched_indices.setdefault(slot_key, set())
+            for obj, gidx_times in obj_map.values():
+                if not gidx_times:
+                    continue
+                seen_arr = np.asarray([t for _, t in gidx_times], dtype=float)
+                matched_local = sorted({int(np.argmin(np.abs(seen_arr - t))) for t in req})
+                n_seen = len(gidx_times)
+                n_keep = len(matched_local)
+
+                for local_i in matched_local:
+                    slot_matched.add(gidx_times[local_i][0])
+
+                if obj.ntimes == n_seen:
+                    obj.ntimes = n_keep
+                if len(obj._ntotals) == n_seen:
+                    obj._ntotals = [obj._ntotals[i] for i in matched_local]
+                    obj.ntotal = max(obj._ntotals)
+                for attr in ('nelements', 'nnodes', '_nnodes'):
+                    val = getattr(obj, attr, 0)
+                    if isinstance(val, int) and val > 0 and n_seen > 0 and val % n_seen == 0:
+                        setattr(obj, attr, (val // n_seen) * n_keep)
+                for name in getattr(obj, 'data_names', []):
+                    plural = name + 's'
+                    for attr_name in (plural, name):
+                        vals = getattr(obj, attr_name, None)
+                        if isinstance(vals, list) and len(vals) == n_seen:
+                            setattr(obj, attr_name, [vals[i] for i in matched_local])
+
+        self._matched_time_indices = matched_indices
+        self._matched_time_counters: dict[tuple, int] = {}
 
     def _finalize(self) -> None:
         """internal method"""

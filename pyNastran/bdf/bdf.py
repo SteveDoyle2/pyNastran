@@ -602,7 +602,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             valid_modes = {'msc', 'nx', 'mystran', 'zaero'}
 
         """
-        assert debug in [True, False, None], f'debug={debug!r}'
+        assert isinstance(debug, str) or debug in [True, False, None], f'debug={debug!r}'
         self._use_sparray: bool = (
             USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
         )
@@ -653,7 +653,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         self.load_combinations: dict[int, list[Any]] = {}
 
         # useful in debugging errors in input
-        self.debug = debug
+        self.debug = self.log.level
 
         # flag that allows for OpenMDAO-style optimization syntax to be used
         self._is_dynamic_syntax = False

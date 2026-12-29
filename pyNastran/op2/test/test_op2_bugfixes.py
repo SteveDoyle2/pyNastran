@@ -2289,6 +2289,70 @@ class TestEnergyModeCycles(unittest.TestCase):
             mode3 = df[(df['Mode'] == 3) & (df['ElementID'] == 1)]
             np.testing.assert_allclose(mode3['strain_energy'].to_numpy(), [1.098526e4], rtol=1e-6)
 
+
+class TestGeomWriterEdgeCases(unittest.TestCase):
+    """OP2 geometry writer/reader fixes for SPC1, MAT4, and PCOMPG."""
+
+    def test_spc1_blank_components_mat4_none_k_pcompg_lam_roundtrip(self):
+        from pyNastran.bdf.bdf import BDF
+        from pyNastran.op2.op2_geom import read_op2_geom
+        from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+
+        expected = {
+            10: (None, 'HILL'),
+            11: ('MEM', 'HOFF'),
+            12: ('BEND', 'TSAI'),
+            13: ('SMEAR', 'STRN'),
+            14: ('SMCORE', None),
+        }
+        model = BDF(debug=False)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_spoint(99)
+        model.add_pelas(100, 100.)
+        model.add_card(['CELAS1', 1, 100, None, None, 1, 1], 'CELAS1')
+        model.add_spc1(1, '', [99])
+        model.add_mat4(2, k=None, cp=1.0, rho=1.0)
+        model.add_mat1(1, 1.0e7, None, 0.3)
+        for pid, (lam, ft) in expected.items():
+            model.add_pcompg(
+                pid, [101, 102], [1, 1], [0.1, 0.1], [0., 90.],
+                souts=['YES', 'NO'], sb=1000. if ft else 0., ft=ft, lam=lam,
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for size in (4, 8):
+                op2_path = os.path.join(tmpdir, f'geom_{size}.op2')
+                with OP2StreamWriter(op2_path, nastran_format='nx', size=size, debug=False) as writer:
+                    writer.write_geometry(model)
+                rt = read_op2_geom(op2_path, debug=False)
+                self.assertEqual(rt.elements[1].nodes, [None, 1])
+                self.assertIn(rt.spcs[1][0].components, ('0', '', 0))
+                self.assertEqual(rt.thermal_materials[2].k, 0.0)
+                for pid, (lam, ft) in expected.items():
+                    prop = rt.properties[pid]
+                    self.assertEqual((prop.lam, prop.ft), (lam, ft))
+
+    def test_bdfv_to_bdf_debug_none_and_str(self):
+        from pyNastran.bdf.bdf import BDF
+        from pyNastran.bdfv.bdf import BDF as BDFv
+        from pyNastran.bdfv.to_bdf import bdf_vectorized_to_bdf, bdf_to_bdf_vectorized
+
+        for dbg, expected_level in ((True, 'debug'), (False, 'info'), (None, 'warning'), ('error', 'error')):
+            modelv = BDFv(debug=dbg)
+            modelv.add_grid(1, [0., 0., 0.])
+            modelv.setup()
+            self.assertEqual(modelv.debug, expected_level)
+
+            model = bdf_vectorized_to_bdf(modelv)
+            self.assertEqual(model.debug, expected_level)
+
+            model2 = BDF(debug=dbg)
+            model2.add_grid(1, [0., 0., 0.])
+            self.assertEqual(model2.debug, expected_level)
+            modelv2 = bdf_to_bdf_vectorized(model2)
+            self.assertEqual(modelv2.debug, expected_level)
+
+
 if __name__ == '__main__':  # pragma: no cover
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
         unittest.main()

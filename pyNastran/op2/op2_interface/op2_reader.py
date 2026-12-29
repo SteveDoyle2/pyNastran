@@ -3700,9 +3700,30 @@ class OP2Reader:
         """
         op2: OP2 = self.op2
         if not op2.is_all_subcases:
-            if hasattr(op2, 'isubcase') and op2.isubcase in op2.valid_subcases:
-                return True
-            return False
+            if not (hasattr(op2, 'isubcase') and op2.isubcase in op2.valid_subcases):
+                return False
+        if op2.expected_times and hasattr(op2, 'isubcase') and op2.isubcase in op2.expected_times:
+            nf = getattr(op2, 'nonlinear_factor', None)
+            sort_method = getattr(op2, 'sort_method', 1)
+            if sort_method == 1 and nf is not None and not (isinstance(nf, (float, np.floating)) and np.isnan(nf)):
+                slot_key = (
+                    op2.table_name,
+                    getattr(op2, 'table_code', None),
+                    op2.isubcase,
+                )
+                if op2.read_mode == 1:
+                    op2._current_slot_key = slot_key
+                    return True
+                matched = getattr(op2, '_matched_time_indices', None)
+                if matched is not None and slot_key in matched:
+                    counters = op2._matched_time_counters
+                    idx = counters.get(slot_key, 0)
+                    counters[slot_key] = idx + 1
+                    return idx in matched[slot_key]
+                etimes = op2.expected_times[op2.isubcase]
+                if isinstance(nf, (int, np.integer)):
+                    return bool(nf in etimes)
+                return bool(np.any(np.isclose(etimes, nf)))
         return True
 
     def read_results_table(self) -> None:

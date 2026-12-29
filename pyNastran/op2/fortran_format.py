@@ -5,6 +5,7 @@ Defines:
 """
 from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
+import numpy as np
 from pyNastran.utils import object_attributes
 from pyNastran.utils.numpy_utils import integer_types
 #from pyNastran.op2.errors import FortranMarkerError, SortCodeError
@@ -307,6 +308,29 @@ class FortranFormat:
                     #self.num_wide, self._data_factor, record_len, ntotal))
             self.obj.ntotal = ntotal
             self.obj._ntotals.append(ntotal)
+
+            if (getattr(self, 'expected_times', None) and
+                    hasattr(self, 'isubcase') and self.isubcase in self.expected_times and
+                    getattr(self, 'sort_method', 1) == 1):
+                nf = getattr(self, 'nonlinear_factor', None)
+                if nf is not None and not (isinstance(nf, (float, np.floating)) and np.isnan(nf)):
+                    if not hasattr(self, '_expected_times_seen'):
+                        self._expected_times_seen = {}
+                        self._expected_times_pass1_counters = {}
+                    slot_key = getattr(self, '_current_slot_key', None)
+                    if slot_key is None:
+                        slot_key = (
+                            self.table_name,
+                            getattr(self, 'table_code', None),
+                            self.isubcase,
+                        )
+                    gidx = self._expected_times_pass1_counters.get(slot_key, 0)
+                    self._expected_times_pass1_counters[slot_key] = gidx + 1
+                    obj_map = self._expected_times_seen.setdefault(slot_key, {})
+                    obj_id = id(self.obj)
+                    if obj_id not in obj_map:
+                        obj_map[obj_id] = (self.obj, [])
+                    obj_map[obj_id][1].append((gidx, nf))
 
             assert isinstance(self.obj.ntotal, integer_types), type(self.obj.ntotal)
         else:

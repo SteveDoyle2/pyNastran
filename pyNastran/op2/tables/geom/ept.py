@@ -2734,22 +2734,22 @@ class EPT:
         s2 = Struct(mapfmt(op2._endian + b'2i 2f i', self.size))
         struct_i5 = Struct(mapfmt(op2._endian + b'5i', self.size))
 
-        # lam - SYM, MEM, BEND, SMEAR, SMCORE, None
+        # lam - MEM, BEND, SMEAR, SMCORE, None (SYM is not supported by PCOMPG)
         lam_map = {
-            0 : None,
-            # MEM
-            # BEND
-            # SMEAR
-            # SMCORE
+            0: None,
+            1: 'MEM',
+            2: 'BEND',
+            3: 'SMEAR',
+            4: 'SMCORE',
         }
 
         # ft - HILL, HOFF, TSAI, STRN, None
         ft_map = {
-            0 : None,
-            # HILL
-            # HOFF
-            3 : 'TSAI',
-            # STRN
+            0: None,
+            1: 'HILL',
+            2: 'HOFF',
+            3: 'TSAI',
+            4: 'STRN',
         }
         # sout - YES, NO
         sout_map = {

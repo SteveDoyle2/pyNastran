@@ -582,7 +582,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         WriteMesh.__init__(self)
 
         # useful in debugging errors in input
-        self.debug = debug
+        self.debug = self.log.level
 
         # flag that allows for OpenMDAO-style optimization syntax to be used
         self._is_dynamic_syntax = False

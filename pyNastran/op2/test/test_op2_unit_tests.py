@@ -5621,7 +5621,6 @@ class TestOP2Main(Tester):
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
 
-    @unittest.expectedFailure
     def test_set_times_01(self):
         """specify the modes to extract"""
         log = get_logger(level=LOG_LEVEL)
