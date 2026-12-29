@@ -187,17 +187,70 @@ def load_deflection_csv(out_filename: str,
     assert len(B) == len(names_without_index), 'B.keys()=%s names.keys()=%s' % (list(B.keys()), names_without_index)
     return B, nids_index, fmt_dict_without_index, names_without_index
 
+def _load_parquet(out_filename: PathLike) -> tuple[np.ndarray, dict[str, str], list[str]]:
+    """Loads a Parquet table into the structured-array format returned by ``load_csv``."""
+    cols: dict[str, np.ndarray] = {}
+    try:
+        import pyarrow.parquet as pq
+        table = pq.read_table(out_filename)
+        for col_name in table.column_names:
+            cols[col_name] = table[col_name].to_numpy(zero_copy_only=False)
+    except ImportError:
+        try:
+            import pandas as pd
+            df = pd.read_parquet(out_filename)
+            for col_name in df.columns:
+                cols[str(col_name)] = df[col_name].to_numpy()
+        except ImportError as exc:
+            raise ImportError(
+                'Loading .parquet requires pyarrow or pandas+fastparquet'
+            ) from exc
+
+    if not cols:
+        raise ValueError(f'Parquet file {out_filename!r} has no columns')
+
+    col_items = list(cols.items())
+    nrows = len(col_items[0][1])
+    names: list[str] = ['index']
+    fmt_dict: dict[str, str] = {'index': '%i'}
+    dtype_fmts: list[str] = ['int32']
+    arrays: list[np.ndarray] = [np.asarray(col_items[0][1], dtype='int32')]
+
+    for col_name, arr in col_items[1:]:
+        arr = np.asarray(arr)
+        if arr.dtype.kind in ('i', 'u'):
+            names.append(col_name)
+            fmt_dict[col_name] = '%i'
+            dtype_fmts.append('int32')
+            arrays.append(arr.astype('int32'))
+        elif arr.dtype.kind == 'f':
+            names.append(col_name)
+            fmt_dict[col_name] = '%.3f'
+            dtype_fmts.append('float64')
+            arrays.append(arr.astype('float64'))
+        # non-numeric columns (e.g. string labels) are skipped for GUI fringes
+
+    dtype = {'names': names, 'formats': dtype_fmts}
+    A = np.zeros(nrows, dtype=dtype)
+    for name, arr in zip(names, arrays):
+        A[name] = arr
+    return A, fmt_dict, names
+
+
 def load_csv(out_filename, encoding='latin1'):
     """
-    The GUI CSV loading function.
+    The GUI CSV / Parquet loading function.
 
     Considers:
-      - extension in determining how to load a file (e.g. commas or not)
+      - extension in determining how to load a file (e.g. commas or not, or .parquet/.pq)
       - header line of file for information regarding data types
     """
     ext = os.path.splitext(out_filename)[1].lower()
+    if ext in ['.parquet', '.pq']:
+        return _load_parquet(out_filename)
     if ext not in ['.csv', '.dat', '.txt']:
-        raise NotImplementedError('extension=%r is not supported (use .dat, .txt, or .csv)' % ext)
+        raise NotImplementedError(
+            'extension=%r is not supported (use .dat, .txt, .csv, or .parquet)' % ext)
 
     with open(out_filename, 'r', encoding=encoding) as file_obj:
         names, fmt_dict, dtype, delimiter = _load_format_header(file_obj, ext, force_float=False)

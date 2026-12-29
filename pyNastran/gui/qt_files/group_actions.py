@@ -1,9 +1,10 @@
 from __future__ import annotations
 import traceback
-from typing import Callable, TYPE_CHECKING
+from typing import Any, Callable, Iterable, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.gui.menus.groups_modify.groups_modify import Group
+from pyNastran.gui.utils.group_utils import resolve_group_spec
 from pyNastran.gui.utils.vtk.vtk_utils import (
     vtk_to_numpy, get_cell_point_ids, get_cell_point_ids_from_arrays)
 from pyNastran.converters.nastran.gui.element_groups import (
@@ -255,3 +256,69 @@ class GroupActions:
             group.node_ids = node_ids[get_cell_point_ids_from_arrays(offsets, connectivity, ielements)]
             gui.groups[name] = group
         return len(groups)
+
+    def create_group_from_spec(self, name: str, spec: dict[str, Any]) -> Group:
+        """
+        Creates and registers a ``Group`` in ``gui.groups[name]`` from a
+        group specification dict (see ``group_utils.resolve_group_spec``).
+
+        Parameters
+        ----------
+        name : str
+            name of the new group
+        spec : dict
+            group specification using keys from ``group_utils.GROUP_KEYS``
+
+        Returns
+        -------
+        group : Group
+            the created group
+        """
+        gui = self.gui
+        main_group = gui.groups.get('main')
+        if main_group is None:
+            raise ValueError('Cannot create group as there is no main geometry')
+
+        eids = resolve_group_spec(gui, spec)
+        element_ids = np.asarray(gui.element_ids, dtype='int64')
+        ielements = np.where(np.isin(element_ids, eids))[0]
+        if len(ielements):
+            node_ids = np.asarray(gui.node_ids, dtype='int64')
+            cells = gui.grid.GetCells()
+            offsets = vtk_to_numpy(cells.GetOffsetsArray())
+            connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+            nids = node_ids[get_cell_point_ids_from_arrays(offsets, connectivity, ielements)]
+            valid_eids = element_ids[ielements]
+        else:
+            valid_eids = np.zeros(0, dtype='int64')
+            nids = np.zeros(0, dtype='int64')
+
+        group = Group(
+            name,
+            '', main_group.elements_pound,
+            '', main_group.nodes_pound,
+            editable=True)
+        group.element_ids = np.unique(valid_eids).astype('int64')
+        group.node_ids = np.unique(nids).astype('int64')
+        gui.groups[name] = group
+        gui.log_info(f'creating group={name!r} ({len(group.element_ids)} elements)')
+        return group
+
+    def union_groups(self, names: Iterable[str], new_name: str) -> Group:
+        """Creates ``new_name`` as the union of existing groups ``names``."""
+        return self.create_group_from_spec(new_name, {'union': list(names)})
+
+    def intersect_groups(self, names: Iterable[str], new_name: str) -> Group:
+        """Creates ``new_name`` as the intersection of existing groups ``names``."""
+        return self.create_group_from_spec(new_name, {'intersect': list(names)})
+
+    def subtract_groups(self, base_name: str, remove_names: str | Iterable[str],
+                        new_name: str) -> Group:
+        """Creates ``new_name`` as ``base_name`` minus ``remove_names``."""
+        removes = [remove_names] if isinstance(remove_names, str) else list(remove_names)
+        return self.create_group_from_spec(
+            new_name, {'subtract': {'base': base_name, 'remove': removes}})
+
+    def invert_group(self, name: str, new_name: str) -> Group:
+        """Creates ``new_name`` as the complement of ``name`` (``main - name``)."""
+        return self.create_group_from_spec(new_name, {'invert': name})

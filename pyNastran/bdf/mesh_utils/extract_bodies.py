@@ -1,9 +1,10 @@
 """
 defines:
-  - extract_bodies(bdf_filename, mpc_id=0, element_ids=None)
+  - extract_bodies(bdf_filename, mpc_id=0, element_ids=None, include_masses=False)
+  - get_connected_bodies(bdf_filename, mpc_id=0, element_ids=None, include_masses=True)
   - extract_bodies_from_connectivity(element_node_ids, rigid_element_node_ids=None,
                                      mpc_node_ids=None)
-  - get_free_node_ids(bdf_filename, mpc_id=0)
+  - get_free_node_ids(bdf_filename, mpc_id=0, include_masses=False)
 
 """
 from __future__ import annotations
@@ -14,12 +15,15 @@ import numpy as np
 
 from pyNastran.bdf.bdf import BDF, read_bdf
 if TYPE_CHECKING:  # pragma: no cover
+    from io import StringIO
+    from pyNastran.utils import PathLike
     from pyNastran.bdf.cards.elements.rigid import RSSCON
 
 
-def extract_bodies(bdf_filename: str | BDF,
+def extract_bodies(bdf_filename: PathLike | StringIO | BDF,
                    mpc_id: int | None=0,
                    element_ids: np.ndarray | list[int] | None=None,
+                   include_masses: bool=False,
                    ) -> dict[int, list[np.ndarray]]:
     """
     Finds the isolated bodies (connected components) of a model.
@@ -42,13 +46,17 @@ def extract_bodies(bdf_filename: str | BDF,
         else : only these element/rigid element ids connect nodes
         (e.g., the elements shown in a GUI view); MPCs are still
         considered per ``mpc_id``
+    include_masses : bool; default=False
+        False : skip mass elements (CONM1, CONM2, CMASS1-4)
+        True : include mass elements from ``model.masses``
 
     Returns
     -------
     body_eids : dict[int, list[np.ndarray, np.ndarray]]
         ibody : [element_ids, rigid_element_ids]
         element_ids : (nelements, ) int64 ndarray
-            sorted ids from model.elements in this body
+            sorted ids from model.elements (and model.masses if
+            ``include_masses=True``) in this body
         rigid_element_ids : (nrigid, ) int64 ndarray
             sorted ids from model.rigid_elements in this body
         Bodies are sorted by number of nodes (largest first), so body 0
@@ -56,13 +64,14 @@ def extract_bodies(bdf_filename: str | BDF,
 
     Considers:
      - elements
+     - masses (CONM1, CONM2, CMASS1-4) when ``include_masses=True``
      - rigid_elements (RBAR, RBAR1, RBE1, RBE2, RBE3, RROD, RSPLINE, RSSCON)
      - MPC / MPCADD (connect bodies, but aren't returned)
      - GRID, SPOINT, EPOINT
 
     Doesn't consider:
-      - masses (a CONM2 on a node with no elements is a free node;
-        see ``get_free_node_ids``)
+      - masses when ``include_masses=False`` (a CONM2 on a node with no
+        elements is a free node; see ``get_free_node_ids``)
       - DMIG/DMIx
       - plotels
 
@@ -70,6 +79,10 @@ def extract_bodies(bdf_filename: str | BDF,
     -----
     Nodes that are not attached to any element/rigid element/MPC
     (free nodes) are not a body.  Use ``get_free_node_ids`` to find them.
+
+    Grounded nodes (node id 0 or None, e.g., on CELAS2, CBUSH, CMASS2,
+    or CTETRA midside zero-padding) are ignored so separate bodies are
+    never spuriously connected through node 0.
 
     An RSSCON with type=ELEM is only considered if both the shell and
     solid element are in model.elements.
@@ -85,7 +98,7 @@ def extract_bodies(bdf_filename: str | BDF,
     """
     model = _get_model(bdf_filename)
     unused_nid_to_inode, labels, elem_inodes, rigid_inodes, unused_mpc_inodes = (
-        _get_components(model, mpc_id, element_ids))
+        _get_components(model, mpc_id, element_ids, include_masses=include_masses))
     if labels is None:
         return {}
 
@@ -94,6 +107,47 @@ def extract_bodies(bdf_filename: str | BDF,
     if nbodies > 1:
         model.log.info(f'nbodies = {nbodies}')
     return body_eids
+
+
+def get_connected_bodies(bdf_filename: PathLike | StringIO | BDF,
+                         mpc_id: int | None=0,
+                         element_ids: np.ndarray | list[int] | None=None,
+                         include_masses: bool=True,
+                         ) -> list[dict[str, np.ndarray]]:
+    """
+    Returns detailed node and element groups for each connected body.
+
+    Parameters
+    ----------
+    bdf_filename : PathLike | StringIO | BDF
+        PathLike | StringIO : the path to the *.bdf file or StringIO
+        BDF : a BDF() object
+    mpc_id : int | None; default=0
+        None : ignore MPCs
+        0 : consider all MPC sets
+        >0 : use this MPC/MPCADD set
+    element_ids : (n, ) int ndarray | list[int] | None; default=None
+        only these element/rigid element ids connect nodes (None: all)
+    include_masses : bool; default=True
+        True : include mass elements (CONM1, CONM2, CMASS1-4)
+        False : skip mass elements
+
+    Returns
+    -------
+    bodies : list[dict[str, np.ndarray]]
+        Ordered largest body (most nodes) first; each entry has keys:
+        - ``'node_ids'`` : (nnodes, ) int64 ndarray (sorted)
+        - ``'element_ids'`` : (nelems, ) int64 ndarray (sorted)
+        - ``'rigid_element_ids'`` : (nrigids, ) int64 ndarray (sorted)
+
+    """
+    model = _get_model(bdf_filename)
+    nid_to_inode, labels, elem_inodes, rigid_inodes, unused_mpc_inodes = (
+        _get_components(model, mpc_id, element_ids, include_masses=include_masses))
+    if labels is None:
+        return []
+
+    return _body_dicts_from_labels(nid_to_inode, labels, elem_inodes, rigid_inodes)
 
 
 def extract_bodies_from_connectivity(
@@ -144,25 +198,49 @@ def extract_bodies_from_connectivity(
     return _bodies_from_labels(labels, elem_inodes, rigid_inodes)
 
 
-def _bodies_from_labels(labels: np.ndarray,
-                        elem_inodes: dict[int, np.ndarray],
-                        rigid_inodes: dict[int, np.ndarray],
-                        ) -> dict[int, list[np.ndarray]]:
-    """groups the element ids by component label, largest body first"""
+def _group_bodies(labels: np.ndarray,
+                  elem_inodes: dict[int, np.ndarray],
+                  rigid_inodes: dict[int, np.ndarray],
+                  ) -> tuple[list[int], dict[int, list[int]], dict[int, list[int]]]:
+    """groups element and rigid element ids by component label, largest body first"""
     # MPCs merge bodies, but nodes only connected by MPCs (no elements)
     # aren't a body
     body_elems: dict[int, list[int]] = {}
     body_rigids: dict[int, list[int]] = {}
     for eid, inodes in elem_inodes.items():
-        body_elems.setdefault(labels[inodes[0]], []).append(eid)
+        body_elems.setdefault(int(labels[inodes[0]]), []).append(eid)
     for eid, inodes in rigid_inodes.items():
-        body_rigids.setdefault(labels[inodes[0]], []).append(eid)
+        body_rigids.setdefault(int(labels[inodes[0]]), []).append(eid)
 
     used_labels = set(body_elems) | set(body_rigids)
     nnodes_per_label = np.bincount(labels)
     # largest body first; tie-break on label for determinism
     sorted_labels = sorted(used_labels,
-                           key=lambda label: (-nnodes_per_label[label], label))
+                           key=lambda label: (-int(nnodes_per_label[label]), label))
+    return sorted_labels, body_elems, body_rigids
+
+
+def _split_ids_by_label(ids: np.ndarray, id_labels: np.ndarray) -> dict[int, np.ndarray]:
+    """vectorized grouping of ids by integer label, sorted ascending within each group"""
+    if len(ids) == 0:
+        return {}
+    # lexsort sorts by last key first -> primary: id_labels, secondary: ids
+    order = np.lexsort((ids, id_labels))
+    sorted_labels = id_labels[order]
+    sorted_ids = ids[order]
+    unique_labels, split_idx = np.unique(sorted_labels, return_index=True)
+    groups = np.split(sorted_ids, split_idx[1:])
+    return {int(lbl): np.asarray(grp, dtype='int64')
+            for lbl, grp in zip(unique_labels, groups)}
+
+
+def _bodies_from_labels(labels: np.ndarray,
+                        elem_inodes: dict[int, np.ndarray],
+                        rigid_inodes: dict[int, np.ndarray],
+                        ) -> dict[int, list[np.ndarray]]:
+    """groups the element ids by component label, largest body first"""
+    sorted_labels, body_elems, body_rigids = _group_bodies(
+        labels, elem_inodes, rigid_inodes)
 
     body_eids = {}
     for ibody, label in enumerate(sorted_labels):
@@ -173,8 +251,32 @@ def _bodies_from_labels(labels: np.ndarray,
     return body_eids
 
 
-def get_free_node_ids(bdf_filename: str | BDF,
-                      mpc_id: int | None=0) -> np.ndarray:
+def _body_dicts_from_labels(nid_to_inode: dict[int, int],
+                            labels: np.ndarray,
+                            elem_inodes: dict[int, np.ndarray],
+                            rigid_inodes: dict[int, np.ndarray],
+                            ) -> list[dict[str, np.ndarray]]:
+    """returns list of {'node_ids', 'element_ids', 'rigid_element_ids'} per body"""
+    sorted_labels, body_elems, body_rigids = _group_bodies(
+        labels, elem_inodes, rigid_inodes)
+    if not sorted_labels:
+        return []
+
+    all_nids = np.array(list(nid_to_inode), dtype='int64')
+    body_nodes = _split_ids_by_label(all_nids, labels)
+    return [
+        {
+            'node_ids': body_nodes.get(label, np.zeros(0, dtype='int64')),
+            'element_ids': np.array(sorted(body_elems.get(label, [])), dtype='int64'),
+            'rigid_element_ids': np.array(sorted(body_rigids.get(label, [])), dtype='int64'),
+        }
+        for label in sorted_labels
+    ]
+
+
+def get_free_node_ids(bdf_filename: PathLike | StringIO | BDF,
+                      mpc_id: int | None=0,
+                      include_masses: bool=False) -> np.ndarray:
     """
     Gets the GRID/SPOINT/EPOINT ids that aren't connected to an
     element, rigid element, or MPC.
@@ -186,21 +288,19 @@ def get_free_node_ids(bdf_filename: str | BDF,
         BDF : a BDF() object
     mpc_id : int | None; default=0
         see ``extract_bodies``
+    include_masses : bool; default=False
+        False : a node with only a mass element (e.g., CONM2) is free
+        True : mass elements count as connected
 
     Returns
     -------
-    free_nids : (nfree, ) int ndarray
+    free_nids : (nfree, ) int64 ndarray
         the sorted free node ids
-
-    Notes
-    -----
-    Masses (e.g., CONM2) don't connect anything, so a node with only
-    a mass on it is free.
 
     """
     model = _get_model(bdf_filename)
     nid_to_inode, labels, elem_inodes, rigid_inodes, mpc_inodes = (
-        _get_components(model, mpc_id))
+        _get_components(model, mpc_id, include_masses=include_masses))
     all_nids = np.array(list(nid_to_inode), dtype='int64')
     if labels is None:
         return np.unique(all_nids)
@@ -217,7 +317,7 @@ def get_free_node_ids(bdf_filename: str | BDF,
     return np.sort(all_nids[~connected])
 
 
-def _get_model(bdf_filename: str | BDF) -> BDF:
+def _get_model(bdf_filename: PathLike | StringIO | BDF) -> BDF:
     """loads the model if necessary"""
     if isinstance(bdf_filename, BDF):
         return bdf_filename
@@ -227,6 +327,7 @@ def _get_model(bdf_filename: str | BDF) -> BDF:
 def _get_components(model: BDF,
                     mpc_id: int | None,
                     element_ids: np.ndarray | list[int] | None=None,
+                    include_masses: bool=False,
                     ) -> tuple[dict[int, int], np.ndarray | None,
                                dict[int, np.ndarray], dict[int, np.ndarray],
                                list[np.ndarray]]:
@@ -237,6 +338,8 @@ def _get_components(model: BDF,
     ----------
     element_ids : (n, ) int ndarray | list[int] | None
         only these element/rigid element ids are edges (None: all)
+    include_masses : bool; default=False
+        whether to include mass elements from ``model.masses``
 
     Returns
     -------
@@ -252,36 +355,40 @@ def _get_components(model: BDF,
         graph indices of each MPC equation's nodes
 
     """
-    nids = list(model.nodes)
+    nids = [nid for nid in model.nodes if nid > 0]
     if model.spoints:
-        nids.extend(model.spoints)
+        nids.extend(nid for nid in model.spoints if nid > 0)
     if model.epoints:
-        nids.extend(model.epoints)
+        nids.extend(nid for nid in model.epoints if nid > 0)
     nid_to_inode = {nid: inode for inode, nid in enumerate(nids)}
 
     missing_nids: set[int] = set()
     if element_ids is None:
         elements = model.elements
+        masses = model.masses if include_masses else {}
         rigid_elements = model.rigid_elements
     else:
         eids = {int(eid) for eid in element_ids}
         elements = {eid: elem for eid, elem in model.elements.items() if eid in eids}
+        masses = ({eid: elem for eid, elem in model.masses.items() if eid in eids}
+                  if include_masses else {})
         rigid_elements = {eid: elem for eid, elem in model.rigid_elements.items()
                           if eid in eids}
 
     elem_inodes = {}
-    for eid, elem in elements.items():
-        try:
-            node_ids = elem.node_ids
-        except (RuntimeError, AttributeError, NotImplementedError) as error:
-            # some elements (e.g., CFAST with PROP/ELEM) can only find
-            # their nodes when cross-referenced
-            model.log.warning(f'skipping {elem.type} eid={eid}: '
-                              f'node_ids not available ({error})')
-            continue
-        inodes = _nids_to_inodes(node_ids, nid_to_inode, missing_nids)
-        if len(inodes):
-            elem_inodes[eid] = inodes
+    for source in (elements, masses):
+        for eid, elem in source.items():
+            try:
+                node_ids = elem.node_ids
+            except (RuntimeError, AttributeError, NotImplementedError) as error:
+                # some elements (e.g., CFAST with PROP/ELEM) can only find
+                # their nodes when cross-referenced
+                model.log.warning(f'skipping {elem.type} eid={eid}: '
+                                  f'node_ids not available ({error})')
+                continue
+            inodes = _nids_to_inodes(node_ids, nid_to_inode, missing_nids)
+            if len(inodes):
+                elem_inodes[eid] = inodes
 
     rigid_inodes = {}
     for eid, elem in rigid_elements.items():
@@ -375,29 +482,30 @@ def _connected_components_numpy(nnodes: int, irow: np.ndarray,
     """numpy-only version of ``_connected_components`` (same arguments/labels)"""
     # every node points at the lowest node index it is known to connect to
     # (always <= itself); repeat until no edge lowers either end
-    parent = np.arange(nnodes)
-    while True:
-        old_parent = parent.copy()
-        lowest = np.minimum(parent[irow], parent[icol])
-        np.minimum.at(parent, irow, lowest)
-        np.minimum.at(parent, icol, lowest)
-        # pointer jumping: follow the chain to its root
+    parent = np.arange(nnodes, dtype='int64')
+    if len(irow) > 0:
         while True:
-            grandparent = parent[parent]
-            if np.array_equal(grandparent, parent):
+            old_parent = parent.copy()
+            lowest = np.minimum(parent[irow], parent[icol])
+            np.minimum.at(parent, irow, lowest)
+            np.minimum.at(parent, icol, lowest)
+            # pointer jumping: follow the chain to its root
+            while True:
+                grandparent = parent[parent]
+                if np.array_equal(grandparent, parent):
+                    break
+                parent = grandparent
+            if np.array_equal(parent, old_parent):
                 break
-            parent = grandparent
-        if np.array_equal(parent, old_parent):
-            break
     unused_roots, labels = np.unique(parent, return_inverse=True)
     return labels
 
 
-def _nids_to_inodes(node_ids: list[int | None],
+def _nids_to_inodes(node_ids: Sequence[int | None],
                     nid_to_inode: dict[int, int],
                     missing_nids: set[int]) -> np.ndarray:
     """
-    Maps node ids to graph indices, skipping None/0 (e.g., a CELAS1
+    Maps node ids to graph indices, skipping None/<=0 (e.g., a CELAS1
     to ground or a CTETRA10 without midside nodes).
 
     Undefined node ids (e.g., implicit SPOINTs) are added to
@@ -405,7 +513,7 @@ def _nids_to_inodes(node_ids: list[int | None],
     """
     inodes = []
     for nid in node_ids:
-        if nid is None or nid == 0:
+        if nid is None or nid <= 0:
             continue
         if nid not in nid_to_inode:
             missing_nids.add(nid)

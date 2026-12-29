@@ -14,7 +14,6 @@ if IS_SCIPY:
     # concave_hull uses scipy.spatial.Delaunay
     from pyNastran.bdf.mesh_utils.cut.test_cut_body7 import *
     from pyNastran.bdf.mesh_utils.test.test_equivalence import *
-    from pyNastran.bdf.mesh_utils.test.test_extract_bodies import *
     from pyNastran.bdf.mesh_utils.test.test_mesh_utils import *
     from pyNastran.bdf.mesh_utils.test.test_inrel import *
     from pyNastran.bdf.mesh_utils.test.test_inertia_relief import *
@@ -22,6 +21,7 @@ if IS_SCIPY:
 
 from pyNastran.bdf.mesh_utils.test.test_bdf_diff import *
 from pyNastran.bdf.mesh_utils.test.test_convert import *
+from pyNastran.bdf.mesh_utils.test.test_extract_bodies import *
 from pyNastran.bdf.mesh_utils.test.test_extract_subset import *
 from pyNastran.bdf.mesh_utils.test.test_mass import *
 from pyNastran.bdf.mesh_utils.test.test_mesh_quality import *
@@ -29,6 +29,7 @@ from pyNastran.bdf.mesh_utils.test.test_refine import *
 from pyNastran.bdf.mesh_utils.test.test_remove_unused import *
 from pyNastran.bdf.mesh_utils.test.test_renumber import *
 from pyNastran.bdf.mesh_utils.test.test_run_host_jobs import *
+from pyNastran.bdf.mesh_utils.test.test_skin_solid_elements import *
 from pyNastran.bdf.mesh_utils.test.test_sum_loads import *
 from pyNastran.bdf.mesh_utils.test.test_find_remove_duplicates import *
 

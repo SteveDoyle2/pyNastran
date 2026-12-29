@@ -612,6 +612,58 @@ class ToolActions:
         is_failed = False
         return is_failed
 
+    def on_export_3d(self, out_filename: Optional[str]=None) -> str:
+        """
+        Exports the visible, deformed, clipped 3D view to .html, .glb,
+        .gltf, .vtp, or .vtu.
+        """
+        gui = self.gui
+        if gui.grid is None:
+            gui.log_error('Export 3D: no model is loaded')
+            return ''
+
+        wildcard_delimited = (
+            'Interactive 3D HTML (*.html);;'
+            'Binary glTF (*.glb);;'
+            'glTF (*.gltf);;'
+            'VTK PolyData (*.vtp);;'
+            'VTK UnstructuredGrid (*.vtu)'
+        )
+        selected_filter = ''
+        if out_filename in {None, False}:
+            title = 'Export 3D View'
+            if gui.infile_name is not None:
+                dirname_file = os.path.splitext(str(gui.infile_name))[0]
+                default_filename = f'{dirname_file}.html'
+            else:
+                default_filename = os.path.join(gui.last_dir, 'model.html')
+            out_filename, selected_filter = save_file_dialog(
+                gui, title, default_filename, wildcard_delimited)
+            if not out_filename:
+                return ''
+            gui.load_actions._set_last_dir(out_filename)
+
+        out_str = str(out_filename)
+        if not os.path.splitext(out_str)[1]:
+            ext_map = (
+                ('*.glb', '.glb'),
+                ('*.gltf', '.gltf'),
+                ('*.vtp', '.vtp'),
+                ('*.vtu', '.vtu'),
+                ('*.html', '.html'),
+            )
+            ext = '.html'
+            for pattern, candidate in ext_map:
+                if pattern in selected_filter:
+                    ext = candidate
+                    break
+            out_str = f'{out_str}{ext}'
+
+        from pyNastran.gui.utils.vtk.export_3d import export_3d
+        written = export_3d(gui, out_str)
+        gui.log_command(f'self.on_export_3d({written!r})')
+        return written
+
     #---------------------------------------------------------------------------
     def add_alt_geometry(self, grid: vtkUnstructuredGrid,
                          name: str,

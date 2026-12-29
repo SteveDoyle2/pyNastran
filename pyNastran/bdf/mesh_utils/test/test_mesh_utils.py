@@ -1212,6 +1212,256 @@ class TestMeshUtils(unittest.TestCase):
         make_half_model(model, plane='xz', zero_tol=1e-12)
         #model.validate()
 
+    def test_mirror_cbush(self):
+        """tests mirroring grounded and two-node CBUSH elements across xz, yz, xy"""
+        log = SimpleLogger(level='error')
+        origin = np.array([1.0, 2.0, 3.0])
+        i_vec = np.array([0.8, 0.6, 0.0])
+        k_vec = np.array([0.0, 0.0, 1.0])
+        j_vec = np.cross(k_vec, i_vec)
+
+        for plane, iy in [('xz', 1), ('yz', 0), ('xy', 2)]:
+            R = np.eye(3)
+            R[iy, iy] = -1.0
+
+            model = BDF(log=log)
+            model.add_cord2r(10, origin, origin + k_vec, origin + i_vec)
+            model.add_grid(1, [1.0, 2.0, 3.0])
+            model.add_grid(2, [4.0, 5.0, 6.0])
+            model.add_grid(3, [1.0, 6.0, 8.0])
+            model.add_pbush(100, k=[1e4, 1e4, 1e4, 1e3, 1e3, 1e3])
+
+            # 1: Grounded CBUSH (gb=None) with cid=0
+            model.add_cbush(1, 100, [1, None], x=None, g0=None, cid=0)
+            # 2: Grounded CBUSH (gb=0) with cid=10
+            model.add_cbush(2, 100, [1, 0], x=None, g0=None, cid=10)
+            # 3: Two-node CBUSH with x vector and ocid=0, si
+            x_orig = [1.0, 2.0, 3.0]
+            si_orig = [0.2, 0.4, 0.6]
+            model.add_cbush(3, 100, [1, 2], x=x_orig, g0=None, cid=None,
+                            ocid=0, si=si_orig)
+            # 4: Two-node CBUSH with g0 and ocid=10, si
+            model.add_cbush(4, 100, [1, 2], x=None, g0=3, cid=None,
+                            ocid=10, si=si_orig)
+
+            model.cross_reference()
+            beta10 = model.coords[10].beta().copy()
+            cid_offset = max(model.coords)
+
+            model, nid_offset, eid_offset = bdf_mirror(model, plane=plane, log=log)
+            model.uncross_reference()
+            model.cross_reference()
+
+            # Grounded CBUSH with gb=None and cid=0
+            e1m = model.elements[1 + eid_offset]
+            self.assertEqual(e1m.Ga(), 1 + nid_offset)
+            self.assertEqual(e1m.Gb(), 0)
+            self.assertEqual(e1m.Cid(), 0)
+            # Only cid=10 should have been mirrored (not cid=0)
+            self.assertEqual(sorted(model.coords.keys()), [0, 10, 10 + cid_offset])
+
+            # Grounded CBUSH with gb=0 and cid=10
+            e2m = model.elements[2 + eid_offset]
+            self.assertEqual(e2m.Ga(), 1 + nid_offset)
+            self.assertEqual(e2m.Gb(), 0)
+            self.assertEqual(e2m.Cid(), 10 + cid_offset)
+            coord_m = model.coords[10 + cid_offset]
+            self.assertTrue(np.allclose(coord_m.origin, R @ origin, atol=1e-12))
+            self.assertTrue(np.allclose(coord_m.i, R @ i_vec, atol=1e-12))
+            self.assertTrue(np.allclose(coord_m.j, R @ j_vec, atol=1e-12))
+            self.assertTrue(np.allclose(coord_m.k, -(R @ k_vec), atol=1e-12))
+
+            # Two-node CBUSH with x and ocid=0, si
+            e3m = model.elements[3 + eid_offset]
+            self.assertEqual(e3m.node_ids, [1 + nid_offset, 2 + nid_offset])
+            self.assertIsNone(e3m.g0)
+            self.assertIsNone(e3m.Cid())
+            self.assertTrue(np.allclose(e3m.x, R @ np.array(x_orig), atol=1e-12))
+            self.assertEqual(e3m.OCid(), 0)
+            self.assertTrue(np.allclose(e3m.si, R @ np.array(si_orig), atol=1e-12))
+
+            # Two-node CBUSH with g0 and ocid=10, si
+            e4m = model.elements[4 + eid_offset]
+            self.assertEqual(e4m.node_ids, [1 + nid_offset, 2 + nid_offset])
+            self.assertEqual(e4m.G0(), 3 + nid_offset)
+            self.assertEqual(e4m.OCid(), 0)
+            expected_si4 = R @ (beta10.T @ np.array(si_orig))
+            self.assertTrue(np.allclose(e4m.si, expected_si4, atol=1e-12))
+
+    def test_mirror_conm2(self):
+        """tests CONM2 mass, CG, and inertia tensor symmetry across xz, yz, xy"""
+        log = SimpleLogger(level='error')
+        origin = np.array([1.0, 2.0, 3.0])
+        i_vec = np.array([0.8, 0.6, 0.0])
+        k_vec = np.array([0.0, 0.0, 1.0])
+
+        # Positive-definite inertia with non-zero off-diagonal products
+        I_orig = [10.0, 1.5, 20.0, -2.0, 0.8, 30.0]
+        X_rel = [0.5, 1.2, -0.7]
+        X_abs = [3.0, 4.0, 5.0]
+
+        # Off-diagonal indices in [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] that must cancel
+        cancel_map = {
+            'xz': (3, 5),  # Ixy, Iyz
+            'yz': (3, 4),  # Ixy, Ixz
+            'xy': (4, 5),  # Ixz, Iyz
+        }
+
+        for plane, iy in [('xz', 1), ('yz', 0), ('xy', 2)]:
+            R = np.eye(3)
+            R[iy, iy] = -1.0
+
+            model = BDF(log=log)
+            model.add_cord2r(10, origin, origin + k_vec, origin + i_vec)
+            model.add_grid(1, [2.0, 3.0, 4.0])
+            model.add_grid(2, [5.0, 6.0, 7.0])
+            model.add_grid(3, [1.5, 2.5, 3.5])
+
+            model.add_conm2(1, 1, 10.0, cid=0, X=X_rel, I=I_orig)
+            model.add_conm2(2, 2, 15.0, cid=-1, X=X_abs, I=I_orig)
+            model.add_conm2(3, 3, 20.0, cid=10, X=X_rel, I=I_orig)
+            model.cross_reference()
+            mass1, _, _ = mass_properties(model)
+
+            model, _, eid_offset = bdf_mirror(model, plane=plane, log=log)
+            model.uncross_reference()
+            model.cross_reference()
+
+            # Check individual mirrored CONM2 cards
+            c1m = model.masses[1 + eid_offset]
+            self.assertEqual(c1m.Cid(), 0)
+            self.assertTrue(np.allclose(c1m.X, R @ np.array(X_rel), atol=1e-12))
+
+            c2m = model.masses[2 + eid_offset]
+            self.assertEqual(c2m.Cid(), -1)
+            self.assertTrue(np.allclose(c2m.X, R @ np.array(X_abs), atol=1e-12))
+
+            c3m = model.masses[3 + eid_offset]
+            self.assertEqual(c3m.Cid(), 0)
+
+            # Verify total mass, CG on symmetry plane, and off-diagonal inertia cancellation
+            mass2, cg2, inertia2 = mass_properties(model)
+            self.assertAlmostEqual(mass2, 2.0 * mass1, places=10)
+            self.assertAlmostEqual(cg2[iy], 0.0, places=10)
+            for idx in cancel_map[plane]:
+                self.assertAlmostEqual(inertia2[idx], 0.0, places=10)
+
+    def test_mirror_conm1_and_loads(self):
+        """tests CONM1, FORCE, MOMENT (pseudovector), and PLOAD winding mirroring"""
+        log = SimpleLogger(level='error')
+        origin = np.array([0.0, 0.0, 0.0])
+        i_vec = np.array([0.6, 0.8, 0.0])
+        k_vec = np.array([0.0, 0.0, 1.0])
+
+        # Symmetric 6x6 CONM1 mass matrix with coupling terms
+        rng = np.array([
+            [5.0, 0.2, -0.3, 0.1, -0.4, 0.5],
+            [0.2, 6.0, 0.4, -0.2, 0.3, -0.6],
+            [-0.3, 0.4, 7.0, 0.7, -0.5, 0.2],
+            [0.1, -0.2, 0.7, 12.0, 1.1, -0.9],
+            [-0.4, 0.3, -0.5, 1.1, 15.0, 0.8],
+            [0.5, -0.6, 0.2, -0.9, 0.8, 18.0],
+        ], dtype='float64')
+
+        for plane, iy in [('xz', 1), ('yz', 0), ('xy', 2)]:
+            R = np.eye(3)
+            R[iy, iy] = -1.0
+            S = np.zeros((6, 6))
+            S[:3, :3] = R
+            S[3:, 3:] = -R
+
+            model = BDF(log=log)
+            model.add_cord2r(10, origin, origin + k_vec, origin + i_vec)
+            model.add_grid(1, [1.0, 2.0, 3.0])
+            model.add_grid(2, [2.0, 2.0, 3.0])
+            model.add_grid(3, [2.0, 3.0, 3.0])
+            model.add_grid(4, [1.0, 3.0, 3.0])
+
+            model.add_conm1(1, 1, rng.copy(), cid=0)
+            model.add_conm1(2, 1, rng.copy(), cid=10)
+
+            f_vec = np.array([1.0, 2.0, 3.0])
+            m_vec = np.array([4.0, 5.0, 6.0])
+            model.add_force(100, 1, 10.0, f_vec.tolist(), cid=0)
+            model.add_force(100, 2, 10.0, f_vec.tolist(), cid=10)
+            model.add_moment(100, 1, 20.0, m_vec.tolist(), cid=0)
+            model.add_moment(100, 2, 20.0, m_vec.tolist(), cid=10)
+            model.add_pload(100, 5.0, [1, 2, 3])
+            model.add_pload(100, 5.0, [1, 2, 3, 4])
+
+            model.cross_reference()
+            beta10 = model.coords[10].beta().copy()
+            T6 = np.zeros((6, 6))
+            T6[:3, :3] = beta10
+            T6[3:, 3:] = beta10
+
+            model, nid_offset, eid_offset = bdf_mirror(model, plane=plane, log=log)
+
+            # CONM1 checks
+            m1_mir = model.masses[1 + eid_offset]
+            self.assertEqual(m1_mir.Cid(), 0)
+            self.assertTrue(np.allclose(m1_mir.mass_matrix, S @ rng @ S.T, atol=1e-12))
+
+            m2_mir = model.masses[2 + eid_offset]
+            self.assertEqual(m2_mir.Cid(), 0)
+            expected_m2 = S @ (T6.T @ rng @ T6) @ S.T
+            self.assertTrue(np.allclose(m2_mir.mass_matrix, expected_m2, atol=1e-12))
+
+            # Loads: original 6 + mirrored 6 = 12 in sid=100
+            loads100 = model.loads[100]
+            self.assertEqual(len(loads100), 12)
+            mirrored_loads = loads100[6:]
+
+            # FORCE cid=0
+            f0_mir = mirrored_loads[0]
+            self.assertEqual(f0_mir.type, 'FORCE')
+            self.assertEqual(f0_mir.Cid(), 0)
+            self.assertEqual(f0_mir.node_id, 1 + nid_offset)
+            self.assertTrue(np.allclose(f0_mir.xyz, R @ f_vec, atol=1e-12))
+
+            # FORCE cid=10
+            f10_mir = mirrored_loads[1]
+            self.assertEqual(f10_mir.type, 'FORCE')
+            self.assertEqual(f10_mir.Cid(), 0)
+            self.assertEqual(f10_mir.node_id, 2 + nid_offset)
+            self.assertTrue(np.allclose(f10_mir.xyz, R @ (beta10.T @ f_vec), atol=1e-12))
+
+            # MOMENT cid=0 (pseudovector: -R @ m)
+            mom0_mir = mirrored_loads[2]
+            self.assertEqual(mom0_mir.type, 'MOMENT')
+            self.assertEqual(mom0_mir.Cid(), 0)
+            self.assertEqual(mom0_mir.node_id, 1 + nid_offset)
+            self.assertTrue(np.allclose(mom0_mir.xyz, -(R @ m_vec), atol=1e-12))
+
+            # MOMENT cid=10 (pseudovector: -R @ (beta.T @ m))
+            mom10_mir = mirrored_loads[3]
+            self.assertEqual(mom10_mir.type, 'MOMENT')
+            self.assertEqual(mom10_mir.Cid(), 0)
+            self.assertEqual(mom10_mir.node_id, 2 + nid_offset)
+            self.assertTrue(np.allclose(mom10_mir.xyz, -(R @ (beta10.T @ m_vec)), atol=1e-12))
+
+            # PLOAD tri winding & reflected normal
+            pl_tri = mirrored_loads[4]
+            self.assertEqual(pl_tri.type, 'PLOAD')
+            self.assertEqual(pl_tri.nodes, [1 + nid_offset, 3 + nid_offset, 2 + nid_offset])
+            p1, p2, p3 = [model.nodes[n].get_position() for n in [1, 2, 3]]
+            n_orig = np.cross(p2 - p1, p3 - p1)
+            q1, q2, q3 = [model.nodes[n].get_position() for n in pl_tri.nodes]
+            n_mir = np.cross(q2 - q1, q3 - q1)
+            self.assertTrue(np.allclose(n_mir, R @ n_orig, atol=1e-12))
+
+            # PLOAD quad winding & reflected normal
+            pl_quad = mirrored_loads[5]
+            self.assertEqual(pl_quad.type, 'PLOAD')
+            self.assertEqual(
+                pl_quad.nodes,
+                [1 + nid_offset, 4 + nid_offset, 3 + nid_offset, 2 + nid_offset])
+            p1, p2, p3, p4 = [model.nodes[n].get_position() for n in [1, 2, 3, 4]]
+            nq_orig = np.cross(p3 - p1, p4 - p2)
+            q1, q2, q3, q4 = [model.nodes[n].get_position() for n in pl_quad.nodes]
+            nq_mir = np.cross(q3 - q1, q4 - q2)
+            self.assertTrue(np.allclose(nq_mir, R @ nq_orig, atol=1e-12))
+
     def test_pierce_model(self):
         """tests pierce_shell_model"""
         log = SimpleLogger(level=LOG_LEVEL)

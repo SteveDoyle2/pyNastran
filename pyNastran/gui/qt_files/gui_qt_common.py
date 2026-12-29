@@ -338,8 +338,25 @@ class GuiQtCommon(GuiAttributes):
                 # phase is not None
                 #xyz_nominal, vector_data = obj.get_vector_result(i, resname, phase)
         else:
-            fringe = obj.get_fringe_result(i, resname)
-            vector = None
+            averaging_domain = obj.get_averaging_domain(i, resname)
+            location_pre = obj.get_location(i, resname)
+            is_split_fringe = (
+                location_pre == 'node'
+                and averaging_domain != 'All'
+                and hasattr(obj, 'get_domain_fringe_result')
+                and getattr(self, 'grid', None) is not None
+            )
+            split_mesh = None
+            if is_split_fringe:
+                from pyNastran.gui.utils.vtk.split_mesh import map_domain_values_to_split_points
+                split_mesh = self._get_or_build_split_mesh(obj, averaging_domain)
+                rnids, rdids, rvals = obj.get_domain_fringe_result(i, resname)
+                fringe = map_domain_values_to_split_points(
+                    split_mesh, self.node_ids, rnids, rdids, rvals)
+                vector = None
+            else:
+                fringe = obj.get_fringe_result(i, resname)
+                vector = None
 
         if fringe is None and vector is None:
             # normal result
@@ -351,6 +368,10 @@ class GuiQtCommon(GuiAttributes):
             self.set_normal_result(icase, resname, subcase_id)
             # this is valid, but we want to skip out
             return is_valid, failed_data
+
+        threshold_min = getattr(self.settings, 'threshold_min', None)
+        threshold_max = getattr(self.settings, 'threshold_max', None)
+        fringe = _apply_fringe_threshold(fringe, threshold_min, threshold_max)
 
         legend_title = obj.get_legend_title(i, resname)
         data_format = obj.get_data_format(i, resname)
@@ -368,8 +389,15 @@ class GuiQtCommon(GuiAttributes):
 
         imin, imax = obj.get_imin_imax(i, resname)
         if is_blank(imin) and is_blank(imax):
-            imin = np.nanargmin(fringe)
-            imax = np.nanargmax(fringe)
+            if fringe.size > 0 and np.all(np.isnan(fringe)):
+                imin = 0
+                imax = 0
+            else:
+                imin = np.nanargmin(fringe)
+                imax = np.nanargmax(fringe)
+                if split_mesh is not None and len(split_mesh.split_to_orig_point):
+                    imin = int(split_mesh.split_to_orig_point[imin])
+                    imax = int(split_mesh.split_to_orig_point[imax])
         else:
             assert isinstance(imin, integer_types), imin
             assert isinstance(imax, integer_types), imax
@@ -396,7 +424,8 @@ class GuiQtCommon(GuiAttributes):
 
         vector_size = 1
         name_tuple = (vector_size, subcase_id, legend_title, label,
-                      min_value, max_value, scale)
+                      min_value, max_value, scale,
+                      threshold_min, threshold_max)
         name_str = self._names_storage.get_name_string(name_tuple)
         #return resname, normi, vector_size, min_value, max_value, norm_value
 
@@ -410,6 +439,7 @@ class GuiQtCommon(GuiAttributes):
             nlabels, labelsize, ncolors, colormap,
             imin, imax,
         )
+        self._pending_split_mesh = split_mesh
         is_valid = True
         return is_valid, (vtk_fringe, name_tuple, name_str, data)
 
@@ -637,8 +667,13 @@ class GuiQtCommon(GuiAttributes):
             if hasattr(self, 'xyz_cid0') and self.xyz_cid0 is None:
                 return
             points: vtkPoints = self.grid.GetPoints()
-            xyz_min = np.array(points.GetPoint(imin), dtype='float64')
-            xyz_max = np.array(points.GetPoint(imax), dtype='float64')
+            if points is None:
+                return
+            npoints = points.GetNumberOfPoints()
+            xyz_min = (np.array(points.GetPoint(imin), dtype='float64')
+                       if 0 <= imin < npoints else None)
+            xyz_max = (np.array(points.GetPoint(imax), dtype='float64')
+                       if 0 <= imax < npoints else None)
             xyzs = [xyz_min, xyz_max]
             #xyzs = [
             #    self.xyz_cid0[imin, :], # min
@@ -692,9 +727,20 @@ class GuiQtCommon(GuiAttributes):
         label = data.label
 
         #-----------------------------------
-        grid = self.grid
+        split_mesh = getattr(self, '_pending_split_mesh', None)
+        self._pending_split_mesh = None
+        if split_mesh is not None:
+            self._active_split_mesh = split_mesh
+            grid = split_mesh.ugrid
+        else:
+            if getattr(self, '_active_split_mesh', None) is not None:
+                self._active_split_mesh = None
+                self._set_display_grid(self.grid)
+            grid = self.grid
 
         grid_result.SetName(name_str)
+        if self._names_storage.has_close_name(name):
+            self._names_storage.remove(name)
         self._names_storage.add(name)
 
         cell_data: vtkCellData = grid.GetCellData()
@@ -718,6 +764,12 @@ class GuiQtCommon(GuiAttributes):
             point_data.SetActiveScalars(name_str)
         else:  # pragma: no cover
             raise RuntimeError(location)
+
+        if split_mesh is not None:
+            self._set_display_grid(grid)
+            grid.Modified()
+
+        self.scalar_bar.apply_to_mapper(self.grid_mapper, grid_result)
 
         self.tool_actions.update_corner_text_actors(
             location=location,
@@ -1189,6 +1241,7 @@ class GuiQtCommon(GuiAttributes):
         is_coord_visible, coords = obj.has_coord_transform(i, resname)
         is_derivation_visible, min_max_averages_dict = obj.has_derivation_transform(i, resname)
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
+        is_domain_visible, averaging_domains = obj.has_averaging_domain(i, resname)
         (_is_enabled_fringe, is_checked_fringe,
          _is_enabled_disp, is_checked_disp,
          _is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
@@ -1206,6 +1259,8 @@ class GuiQtCommon(GuiAttributes):
             sidebar_kwargs,
             ('is_checked_fringe', 'is_checked_disp', 'is_checked_vector'),
         )
+        if not is_domain_visible:
+            sidebar_kwargs.pop('averaging_domain', None)
         if reset_sidebar_args:
             obj.set_sidebar_args(i, resname, **sidebar_kwargs)
             # the active sidebar settings (derivation, transform, nodal
@@ -1216,6 +1271,8 @@ class GuiQtCommon(GuiAttributes):
         res_widget.set_coord_transform_visible(is_coord_visible, coords)
         res_widget.set_derivation_visible(is_derivation_visible, min_max_averages_dict)  # min/max/avg
         res_widget.set_nodal_combine_visible(is_nodal_combine_visible, combine_methods)
+        if hasattr(res_widget, 'set_averaging_domain_visible'):
+            res_widget.set_averaging_domain_visible(is_domain_visible, averaging_domains)
         res_widget.set_output_checkbox(
             _is_enabled_fringe, is_checked_fringe,
             _is_enabled_disp, is_checked_disp,
@@ -1236,7 +1293,24 @@ class GuiQtCommon(GuiAttributes):
             #vector = obj.get_vector_data_dense(i, resname)
         #else:
         # default
-        fringe, vector = obj.get_fringe_vector_result(i, resname)
+        averaging_domain = obj.get_averaging_domain(i, resname)
+        location_pre = obj.get_location(i, resname)
+        is_split_fringe = (
+            location_pre == 'node'
+            and averaging_domain != 'All'
+            and hasattr(obj, 'get_domain_fringe_result')
+            and getattr(self, 'grid', None) is not None
+        )
+        split_mesh = None
+        if is_split_fringe:
+            from pyNastran.gui.utils.vtk.split_mesh import map_domain_values_to_split_points
+            split_mesh = self._get_or_build_split_mesh(obj, averaging_domain)
+            rnids, rdids, rvals = obj.get_domain_fringe_result(i, resname)
+            fringe = map_domain_values_to_split_points(
+                split_mesh, self.node_ids, rnids, rdids, rvals)
+            vector = None
+        else:
+            fringe, vector = obj.get_fringe_vector_result(i, resname)
         if isinstance(obj, FaceResult):
             # the faces are colored (see _show_face_result), not the elements
             fringe = np.full(len(fringe), np.nan, dtype=fringe.dtype)
@@ -1310,20 +1384,30 @@ class GuiQtCommon(GuiAttributes):
         vtk_fringe = None
         vtk_vector = None
         if user_is_checked_fringe:
+            threshold_min = getattr(self.settings, 'threshold_min', None)
+            threshold_max = getattr(self.settings, 'threshold_max', None)
+            fringe = _apply_fringe_threshold(fringe, threshold_min, threshold_max)
             #print(vector, len(vector))
             if is_blank(imin) or is_blank(imax):
                 # we need to calculate imin/imax
-                try:
-                    imin = np.nanargmin(fringe)
-                    imax = np.nanargmax(fringe)
-                except ValueError:
-                    #print(fringe)
-                    #print(obj)
-                    print(case)
-                    #imethod = name[1]
-                    #print(imethod)
-                    #print(i, methodi)
-                    return self.icase
+                if fringe.size > 0 and np.all(np.isnan(fringe)):
+                    imin = 0
+                    imax = 0
+                else:
+                    try:
+                        imin = np.nanargmin(fringe)
+                        imax = np.nanargmax(fringe)
+                        if split_mesh is not None and len(split_mesh.split_to_orig_point):
+                            imin = int(split_mesh.split_to_orig_point[imin])
+                            imax = int(split_mesh.split_to_orig_point[imax])
+                    except ValueError:
+                        #print(fringe)
+                        #print(obj)
+                        print(case)
+                        #imethod = name[1]
+                        #print(imethod)
+                        #print(i, methodi)
+                        return self.icase
             else:
                 pass  #  true unless it's all nan (grid point forces)
                 #imini = np.nanargmin(fringe)
@@ -1342,7 +1426,8 @@ class GuiQtCommon(GuiAttributes):
             #norm_value = float(max_value - min_value)
 
             vector_size = 1
-            name_fringe = (vector_size, subcase_id, legend_title, label, 0.)
+            name_fringe = (vector_size, subcase_id, legend_title, label, 0.,
+                           threshold_min, threshold_max)
             if not self._names_storage.has_exact_name(name_fringe):
                 vtk_fringe = self.numpy_array_to_vtk_array(
                     name_fringe, fringe, vector_size, phase)
@@ -1356,11 +1441,19 @@ class GuiQtCommon(GuiAttributes):
                     name_vector, vector, vector_size, phase)
 
         if user_is_checked_fringe or user_is_checked_disp or user_is_checked_vector:
-            self.final_grid_update(icase,
-                                   name_fringe, vtk_fringe,
-                                   name_vector, vtk_vector,
-                                   key, subtitle, label,
-                                   min_value, max_value, show_msg)
+            if split_mesh is not None:
+                self._apply_split_mesh_fringe(
+                    icase, split_mesh, name_fringe, vtk_fringe,
+                    subcase_id, legend_title, subtitle, label, show_msg)
+            else:
+                if getattr(self, '_active_split_mesh', None) is not None:
+                    self._active_split_mesh = None
+                    self._set_display_grid(self.grid)
+                self.final_grid_update(icase,
+                                       name_fringe, vtk_fringe,
+                                       name_vector, vtk_vector,
+                                       key, subtitle, label,
+                                       min_value, max_value, show_msg)
         if not update:
             return self.icase
 
@@ -1647,9 +1740,28 @@ class GuiQtCommon(GuiAttributes):
                 is_enabled_disp, is_checked_disp,
                 True, False)
 
-    def _show_provider_vector_glyphs(self, obj, i: int, resname) -> None:
+    def _show_provider_vector_glyphs(self, obj, i: int, resname,
+                                     scale: float = 1.0,
+                                     phase: Optional[float] = None) -> bool:
         """
-        Draws the vector glyphs of a ``vector_glyph_providers`` entry
+        Draws the vector glyphs of a ``vector_glyph_providers`` entry.
+
+        Parameters
+        ----------
+        obj / i / resname
+            the result case
+        scale : float; default=1.0
+            optional animation scale factor (e.g., normalized scale in
+            ``animate_scale``); scales glyph vector lengths by ``|scale|``
+            and glyph values by ``scale``
+        phase : float or None; default=None
+            optional phase angle (degrees) for complex animations; temporarily
+            applied via ``obj.set_phase`` while querying the provider
+
+        Returns
+        -------
+        handled : bool
+            True if a provider supports ``(obj, i, resname)``
 
         Notes
         -----
@@ -1661,15 +1773,34 @@ class GuiQtCommon(GuiAttributes):
         providers = getattr(self, 'vector_glyph_providers', [])  # FakeGUIMethods
         provider = get_vector_glyph_provider(providers, obj, i, resname)
         if provider is None:
-            return
-        glyphs = provider.get_vector_glyphs(obj, i, resname, self.dim_mean)
+            return False
+        prev_phase = None
+        set_phase = (
+            phase is not None and
+            getattr(obj, 'is_complex', False) and
+            hasattr(obj, 'set_phase') and
+            hasattr(obj, 'get_phase')
+        )
+        if set_phase:
+            prev_phase = obj.get_phase(i, resname)
+            obj.set_phase(i, resname, float(phase))
+        try:
+            glyphs = provider.get_vector_glyphs(obj, i, resname, self.dim_mean)
+        finally:
+            if set_phase:
+                obj.set_phase(i, resname, 0.0 if prev_phase is None else prev_phase)
         if glyphs is None:
-            return
+            return True
+        if scale != 1.0:
+            vectors = glyphs.vectors * abs(float(scale))
+            values = None if glyphs.values is None else glyphs.values * float(scale)
+            glyphs = VectorGlyphs(glyphs.xyz, vectors, values=values, style=glyphs.style)
         actor = build_vector_glyph_actor(glyphs, color=(0., 0., 0.))
         if actor is None:
-            return
+            return True
         self.rend.AddActor(actor)
         self.vector_glyph_actor = actor
+        return True
 
     def _hide_vector_glyphs(self) -> None:
         """removes the provider vector glyphs (see ``_show_provider_vector_glyphs``)"""
@@ -1829,6 +1960,8 @@ class GuiQtCommon(GuiAttributes):
         name_str = self._names_storage.get_name_string(name)
         if not self._names_storage.has_exact_name(name):
             vtk_array.SetName(name_str)
+            if self._names_storage.has_close_name(name):
+                self._names_storage.remove(name)
             self._names_storage.add(name)
 
             if self._is_displaced and revert_displaced:
@@ -1989,9 +2122,106 @@ class GuiQtCommon(GuiAttributes):
             #raise RuntimeError('nan in nodes...')
         numpy_to_vtk_points(nodes, points=points, dtype='<f', deep=1)
         grid.Modified()
+        active_split = getattr(self, '_active_split_mesh', None)
+        if active_split is not None:
+            from pyNastran.gui.utils.vtk.split_mesh import update_split_mesh_points
+            update_split_mesh_points(active_split, nodes)
         self.grid_selected.Modified()
         self._update_follower_grids(nodes)
         self._update_follower_grids_complex(nodes)
+
+    def _get_or_build_split_mesh(self, obj, averaging_domain: str):
+        """Gets or builds a cached SplitMesh for (self.grid, averaging_domain)."""
+        from pyNastran.gui.utils.vtk.split_mesh import split_ugrid_by_domain
+        if not hasattr(self, '_split_meshes'):
+            self._split_meshes = {}
+        grid_id = id(self.grid)
+        # drop stale entries if a new model/grid was loaded
+        stale = [k for k in self._split_meshes if k[0] != grid_id]
+        for k in stale:
+            self._split_meshes.pop(k, None)
+
+        cache_key = (grid_id, averaging_domain)
+        if cache_key in self._split_meshes:
+            return self._split_meshes[cache_key]
+
+        if averaging_domain == 'None':
+            cell_domain = np.asarray(self.element_ids, dtype='int64')
+        else:
+            geometry = getattr(obj, 'geometry', None)
+            if geometry is None:
+                raise RuntimeError(
+                    f'ResultGeometry is required to split mesh for averaging_domain={averaging_domain!r}')
+            cell_domain = geometry.get_element_domain_id(self.element_ids, averaging_domain)
+
+        split_mesh = split_ugrid_by_domain(
+            self.grid, cell_domain, domain_name=averaging_domain)
+        self._split_meshes[cache_key] = split_mesh
+        return split_mesh
+
+    def _set_display_grid(self, display_grid: vtkUnstructuredGrid) -> None:
+        """Routes display_grid (self.grid or a SplitMesh.ugrid) to grid_mapper."""
+        mask_ids = getattr(self, '_mask_ids', None)
+        is_all = mask_ids is None or len(np.unique(mask_ids)) == self.nelements
+        if is_all:
+            self.grid_selected = display_grid
+            self.grid_mapper.SetInputData(display_grid)
+        else:
+            self.extract_selection.SetInputData(0, display_grid)
+            self.extract_selection.Update()
+            self.grid_selected = self.extract_selection.GetOutput()
+            self.grid_mapper.SetInputConnection(self.extract_selection.GetOutputPort())
+        if hasattr(self, '_connect_edges'):
+            self._connect_edges(is_all)
+        if hasattr(self, 'clipping_obj'):
+            self.clipping_obj.on_mapper_inputs_changed()
+
+    def _apply_split_mesh_fringe(self, icase: int, split_mesh,
+                                 name_fringe: tuple[int, int, str, str, float],
+                                 vtk_fringe: Optional[vtkTypeFloat32Array],
+                                 subcase_id: int, legend_title: str,
+                                 subtitle: str, label: str,
+                                 show_msg: bool) -> None:
+        """Applies a discontinuous nodal fringe to split_mesh and routes it to grid_mapper."""
+        self.result_location = 'node'
+        self.icase_fringe = icase
+        self._active_split_mesh = split_mesh
+        ugrid = split_mesh.ugrid
+        cell_data = ugrid.GetCellData()
+        point_data = ugrid.GetPointData()
+
+        name_str = self._names_storage.get_name_string(name_fringe)
+        if vtk_fringe is not None:
+            vtk_fringe.SetName(name_str)
+            if point_data.GetArray(name_str) is not None:
+                point_data.RemoveArray(name_str)
+            point_data.AddArray(vtk_fringe)
+            if not self._names_storage.has_exact_name(name_fringe):
+                if self._names_storage.has_close_name(name_fringe):
+                    self._names_storage.remove(name_fringe)
+                self._names_storage.add(name_fringe)
+            if show_msg:
+                self.log_info(
+                    f'split-node plotting ({split_mesh.domain_name}) - '
+                    f'subcase_id={subcase_id} legend_title={legend_title!r} '
+                    f'subtitle={subtitle!r} label={label!r}')
+
+        if self._is_displaced:
+            self._is_displaced = False
+            self._update_grid(self._xyz_nominal)
+        if self._is_forces:
+            self.arrow_actor.SetVisibility(False)
+
+        cell_data.SetActiveScalars(None)
+        point_data.SetActiveScalars(name_str)
+        active_scalars = point_data.GetScalars()
+        self.scalar_bar.apply_to_mapper(self.grid_mapper, active_scalars)
+        self._set_display_grid(ugrid)
+        ugrid.Modified()
+        self.grid_selected.Modified()
+        self.vtk_interactor.Render()
+        self.hide_labels(show_msg=False)
+        self.show_labels(case_keys=[self.icase], show_msg=False)
 
     def _update_follower_grids(self, nodes: np.ndarray) -> None:
         """updates grids that use the same ids as the parent model"""
@@ -2594,6 +2824,32 @@ def remove_keys_from_dict(adict: dict[str, Any], names: list[str]) -> None:
             del adict[name]
 
 
+def _apply_fringe_threshold(fringe: np.ndarray,
+                            threshold_min: Optional[float],
+                            threshold_max: Optional[float]) -> np.ndarray:
+    """
+    Masks fringe values outside [threshold_min, threshold_max] to NaN.
+
+    Integer arrays are converted to float32 (or float64 for 64-bit ints)
+    so NaN can be represented in VTK.
+    """
+    if threshold_min is None and threshold_max is None:
+        return fringe
+    if np.issubdtype(fringe.dtype, np.floating):
+        out = np.array(fringe, copy=True)
+    elif np.issubdtype(fringe.dtype, np.complexfloating):
+        out = np.array(fringe.real, copy=True)
+    elif fringe.dtype.itemsize >= 8:
+        out = fringe.astype(np.float64, copy=True)
+    else:
+        out = fringe.astype(np.float32, copy=True)
+    if threshold_min is not None:
+        out[out < threshold_min] = np.nan
+    if threshold_max is not None:
+        out[out > threshold_max] = np.nan
+    return out
+
+
 def _scale_fringe(fringe: np.ndarray, scale: float) -> np.ndarray:
     """
     Scales a fringe for an Animate Scale frame
@@ -2604,6 +2860,8 @@ def _scale_fringe(fringe: np.ndarray, scale: float) -> np.ndarray:
     result that's never negative (e.g., von Mises, a magnitude) can't change
     sign, so it uses abs(scale).
     """
+    if fringe.size > 0 and np.all(np.isnan(fringe)):
+        return fringe
     if np.nanmin(fringe) >= 0.:
         scale = abs(scale)
     return fringe * scale

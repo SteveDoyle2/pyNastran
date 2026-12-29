@@ -201,6 +201,51 @@ class TestToBDF(unittest.TestCase):
         self.assertEqual(len(parent_back.initial_superelement_models), 1)
         self.assertIn(10, parent_back.initial_superelement_models[0].nodes)
 
+    def test_to_bdfv_to_bdf_methods_and_cross_class_obj_load(self):
+        """Tests BDF.to_bdfv / BDFv.to_bdf and cross-class .obj load without cross-imports."""
+        import tempfile
+        from pathlib import Path
+        from pyNastran.bdfv.to_bdf import bdf_to_bdfv, bdfv_to_bdf
+
+        model_leg = BDF(debug=None)
+        model_leg.case_control_deck = 'SUBCASE 1\n  DISP = ALL\n'
+        model_leg.add_grid(1, [1.23456789012345, 2.5, 3.75])
+        model_leg.add_grid(2, [4.0, 5.0, 6.0])
+
+        # Method-based conversion in both directions
+        model_vec = model_leg.to_bdfv()
+        self.assertIsInstance(model_vec, BDFv)
+        self.assertIs(model_vec.to_bdfv(), model_vec)
+        np.testing.assert_array_equal(model_vec.grid.node_id, [1, 2])
+        self.assertEqual(model_vec.grid.xyz[0, 0], 1.23456789012345)
+        self.assertIn(1, model_vec.subcases)
+
+        model_back = model_vec.to_bdf()
+        self.assertIsInstance(model_back, BDF)
+        self.assertIs(model_back.to_bdf(), model_back)
+        self.assertEqual(model_back.nodes[1].xyz[0], 1.23456789012345)
+
+        # Functional aliases
+        self.assertIsInstance(bdf_to_bdfv(model_back, clean_parent=False), BDFv)
+        self.assertIsInstance(bdfv_to_bdf(model_vec, clean_parent=False), BDF)
+
+        # Cross-class .obj save/load in both directions
+        with tempfile.TemporaryDirectory() as tmpdir:
+            leg_obj = Path(tmpdir) / 'legacy.obj'
+            vec_obj = Path(tmpdir) / 'vector.obj'
+            model_leg.save(str(leg_obj), unxref=True)
+            model_vec.save(str(vec_obj), unxref=True)
+
+            loaded_vec = BDFv(debug=False)
+            loaded_vec.load(str(leg_obj))
+            np.testing.assert_array_equal(loaded_vec.grid.node_id, [1, 2])
+            self.assertEqual(loaded_vec.grid.xyz[0, 0], 1.23456789012345)
+
+            loaded_leg = BDF(debug=False)
+            loaded_leg.load(str(vec_obj))
+            self.assertEqual(sorted(loaded_leg.nodes.keys()), [1, 2])
+            self.assertEqual(loaded_leg.nodes[1].xyz[0], 1.23456789012345)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

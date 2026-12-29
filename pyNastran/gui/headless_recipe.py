@@ -69,15 +69,24 @@ from typing import Any, Callable, Optional, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
+from pyNastran.gui.gui_objects.settings import NAN_COLOR, NAN_OPACITY
 from pyNastran.gui.headless import (
-    UNDEFORMED_ACTOR, create_headless_gui, load_model, load_results, load_custom_results,
-    save_views, save_cases, save_tiles)
+    IMAGE_WRITERS, UNDEFORMED_ACTOR, case_title, create_headless_gui, load_model,
+    load_results, load_custom_results, save_views, save_cases, save_tiles,
+    validate_save_views_args)
 from pyNastran.gui.headless_cases import (
-    ENVELOPE_MODES, find_case, find_cases, match_case, envelope_case,
-    calculator_case, difference_case, probe_case, case_stats, envelope_summary,
-    get_case_info, get_property_element_ids)
+    CONTROLLING_BY, ENVELOPE_MODES, controlling_labels, find_case, find_cases,
+    match_case, envelope_case, calculator_case, difference_case, probe_case,
+    case_stats, envelope_summary, get_case_info, get_property_element_ids,
+    result_options)
+from pyNastran.gui.headless_section_cut import (
+    section_cut_loads, section_cut_result, validate_section_cut_options)
 from pyNastran.gui.headless_view import get_camera
+from pyNastran.gui.menus.clipping.clip_utils import parse_clip
 from pyNastran.gui.utils.colormaps import colormap_keys
+from pyNastran.gui.utils.group_utils import (
+    GROUP_KEYS, validate_group_spec, resolve_group_specs)
+from pyNastran.gui.utils.path_probe import PATH_MODES, probe_path
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -85,13 +94,16 @@ if TYPE_CHECKING:  # pragma: no cover
 # the top-level recipe keys
 RECIPE_KEYS = ('input', 'results', 'results_b', 'format', 'custom_results', 'size',
                'output_dir', 'groups', 'cases', 'defaults', 'shots', 'queries')
-# the keys of each top-level "groups" entry
-GROUP_KEYS = ('element_ids', 'property_ids')
 # the save_views keywords a shot may use
 SAVE_VIEWS_KEYS = tuple(name for name in inspect.signature(save_views).parameters
                         if name not in {'gui', 'png_filename'})
 # the shot keys that aren't save_views keywords
 SHOT_KEYS = ('output', 'cases', 'tiles', 'ncols', 'tile_size')
+# save_views keywords disallowed in save_tiles
+DISALLOWED_TILE_KEYS = (
+    'png_filename', 'width', 'height', 'animation',
+    'groups', 'groups_by_property', 'group_property_ids',
+)
 # the derived case types (one per "cases" entry)
 DERIVED_KEYS = {
     'envelope': ('envelope', 'cases', 'title', 'controlling_by'),
@@ -106,7 +118,46 @@ QUERY_KEYS = {
     'stats': ('icase', 'element_ids', 'property_ids', 'group', 'clip', 'percentiles', 'top', 'transform'),
     'envelope_summary': ('envelope', 'cases', 'mode', 'element_ids', 'group', 'by'),
     'list_cases': ('contains',),
+    'section_cut_loads': (
+        'icase', 'p1', 'p2', 'p3', 'zaxis', 'method',
+        'cid_p1', 'cid_p2', 'cid_p3', 'cid_zaxis',
+        'nplanes', 'stations', 'station_location', 'element_ids', 'group',
+        'itime', 'nodes_tol',
+        'length_scale', 'length_unit', 'force_scale', 'force_unit',
+        'moment_scale', 'moment_unit', 'csv_filename', 'plot_filename',
+    ),
+    'section_cut_result': (
+        'icase', 'p1', 'p2', 'zaxis', 'method',
+        'cid_p1', 'cid_p2', 'cid_zaxis',
+        'cut_type', 'ytol', 'plane_atol', 'csv_filename', 'plot_filename',
+    ),
+    'path_probe': (
+        'icase', 'start', 'end', 'mode', 'projection_dir', 'npoints',
+        'start_is_node', 'end_is_node', 'csv_filename', 'plot_filename',
+    ),
 }
+
+
+def _check_positive_int_pair(value: Any, name: str) -> None:
+    """checks that ``value`` is a 2-tuple/list of positive ints"""
+    if (not isinstance(value, (list, tuple)) or len(value) != 2 or
+            any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in value)):
+        raise ValueError(f'{name}={value!r} must be a 2-element list of positive ints')
+
+
+def _check_query_ids(ids: Any, where: str, key: str) -> None:
+    """statically checks a query ID list or Patran syntax string"""
+    if ids is None:
+        return
+    if isinstance(ids, str):
+        if not ids.replace(',', ' ').strip():
+            raise ValueError(f'{where}: {key} must not be empty')
+    elif not isinstance(ids, (list, tuple, np.ndarray)):
+        raise ValueError(f'{where}: {key}={ids!r} must be a list of ints or Patran syntax string')
+    try:
+        _query_ids(ids)
+    except Exception as exc:
+        raise ValueError(f'{where}: invalid {key}={ids!r}: {exc}') from exc
 
 
 def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -142,6 +193,26 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
     bad = sorted(set(recipe) - set(RECIPE_KEYS))
     if bad:
         raise ValueError(f'recipe keys {bad} not in {RECIPE_KEYS}')
+    if recipe.get('size') is not None:
+        _check_positive_int_pair(recipe['size'], 'size')
+    if recipe.get('custom_results') is not None:
+        custom_results = recipe['custom_results']
+        if not isinstance(custom_results, list):
+            raise ValueError("the recipe's 'custom_results' must be a list of dicts")
+        for icustom, custom in enumerate(custom_results):
+            if not isinstance(custom, dict):
+                raise ValueError(f'custom_results[{icustom}] must be a dict')
+            bad = sorted(set(custom) - {'filename', 'location'})
+            if bad:
+                raise ValueError(
+                    f"custom_results[{icustom}] keys {bad} not in ('filename', 'location')")
+            if not isinstance(custom.get('filename'), str) or not custom['filename'].strip():
+                raise ValueError(f"custom_results[{icustom}] needs a non-empty 'filename'")
+            loc = custom.get('location', 'centroid')
+            if loc not in {'node', 'centroid'}:
+                raise ValueError(
+                    f"custom_results[{icustom}]: location={loc!r}; use 'node' or 'centroid'")
+
     shots = recipe.get('shots', [])
     queries = recipe.get('queries', [])
     if not isinstance(shots, list) or not isinstance(queries, list):
@@ -153,59 +224,119 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
     _check_groups(recipe_groups)
     group_names = set(recipe_groups)
 
-    for name, derived in recipe.get('cases', {}).items():
+    recipe_cases = recipe.get('cases', {})
+    if not isinstance(recipe_cases, dict):
+        raise ValueError("the recipe's 'cases' must be a dict")
+    for name, derived in recipe_cases.items():
+        if not isinstance(derived, dict):
+            raise ValueError(f'case {name!r} must be a dict')
         kinds = [kind for kind in DERIVED_KEYS if kind in derived]
         if len(kinds) != 1:
             raise ValueError(f'case {name!r} needs one of {list(DERIVED_KEYS)}; got {sorted(derived)}')
-        bad = sorted(set(derived) - set(DERIVED_KEYS[kinds[0]]))
+        kind = kinds[0]
+        bad = sorted(set(derived) - set(DERIVED_KEYS[kind]))
         if bad:
-            raise ValueError(f'case {name!r} ({kinds[0]}) keys {bad} not in {DERIVED_KEYS[kinds[0]]}')
-        if kinds[0] == 'envelope':
+            raise ValueError(f'case {name!r} ({kind}) keys {bad} not in {DERIVED_KEYS[kind]}')
+        if kind == 'envelope':
             if derived['envelope'] not in ENVELOPE_MODES:
                 raise ValueError(f"case {name!r}: envelope={derived['envelope']!r} "
                                  f'not in {ENVELOPE_MODES}')
             if 'cases' not in derived:
                 raise ValueError(f"case {name!r}: an envelope needs 'cases'")
+            ctrl_by = derived.get('controlling_by', 'auto')
+            if ctrl_by not in CONTROLLING_BY:
+                raise ValueError(
+                    f"case {name!r}: controlling_by={ctrl_by!r} not in {CONTROLLING_BY}")
+        elif kind == 'calc':
+            if 'variables' in derived and not isinstance(derived['variables'], dict):
+                raise ValueError(f"case {name!r}: 'variables' must be a dict")
+            loc = derived.get('location')
+            if loc not in {None, 'node', 'centroid'}:
+                raise ValueError(
+                    f"case {name!r}: location={loc!r}; use 'node' or 'centroid'")
         if ':' in name:
             raise ValueError(f"case name {name!r} may not have a ':'")
 
-    allowed = set(SAVE_VIEWS_KEYS) | set(SHOT_KEYS)
-    for ishot, shot in enumerate(shots):
-        bad = sorted(set(shot) - allowed)
-        if bad:
-            raise ValueError(f'shot {ishot} keys {bad} are not save_views keywords or {SHOT_KEYS}')
-        if 'output' not in shot:
-            raise ValueError(f"shot {ishot} needs an 'output' image")
-        if 'cases' in shot and 'tiles' in shot:
-            raise ValueError(f"shot {ishot}: use 'cases' or 'tiles', not both")
-        if 'cases' in shot and 'icase' in shot:
-            raise ValueError(f"shot {ishot}: use 'cases' or 'icase', not both")
-        _check_shot_groups(shot, group_names, f'shot {ishot}')
     defaults = recipe.get('defaults', {})
+    if not isinstance(defaults, dict):
+        raise ValueError("the recipe's 'defaults' must be a dict")
     bad = sorted(set(defaults) - set(SAVE_VIEWS_KEYS))
     if bad:
         raise ValueError(f'defaults keys {bad} are not save_views keywords')
     _check_shot_groups(defaults, group_names, 'defaults')
-    _check_queries(queries, recipe.get('cases', {}), group_names)
+
+    allowed = set(SAVE_VIEWS_KEYS) | set(SHOT_KEYS)
+    for ishot, shot in enumerate(shots):
+        if not isinstance(shot, dict):
+            raise ValueError(f'shot {ishot} must be a dict')
+        bad = sorted(set(shot) - allowed)
+        if bad:
+            raise ValueError(f'shot {ishot} keys {bad} are not save_views keywords or {SHOT_KEYS}')
+        if 'output' not in shot or not isinstance(shot['output'], str) or not shot['output'].strip():
+            raise ValueError(f"shot {ishot} needs an 'output' image")
+        where = f"shot {ishot} ({shot['output']!r})"
+        if 'cases' in shot and 'tiles' in shot:
+            raise ValueError(f"{where}: use 'cases' or 'tiles', not both")
+        if 'cases' in shot and 'icase' in shot:
+            raise ValueError(f"{where}: use 'cases' or 'icase', not both")
+        if 'cases' in shot and 'icase' in defaults:
+            raise ValueError(f"{where}: 'cases' cannot be used with 'icase' in defaults")
+        if 'tiles' not in shot and ('ncols' in shot or 'tile_size' in shot):
+            raise ValueError(f"{where}: 'ncols'/'tile_size' require 'tiles'")
+        _check_shot_groups(shot, group_names, where)
+        if 'tiles' in shot:
+            _check_tiles_shot(shot, defaults, group_names, where)
+
+    _check_queries(queries, recipe_cases, group_names)
     return recipe, dirname
+
+
+def _check_tiles_shot(shot: dict[str, Any], defaults: dict[str, Any],
+                      group_names: set[str], where: str) -> None:
+    """statically checks a 'tiles' shot and its tiles"""
+    tiles = shot['tiles']
+    if not isinstance(tiles, list) or not tiles:
+        raise ValueError(f"{where}: 'tiles' must be a non-empty list of dicts")
+    ncols = shot.get('ncols', 2)
+    if isinstance(ncols, bool) or not isinstance(ncols, int) or ncols < 1:
+        raise ValueError(f'{where}: ncols={ncols!r} must be an int >= 1')
+    if 'tile_size' in shot and shot['tile_size'] is not None:
+        _check_positive_int_pair(shot['tile_size'], f'{where}: tile_size')
+    ext = os.path.splitext(shot['output'])[1].lower()
+    if ext not in IMAGE_WRITERS:
+        raise ValueError(f"{where}: output={shot['output']!r}; use {list(IMAGE_WRITERS)}")
+    shared = {**defaults, **{k: v for k, v in shot.items() if k not in SHOT_KEYS}}
+    for key in DISALLOWED_TILE_KEYS:
+        if key in shared:
+            raise ValueError(f'{where}: {key!r} is not allowed in tiles (one image per tile)')
+    for itile, tile in enumerate(tiles):
+        tile_where = f'{where} tile {itile}'
+        if not isinstance(tile, dict):
+            raise ValueError(f'{tile_where} must be a dict')
+        bad = sorted(set(tile) - set(SAVE_VIEWS_KEYS))
+        if bad:
+            raise ValueError(f'{tile_where} keys {bad} are not save_views keywords')
+        for key in DISALLOWED_TILE_KEYS:
+            if key in tile:
+                raise ValueError(f'{tile_where}: {key!r} is not allowed in tiles (one image per tile)')
+        merged = {**shared, **tile}
+        views = merged.get('views')
+        if views is not None and len(views) != 1:
+            raise ValueError(f'{tile_where} has views={views}; a tile is one view')
+        _check_shot_groups(tile, group_names, tile_where)
 
 
 def _check_groups(groups: Any) -> None:
     """checks the recipe's top-level "groups" (see ``GROUP_KEYS``)"""
     if not isinstance(groups, dict):
-        raise ValueError("the recipe's 'groups' must be a dict of {name: {element_ids / property_ids}}")
+        raise ValueError(f"the recipe's 'groups' must be a dict of {{name: spec}} using {GROUP_KEYS}")
+    group_names = set(groups)
     for name, spec in groups.items():
-        if not isinstance(spec, dict):
-            raise ValueError(f'group {name!r} must be a dict of {GROUP_KEYS}')
-        bad = sorted(set(spec) - set(GROUP_KEYS))
-        if bad:
-            raise ValueError(f'group {name!r} keys {bad} not in {GROUP_KEYS}')
-        if not any(spec.get(key) is not None for key in GROUP_KEYS):
-            raise ValueError(f'group {name!r} needs element_ids or property_ids')
+        validate_group_spec(spec, group_names=group_names, where=f'groups[{name!r}]')
 
 
 def _check_shot_groups(options: dict[str, Any], group_names: set[str], where: str) -> None:
-    """checks 'groups' (and explode.by) references in a shot or defaults"""
+    """checks 'groups', 'explode.by', and 'animation.by' references in a shot or defaults"""
     if 'groups' in options and options['groups'] is not None:
         spec = options['groups']
         if isinstance(spec, str):
@@ -222,6 +353,12 @@ def _check_shot_groups(options: dict[str, Any], group_names: set[str], where: st
         for item in explode['by']:
             if not isinstance(item, str) or item not in group_names:
                 raise ValueError(f'{where}: explode group {item!r} is not in the recipe\'s \'groups\'')
+    animation = options.get('animation')
+    if isinstance(animation, dict) and isinstance(animation.get('by'), list):
+        for item in animation['by']:
+            if not isinstance(item, str) or item not in group_names:
+                raise ValueError(
+                    f"{where}: animation explode group {item!r} is not in the recipe's 'groups'")
 
 
 def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, Any]],
@@ -231,43 +368,114 @@ def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, A
     for iquery, query in enumerate(queries):
         if not isinstance(query, dict) or 'output' not in query:
             raise ValueError(f"query {iquery} needs an 'output' .json file")
+        where = f"query {iquery} ({query['output']!r})"
         kinds = [kind for kind in QUERY_KEYS if kind in query]
         bad = sorted(set(query) - set(QUERY_KEYS) - {'output'})
         if len(kinds) != 1 or bad:
-            raise ValueError(f'query {iquery} needs one of {list(QUERY_KEYS)} '
+            raise ValueError(f'{where} needs one of {list(QUERY_KEYS)} '
                              f"(and 'output'); got {sorted(query)}")
         kind = kinds[0]
         options = query[kind]
         if not isinstance(options, dict):
-            raise ValueError(f'query {iquery}: {kind} must be a dict of {QUERY_KEYS[kind]}')
+            raise ValueError(f'{where}: {kind} must be a dict of {QUERY_KEYS[kind]}')
         bad = sorted(set(options) - set(QUERY_KEYS[kind]))
         if bad:
-            raise ValueError(f'query {iquery} ({kind}) keys {bad} not in {QUERY_KEYS[kind]}')
+            raise ValueError(f'{where} ({kind}) keys {bad} not in {QUERY_KEYS[kind]}')
         if options.get('group') is not None:
             group_name = options['group']
             if group_name not in group_names:
-                raise ValueError(f"query {iquery} ({kind}): group {group_name!r} is not in the "
+                raise ValueError(f"{where} ({kind}): group {group_name!r} is not in the "
                                  "recipe's 'groups'")
             conflict = [key for key in ('element_ids', 'property_ids')
                         if options.get(key) is not None]
             if conflict:
-                raise ValueError(f"query {iquery} ({kind}): use 'group' or {conflict}, not both")
+                raise ValueError(f"{where} ({kind}): use 'group' or {conflict}, not both")
         if kind in ('probe', 'stats') and 'icase' not in options:
-            raise ValueError(f"query {iquery} ({kind}) needs an 'icase'")
-        if kind == 'probe' and not any(key in options for key in
-                                       ('node_ids', 'element_ids', 'group', 'xyz')):
-            raise ValueError(f"query {iquery} (probe) needs node_ids, element_ids, group, or xyz")
-        if kind == 'envelope_summary':
+            raise ValueError(f"{where} ({kind}) needs an 'icase'")
+        if kind == 'probe':
+            if not any(key in options for key in ('node_ids', 'element_ids', 'group', 'xyz')):
+                raise ValueError(f'{where} (probe) needs node_ids, element_ids, group, or xyz')
+            _check_query_ids(options.get('node_ids'), f'{where} (probe)', 'node_ids')
+            _check_query_ids(options.get('element_ids'), f'{where} (probe)', 'element_ids')
+            if options.get('xyz') is not None:
+                try:
+                    xyz_arr = np.atleast_2d(np.asarray(options['xyz'], dtype='float64'))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f'{where} (probe): invalid xyz={options["xyz"]!r}') from exc
+                if xyz_arr.ndim != 2 or xyz_arr.shape[1] != 3 or not np.all(np.isfinite(xyz_arr)):
+                    raise ValueError(
+                        f'{where} (probe): xyz must be finite (npoints, 3); shape={xyz_arr.shape}')
+            if 'nnearest' in options:
+                nnearest = options['nnearest']
+                if isinstance(nnearest, bool) or not isinstance(nnearest, int) or nnearest < 1:
+                    raise ValueError(f'{where} (probe): nnearest={nnearest!r} must be an int >= 1')
+        elif kind == 'stats':
+            _check_query_ids(options.get('element_ids'), f'{where} (stats)', 'element_ids')
+            _check_query_ids(options.get('property_ids'), f'{where} (stats)', 'property_ids')
+            if options.get('clip') is not None:
+                clips = options['clip']
+                if not isinstance(clips, (list, tuple)):
+                    raise ValueError(f'{where} (stats): clip must be a list of clip strings')
+                for clipi in clips:
+                    parse_clip(clipi)
+            if 'top' in options:
+                top = options['top']
+                if isinstance(top, bool) or not isinstance(top, int) or top < 1:
+                    raise ValueError(f'{where} (stats): top={top!r} must be an int >= 1')
+        elif kind == 'envelope_summary':
             if ('envelope' in options) == ('cases' in options):
-                raise ValueError(f"query {iquery} (envelope_summary) needs 'envelope' "
+                raise ValueError(f"{where} (envelope_summary) needs 'envelope' "
                                  "(a name from 'cases') or 'cases', not both")
             name = options.get('envelope')
             if name is not None and 'envelope' not in derived.get(name, {}):
-                raise ValueError(f'query {iquery}: {name!r} is not an envelope in the '
+                raise ValueError(f'{where}: {name!r} is not an envelope in the '
                                  "recipe's 'cases'")
             if options.get('mode', 'absmax') not in ENVELOPE_MODES:
-                raise ValueError(f"query {iquery}: mode={options['mode']!r} not in "
+                raise ValueError(f"{where}: mode={options['mode']!r} not in "
                                  f'{ENVELOPE_MODES}')
+            if options.get('by', 'auto') not in CONTROLLING_BY:
+                raise ValueError(
+                    f"{where}: by={options['by']!r} not in {CONTROLLING_BY}")
+            _check_query_ids(options.get('element_ids'), f'{where} (envelope_summary)', 'element_ids')
+        elif kind == 'section_cut_loads':
+            if 'p1' not in options or 'p2' not in options:
+                raise ValueError(f"{where} (section_cut_loads) requires 'p1' and 'p2'")
+            _check_query_ids(options.get('element_ids'), f'{where} (section_cut_loads)', 'element_ids')
+            vkeys = (
+                'p1', 'p2', 'p3', 'zaxis', 'method',
+                'cid_p1', 'cid_p2', 'cid_p3', 'cid_zaxis',
+                'nplanes', 'stations', 'station_location',
+                'itime', 'nodes_tol', 'length_scale', 'force_scale', 'moment_scale',
+            )
+            validate_section_cut_options(
+                where=f'{where} (section_cut_loads)',
+                **{k: options[k] for k in vkeys if k in options},
+            )
+        elif kind == 'section_cut_result':
+            if 'icase' not in options:
+                raise ValueError(f"{where} (section_cut_result) needs an 'icase'")
+            if 'p1' not in options or 'p2' not in options:
+                raise ValueError(f"{where} (section_cut_result) requires 'p1' and 'p2'")
+            vkeys = (
+                'p1', 'p2', 'zaxis', 'method',
+                'cid_p1', 'cid_p2', 'cid_zaxis',
+                'cut_type', 'ytol', 'plane_atol',
+            )
+            validate_section_cut_options(
+                where=f'{where} (section_cut_result)',
+                **{k: options[k] for k in vkeys if k in options},
+            )
+        elif kind == 'path_probe':
+            if options.get('start') is None or options.get('end') is None:
+                raise ValueError(f"{where} (path_probe) requires 'start' and 'end'")
+            mode = options.get('mode', '3d_geodesic')
+            if not isinstance(mode, str) or mode.strip().lower() not in PATH_MODES:
+                raise ValueError(f'{where} (path_probe): mode={mode!r} not in {PATH_MODES}')
+            if 'npoints' in options:
+                npoints = options['npoints']
+                if isinstance(npoints, bool) or not isinstance(npoints, int) or npoints < 2:
+                    raise ValueError(
+                        f'{where} (path_probe): npoints={npoints!r} must be an int >= 2')
 
 
 def _resolve(dirname: str, filename: Optional[str]) -> Optional[str]:
@@ -309,23 +517,11 @@ def resolve_recipe_groups(gui: MainWindow,
     """
     Resolves the recipe's top-level "groups" into ``{name: element_ids}``.
     """
-    resolved: dict[str, np.ndarray] = {}
-    for name, spec in recipe_groups.items():
-        parts = []
-        if spec.get('element_ids') is not None:
-            parts.append(_query_ids(spec['element_ids']))
-        if spec.get('property_ids') is not None:
-            pids = _query_ids(spec['property_ids'])
-            parts.append(get_property_element_ids(gui, pids))
-        if len(parts) == 1:
-            resolved[name] = np.asarray(parts[0], dtype='int64')
-        else:
-            resolved[name] = np.unique(np.concatenate(parts)).astype('int64')
-    return resolved
+    return resolve_group_specs(gui, recipe_groups)
 
 
 def _resolve_shot_groups(options: dict[str, Any], groups: dict[str, np.ndarray]) -> None:
-    """replaces group names in a shot's 'groups' / 'explode.by' with {name: element_ids}"""
+    """replaces group names in a shot's 'groups' / 'explode.by' / 'animation.by' with {name: element_ids}"""
     if 'groups' in options and options['groups'] is not None:
         spec = options['groups']
         if isinstance(spec, str):
@@ -337,11 +533,31 @@ def _resolve_shot_groups(options: dict[str, Any], groups: dict[str, np.ndarray])
     explode = options.get('explode')
     if isinstance(explode, dict) and isinstance(explode.get('by'), list):
         options['explode'] = {**explode, 'by': {name: groups[name] for name in explode['by']}}
+    animation = options.get('animation')
+    if isinstance(animation, dict) and isinstance(animation.get('by'), list):
+        options['animation'] = {**animation, 'by': {name: groups[name] for name in animation['by']}}
+
+
+def _resolve_animation_cases(gui: MainWindow, options: dict[str, Any],
+                             names: dict[str, int]) -> None:
+    """resolves derived case names in animation['icase_disp_end' / 'icase_fringe_end']"""
+    animation = options.get('animation')
+    if not isinstance(animation, dict):
+        return
+    updated = None
+    for key in ('icase_disp_end', 'icase_fringe_end'):
+        if key in animation and animation[key] is not None:
+            if updated is None:
+                updated = dict(animation)
+            updated[key] = _case(gui, animation[key], names)
+    if updated is not None:
+        options['animation'] = updated
 
 
 def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
               derived: Optional[dict[str, dict[str, Any]]]=None,
-              groups: Optional[dict[str, np.ndarray]]=None) -> dict[str, Any]:
+              groups: Optional[dict[str, np.ndarray]]=None,
+              output_dir: Optional[str]=None) -> dict[str, Any]:
     """
     Runs one recipe query (see the module docstring).
 
@@ -404,6 +620,35 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
         out['rows'] = envelope_summary(
             gui, icases, mode=mode, element_ids=eids,
             by=options.get('by', 'auto'))
+    elif kind == 'section_cut_loads':
+        kwargs = dict(options)
+        kwargs.pop('group', None)
+        if kwargs.get('icase') is not None:
+            kwargs['icase'] = _case(gui, kwargs['icase'], names)
+        eids = group_eids if group_eids is not None else _query_ids(options.get('element_ids'))
+        if eids is not None:
+            kwargs['element_ids'] = eids
+        else:
+            kwargs.pop('element_ids', None)
+        for fkey in ('csv_filename', 'plot_filename'):
+            if kwargs.get(fkey) is not None and output_dir is not None:
+                kwargs[fkey] = _resolve(output_dir, kwargs[fkey])
+        out.update(section_cut_loads(gui, **kwargs))
+    elif kind == 'section_cut_result':
+        kwargs = dict(options)
+        kwargs['icase'] = _case(gui, kwargs['icase'], names)
+        for fkey in ('csv_filename', 'plot_filename'):
+            if kwargs.get(fkey) is not None and output_dir is not None:
+                kwargs[fkey] = _resolve(output_dir, kwargs[fkey])
+        out.update(section_cut_result(gui, **kwargs))
+    elif kind == 'path_probe':
+        kwargs = dict(options)
+        if kwargs.get('icase') is not None:
+            kwargs['icase'] = _case(gui, kwargs['icase'], names)
+        for fkey in ('csv_filename', 'plot_filename'):
+            if kwargs.get(fkey) is not None and output_dir is not None:
+                kwargs[fkey] = _resolve(output_dir, kwargs[fkey])
+        out.update(probe_path(gui, **kwargs))
     else:
         contains = options.get('contains', '').lower()
         out['cases'] = {
@@ -462,6 +707,165 @@ def add_derived_cases(gui: MainWindow, derived: dict[str, dict[str, Any]],
     return names
 
 
+def validate_recipe_execution(
+    gui: MainWindow,
+    recipe: dict[str, Any],
+    dirname: str,
+    output_dir: str,
+    names: dict[str, int],
+    groups: dict[str, np.ndarray],
+    envelopes: Optional[dict[str, dict[str, Any]]]=None,
+) -> None:
+    """
+    Validates every shot (normal, ``cases``, ``tiles``) and every query against
+    the loaded model/results BEFORE rendering any image or writing any file.
+    """
+    defaults = recipe.get('defaults', {})
+    derived = recipe.get('cases', {}) if envelopes is None else envelopes
+
+    for ishot, shot in enumerate(recipe.get('shots', [])):
+        where = f"shot {ishot} ({shot['output']!r})"
+        try:
+            options = {**defaults, **shot}
+            output = os.path.join(output_dir, options.pop('output'))
+            for key in CASE_KEYWORDS:
+                if key in options:
+                    options[key] = _case(gui, options[key], names)
+            _resolve_shot_groups(options, groups)
+            _resolve_animation_cases(gui, options, names)
+            if 'cases' in options:
+                spec = options.pop('cases')
+                cases = (spec if isinstance(spec, str) else
+                         [_case(gui, case, names) for case in spec])
+                icases = find_cases(gui, cases)
+                title = options.pop('title', '{path}')
+                if title is not None:
+                    case_title(gui, icases[0], title)
+                base, ext = os.path.splitext(output)
+                for icase in icases:
+                    titlei = None if title is None else case_title(gui, icase, title)
+                    validate_save_views_args(
+                        gui, f'{base}_case{icase}{ext}', icase=icase, title=titlei, **options)
+            elif 'tiles' in options:
+                tiles = options.pop('tiles')
+                tile_width, tile_height = options.pop('tile_size', [800, 500])
+                ncols = options.pop('ncols', 2)
+                if ncols < 1:
+                    raise ValueError(f'ncols={ncols} must be >= 1')
+                ext = os.path.splitext(output)[1].lower()
+                if ext not in IMAGE_WRITERS:
+                    raise ValueError(f'png_filename={output!r}; use {list(IMAGE_WRITERS)}')
+                for key in DISALLOWED_TILE_KEYS:
+                    if key in options or any(key in tile for tile in tiles):
+                        raise ValueError(f'{key!r} is not allowed in save_tiles (one image per tile)')
+                for itile, tile in enumerate(tiles):
+                    tile_where = f'{where} tile {itile}'
+                    try:
+                        tile_opts = {**options, **tile}
+                        for key in CASE_KEYWORDS:
+                            if key in tile_opts:
+                                tile_opts[key] = _case(gui, tile_opts[key], names)
+                        _resolve_shot_groups(tile_opts, groups)
+                        _resolve_animation_cases(gui, tile_opts, names)
+                        views = tile_opts.get('views')
+                        if views is not None and len(views) != 1:
+                            raise ValueError(f'views={views}; a tile is one view')
+                        validate_save_views_args(
+                            gui, f'tile_{itile}.png',
+                            width=tile_width, height=tile_height, **tile_opts)
+                    except ValueError as exc:
+                        raise ValueError(f'{tile_where}: {exc}') from exc
+            else:
+                validate_save_views_args(gui, output, **options)
+        except ValueError as exc:
+            if str(exc).startswith(where):
+                raise
+            raise ValueError(f'{where}: {exc}') from exc
+
+    for iquery, query in enumerate(recipe.get('queries', [])):
+        where = f"query {iquery} ({query['output']!r})"
+        try:
+            kind = next(k for k in QUERY_KEYS if k in query)
+            options = query[kind]
+            if kind in ('probe', 'stats'):
+                icase = _case(gui, options['icase'], names)
+                icase = find_case(gui, icase)
+                transform = options.get('transform')
+                if transform is not None:
+                    result_options(gui, icase, transform=transform)
+                obj, (i, resname) = gui.result_cases[icase]
+                location = obj.get_location(i, resname)
+                if location not in {'node', 'centroid'}:
+                    raise ValueError(
+                        f"icase={icase} is at location={location!r}; "
+                        "only 'node' and 'centroid' results have values")
+                fringe, _ = obj.get_fringe_vector_result(i, resname)
+                if fringe is None:
+                    raise ValueError(f'icase={icase} does not have a fringe result')
+                if kind == 'probe':
+                    node_ids = _query_ids(options.get('node_ids'))
+                    if node_ids is not None and len(node_ids) and location != 'node':
+                        raise ValueError(
+                            f'icase={icase} is a centroidal (element) result; '
+                            'use element_ids or xyz')
+                else:
+                    if options.get('property_ids') is not None:
+                        try:
+                            gui.find_result_by_name('PropertyID', restype='fringe')
+                        except RuntimeError:
+                            raise ValueError("the model has no 'PropertyID' result") from None
+            elif kind == 'envelope_summary':
+                if 'envelope' in options:
+                    envelope = derived[options['envelope']]
+                    spec = envelope['cases']
+                else:
+                    spec = options['cases']
+                icases = (find_cases(gui, spec) if isinstance(spec, str) else
+                          [_case(gui, case, names) for case in spec])
+                if not icases:
+                    raise ValueError('icases is empty')
+                locations = set()
+                for icase in icases:
+                    icase_int = find_case(gui, icase)
+                    obj, (i, resname) = gui.result_cases[icase_int]
+                    loc = obj.get_location(i, resname)
+                    if loc not in {'node', 'centroid'}:
+                        raise ValueError(
+                            f"icase={icase_int} is at location={loc!r}; "
+                            "only 'node' and 'centroid' results have values")
+                    fringe, _ = obj.get_fringe_vector_result(i, resname)
+                    if fringe is None:
+                        raise ValueError(f'icase={icase_int} does not have a fringe result')
+                    locations.add(loc)
+                if len(locations) > 1:
+                    raise ValueError(
+                        f'the cases are at different locations {sorted(locations)}; '
+                        'use all nodal or all centroidal cases')
+                controlling_labels(gui, icases, by=options.get('by', 'auto'))
+            elif kind in ('section_cut_loads', 'section_cut_result'):
+                if kind == 'section_cut_result' or options.get('icase') is not None:
+                    icase = _case(gui, options['icase'], names)
+                    find_case(gui, icase)
+                raw_model = getattr(gui, 'model', None)
+                if raw_model is None and isinstance(getattr(gui, 'models', None), dict):
+                    raw_model = (gui.models.get(getattr(gui, 'name', 'main')) or
+                                 gui.models.get('main'))
+                if raw_model is None or not hasattr(raw_model, 'coords'):
+                    raise ValueError(f'{kind} requires a loaded Nastran BDF model')
+                for cname in ('cid_p1', 'cid_p2', 'cid_p3', 'cid_zaxis'):
+                    cid = options.get(cname, 0)
+                    if cid not in raw_model.coords:
+                        raise ValueError(
+                            f'{kind}: {cname}={cid} not in model.coords '
+                            f'({sorted(raw_model.coords)})')
+            elif kind == 'path_probe':
+                if options.get('icase') is not None:
+                    icase = _case(gui, options['icase'], names)
+                    find_case(gui, icase)
+        except ValueError as exc:
+            raise ValueError(f'{where}: {exc}') from exc
+
+
 def run_recipe(recipe: str | os.PathLike | dict[str, Any],
                input_filename: Optional[str]=None,
                results_filename: Optional[str]=None,
@@ -497,8 +901,9 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
 
     Notes
     -----
-    Everything is checked before the model is loaded (keys, shot keywords,
-    query keys), so a typo fails fast; case text is checked when it's used.
+    Everything is checked upfront: static schema and file existence before
+    loading the model, and every shot/tile/query against the loaded cases
+    and actors before rendering shot 0 or writing any output file.
     """
     recipe, dirname = read_recipe(recipe)
     if not load and gui is None:
@@ -511,7 +916,20 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
         raise ValueError("the recipe has no 'input'; pass input_filename")
     if output_dir is None:
         output_dir = _resolve(dirname, recipe.get('output_dir')) or os.getcwd()
-    os.makedirs(output_dir, exist_ok=True)
+
+    # Check all referenced input files before spending time loading a large model
+    if load:
+        if isinstance(input_filename, (str, os.PathLike)) and not os.path.exists(input_filename):
+            raise FileNotFoundError(input_filename)
+        if results_filename is not None and not os.path.exists(results_filename):
+            raise FileNotFoundError(results_filename)
+    results_b_path = _resolve(dirname, recipe.get('results_b'))
+    if results_b_path is not None and not os.path.exists(results_b_path):
+        raise FileNotFoundError(results_b_path)
+    for custom in recipe.get('custom_results', []):
+        custom_path = _resolve(dirname, custom['filename'])
+        if not os.path.exists(custom_path):
+            raise FileNotFoundError(custom_path)
 
     width, height = recipe.get('size', [1600, 1000])
     if gui is None:
@@ -522,14 +940,19 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
         load_model(gui, input_filename, output_filename=results_filename,
                    input_format=recipe.get('format'))
     icases_b = None
-    if recipe.get('results_b') is not None:
-        icases_b = load_results(gui, _resolve(dirname, recipe['results_b']))
+    if results_b_path is not None:
+        icases_b = load_results(gui, results_b_path)
     for custom in recipe.get('custom_results', []):
         load_custom_results(gui, _resolve(dirname, custom['filename']),
                             custom.get('location', 'centroid'))
     names = add_derived_cases(gui, recipe.get('cases', {}), icases_b=icases_b)
     groups = resolve_recipe_groups(gui, recipe.get('groups', {}))
 
+    # Validate every shot, tile, and query before rendering or writing any file
+    validate_recipe_execution(
+        gui, recipe, dirname, output_dir, names, groups, envelopes=recipe.get('cases', {}))
+
+    os.makedirs(output_dir, exist_ok=True)
     defaults = recipe.get('defaults', {})
     filenames: list[str] = []
     for shot in recipe.get('shots', []):
@@ -539,14 +962,31 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
             if key in options:
                 options[key] = _case(gui, options[key], names)
         _resolve_shot_groups(options, groups)
+        _resolve_animation_cases(gui, options, names)
+        if options.get('export_3d_filename') is not None:
+            options['export_3d_filename'] = _resolve(output_dir, options['export_3d_filename'])
+        if options.get('path_probes'):
+            resolved_probes = []
+            for pp in options['path_probes']:
+                pp_copy = dict(pp)
+                for fkey in ('csv_filename', 'plot_filename'):
+                    if pp_copy.get(fkey) is not None:
+                        pp_copy[fkey] = _resolve(output_dir, pp_copy[fkey])
+                resolved_probes.append(pp_copy)
+            options['path_probes'] = resolved_probes
         if 'cases' in options:
             spec = options.pop('cases')
             cases = spec if isinstance(spec, str) else [_case(gui, case, names) for case in spec]
             title = options.pop('title', '{path}')
             filenames.extend(save_cases(gui, output, cases, title=title, **options))
         elif 'tiles' in options:
-            tiles = [{key: (_case(gui, value, names) if key in CASE_KEYWORDS else value)
-                      for key, value in tile.items()} for tile in options.pop('tiles')]
+            tiles = []
+            for tile in options.pop('tiles'):
+                tile_copy = {key: (_case(gui, value, names) if key in CASE_KEYWORDS else value)
+                             for key, value in tile.items()}
+                _resolve_shot_groups(tile_copy, groups)
+                _resolve_animation_cases(gui, tile_copy, names)
+                tiles.append(tile_copy)
             tile_width, tile_height = options.pop('tile_size', [800, 500])
             filenames.append(save_tiles(gui, output, tiles, ncols=options.pop('ncols', 2),
                                         width=tile_width, height=tile_height, **options))
@@ -554,7 +994,8 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
             filenames.extend(save_views(gui, output, **options))
     for query in recipe.get('queries', []):
         output = os.path.join(output_dir, query['output'])
-        out = run_query(gui, query, names, derived=recipe.get('cases', {}), groups=groups)
+        out = run_query(gui, query, names, derived=recipe.get('cases', {}),
+                        groups=groups, output_dir=output_dir)
         with open(output, 'w', encoding='utf-8') as json_file:
             json.dump(out, json_file, indent=2, default=_json_default)
         filenames.append(output)
@@ -750,10 +1191,21 @@ def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=No
             shot['ncolors'] = int(ncolors)
         if colormap in colormap_keys:
             shot['colormap'] = str(colormap)
+        res_opts: dict[str, Any] = {}
         has_coord, transforms = obj.has_coord_transform(i, resname)
         active_transform = getattr(obj, 'transform', None)
         if has_coord and transforms and active_transform in transforms and active_transform != transforms[0]:
-            shot['result_options'] = {'transform': str(active_transform)}
+            res_opts['transform'] = str(active_transform)
+        has_combine, combines = obj.has_nodal_combine_transform(i, resname)
+        active_combine = getattr(obj, 'nodal_combine', None)
+        if has_combine and combines and active_combine in combines and active_combine != combines[0]:
+            res_opts['nodal_combine'] = str(active_combine)
+        has_domain, domains = obj.has_averaging_domain(i, resname)
+        active_domain = obj.get_averaging_domain(i, resname)
+        if has_domain and domains and active_domain in domains and active_domain != domains[0]:
+            res_opts['averaging_domain'] = str(active_domain)
+        if res_opts:
+            shot['result_options'] = res_opts
     else:
         icase_fringe = None
         shot['icase'] = None
@@ -780,6 +1232,11 @@ def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=No
     shot['edges'] = bool(settings.is_edges_visible)
     shot['lighting'] = str(settings.lighting)
     shot['parallel_projection'] = bool(gui.rend.GetActiveCamera().GetParallelProjection())
+    if getattr(settings, 'show_scale_bar', False):
+        shot['scale_bar'] = True
+        scale_bar_units = getattr(settings, 'scale_bar_units', '')
+        if scale_bar_units:
+            shot['scale_bar_units'] = str(scale_bar_units)
     if icase_fringe is not None:
         shot['legend_horizontal'] = bool(settings.is_horizontal_scalar_bar)
         shot['legend_reverse'] = not bool(gui.legend_obj.is_low_to_high)
@@ -788,6 +1245,16 @@ def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=No
             shot['above_color'] = [float(c) for c in settings.above_range_color]
         if settings.use_below_range_color:
             shot['below_color'] = [float(c) for c in settings.below_range_color]
+        if getattr(settings, 'threshold_min', None) is not None:
+            shot['threshold_min'] = float(settings.threshold_min)
+        if getattr(settings, 'threshold_max', None) is not None:
+            shot['threshold_max'] = float(settings.threshold_max)
+        nan_color = tuple(float(c) for c in getattr(settings, 'nan_color', NAN_COLOR))
+        if nan_color != tuple(float(c) for c in NAN_COLOR):
+            shot['nan_color'] = list(nan_color)
+        nan_opacity = float(getattr(settings, 'nan_opacity', NAN_OPACITY))
+        if not np.isclose(nan_opacity, float(NAN_OPACITY)):
+            shot['nan_opacity'] = nan_opacity
 
     if (UNDEFORMED_ACTOR in gui.geometry_actors and
             gui.geometry_actors[UNDEFORMED_ACTOR].GetVisibility()):

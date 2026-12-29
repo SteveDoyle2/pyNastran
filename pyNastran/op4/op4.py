@@ -3032,7 +3032,7 @@ def write_op4(op4_filename: Optional[PathLike],
               name_order=None,
               precision: str='default', is_binary: bool=True,
               log: Optional[SimpleLogger]=None, debug: bool=False) -> None:
-    op4 = OP4(log=log, debug=debug, use_sparray=use_sparray)
+    op4 = OP4(log=log, debug=debug)
     op4.write_op4(op4_filename, matrices,
                   name_order=name_order, precision=precision,
                   is_binary=is_binary)

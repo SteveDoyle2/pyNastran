@@ -58,6 +58,14 @@ class GuiResultCommon:
         """elemental -> nodal"""
         raise NotImplementedError(f'{self.class_name}.has_nodal_combine_transform')
 
+    def has_averaging_domain(self, i: int, resname: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging domain (All / By Property / By Material / ...)"""
+        return False, []
+
+    def get_averaging_domain(self, i: int, resname: str) -> str:
+        """Returns the active averaging domain ('All' when unsplit)."""
+        return 'All'
+
     def has_output_checks(self, i: int, resname: str) -> tuple[bool, bool, bool,
                                                                bool, bool, bool]:
         is_enabled_fringe = False

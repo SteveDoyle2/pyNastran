@@ -9,6 +9,8 @@ import numpy as np
 
 from pyNastran.femutils.utils import hypot_norm, get_rows, ElementRowMap
 from pyNastran.gui.gui_objects.gui_result import GuiResult, GuiResultIDs
+from pyNastran.converters.nastran.gui.result_objects.energy_results import (
+    CentroidalNodalGuiResult)
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
     ForceTableResults) #, TransientElementResults
@@ -348,12 +350,18 @@ class NastranGuiResults(NastranGuiAttributes):
             # nelements = 12093
 
             if np.any(np.isfinite(ese)):
-                ese_res = GuiResult(subcase_id, header=f'{title}: {header}',
-                                    title=title, data_format='%.3e',
-                                    location='centroid', scalar=ese)
-                percent_res = GuiResult(subcase_id, header='Percent of Total: '+ header,
-                                        title='Percent of Total', data_format='%.3f',
-                                        location='centroid', scalar=percent)
+                geometry = getattr(self, 'result_geometry', None)
+                node_ids = getattr(self, 'node_ids', None)
+                ese_res = CentroidalNodalGuiResult(
+                    subcase_id, header=f'{title}: {header}',
+                    title=title, data_format='%.3e',
+                    scalar=ese, element_id=eids, node_id=node_ids,
+                    geometry=geometry)
+                percent_res = CentroidalNodalGuiResult(
+                    subcase_id, header='Percent of Total: ' + header,
+                    title='Percent of Total', data_format='%.3f',
+                    scalar=percent, element_id=eids, node_id=node_ids,
+                    geometry=geometry)
                 cases[icase] = (ese_res, (subcase_id, title))
                 cases[icase + 1] = (percent_res, (subcase_id, percent_title))
 
@@ -361,9 +369,11 @@ class NastranGuiResults(NastranGuiAttributes):
                 form_dict[(key, itime)].append((percent_title, icase + 1, []))
                 icase += 2
                 if np.any(np.isfinite(strain_energy_density)):
-                    sed_res = GuiResult(subcase_id, header=f'{density_title}: {header}',
-                                        title=density_title, data_format='%.3e',
-                                        location='centroid', scalar=strain_energy_density)
+                    sed_res = CentroidalNodalGuiResult(
+                        subcase_id, header=f'{density_title}: {header}',
+                        title=density_title, data_format='%.3e',
+                        scalar=strain_energy_density, element_id=eids, node_id=node_ids,
+                        geometry=geometry)
                     cases[icase] = (sed_res, (subcase_id, density_title))
                     form_dict[(key, itime)].append((density_title, icase, []))
                     icase += 1

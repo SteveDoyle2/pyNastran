@@ -12,6 +12,8 @@ import numpy as np
 
 from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO, _get_scale_profile_info
 from pyNastran.gui.headless_cases import find_case, get_case_info
+from pyNastran.gui.utils.scene_animations import (
+    TurntableAnimator, ClipSweepAnimator, ExplodeSweepAnimator)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -31,10 +33,26 @@ ANIMATION_PROFILES = (
     '0 to scale to -scale to 0', 'sinusoidal: 0 to scale to -scale to 0',
     'sinusoidal: scale to -scale to scale')
 
+# supported non-displacement scene animation types and aliases
+SCENE_ANIMATION_ALIASES: dict[str, str] = {
+    'turntable': 'turntable',
+    'orbit': 'turntable',
+    'clip': 'clip_sweep',
+    'clip_sweep': 'clip_sweep',
+    'explode': 'explode_sweep',
+    'explode_sweep': 'explode_sweep',
+}
+ANIMATION_TYPES = (
+    'scale', 'phase', 'time',
+    'turntable', 'orbit', 'clip', 'clip_sweep', 'explode', 'explode_sweep',
+)
+
 # save_views(animation=...) options
-#   profile : the deflection cycle (ANIMATION_PROFILES; not for phase/time)
+#   type : None (auto-detect scale/phase/time), 'turntable'/'orbit',
+#          'clip'/'clip_sweep', 'explode'/'explode_sweep'
+#   profile : the deflection cycle (ANIMATION_PROFILES; not for phase/time/scene)
 #   time : the animation length in seconds (time steps: spread over it)
-#   fps : frames per second (scale/phase)
+#   fps : frames per second (scale/phase/scene)
 #   nrepeat : .gif only; 0 loops forever; n plays n times
 #   phase : animate a complex result through 0-360 degrees of phase
 #   animate_fringe : scale the fringe with the deflection (scale/phase)
@@ -42,12 +60,30 @@ ANIMATION_PROFILES = (
 #   icase_fringe_end : time steps: the fringe goes from icase to this case
 #   delta : time steps: the icase stride (None: the next case with the same title)
 #   codec : .mp4/.webm ffmpeg video codec (None -> libx264 / libvpx-vp9)
+#   axis : orbit/clip/explode axis ('x'/'y'/'z' or 3-vector; None -> mode default)
+#   angle : turntable total orbit angle in degrees (default 360.0)
+#   direction : turntable orbit direction (+1 CCW, -1 CW)
+#   start, end : clip sweep bounds along axis (None -> model bounds)
+#   keep : clip sweep kept side ('>' or '<')
+#   clip_mode : clip sweep mode ('cut' or 'elements')
+#   show_clip_outlines : show orange clip-plane outline during clip sweep
+#   round_trip : sweep 0 -> 1 -> 0 (True) or 0 -> 1 (False) for clip/explode
+#   by : explode grouping ('property', 'material', or {name: element_ids})
+#   factor : explode max factor (>= 0)
+#   labels : show 3D group labels during explode sweep
+#   max_groups : max groups allowed for explode sweep
 ANIMATION_DEFAULTS: dict[str, Any] = {
+    'type': None,
     'profile': 'sinusoidal: 0 to scale to -scale to 0',
     'time': 2.0, 'fps': 15, 'nrepeat': 0,
     'phase': False, 'animate_fringe': False,
     'icase_disp_end': None, 'icase_fringe_end': None, 'delta': None,
     'codec': None,
+    # turntable / clip_sweep / explode_sweep options
+    'axis': None, 'angle': 360.0, 'direction': 1,
+    'start': None, 'end': None, 'keep': '>', 'clip_mode': 'cut',
+    'show_clip_outlines': True, 'round_trip': True,
+    'by': 'property', 'factor': 0.5, 'labels': True, 'max_groups': 200,
 }
 
 
@@ -94,11 +130,6 @@ def _check_animation(gui: MainWindow, animation: dict[str, Any],
     if unknown:
         raise ValueError(f'animation keys {unknown} not in {list(ANIMATION_DEFAULTS)}')
     options = {**ANIMATION_DEFAULTS, **animation}
-    info = get_case_info(gui)
-    if icase_disp is None:
-        if icase is None or not info[icase]['is_displacement']:
-            raise ValueError('animation requires icase_disp (or a displacement icase)')
-        icase_disp = icase
     time = float(options['time'])
     fps = int(options['fps'])
     nrepeat = int(options['nrepeat'])
@@ -106,6 +137,60 @@ def _check_animation(gui: MainWindow, animation: dict[str, Any],
         raise ValueError(f'animation time={time} must be > 0')
     if fps < 1 or nrepeat < 0:
         raise ValueError(f'animation fps={fps} must be >= 1 and nrepeat={nrepeat} >= 0')
+
+    raw_type = options['type']
+    anim_type = None if raw_type is None else str(raw_type).strip().lower()
+    if anim_type is not None and anim_type not in ANIMATION_TYPES:
+        raise ValueError(f'animation type={raw_type!r} not in {ANIMATION_TYPES}')
+
+    if anim_type in SCENE_ANIMATION_ALIASES:
+        scene_mode = SCENE_ANIMATION_ALIASES[anim_type]
+        if scene_mode == 'turntable':
+            axis = 'z' if options['axis'] is None else options['axis']
+            scene_animator = TurntableAnimator(
+                gui, axis=axis,
+                angle=options['angle'],
+                direction=options['direction'],
+            )
+        elif scene_mode == 'clip_sweep':
+            axis = 'x' if options['axis'] is None else options['axis']
+            scene_animator = ClipSweepAnimator(
+                gui, axis=axis,
+                start=options['start'],
+                end=options['end'],
+                keep=options['keep'],
+                clip_mode=options['clip_mode'],
+                show_outlines=options['show_clip_outlines'],
+                round_trip=options['round_trip'],
+            )
+        else:  # explode_sweep
+            scene_animator = ExplodeSweepAnimator(
+                gui, by=options['by'],
+                factor=options['factor'],
+                axis=options['axis'],
+                labels=options['labels'],
+                max_groups=options['max_groups'],
+                round_trip=options['round_trip'],
+            )
+            # validate groups up front before rendering
+            scene_animator._resolve_groups()
+
+        kwargs: dict[str, Any] = {
+            'scale': 1.0, 'time': time, 'fps': fps, 'nrepeat': nrepeat,
+            'icase_fringe': icase, 'icase_disp': None, 'icase_vector': None,
+            'animate_scale': False, 'animate_phase': False, 'animate_time': False,
+            'animate_fringe': False, 'animate_disp': False, 'animate_vector': False,
+            'scene_animator': scene_animator,
+        }
+        if options['codec'] is not None:
+            kwargs['codec'] = str(options['codec'])
+        return kwargs
+
+    info = get_case_info(gui)
+    if icase_disp is None:
+        if icase is None or not info[icase]['is_displacement']:
+            raise ValueError('animation requires icase_disp (or a displacement icase)')
+        icase_disp = icase
     profile = str(options['profile']).lower()
     try:
         _get_scale_profile_info(profile)

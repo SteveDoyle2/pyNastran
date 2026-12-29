@@ -137,6 +137,13 @@ class LegendObject(BaseGui):
             'use_below_range_color': self.settings.use_below_range_color,
             'below_range_color': self.settings.below_range_color,
 
+            'use_threshold_min': self.settings.threshold_min is not None,
+            'threshold_min': self.settings.threshold_min,
+            'use_threshold_max': self.settings.threshold_max is not None,
+            'threshold_max': self.settings.threshold_max,
+            'nan_color': self.settings.nan_color,
+            'nan_opacity': self.settings.nan_opacity,
+
             'is_low_to_high': True,
             'is_discrete': self.settings.is_discrete_colors,
             'is_horizontal': gui.scalar_bar.is_horizontal,
@@ -431,6 +438,21 @@ class LegendObject(BaseGui):
                              settings.use_below_range_color, settings.below_range_color)
             if out_of_range != out_of_range0:
                 settings.set_out_of_range_colors(*out_of_range)
+        if 'nan_color' in data or 'nan_opacity' in data:
+            settings = self.settings
+            nan_color = tuple(data.get('nan_color', settings.nan_color))
+            nan_opacity = float(data.get('nan_opacity', settings.nan_opacity))
+            if (nan_color, nan_opacity) != (settings.nan_color, settings.nan_opacity):
+                settings.set_nan_color(nan_color, nan_opacity, render=True)
+        if ('threshold_min' in data or 'threshold_max' in data or
+                'use_threshold_min' in data or 'use_threshold_max' in data):
+            settings = self.settings
+            use_tmin = data.get('use_threshold_min', data.get('threshold_min') is not None)
+            use_tmax = data.get('use_threshold_max', data.get('threshold_max') is not None)
+            tmin = data.get('threshold_min') if use_tmin else None
+            tmax = data.get('threshold_max') if use_tmax else None
+            if (tmin, tmax) != (settings.threshold_min, settings.threshold_max):
+                settings.set_fringe_threshold(tmin, tmax, render=True)
 
     def on_update_legend(self,
                          title: str='Title',

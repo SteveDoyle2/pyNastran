@@ -81,9 +81,16 @@ from pyNastran.gui.headless_view import (
 from pyNastran.gui.headless_draw import (
     HIGHLIGHT_NAME, MAX_EXPLODE_GROUPS, AUTO_LABEL_MODES, BOUNDARY_CONDITIONS,
     draw_boundary_conditions, draw_exploded, draw_free_edges, draw_labels,
-    draw_load_arrows, draw_patches, draw_spheres, highlight_ids, label_region, mark_min_max,
+    draw_load_arrows, draw_patches, draw_spheres, declutter_labels,
+    highlight_ids, label_region, mark_min_max,
     show_coords)
 from pyNastran.gui.headless_animation import _animation_ext, _check_animation, _save_animation
+from pyNastran.gui.headless_section_cut import (
+    draw_section_cut, section_cut_loads, section_cut_result, validate_section_cut_options)
+from pyNastran.gui.utils.path_probe import (
+    PATH_MODES, draw_path_probe, plot_path_probe, probe_path)
+from pyNastran.gui.utils.scene_animations import ExplodeSweepAnimator
+from pyNastran.gui.utils.vtk.export_3d import SUPPORTED_3D_EXTENSIONS, export_3d
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -92,7 +99,8 @@ if TYPE_CHECKING:  # pragma: no cover
 # save_views(icase=CURRENT_CASE): keep the fringe the GUI shows
 CURRENT_CASE = 'current'
 # save_views(result_options=...) keys (see headless_cases.result_options)
-RESULT_OPTION_KEYS = ('transform', 'methods', 'layers', 'derivation', 'nodal_combine')
+RESULT_OPTION_KEYS = (
+    'transform', 'methods', 'layers', 'derivation', 'nodal_combine', 'averaging_domain')
 # save_views(undeformed=...): the undeformed copy of the model and its look
 UNDEFORMED_ACTOR = 'main_copy'
 UNDEFORMED_DEFAULTS: dict[str, Any] = {
@@ -111,6 +119,23 @@ EXPLODE_DEFAULTS: dict[str, Any] = {
     'by': 'property', 'factor': 0.5, 'axis': None, 'labels': True,
     'max_groups': MAX_EXPLODE_GROUPS,
 }
+_SECTION_CUT_DRAW_KEYS = (
+    'p1', 'p2', 'zaxis', 'p3', 'method',
+    'cid_p1', 'cid_p2', 'cid_p3', 'cid_zaxis',
+    'nplanes', 'color', 'opacity', 'line_width', 'point_size',
+    'show_plane', 'show_stations', 'show_axes', 'loads', 'arrow_length',
+)
+_SECTION_CUT_VALIDATE_KEYS = (
+    'p1', 'p2', 'p3', 'zaxis', 'method',
+    'cid_p1', 'cid_p2', 'cid_p3', 'cid_zaxis',
+    'nplanes', 'color', 'opacity', 'line_width', 'point_size', 'arrow_length',
+)
+_PATH_PROBE_RUN_KEYS = (
+    'start', 'end', 'mode', 'projection_dir', 'npoints',
+    'start_is_node', 'end_is_node', 'csv_filename', 'plot_filename',
+)
+_PATH_PROBE_DRAW_KEYS = ('color', 'line_width', 'show_endpoints', 'show_ticks')
+_PATH_PROBE_KEYS = _PATH_PROBE_RUN_KEYS + _PATH_PROBE_DRAW_KEYS
 
 
 def create_headless_gui(width: int=1600, height: int=1000,
@@ -366,6 +391,308 @@ def _set_actor_state(gui: MainWindow,
             geometry_property.opacity = opacity
 
 
+def validate_save_views_args(
+    gui: MainWindow,
+    png_filename: str,
+    views: Optional[list[str]]=None,
+    icase: Optional[int | str]=CURRENT_CASE,
+    zoom: float=1.0,
+    width: Optional[int]=None, height: Optional[int]=None,
+    magnify: int=1,
+    background: Optional[tuple[float, float, float]]=None,
+    show_text: bool=False,
+    opacity: Optional[float | dict[str, float]]=None,
+    show_min_max: bool=False,
+    groups: Optional[dict[str, np.ndarray]]=None,
+    groups_by_property: bool=False,
+    group_property_ids: Optional[dict[str, np.ndarray]]=None,
+    hidden_actors: Optional[list[str]]=None,
+    min_value: Optional[float]=None,
+    max_value: Optional[float]=None,
+    colormap: Optional[str]=None,
+    nlabels: Optional[int]=None,
+    ncolors: Optional[int]=None,
+    labelsize: Optional[int]=None,
+    data_format: Optional[str]=None,
+    icase_disp: Optional[int | str]=None,
+    deflection_scale: Optional[float]=None,
+    icase_vector: Optional[int | str]=None,
+    arrow_scale: Optional[float]=None,
+    highlight_node_ids: Optional[np.ndarray]=None,
+    highlight_element_ids: Optional[np.ndarray]=None,
+    highlight_labels: bool=True,
+    highlight_color: tuple[float, float, float]=(1., 0., 1.),
+    load_arrows: Optional[list[dict[str, Any]]]=None,
+    load_arrow_length: Optional[float]=None,
+    patches: Optional[list[dict[str, Any]]]=None,
+    spheres: Optional[list[dict[str, Any]]]=None,
+    point_scales: Optional[dict[str, Any]]=None,
+    labels: Optional[list[dict[str, Any]]]=None,
+    free_edges: bool=False,
+    coords: Optional[list[int] | str]=None,
+    label_ids: Optional[str]=None,
+    max_auto_labels: int=200,
+    boundary_conditions: Optional[list[str]]=None,
+    bc_subcase_id: Optional[int]=None,
+    animation: Optional[dict[str, Any]]=None,
+    undeformed: bool | dict[str, Any]=False,
+    explode: Optional[dict[str, Any]]=None,
+    title: Optional[str]=None,
+    title_size: int=18,
+    legend_title: Optional[str]=None,
+    legend_horizontal: Optional[bool]=None,
+    legend_reverse: Optional[bool]=None,
+    edges: Optional[bool]=None,
+    line_width: Optional[float]=None,
+    shrink: Optional[float]=None,
+    roll: float=0.,
+    parallel_projection: Optional[bool]=None,
+    above_color: Optional[tuple[float, float, float]]=None,
+    below_color: Optional[tuple[float, float, float]]=None,
+    threshold_min: Optional[float]=None,
+    threshold_max: Optional[float]=None,
+    nan_color: Optional[tuple[float, float, float]]=None,
+    nan_opacity: Optional[float]=None,
+    camera: Optional[str | dict[str, Any]]=None,
+    fit_camera: bool=False,
+    save_camera_filename: Optional[str]=None,
+    clip: Optional[list[str]]=None,
+    clip_box: Optional[list[float] | np.ndarray]=None,
+    clip_box_axes: Optional[np.ndarray]=None,
+    clip_box_origin: Optional[np.ndarray]=None,
+    clip_box_rotations: Optional[list[tuple[list[float], float]]]=None,
+    clip_box_pivot: str | list[float] | np.ndarray='box',
+    clip_mode: str='cut',
+    show_clip_outlines: bool=True,
+    quality: str='normal',
+    jpeg_quality: Optional[int]=None,
+    lighting: Optional[str]=None,
+    discrete_colors: Optional[bool]=None,
+    legend_text_size: Optional[int]=None,
+    result_options: Optional[dict[str, Any]]=None,
+    scale_bar: Optional[bool]=None,
+    scale_bar_units: Optional[str]=None,
+    section_cuts: Optional[list[dict[str, Any]]]=None,
+    path_probes: Optional[list[dict[str, Any]]]=None,
+    export_3d_filename: Optional[str]=None,
+) -> dict[str, Any]:
+    """
+    Validates all ``save_views`` arguments against the loaded GUI without
+    mutating GUI state or writing any files.
+
+    Returns a dict of normalized/resolved values consumed by ``save_views``.
+    """
+    if views is None:
+        views = ['iso']
+    for view in views:
+        parse_view(view)
+    if quality not in RENDER_QUALITIES:
+        raise ValueError(f'quality={quality!r} not in {list(RENDER_QUALITIES)}')
+    if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
+        raise ValueError(f'jpeg_quality={jpeg_quality} is not in [0, 100]')
+    if lighting is not None and lighting not in LIGHTING_MODES:
+        raise ValueError(f'lighting={lighting!r} not in {list(LIGHTING_MODES)}')
+    if legend_text_size is not None and not 0 <= legend_text_size <= 72:
+        raise ValueError(f'legend_text_size={legend_text_size} is not in [0, 72]')
+    if camera is not None:
+        if views != ['iso']:
+            raise ValueError(f'use camera or views={views}, not both')
+        # read once, so a bad camera fails before the GUI changes
+        camera = read_camera(camera)
+    elif fit_camera:
+        raise ValueError('fit_camera=True requires camera')
+    for clipi in clip or []:
+        parse_clip(clipi)
+    if clip_mode not in CLIP_MODES:
+        raise ValueError(f'clip_mode={clip_mode!r} must be in {CLIP_MODES}')
+    # the planes that cut the model (for fitting the view)
+    all_clips = list(clip or [])
+    if clip_box_rotations:
+        if clip_box is None:
+            raise ValueError('clip_box_rotations requires clip_box')
+        if clip_box_axes is not None or clip_box_origin is not None:
+            raise ValueError('use clip_box_rotations or clip_box_axes/clip_box_origin, not both')
+        pivot = _clip_box_pivot(gui, clip_box_pivot)
+        clip_box, clip_box_axes, clip_box_origin = rotate_box(
+            clip_box, clip_box_rotations, pivot=pivot)
+    if clip_box is not None:
+        clip_box, clip_box_axes, clip_box_origin = check_box(
+            clip_box, clip_box_axes, clip_box_origin)
+        all_clips.extend(box_clips(clip_box, clip_box_axes, clip_box_origin))
+    is_clipped = bool(clip) or clip_box is not None
+    if isinstance(icase, str) and icase == CURRENT_CASE:
+        icase = get_current_fringe_case(gui)
+    if show_min_max and icase is None:
+        raise ValueError('show_min_max=True requires icase')
+    # check everything before changing the GUI, so a bad input leaves it usable
+    icase, icase_disp, icase_vector = _check_result_inputs(
+        gui, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
+        min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+    sidebar_kwargs = _check_result_options(gui, icase, result_options)
+    undeformed_options = _check_undeformed(gui, undeformed)
+    explode_options = _check_explode(gui, explode, groups, groups_by_property,
+                                     group_property_ids, clip, clip_box)
+    if legend_title is not None or legend_reverse is not None:
+        if icase is None:
+            raise ValueError('legend_title/legend_reverse require icase')
+    if line_width is not None and not line_width > 0.:
+        raise ValueError(f'line_width={line_width} must be > 0')
+    if shrink is not None and not 0. < shrink <= 1.:
+        raise ValueError(f'shrink={shrink} must be in (0, 1]')
+    if not np.isfinite(roll):
+        raise ValueError(f'roll={roll} must be finite')
+    animation_kwargs = None
+    if animation is not None:
+        animation_kwargs = _check_animation(gui, animation, icase, icase_disp,
+                                            deflection_scale, png_filename=png_filename)
+        if (explode is not None and
+                isinstance(animation_kwargs.get('scene_animator'), ExplodeSweepAnimator)):
+            raise ValueError('use explode or animation type="explode", not both')
+    if label_ids is not None and label_ids not in AUTO_LABEL_MODES:
+        raise ValueError(f'label_ids={label_ids!r} not in {AUTO_LABEL_MODES}')
+    if boundary_conditions:
+        bad = [kind for kind in boundary_conditions if kind not in BOUNDARY_CONDITIONS]
+        if bad:
+            raise ValueError(f'boundary_conditions={bad} not in {BOUNDARY_CONDITIONS}')
+        _bdf_model(gui)
+    if coords is not None:
+        if isinstance(coords, str):
+            if coords != 'all':
+                raise ValueError(f"coords={coords!r}; use 'all' or a list of ids")
+        else:
+            coords = [int(cid) for cid in coords]
+            missing = [cid for cid in coords if cid not in gui.axes]
+            if missing:
+                raise ValueError(f'coords={missing} are not in the model')
+    for name, color in (('above_color', above_color), ('below_color', below_color)):
+        if color is None:
+            continue
+        if icase is None:
+            raise ValueError(f'{name} requires icase (the fringe result)')
+        if len(color) != 3 or not all(0. <= float(value) <= 1. for value in color):
+            raise ValueError(f'{name}={color!r} must be 3 floats in [0, 1]')
+    if threshold_min is not None or threshold_max is not None:
+        if icase is None:
+            raise ValueError('threshold_min/threshold_max require icase (the fringe result)')
+        if threshold_min is not None:
+            threshold_min = float(threshold_min)
+            if not np.isfinite(threshold_min):
+                raise ValueError(f'threshold_min={threshold_min!r} must be finite')
+        if threshold_max is not None:
+            threshold_max = float(threshold_max)
+            if not np.isfinite(threshold_max):
+                raise ValueError(f'threshold_max={threshold_max!r} must be finite')
+        if (threshold_min is not None and threshold_max is not None and
+                threshold_min > threshold_max):
+            raise ValueError(
+                f'threshold_min={threshold_min} > threshold_max={threshold_max}')
+    if nan_color is not None:
+        if len(nan_color) != 3 or not all(0. <= float(value) <= 1. for value in nan_color):
+            raise ValueError(f'nan_color={nan_color!r} must be 3 floats in [0, 1]')
+        nan_color = tuple(float(value) for value in nan_color)
+    if nan_opacity is not None:
+        nan_opacity = float(nan_opacity)
+        if not np.isfinite(nan_opacity) or not 0.0 <= nan_opacity <= 1.0:
+            raise ValueError(f'nan_opacity={nan_opacity!r} must be in [0, 1]')
+    if opacity is not None:
+        opacity_dict = opacity if isinstance(opacity, dict) else {'main': opacity}
+        for name, opacityi in opacity_dict.items():
+            if name not in gui.geometry_actors:
+                raise ValueError(f'actor={name!r} not in {list(gui.geometry_actors)}')
+            if not 0.0 <= float(opacityi) <= 1.0:
+                raise ValueError(f'opacity[{name!r}]={opacityi} is not in [0, 1]')
+    if hidden_actors:
+        for name in hidden_actors:
+            if name not in gui.geometry_actors:
+                raise ValueError(f'actor={name!r} not in {list(gui.geometry_actors)}')
+    if groups_by_property or group_property_ids is not None:
+        try:
+            gui.find_result_by_name('PropertyID', restype='fringe')
+        except RuntimeError:
+            raise ValueError("the model has no 'PropertyID' result") from None
+    if point_scales is not None:
+        if not isinstance(point_scales, dict):
+            raise ValueError(f'point_scales={point_scales!r} must be a dict of {{actor: options}}')
+        for name, options in point_scales.items():
+            if name not in gui.geometry_actors:
+                raise ValueError(f'actor={name!r} not in {list(gui.geometry_actors)}')
+            point_scaling_options(options)
+    if scale_bar is not None and not isinstance(scale_bar, bool):
+        raise ValueError(f'scale_bar={scale_bar!r} must be a bool')
+    if scale_bar_units is not None and not isinstance(scale_bar_units, str):
+        raise ValueError(f'scale_bar_units={scale_bar_units!r} must be a str')
+    if section_cuts is not None:
+        if not isinstance(section_cuts, list):
+            raise ValueError('section_cuts must be a list of dicts')
+        for icut, sc in enumerate(section_cuts):
+            where = f'section_cuts[{icut}]'
+            if not isinstance(sc, dict):
+                raise ValueError(f'{where} must be a dict')
+            bad = sorted(set(sc) - set(_SECTION_CUT_DRAW_KEYS))
+            if bad:
+                raise ValueError(f'{where} keys {bad} not in {_SECTION_CUT_DRAW_KEYS}')
+            if 'p1' not in sc or 'p2' not in sc:
+                raise ValueError(f"{where} requires 'p1' and 'p2'")
+            vkwargs = {k: sc[k] for k in _SECTION_CUT_VALIDATE_KEYS if k in sc}
+            validate_section_cut_options(where=where, **vkwargs)
+    if path_probes is not None:
+        if not isinstance(path_probes, list):
+            raise ValueError('path_probes must be a list of dicts')
+        for iprobe, pp in enumerate(path_probes):
+            where = f'path_probes[{iprobe}]'
+            if not isinstance(pp, dict):
+                raise ValueError(f'{where} must be a dict')
+            bad = sorted(set(pp) - set(_PATH_PROBE_KEYS))
+            if bad:
+                raise ValueError(f'{where} keys {bad} not in {_PATH_PROBE_KEYS}')
+            if pp.get('start') is None or pp.get('end') is None:
+                raise ValueError(f"{where} requires 'start' and 'end'")
+            mode = pp.get('mode', '3d_geodesic')
+            if not isinstance(mode, str) or mode.strip().lower() not in PATH_MODES:
+                raise ValueError(f'{where}: mode={mode!r} not in {PATH_MODES}')
+            if 'npoints' in pp:
+                npoints = pp['npoints']
+                if isinstance(npoints, bool) or not isinstance(npoints, int) or npoints < 2:
+                    raise ValueError(f'{where}: npoints={npoints!r} must be an int >= 2')
+            if 'color' in pp and pp['color'] is not None:
+                col = pp['color']
+                if len(col) != 3 or not all(0. <= float(v) <= 1. for v in col):
+                    raise ValueError(f'{where}: color={col!r} must be 3 floats in [0, 1]')
+            if 'line_width' in pp and pp['line_width'] is not None:
+                lw = float(pp['line_width'])
+                if not np.isfinite(lw) or lw <= 0.:
+                    raise ValueError(f'{where}: line_width={pp["line_width"]!r} must be > 0')
+    if export_3d_filename is not None:
+        if not isinstance(export_3d_filename, (str, os.PathLike)) or not str(export_3d_filename).strip():
+            raise ValueError(f'export_3d_filename={export_3d_filename!r} must be a non-empty path')
+        ext3d = os.path.splitext(str(export_3d_filename))[1].lower()
+        if ext3d not in SUPPORTED_3D_EXTENSIONS:
+            raise ValueError(
+                f'export_3d_filename={export_3d_filename!r} has unsupported extension {ext3d!r}; '
+                f'use {SUPPORTED_3D_EXTENSIONS}')
+    return {
+        'views': views,
+        'camera': camera,
+        'all_clips': all_clips,
+        'clip_box': clip_box,
+        'clip_box_axes': clip_box_axes,
+        'clip_box_origin': clip_box_origin,
+        'is_clipped': is_clipped,
+        'icase': icase,
+        'icase_disp': icase_disp,
+        'icase_vector': icase_vector,
+        'sidebar_kwargs': sidebar_kwargs,
+        'undeformed_options': undeformed_options,
+        'explode_options': explode_options,
+        'animation_kwargs': animation_kwargs,
+        'coords': coords,
+        'threshold_min': threshold_min,
+        'threshold_max': threshold_max,
+        'nan_color': nan_color,
+        'nan_opacity': nan_opacity,
+    }
+
+
 def save_views(gui: MainWindow,
                png_filename: str,
                views: Optional[list[str]]=None,
@@ -423,6 +750,10 @@ def save_views(gui: MainWindow,
                parallel_projection: Optional[bool]=None,
                above_color: Optional[tuple[float, float, float]]=None,
                below_color: Optional[tuple[float, float, float]]=None,
+               threshold_min: Optional[float]=None,
+               threshold_max: Optional[float]=None,
+               nan_color: Optional[tuple[float, float, float]]=None,
+               nan_opacity: Optional[float]=None,
                camera: Optional[str | dict[str, Any]]=None,
                fit_camera: bool=False,
                save_camera_filename: Optional[str]=None,
@@ -439,7 +770,12 @@ def save_views(gui: MainWindow,
                lighting: Optional[str]=None,
                discrete_colors: Optional[bool]=None,
                legend_text_size: Optional[int]=None,
-               result_options: Optional[dict[str, Any]]=None) -> list[str]:
+               result_options: Optional[dict[str, Any]]=None,
+               scale_bar: Optional[bool]=None,
+               scale_bar_units: Optional[str]=None,
+               section_cuts: Optional[list[dict[str, Any]]]=None,
+               path_probes: Optional[list[dict[str, Any]]]=None,
+               export_3d_filename: Optional[str]=None) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -546,6 +882,17 @@ def save_views(gui: MainWindow,
         added to the legend), e.g. above_color=(1, 0, 1) with
         max_value=allowable shows what exceeds it; None clips to the end
         color.  Requires icase.
+    threshold_min / threshold_max : float; default=None
+        mask fringe values strictly below threshold_min or strictly above
+        threshold_max to NaN (drawn with nan_color / nan_opacity; e.g.,
+        nan_opacity=0.0 hides out-of-range cells/nodes, 0.15 ghosts them).
+        Requires icase; restored after the call.
+    nan_color : (r, g, b) floats in [0, 1]; default=None -> current
+        the fringe color of NaN (and thresholded) cells/nodes; restored
+        after the call.
+    nan_opacity : float in [0, 1]; default=None -> current
+        the opacity of NaN (and thresholded) cells/nodes (0.0: hidden,
+        1.0: solid); restored after the call.
     camera : str or dict; default=None
         a ``save_camera`` json file (or its dict) used instead of views
         (one image per group), so pictures of different runs line up
@@ -674,7 +1021,8 @@ def save_views(gui: MainWindow,
         {'transform': 5 or 'Coord 5'/'Global'/'Element'/'Material'/'Ply',
          'methods': ['Tx'] (components) or ['Top'] (plate layers),
          'layers': [1, 2, 3] (composite ply ids; missing plies are skipped),
-         'derivation': 'Max', 'nodal_combine': 'Mean'};
+         'derivation': 'Max', 'nodal_combine': 'Mean',
+         'averaging_domain': 'By Property'};
         e.g. the radial deflection is {'transform': <cylindrical cid>,
         'methods': ['Tx']}; the options are reset after the call
 
@@ -690,88 +1038,63 @@ def save_views(gui: MainWindow,
     so it can be reused for the next call; only the background, result case
     (and its deflection/arrows), and camera persist until the next call.
     """
-    if views is None:
-        views = ['iso']
-    for view in views:
-        parse_view(view)
-    if quality not in RENDER_QUALITIES:
-        raise ValueError(f'quality={quality!r} not in {list(RENDER_QUALITIES)}')
-    if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
-        raise ValueError(f'jpeg_quality={jpeg_quality} is not in [0, 100]')
-    if lighting is not None and lighting not in LIGHTING_MODES:
-        raise ValueError(f'lighting={lighting!r} not in {list(LIGHTING_MODES)}')
-    if legend_text_size is not None and not 0 <= legend_text_size <= 72:
-        raise ValueError(f'legend_text_size={legend_text_size} is not in [0, 72]')
-    if camera is not None:
-        if views != ['iso']:
-            raise ValueError(f'use camera or views={views}, not both')
-        # read once, so a bad camera fails before the GUI changes
-        camera = read_camera(camera)
-    elif fit_camera:
-        raise ValueError('fit_camera=True requires camera')
-    for clipi in clip or []:
-        parse_clip(clipi)
-    if clip_mode not in CLIP_MODES:
-        raise ValueError(f'clip_mode={clip_mode!r} must be in {CLIP_MODES}')
-    # the planes that cut the model (for fitting the view)
-    all_clips = list(clip or [])
-    if clip_box_rotations:
-        if clip_box is None:
-            raise ValueError('clip_box_rotations requires clip_box')
-        if clip_box_axes is not None or clip_box_origin is not None:
-            raise ValueError('use clip_box_rotations or clip_box_axes/clip_box_origin, not both')
-        pivot = _clip_box_pivot(gui, clip_box_pivot)
-        clip_box, clip_box_axes, clip_box_origin = rotate_box(
-            clip_box, clip_box_rotations, pivot=pivot)
-    if clip_box is not None:
-        clip_box, clip_box_axes, clip_box_origin = check_box(
-            clip_box, clip_box_axes, clip_box_origin)
-        all_clips.extend(box_clips(clip_box, clip_box_axes, clip_box_origin))
-    is_clipped = bool(clip) or clip_box is not None
-    if isinstance(icase, str) and icase == CURRENT_CASE:
-        icase = get_current_fringe_case(gui)
-    if show_min_max and icase is None:
-        raise ValueError('show_min_max=True requires icase')
-    # check everything before changing the GUI, so a bad input leaves it usable
-    icase, icase_disp, icase_vector = _check_result_inputs(
-        gui, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
-        min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
-    sidebar_kwargs = _check_result_options(gui, icase, result_options)
-    undeformed_options = _check_undeformed(gui, undeformed)
-    explode_options = _check_explode(gui, explode, groups, groups_by_property,
-                                     group_property_ids, clip, clip_box)
-    if legend_title is not None or legend_reverse is not None:
-        if icase is None:
-            raise ValueError('legend_title/legend_reverse require icase')
-    if line_width is not None and not line_width > 0.:
-        raise ValueError(f'line_width={line_width} must be > 0')
-    if shrink is not None and not 0. < shrink <= 1.:
-        raise ValueError(f'shrink={shrink} must be in (0, 1]')
-    if not np.isfinite(roll):
-        raise ValueError(f'roll={roll} must be finite')
-    animation_kwargs = None
-    if animation is not None:
-        animation_kwargs = _check_animation(gui, animation, icase, icase_disp,
-                                            deflection_scale, png_filename=png_filename)
-    if label_ids is not None and label_ids not in AUTO_LABEL_MODES:
-        raise ValueError(f'label_ids={label_ids!r} not in {AUTO_LABEL_MODES}')
-    if boundary_conditions:
-        bad = [kind for kind in boundary_conditions if kind not in BOUNDARY_CONDITIONS]
-        if bad:
-            raise ValueError(f'boundary_conditions={bad} not in {BOUNDARY_CONDITIONS}')
-        _bdf_model(gui)
-    if coords is not None and not isinstance(coords, str):
-        coords = [int(cid) for cid in coords]
-        missing = [cid for cid in coords if cid not in gui.axes]
-        if missing:
-            raise ValueError(f'coords={missing} are not in the model')
-    for name, color in (('above_color', above_color), ('below_color', below_color)):
-        if color is None:
-            continue
-        if icase is None:
-            raise ValueError(f'{name} requires icase (the fringe result)')
-        if len(color) != 3 or not all(0. <= float(value) <= 1. for value in color):
-            raise ValueError(f'{name}={color!r} must be 3 floats in [0, 1]')
+    validated = validate_save_views_args(
+        gui, png_filename, views=views, icase=icase, zoom=zoom,
+        width=width, height=height, magnify=magnify, background=background,
+        show_text=show_text, opacity=opacity, show_min_max=show_min_max,
+        groups=groups, groups_by_property=groups_by_property,
+        group_property_ids=group_property_ids, hidden_actors=hidden_actors,
+        min_value=min_value, max_value=max_value, colormap=colormap,
+        nlabels=nlabels, ncolors=ncolors, labelsize=labelsize,
+        data_format=data_format, icase_disp=icase_disp,
+        deflection_scale=deflection_scale, icase_vector=icase_vector,
+        arrow_scale=arrow_scale, highlight_node_ids=highlight_node_ids,
+        highlight_element_ids=highlight_element_ids,
+        highlight_labels=highlight_labels, highlight_color=highlight_color,
+        load_arrows=load_arrows, load_arrow_length=load_arrow_length,
+        patches=patches, spheres=spheres, point_scales=point_scales,
+        labels=labels, free_edges=free_edges, coords=coords,
+        label_ids=label_ids, max_auto_labels=max_auto_labels,
+        boundary_conditions=boundary_conditions, bc_subcase_id=bc_subcase_id,
+        animation=animation, undeformed=undeformed, explode=explode,
+        title=title, title_size=title_size, legend_title=legend_title,
+        legend_horizontal=legend_horizontal, legend_reverse=legend_reverse,
+        edges=edges, line_width=line_width, shrink=shrink, roll=roll,
+        parallel_projection=parallel_projection, above_color=above_color,
+        below_color=below_color, threshold_min=threshold_min,
+        threshold_max=threshold_max, nan_color=nan_color,
+        nan_opacity=nan_opacity, camera=camera, fit_camera=fit_camera,
+        save_camera_filename=save_camera_filename, clip=clip,
+        clip_box=clip_box, clip_box_axes=clip_box_axes,
+        clip_box_origin=clip_box_origin,
+        clip_box_rotations=clip_box_rotations, clip_box_pivot=clip_box_pivot,
+        clip_mode=clip_mode, show_clip_outlines=show_clip_outlines,
+        quality=quality, jpeg_quality=jpeg_quality, lighting=lighting,
+        discrete_colors=discrete_colors, legend_text_size=legend_text_size,
+        result_options=result_options,
+        scale_bar=scale_bar, scale_bar_units=scale_bar_units,
+        section_cuts=section_cuts, path_probes=path_probes,
+        export_3d_filename=export_3d_filename,
+    )
+    views = validated['views']
+    camera = validated['camera']
+    all_clips = validated['all_clips']
+    clip_box = validated['clip_box']
+    clip_box_axes = validated['clip_box_axes']
+    clip_box_origin = validated['clip_box_origin']
+    is_clipped = validated['is_clipped']
+    icase = validated['icase']
+    icase_disp = validated['icase_disp']
+    icase_vector = validated['icase_vector']
+    sidebar_kwargs = validated['sidebar_kwargs']
+    undeformed_options = validated['undeformed_options']
+    explode_options = validated['explode_options']
+    animation_kwargs = validated['animation_kwargs']
+    coords = validated['coords']
+    threshold_min = validated['threshold_min']
+    threshold_max = validated['threshold_max']
+    nan_color = validated['nan_color']
+    nan_opacity = validated['nan_opacity']
     if width is not None or height is not None:
         width0, height0 = gui.render_window.GetSize()
         gui.render_window.SetSize(width0 if width is None else width,
@@ -807,15 +1130,34 @@ def save_views(gui: MainWindow,
     actor_state = _get_actor_state(gui)
     # point actors scaled for this call only (put back to points afterwards)
     unscale_names: list[str] = []
+    extra_actors: list[vtkProp] = []
     groups2: dict[str, np.ndarray] = {}
     try:
         settings = gui.settings
+        if scale_bar is not None or scale_bar_units is not None:
+            restore.append((settings.set_scale_bar,
+                            settings.show_scale_bar, settings.scale_bar_units, False, True))
+            settings.set_scale_bar(
+                show=scale_bar, units=scale_bar_units, render=False, quiet=True)
         if discrete_colors is not None:
             restore.append((settings.set_discrete_colors, settings.is_discrete_colors, False))
             settings.set_discrete_colors(discrete_colors, render=False)
         if legend_text_size is not None:
             restore.append((settings.set_legend_text_size, settings.legend_text_size, False))
             settings.set_legend_text_size(legend_text_size, render=False)
+        if nan_color is not None or nan_opacity is not None:
+            nan_color0 = settings.nan_color
+            nan_opacity0 = settings.nan_opacity
+            restore.append((settings.set_nan_color, nan_color0, nan_opacity0, False, True))
+            settings.set_nan_color(
+                nan_color0 if nan_color is None else nan_color,
+                nan_opacity0 if nan_opacity is None else nan_opacity,
+                render=False, quiet=True)
+        if threshold_min is not None or threshold_max is not None:
+            restore.append((settings.set_fringe_threshold,
+                            settings.threshold_min, settings.threshold_max, False, True))
+            settings.set_fringe_threshold(
+                threshold_min, threshold_max, render=False, quiet=True)
         if sidebar_kwargs:
             _apply_sidebar_options(gui, restore, icase, sidebar_kwargs)
         _apply_result_settings(
@@ -829,8 +1171,9 @@ def save_views(gui: MainWindow,
             _show_undeformed(gui, restore, undeformed_options)
         if title:
             _add_title(gui, title, title_size)
+        highlight_actors: list = []
         if highlight_node_ids is not None or highlight_element_ids is not None:
-            highlight_ids(
+            highlight_actors = highlight_ids(
                 gui, node_ids=highlight_node_ids, element_ids=highlight_element_ids,
                 color=highlight_color, label=highlight_labels, icase=icase,
                 name=HIGHLIGHT_NAME)
@@ -854,6 +1197,15 @@ def save_views(gui: MainWindow,
         if boundary_conditions:
             draw_boundary_conditions(gui, _bdf_model(gui), show=boundary_conditions,
                                      subcase_id=bc_subcase_id, name=HIGHLIGHT_NAME)
+        if section_cuts:
+            for sc in section_cuts:
+                extra_actors.extend(draw_section_cut(gui, **sc))
+        if path_probes:
+            for pp in path_probes:
+                probe_kwargs = {k: pp[k] for k in _PATH_PROBE_RUN_KEYS if k in pp}
+                draw_kwargs = {k: pp[k] for k in _PATH_PROBE_DRAW_KEYS if k in pp}
+                res = probe_path(gui, icase=icase, **probe_kwargs)
+                extra_actors.extend(draw_path_probe(gui, res, **draw_kwargs))
         if is_clipped:
             clipping_obj.set_outline_visibility(
                 show_clip_outlines, render=False, show_log=False)
@@ -896,6 +1248,12 @@ def save_views(gui: MainWindow,
             for marker in gui.min_max_actors:
                 restore.append((marker.SetVisibility, marker.GetVisibility()))
                 marker.VisibilityOff()
+        if (explode_bounds is None and animation_kwargs is not None and
+                isinstance(animation_kwargs.get('scene_animator'), ExplodeSweepAnimator)):
+            anim = animation_kwargs['scene_animator']
+            anim.setup(2)
+            explode_bounds = anim.fit_bounds
+            anim.reset()
         png_filenames = _save_group_views(gui, png_filename, views, groups2, icase,
                                           zoom, max(magnify, preset.get('magnify', 1)),
                                           roll,
@@ -909,9 +1267,18 @@ def save_views(gui: MainWindow,
                                           fit_bounds=explode_bounds,
                                           shrink=shrink,
                                           label_ids=label_ids,
-                                          max_auto_labels=max_auto_labels)
+                                          max_auto_labels=max_auto_labels,
+                                          highlight_actors=highlight_actors,
+                                          highlight_labels=highlight_labels)
+        if export_3d_filename is not None:
+            out_dir = os.path.dirname(os.path.abspath(str(export_3d_filename)))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            export_3d(gui, export_3d_filename, title=title)
     finally:
         # leave the GUI reusable
+        for actor in extra_actors:
+            gui.rend.RemoveActor(actor)
         gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
         _remove_title(gui)
         if is_clipped:
@@ -1155,7 +1522,9 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                       fit_bounds: Optional[tuple[float, ...]]=None,
                       shrink: Optional[float]=None,
                       label_ids: Optional[str]=None,
-                      max_auto_labels: int=200) -> list[str]:
+                      max_auto_labels: int=200,
+                      highlight_actors: Optional[list]=None,
+                      highlight_labels: bool=True) -> list[str]:
     """
     writes one image per group (None is the full model) and view
     (camera: one image per group with that camera); animation_kwargs: a gif
@@ -1216,6 +1585,8 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                         gui.rend.GetActiveCamera().Roll(roll)
                 else:
                     set_view(gui, view, zoom=zoom, bounds=bounds, roll=roll)
+                if highlight_actors and highlight_labels:
+                    declutter_labels(gui, highlight_actors)
                 if save_camera_filename is not None and not png_filenames:
                     save_camera(gui, save_camera_filename)
                 png_filenamei = (f'{group_base}{ext}' if len(views) == 1 else

@@ -16,12 +16,14 @@ from pyNastran.gui.menus.cfd_regions.test_cfd_regions import *
 from pyNastran.gui.test.test_formats import *
 from pyNastran.gui.test.test_user_formats import *
 from pyNastran.gui.test.test_gui_api import *
+from pyNastran.gui.test.test_load_geometry_stress_gui import *
 from pyNastran.gui.test.test_headless import *
 from pyNastran.gui.test.test_headless_batch_gui import *
 from pyNastran.gui.test.test_group_arrows import *
 if IS_SCIPY:
     from pyNastran.gui.test.test_delete_cases_gui import *
 from pyNastran.gui.utils.vtk.test_shell_thickness import *
+from pyNastran.gui.utils.vtk.test_split_mesh import *
 from pyNastran.gui.utils.vtk.test_vector_glyphs_gui import *
 from pyNastran.gui.test.test_user_tools import *
 from pyNastran.gui.test.test_edges import *

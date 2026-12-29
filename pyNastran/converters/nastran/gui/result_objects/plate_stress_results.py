@@ -8,7 +8,9 @@ from pyNastran.op2.tools.nodal_averaging import (
     PlateStressStrainData, DERIVATION_METHODS, get_plate_cases)
 from pyNastran.op2.tools.result_transforms import (
     ELEMENT, PLATE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names,
-    is_transformable_result)
+    is_transformable_result,
+    AVERAGING_DOMAIN_ALL, AVERAGING_DOMAIN_NONE, AVERAGING_DOMAINS,
+    normalize_averaging_domain)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -103,6 +105,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
         self.min_max_method = self.has_derivation_transform(i, name)[1]['derivation'][0]
         self.transform = self.has_coord_transform(i, name)[1][0]
         self.nodal_combine = self.has_nodal_combine_transform(i, name)[1][0]
+        self.averaging_domain = AVERAGING_DOMAIN_ALL
 
         self.dim = cases[0].data.ndim
         for case in cases:
@@ -256,13 +259,15 @@ class PlateStrainStressResults2(VectorResultsCommon):
     def set_corner(self,
                    top_bottom_both: str='Both',
                    min_max_method: str='Absolute Max',
-                   nodal_combine_method: str='Mean') -> None:
+                   nodal_combine_method: str='Mean',
+                   averaging_domain: str=AVERAGING_DOMAIN_ALL) -> None:
         """elemental -> nodal"""
         self._set_top_bottom_both(top_bottom_both)
         self._set_derivation_method(min_max_method)
         assert nodal_combine_method.title() != 'Centroid', f'nodal_combine_method={nodal_combine_method}'
         self.transform = ELEMENT
         self._set_nodal_combine_method(nodal_combine_method)
+        self.averaging_domain = normalize_averaging_domain(averaging_domain)
 
     def _set_top_bottom_both(self, top_bottom_both: str) -> None:
         top_bottom_both = top_bottom_both.lower()
@@ -302,6 +307,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
                          methods_keys: Optional[list[int]]=None,
                          # unused
                          nodal_combine: str='', # Centroid
+                         averaging_domain: str='',
                          **kwargs) -> None:
         assert len(kwargs) == 0, kwargs
         transform, min_max_method, nodal_combine = _check_sidebar_args(
@@ -335,6 +341,12 @@ class PlateStrainStressResults2(VectorResultsCommon):
         self.min_max_method = min_max_method
         self.nodal_combine = nodal_combine
         self.transform = transform
+        domains = self.has_averaging_domain(itime, res_name)[1]
+        if averaging_domain:
+            averaging_domain = normalize_averaging_domain(averaging_domain)
+        self.averaging_domain = (
+            averaging_domain if averaging_domain in domains else AVERAGING_DOMAIN_ALL
+        )
 
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
@@ -378,6 +390,17 @@ class PlateStrainStressResults2(VectorResultsCommon):
         """elemental -> nodal"""
         return True, NODAL_COMBINE_TRANSFORMS
 
+    def has_averaging_domain(self, i: int, res_name: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging domain"""
+        if self.geometry is None:
+            return True, [AVERAGING_DOMAIN_ALL, AVERAGING_DOMAIN_NONE]
+        return True, list(AVERAGING_DOMAINS)
+
+    def get_averaging_domain(self, i: int, res_name: str) -> str:
+        if self.nodal_combine == 'Centroid':
+            return AVERAGING_DOMAIN_ALL
+        return self.averaging_domain
+
     def has_output_checks(self, i: int, resname: str) -> tuple[bool, bool, bool,
                                                                bool, bool, bool]:
         is_enabled_fringe = is_checked_fringe = True
@@ -419,7 +442,11 @@ class PlateStrainStressResults2(VectorResultsCommon):
 
         title = self.get_legend_title(itime, case_tuple)
         transform = '' if self.transform == ELEMENT else f'{self.transform}, '
-        annotation_label = f'Plate {title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {transform}{header})'
+        domain = (
+            '' if self.nodal_combine == 'Centroid' or self.averaging_domain == AVERAGING_DOMAIN_ALL
+            else f'{self.averaging_domain}, '
+        )
+        annotation_label = f'Plate {title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {domain}{transform}{header})'
 
         #return self.uname
         return annotation_label
@@ -439,7 +466,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
             #itime = 0
 
         return itime, (itime, iresult, self.layer_indices, self.min_max_method,
-                       self.nodal_combine, self.transform)
+                       self.nodal_combine, self.transform, self.averaging_domain)
 
     def get_default_legend_title(self, itime: int, case_tuple: str) -> str:
         (itime, iresult, header) = case_tuple
@@ -494,8 +521,21 @@ class PlateStrainStressResults2(VectorResultsCommon):
         else:
             unused_ids, data = plate_data.get_result(
                 iresult, itime, location='node', layer=layer_indices,
-                derivation=self.min_max_method, nodal_combine=self.nodal_combine)
+                derivation=self.min_max_method, nodal_combine=self.nodal_combine,
+                averaging_domain=self.averaging_domain, geometry=self.geometry)
         return data
+
+    def get_domain_fringe_result(self, itime: int, case_tuple: tuple,
+                                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Gets (node_ids, domain_ids, values) for split-mesh nodal plotting."""
+        (itime, iresult, header) = case_tuple
+        layer_indices = self._get_layer_indices()
+        plate_data = self._get_data(case_tuple)
+        ids, data = plate_data.get_result(
+            iresult, itime, location='node', layer=layer_indices,
+            derivation=self.min_max_method, nodal_combine=self.nodal_combine,
+            averaging_domain=self.averaging_domain, geometry=self.geometry)
+        return ids[:, 0], ids[:, 1], data
 
     def _get_fringe_data_sparse(self, itime: int, case_tuple: str) -> np.ndarray:
         """gets the sparse fringe"""
@@ -515,10 +555,12 @@ class PlateStrainStressResults2(VectorResultsCommon):
     def _get_fringe_data_dense(self, itime: int, case_tuple: str) -> np.ndarray:
         """gets the dense fringe"""
         data = self._get_fringe_data_sparse(itime, case_tuple)
+        location = self.get_location(0, '')
+        if location == 'node' and self.averaging_domain != AVERAGING_DOMAIN_ALL:
+            return data
         if self.is_dense:
             return data
 
-        location = self.get_location(0, '')
         if location == 'node':
             nnode = len(self.node_id)
             result_out = np.full(nnode, np.nan, dtype=data.dtype)

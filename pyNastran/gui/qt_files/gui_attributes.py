@@ -47,9 +47,12 @@ from pyNastran.gui.menus.goto_id import GoToIdObject
 from pyNastran.gui.menus.model_check.model_check import ModelCheckObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
+IS_PATH_PROBE = False
 if IS_MATPLOTLIB:
     from pyNastran.gui.menus.cutting_plane.shear_moment_torque_object import ShearMomentTorqueObject
+    from pyNastran.gui.menus.path_probe.path_probe_object import PathProbeObject
     IS_SHEAR_MOMENT_TORQUE = True
+    IS_PATH_PROBE = True
 if IS_MATPLOTLIB and DEV:
     from pyNastran.gui.menus.cutting_plane.cutting_plane_object import CuttingPlaneObject
     IS_CUTTING_PLANE = True
@@ -160,6 +163,8 @@ class GuiAttributes:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
             self.shear_moment_torque_obj = ShearMomentTorqueObject(self)
+        if IS_PATH_PROBE:
+            self.path_probe_obj = PathProbeObject(self)
 
         self.edit_geometry_properties_obj = EditGeometryPropertiesObject(self)
         self.geometry_obj = GeometryObject(self)
@@ -758,10 +763,6 @@ class GuiAttributes:
 
         self.eid_map = {}
         self.nid_map = {}
-        params_to_delete = (
-            'case_keys', 'icase', 'isubcase_name_map',
-            'result_cases', 'eid_map', 'nid_map',
-        )
         if geom_filename is None or geom_filename == '':
             skip_reading = True
             return skip_reading
@@ -770,14 +771,10 @@ class GuiAttributes:
             self.grid.Reset()
 
             self.model_data.result_cases = {}
+            self.case_keys = []
+            self.icase = 0
+            self.isubcase_name_map = {}
             self.ncases = 0
-            for param in params_to_delete:
-                if hasattr(self, param):  # TODO: is this correct???
-                    try:
-                        delattr(self, param)
-                    except AttributeError:
-                        msg = 'cannot delete %r; hasattr=%r' % (param, hasattr(self, param))
-                        self.log.warning(msg)
 
             skip_reading = False
         #self.scalar_bar_actor.VisibilityOff()
@@ -824,9 +821,8 @@ class GuiAttributes:
         Wipe all labels and regenerate the key slots based on the case keys.
         This is used when changing the model.
         """
-        self._remove_labels()
+        self._remove_labels(remove_minus1=reset_minus1)
 
-        reset_minus1 = True
         # new geometry
         if reset_minus1:
             self.model_data.label_actors = {-1: []}
@@ -848,7 +844,7 @@ class GuiAttributes:
         #print(self.label_actors)
         #print(self.label_ids)
 
-    def _remove_labels(self) -> None:
+    def _remove_labels(self, remove_minus1: bool=False) -> None:
         """
         Remove all labels from the current result case.
         This happens when the user explicitly selects the clear label button.
@@ -859,13 +855,13 @@ class GuiAttributes:
 
         # existing geometry
         for icase, actors in self.label_actors.items():
-            if icase == -1:
+            if icase == -1 and not remove_minus1:
                 continue
             for actor in actors:
                 self.rend.RemoveActor(actor)
-                del actor
             self.label_actors[icase] = []
-            self.label_ids[icase] = set()
+            if icase in self.label_ids:
+                self.label_ids[icase] = set()
 
     def clear_labels(self) -> None:
         """This clears out all labels from all result cases."""
@@ -1130,7 +1126,7 @@ class GuiAttributes:
         self.models[self.name] = model
 
     def _reset_model(self, name: str) -> None:
-        """resets the grids; sets up alt_grids"""
+        """resets the grids; removes stale alt_grids, actors, axes, labels, and result state"""
         if hasattr(self, 'main_grids') and name not in self.main_grids:
             grid = vtkUnstructuredGrid()
             grid_mapper = vtkDataSetMapper()
@@ -1161,14 +1157,126 @@ class GuiAttributes:
             # create the edges
             self.get_edges()
         else:
-            self.grid.Reset()
+            self.grid.Initialize()
             self.grid.Modified()
 
-        # reset alt grids
-        alt_names = self.alt_grids.keys()
-        for alt_name in alt_names:
-            self.alt_grids[alt_name].Reset()
-            self.alt_grids[alt_name].Modified()
+        if name == 'main':
+            # clear 3D shell thickness extrusions before reconnecting mappers
+            self.shell_thickness_grids.clear()
+            self.shell_thickness_data.clear()
+
+            # reset element mask pipeline so main grid_mapper/edges/glyphs
+            # point directly at self.grid instead of a stale vtkExtractSelection
+            self.grid_selected = self.grid
+            self.grid_mapper.SetInputData(self.grid)
+            self._mask_key = None
+            self._mask_ids = None
+            self._mask_point_ids = None
+            if hasattr(self, '_connect_edges'):
+                self._connect_edges(is_all=True)
+            if hasattr(self, '_update_glyph_points'):
+                self._update_glyph_points(is_all=True)
+
+            # remove point-scaling legends & glyphs
+            for legend in self.point_legends.values():
+                self.rend.RemoveActor(legend)
+            self.point_legends.clear()
+            self.point_glyphs.clear()
+            self.alt_grid_lookup_tables.clear()
+
+            # remove all alt grids, alt geometry actors, and alt geometry properties
+            for alt_name in list(self.alt_grids.keys()):
+                self.alt_grids[alt_name].Initialize()
+                self.alt_grids[alt_name].Modified()
+                del self.alt_grids[alt_name]
+
+            for actor_name in list(self.geometry_actors.keys()):
+                if actor_name == 'main':
+                    continue
+                actor = self.geometry_actors.pop(actor_name)
+                self.rend.RemoveActor(actor)
+
+            for prop_name in list(self.geometry_properties.keys()):
+                if prop_name == 'main':
+                    continue
+                prop = self.geometry_properties.pop(prop_name)
+                if hasattr(prop, 'label_actors') and prop.label_actors:
+                    for label_actor in prop.label_actors:
+                        self.rend.RemoveActor(label_actor)
+
+            # restore main actor defaults (reload will re-apply saved properties)
+            if 'main' in self.geometry_properties:
+                main_prop = self.geometry_properties['main']
+                main_prop.is_visible = True
+                main_prop.opacity = 1.0
+                if hasattr(main_prop, 'has_shell_thickness'):
+                    main_prop.has_shell_thickness = False
+                if hasattr(main_prop, 'show_shell_thickness'):
+                    main_prop.show_shell_thickness = False
+            if 'main' in self.geometry_actors:
+                self.geom_actor.VisibilityOn()
+                self.geom_actor.GetProperty().SetOpacity(1.0)
+
+            # remove coordinate system axes & transforms
+            for axis in self.axes.values():
+                self.rend.RemoveActor(axis)
+            self.axes.clear()
+            self.transform.clear()
+
+            # remove labels (including -1) and highlights
+            self._remove_labels(remove_minus1=True)
+            self.model_data.label_actors = {-1: []}
+            self.label_ids = {}
+            if hasattr(self, 'mark_actions'):
+                self.mark_actions.clear_highlight(render=False)
+
+            # clear follower nodes & functions
+            self.model_data.follower_nodes.clear()
+            self.model_data.follower_functions.clear()
+
+            # hide auxiliary result actors
+            if hasattr(self, 'arrow_actor'):
+                self.arrow_actor.SetVisibility(False)
+            if hasattr(self, 'arrow_actor_centroid'):
+                self.arrow_actor_centroid.SetVisibility(False)
+            if hasattr(self, '_hide_normal_arrows'):
+                self._hide_normal_arrows()
+            if hasattr(self, '_hide_face_result'):
+                self._hide_face_result()
+            if hasattr(self, '_hide_vector_glyphs'):
+                self._hide_vector_glyphs()
+            for actor in self.min_max_actors:
+                actor.SetVisibility(False)
+
+            # clear cached VTK result array names & result/case state
+            if hasattr(self, '_names_storage'):
+                self._names_storage = type(self._names_storage)()
+            self._is_displaced = False
+            self._is_forces = False
+            self._is_fringe = False
+            self._xyz_nominal = None
+            self.icase = 0
+            self.icase_disp = None
+            self.icase_vector = None
+            self.icase_fringe = None
+            self.active_sidebar_kwargs = {}
+            self.result_location = None
+            self.ncases = 0
+            self.case_keys = []
+            self.model_data.result_cases = {}
+            self.num_user_points = 0
+            if hasattr(self, '_group_elements'):
+                self._group_elements = {}
+                self._group_coords = {}
+                self._group_shown = {}
+            self.hide_legend()
+            self.clear_legend()
+            self.turn_corner_text_off()
+        else:
+            # non-main model: reset alt grids without wiping main's actors
+            for alt_name in list(self.alt_grids.keys()):
+                self.alt_grids[alt_name].Reset()
+                self.alt_grids[alt_name].Modified()
 
     #---------------------------------------------------------------------------
     @start_stop_performance_mode
@@ -1648,6 +1756,11 @@ class GuiAttributes:
         is_failed = self.tool_actions.on_export_recipe(
             json_filename=json_filename)
         return is_failed
+
+    @start_stop_performance_mode
+    def on_export_3d(self, out_filename=None) -> str:
+        """Exports the visible 3D view (.html, .glb, .gltf, .vtp, .vtu)."""
+        return self.tool_actions.on_export_3d(out_filename=out_filename)
 
     @start_stop_performance_mode
     def on_load_csv_points(self, csv_filename: Optional[PathLike]=None,

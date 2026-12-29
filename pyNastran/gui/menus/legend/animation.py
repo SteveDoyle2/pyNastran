@@ -29,6 +29,8 @@ from pyNastran.gui.menus.results_sidebar_utils import (
 
 from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO, DEBUG_ANIMATION
 from pyNastran.gui.menus.trajectory.trajectory import FRAMES, VEHICLE_AXES, CAMERA_MODES
+from pyNastran.gui.utils.scene_animations import (
+    TurntableAnimator, ClipSweepAnimator, ExplodeSweepAnimator, resolve_axis)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
@@ -51,7 +53,11 @@ ANIMATION_DESCRIPTIONS = {
     'Animate Time': 'Steps through a range of cases (time/mode/load steps)',
     'Animate Trajectory': 'Flies the model along a trajectory '
                           '(csv: time, x, y, z, roll, pitch, yaw)',
+    'Animate Turntable': 'Orbits the camera around the focal point about an axis',
+    'Animate Clip Sweep': 'Sweeps a section/clipping plane across the model',
+    'Animate Explode': 'Sweeps an exploded view of element groups apart and back',
 }
+SCENE_ANIMATION_TYPES = ('turntable', 'clip_sweep', 'explode')
 FRAME_TIPS = {
     'ENU': 'x east, y north, z up (altitude = z)',
     'NED': 'x north, y east, z down (altitude = -z)',
@@ -491,6 +497,9 @@ class AnimationWindow(PyDialog):
             self.animation_types.append('Animate Phase')
         self.animation_types.append('Animate Time')
         self.animation_types.append('Animate Trajectory')
+        self.animation_types.append('Animate Turntable')
+        self.animation_types.append('Animate Clip Sweep')
+        self.animation_types.append('Animate Explode')
         self.animation_type_description = QLabel('')
         self.animation_type_description.setWordWrap(True)
 
@@ -571,6 +580,7 @@ class AnimationWindow(PyDialog):
         self.cancel_button = self.close_button
 
         self._create_trajectory_widgets()
+        self._create_scene_widgets()
         self._create_section_boxes()
 
         #self.set_grid_time(enabled=False)
@@ -691,6 +701,74 @@ class AnimationWindow(PyDialog):
             widget.setEnabled(enable)
         self._update_trajectory_info()
 
+    def _create_scene_widgets(self) -> None:
+        """widgets for Turntable, Clip Sweep, and Explode animations"""
+        # Turntable / Orbit
+        self.turntable_axis_label = QLabel('Orbit Axis:')
+        self.turntable_axis_edit = QComboBox()
+        self.turntable_axis_edit.setEditable(True)
+        for axis in ('z', 'y', 'x'):
+            self.turntable_axis_edit.addItem(axis)
+        self.turntable_axis_edit.setToolTip("Orbit axis: 'x', 'y', 'z', or a 3-vector (e.g., '0, 0, 1')")
+
+        self.turntable_angle_label = QLabel('Angle (deg):')
+        self.turntable_angle_edit = QFloatEdit('360.0')
+        self.turntable_angle_edit.setToolTip('Total orbit angle in degrees (360 loops seamlessly)')
+
+        self.turntable_direction_label = QLabel('Direction:')
+        self.turntable_direction_edit = QComboBox()
+        self.turntable_direction_edit.addItem('CCW (+1)')
+        self.turntable_direction_edit.addItem('CW (-1)')
+
+        # Clip-Plane Sweep
+        self.clip_axis_label = QLabel('Sweep Axis:')
+        self.clip_axis_edit = QComboBox()
+        self.clip_axis_edit.setEditable(True)
+        for axis in ('x', 'y', 'z'):
+            self.clip_axis_edit.addItem(axis)
+        self.clip_axis_edit.setToolTip("Plane normal axis: 'x', 'y', 'z', or a 3-vector")
+
+        self.clip_start_label = QLabel('Start / End:')
+        self.clip_start_edit = QFloatEdit('')
+        self.clip_end_edit = QFloatEdit('')
+        self.clip_start_edit.setToolTip('Starting coordinate along axis (blank: model min)')
+        self.clip_end_edit.setToolTip('Ending coordinate along axis (blank: model max)')
+
+        self.clip_keep_label = QLabel('Keep Side:')
+        self.clip_keep_edit = QComboBox()
+        self.clip_keep_edit.addItem('>')
+        self.clip_keep_edit.addItem('<')
+
+        self.clip_mode_label = QLabel('Clip Mode:')
+        self.clip_mode_edit = QComboBox()
+        self.clip_mode_edit.addItem('cut')
+        self.clip_mode_edit.addItem('elements')
+
+        self.clip_outlines_checkbox = QCheckBox('Show Outlines')
+        self.clip_outlines_checkbox.setChecked(True)
+        self.clip_round_trip_checkbox = QCheckBox('Round Trip')
+        self.clip_round_trip_checkbox.setChecked(True)
+
+        # Explode Sweep
+        self.explode_by_label = QLabel('Group By:')
+        self.explode_by_edit = QComboBox()
+        self.explode_by_edit.addItem('property')
+        self.explode_by_edit.addItem('material')
+
+        self.explode_factor_label = QLabel('Explode Factor:')
+        self.explode_factor_edit = QFloatEdit('0.5')
+        self.explode_factor_edit.setToolTip('Maximum explode factor (>= 0)')
+
+        self.explode_axis_label = QLabel('Axis (blank=radial):')
+        self.explode_axis_edit = QLineEdit('')
+        self.explode_axis_edit.setToolTip(
+            "Blank explodes radially from center; 'x', 'y', 'z', or '1, 0, 0' stacks along axis")
+
+        self.explode_labels_checkbox = QCheckBox('Show Labels')
+        self.explode_labels_checkbox.setChecked(True)
+        self.explode_round_trip_checkbox = QCheckBox('Round Trip')
+        self.explode_round_trip_checkbox.setChecked(True)
+
     def _create_section_boxes(self) -> None:
         """the group boxes (filled in create_layout)"""
         self.box_results = QGroupBox('Results')
@@ -698,6 +776,9 @@ class AnimationWindow(PyDialog):
         self.box_scale.setTitle('Scale Profile')
         self.box_time.setTitle('Time Steps')
         self.box_trajectory = QGroupBox('Trajectory')
+        self.box_turntable = QGroupBox('Turntable / Orbit')
+        self.box_clip_sweep = QGroupBox('Clip-Plane Sweep')
+        self.box_explode = QGroupBox('Explode Sweep')
         self.box_playback = QGroupBox('Playback')
         self.box_output = QGroupBox('Output')
 
@@ -707,12 +788,17 @@ class AnimationWindow(PyDialog):
             return
         animate_type = self._animate_type
         is_trajectory = animate_type == 'trajectory'
+        is_scene = animate_type in SCENE_ANIMATION_TYPES
         use_time_cases = (animate_type == 'time' or (
             is_trajectory and self.trajectory_time_cases_checkbox.isChecked()))
-        self.box_results.setVisible(animate_type != 'time')
+        self.box_results.setVisible(animate_type != 'time' and not is_scene)
+        self.box_deflection.setVisible(not is_scene)
         self.box_scale.setVisible(animate_type == 'scale')
         self.box_time.setVisible(use_time_cases)
         self.box_trajectory.setVisible(is_trajectory)
+        self.box_turntable.setVisible(animate_type == 'turntable')
+        self.box_clip_sweep.setVisible(animate_type == 'clip_sweep')
+        self.box_explode.setVisible(animate_type == 'explode')
         self.playback_info_label.setVisible(is_trajectory)
         name = self.animation_types[self.animation_type_edit.currentIndex()]
         self.animation_type_description.setText(ANIMATION_DESCRIPTIONS.get(name, ''))
@@ -993,6 +1079,12 @@ class AnimationWindow(PyDialog):
             self.on_animate_time()
         elif animation_type == 'Animate Trajectory':
             self.on_animate_trajectory()
+        elif animation_type == 'Animate Turntable':
+            self.on_animate_turntable()
+        elif animation_type == 'Animate Clip Sweep':
+            self.on_animate_clip_sweep()
+        elif animation_type == 'Animate Explode':
+            self.on_animate_explode()
         else:  # pragma: no cover
             raise NotImplementedError(f'value = {value}')
 
@@ -1030,6 +1122,107 @@ class AnimationWindow(PyDialog):
             widget.setEnabled(True)
         self._animate_type = 'trajectory'
         self._update_sections()
+
+    def _on_animate_scene_mode(self, mode: str) -> None:
+        """enables a non-displacement scene animation section"""
+        self.set_grid_scale(False, mode)
+        self.set_grid_time(False, mode)
+        for widget in (self.fps_label, self.fps_edit, self.fps_button):
+            widget.setEnabled(True)
+        self._animate_type = mode
+        self._update_sections()
+
+    def on_animate_turntable(self, force: bool=False) -> None:
+        """enables the Turntable / Orbit section"""
+        self._on_animate_scene_mode('turntable')
+
+    def on_animate_clip_sweep(self, force: bool=False) -> None:
+        """enables the Clip-Plane Sweep section"""
+        self._on_animate_scene_mode('clip_sweep')
+
+    def on_animate_explode(self, force: bool=False) -> None:
+        """enables the Explode Sweep section"""
+        self._on_animate_scene_mode('explode')
+
+    def _validate_turntable(self) -> bool:
+        axis_text = self.turntable_axis_edit.currentText().strip()
+        try:
+            resolve_axis(axis_text)
+            self.turntable_axis_edit.setStyleSheet(QLINEEDIT_GOOD)
+            flag_axis = True
+        except ValueError:
+            self.turntable_axis_edit.setStyleSheet(QLINEEDIT_ERROR)
+            flag_axis = False
+        angle, flag_angle = check_float(self.turntable_angle_edit)
+        if flag_angle and angle == 0.0:
+            self.turntable_angle_edit.setStyleSheet(QLINEEDIT_ERROR)
+            flag_angle = False
+        return flag_axis and flag_angle
+
+    def _validate_clip_sweep(self) -> bool:
+        axis_text = self.clip_axis_edit.currentText().strip()
+        try:
+            resolve_axis(axis_text)
+            self.clip_axis_edit.setStyleSheet(QLINEEDIT_GOOD)
+            flag_axis = True
+        except ValueError:
+            self.clip_axis_edit.setStyleSheet(QLINEEDIT_ERROR)
+            flag_axis = False
+        unused_start, flag_start = check_float_or_blank(self.clip_start_edit)
+        unused_end, flag_end = check_float_or_blank(self.clip_end_edit)
+        return flag_axis and flag_start and flag_end
+
+    def _validate_explode(self) -> bool:
+        factor, flag_factor = check_float(self.explode_factor_edit)
+        if flag_factor and factor < 0.0:
+            self.explode_factor_edit.setStyleSheet(QLINEEDIT_ERROR)
+            flag_factor = False
+        axis_text = self.explode_axis_edit.text().strip()
+        if not axis_text:
+            self.explode_axis_edit.setStyleSheet(QLINEEDIT_GOOD)
+            flag_axis = True
+        else:
+            try:
+                resolve_axis(axis_text)
+                self.explode_axis_edit.setStyleSheet(QLINEEDIT_GOOD)
+                flag_axis = True
+            except ValueError:
+                self.explode_axis_edit.setStyleSheet(QLINEEDIT_ERROR)
+                flag_axis = False
+        return flag_factor and flag_axis
+
+    def _build_scene_animator(self):
+        """constructs the active scene animator for the GUI, or None"""
+        if not self.is_gui or self._animate_type not in SCENE_ANIMATION_TYPES:
+            return None
+        if self._animate_type == 'turntable':
+            axis = self.turntable_axis_edit.currentText().strip()
+            angle = float(self.turntable_angle_edit.text().strip())
+            direction = 1 if self.turntable_direction_edit.currentIndex() == 0 else -1
+            return TurntableAnimator(self.gui, axis=axis, angle=angle, direction=direction)
+        if self._animate_type == 'clip_sweep':
+            axis = self.clip_axis_edit.currentText().strip()
+            start = _float_or_none(self.clip_start_edit.text().strip())
+            end = _float_or_none(self.clip_end_edit.text().strip())
+            keep = get_combo_box_text(self.clip_keep_edit)
+            clip_mode = get_combo_box_text(self.clip_mode_edit)
+            show_outlines = self.clip_outlines_checkbox.isChecked()
+            round_trip = self.clip_round_trip_checkbox.isChecked()
+            return ClipSweepAnimator(
+                self.gui, axis=axis, start=start, end=end,
+                keep=keep, clip_mode=clip_mode,
+                show_outlines=show_outlines, round_trip=round_trip)
+        if self._animate_type == 'explode':
+            by = get_combo_box_text(self.explode_by_edit)
+            factor = float(self.explode_factor_edit.text().strip())
+            axis_text = self.explode_axis_edit.text().strip()
+            axis = axis_text if axis_text else None
+            labels = self.explode_labels_checkbox.isChecked()
+            round_trip = self.explode_round_trip_checkbox.isChecked()
+            return ExplodeSweepAnimator(
+                self.gui, by=by, factor=factor, axis=axis,
+                labels=labels, round_trip=round_trip)
+        return None
 
     def set_grid_scale(self, enabled: bool=True,
                        word: str='') -> None:
@@ -1396,6 +1589,48 @@ class AnimationWindow(PyDialog):
         self.box_trajectory.setLayout(grid_traj)
 
         #--------------
+        # Turntable / Orbit
+        grid_turn = QGridLayout()
+        grid_turn.addWidget(self.turntable_axis_label, 0, 0)
+        grid_turn.addWidget(self.turntable_axis_edit, 0, 1)
+        grid_turn.addWidget(self.turntable_angle_label, 1, 0)
+        grid_turn.addWidget(self.turntable_angle_edit, 1, 1)
+        grid_turn.addWidget(self.turntable_direction_label, 2, 0)
+        grid_turn.addWidget(self.turntable_direction_edit, 2, 1)
+        self.box_turntable.setLayout(grid_turn)
+
+        #--------------
+        # Clip-Plane Sweep
+        grid_clip = QGridLayout()
+        grid_clip.addWidget(self.clip_axis_label, 0, 0)
+        grid_clip.addWidget(self.clip_axis_edit, 0, 1, 1, 2)
+        clip_range_box = QHBoxLayout()
+        clip_range_box.addWidget(self.clip_start_edit)
+        clip_range_box.addWidget(self.clip_end_edit)
+        grid_clip.addWidget(self.clip_start_label, 1, 0)
+        grid_clip.addLayout(clip_range_box, 1, 1, 1, 2)
+        grid_clip.addWidget(self.clip_keep_label, 2, 0)
+        grid_clip.addWidget(self.clip_keep_edit, 2, 1)
+        grid_clip.addWidget(self.clip_mode_label, 3, 0)
+        grid_clip.addWidget(self.clip_mode_edit, 3, 1)
+        grid_clip.addWidget(self.clip_outlines_checkbox, 4, 0)
+        grid_clip.addWidget(self.clip_round_trip_checkbox, 4, 1)
+        self.box_clip_sweep.setLayout(grid_clip)
+
+        #--------------
+        # Explode Sweep
+        grid_exp = QGridLayout()
+        grid_exp.addWidget(self.explode_by_label, 0, 0)
+        grid_exp.addWidget(self.explode_by_edit, 0, 1)
+        grid_exp.addWidget(self.explode_factor_label, 1, 0)
+        grid_exp.addWidget(self.explode_factor_edit, 1, 1)
+        grid_exp.addWidget(self.explode_axis_label, 2, 0)
+        grid_exp.addWidget(self.explode_axis_edit, 2, 1)
+        grid_exp.addWidget(self.explode_labels_checkbox, 3, 0)
+        grid_exp.addWidget(self.explode_round_trip_checkbox, 3, 1)
+        self.box_explode.setLayout(grid_exp)
+
+        #--------------
         # Playback
         grid_play = QGridLayout()
         grid_play.addWidget(self.time_label, 0, 0)
@@ -1445,7 +1680,8 @@ class AnimationWindow(PyDialog):
         vbox = QVBoxLayout()
         vbox.addLayout(type_grid)
         for box in (self.box_results, self.box_deflection, self.box_scale, self.box_time,
-                    self.box_trajectory, self.box_playback, self.box_output):
+                    self.box_trajectory, self.box_turntable, self.box_clip_sweep,
+                    self.box_explode, self.box_playback, self.box_output):
             vbox.addWidget(box)
         vbox.addStretch()
         vbox.addLayout(step_run_box)
@@ -1572,8 +1808,8 @@ class AnimationWindow(PyDialog):
 
     def on_wipe(self) -> None:
         """click the Wipe button"""
-        if self.is_gui and self._animate_type == 'trajectory':
-            # puts the model/camera back
+        if self.is_gui and self._animate_type in ('trajectory', *SCENE_ANIMATION_TYPES):
+            # puts the model/camera/clipping back
             self.gui.stop_animation()
             self.gui.vtk_interactor.Render()
             self.wipe_button.setEnabled(False)
@@ -1628,13 +1864,21 @@ class AnimationWindow(PyDialog):
         #animate_time = self.animate_time_radio.isChecked()
 
         animate_trajectory = self._animate_type == 'trajectory'
+        is_scene = self._animate_type in SCENE_ANIMATION_TYPES
         animate_scale, animate_phase, animate_time = get_animation_flags(
             self._animate_type)
         # the trajectory can step through the Time Steps cases
         use_time_cases = animate_time or (
             animate_trajectory and self.trajectory_time_cases_checkbox.isChecked())
 
-        if use_time_cases:
+        if is_scene:
+            animate_fringe = False
+            animate_disp = False
+            animate_vector = False
+            icase_fringe = None
+            icase_disp = None
+            icase_vector = None
+        elif use_time_cases:
             animate_fringe = self.time_checkbox_fringe.isChecked()
             animate_disp = self.time_checkbox_disp.isChecked()
             animate_vector = self.time_checkbox_vector.isChecked()
@@ -1690,6 +1934,7 @@ class AnimationWindow(PyDialog):
         #print(f'icase_disp_start={icase_disp_start} icase_disp_end={icase_disp_end} icase_disp_delta={icase_disp_delta}')
         #print(f'icase_vector_start={icase_vector_start} icase_vector_end={icase_vector_end} icase_vector_delta={icase_vector_delta}')
         stop_animation_after_cycle = not animate_in_gui
+        scene_animator = self._build_scene_animator() if is_scene else None
         if self.is_gui:
             self.gui.make_gif(
                 gif_filename, scale, istep=istep,
@@ -1708,6 +1953,7 @@ class AnimationWindow(PyDialog):
                 min_value=min_value, max_value=max_value,
                 stop_animation_after_cycle=stop_animation_after_cycle,
                 animate_trajectory=animate_trajectory,
+                scene_animator=scene_animator,
             )
         self.out_data['clicked_ok'] = True
         self.out_data['close'] = True
@@ -1774,6 +2020,16 @@ class AnimationWindow(PyDialog):
                 self.scale_edit.setStyleSheet(QLINEEDIT_GOOD)
                 flag1 = True
             flag0 = flag0 and flag_traj
+        elif self._animate_type in SCENE_ANIMATION_TYPES and not wipe:
+            # non-displacement scene modes don't need a displacement case or non-zero scale
+            self.scale_edit.setStyleSheet(QLINEEDIT_GOOD)
+            flag1 = True
+            if self._animate_type == 'turntable':
+                flag0 = self._validate_turntable()
+            elif self._animate_type == 'clip_sweep':
+                flag0 = self._validate_clip_sweep()
+            elif self._animate_type == 'explode':
+                flag0 = self._validate_explode()
 
         if wipe or not is_gif_enabled:
             passed = all([flag0, flag1, flag2, flag3, flag4, flag5])
@@ -1799,7 +2055,10 @@ class AnimationWindow(PyDialog):
     def settings(self) -> dict[str, Any]:
         out = {}
         if self.is_gui:
-            out = self.win_parent.settings
+            if self.win_parent is not None:
+                out = self.win_parent.settings
+            elif self.gui is not None:
+                out = self.gui.settings
         return out
 
     def _set_settings(self) -> None:
@@ -1843,7 +2102,7 @@ def get_gif_filename(gif_base: Optional[str],
 
 
 def get_animation_flags(animate_type: str) -> tuple[bool, bool, bool]:
-    """(animate_scale, animate_phase, animate_time); all False for 'trajectory'"""
+    """(animate_scale, animate_phase, animate_time); all False for trajectory/scene modes"""
     animate_scale = False
     animate_phase = False
     animate_time = False
@@ -1853,7 +2112,7 @@ def get_animation_flags(animate_type: str) -> tuple[bool, bool, bool]:
         animate_phase = True
     elif animate_type == 'time':
         animate_time = True
-    elif animate_type == 'trajectory':
+    elif animate_type in ('trajectory', *SCENE_ANIMATION_TYPES):
         pass
     else:  # pragma: no cover
         raise NotImplementedError(animate_type)

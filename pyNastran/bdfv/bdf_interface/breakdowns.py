@@ -1,6 +1,7 @@
 from __future__ import annotations
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
+import numpy as np
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
@@ -102,7 +103,7 @@ def get_length_breakdown(model: BDF, property_ids=None, stop_if_no_length: bool=
     TODO: What about CONRODs?
 
     """
-    pids_to_length = {}
+    pids_to_length = defaultdict(float)
     for element in model.element_cards:
         if element.n == 0 or element.type in NO_LENGTH:
             continue
@@ -254,6 +255,185 @@ def get_volume_breakdown(model: BDF,
     if stop_if_no_volume and len(pids_to_volume) == 0:
         raise RuntimeError('No elements with volume found')
     return dict(pids_to_volume)
+
+
+_MASS_CARD_TYPES = {'CMASS1', 'CMASS2', 'CMASS3', 'CMASS4', 'CONM1', 'CONM2'}
+_NO_QUANTITY_BY_NAME = {
+    'mass': NO_MASS,
+    'area': NO_AREA,
+    'volume': NO_VOLUME,
+    'length': NO_LENGTH,
+}
+
+
+def _pid_to_first_mid(model: BDF) -> dict[int, int]:
+    """Maps each property_id in a vectorized BDF to its first material_id (0 if none)."""
+    pid_to_mid: dict[int, int] = {}
+    for prop in model.property_cards:
+        if prop.n == 0 or not hasattr(prop, 'property_id'):
+            continue
+        pids = prop.property_id
+        mids = getattr(prop, 'material_id', None)
+        if mids is None:
+            continue
+        mids = np.asarray(mids)
+        if mids.ndim == 2 and len(mids) == len(pids):
+            # e.g. PSHELL (n, 4): take first positive MID per row
+            for pid, row in zip(pids.tolist(), mids):
+                pos = row[row > 0]
+                pid_to_mid[int(pid)] = int(pos[0]) if len(pos) else 0
+        elif mids.ndim == 1 and len(mids) == len(pids):
+            for pid, mid in zip(pids.tolist(), mids.tolist()):
+                pid_to_mid[int(pid)] = int(mid) if mid > 0 else 0
+        elif mids.ndim == 1 and hasattr(prop, 'ilayer'):
+            # e.g. PCOMP / PCOMPG / PCOMPS: ilayer is (n, 2) start/end indices
+            ilayer = prop.ilayer
+            for pid, (i0, i1) in zip(pids.tolist(), ilayer.tolist()):
+                row = mids[i0:i1]
+                pos = row[row > 0]
+                pid_to_mid[int(pid)] = int(pos[0]) if len(pos) else 0
+    return pid_to_mid
+
+
+def get_quantity_breakdown(
+    model: BDF,
+    quantity: str = 'mass',
+    group_by: str = 'property',
+    apply_wtmass: bool = True,
+) -> dict[str, Any]:
+    """
+    Vectorized mass, area, volume, or length breakdown with centroids/CGs
+    grouped by property, material, or element_type.
+
+    Parameters
+    ----------
+    model : BDF
+        a vectorized BDF model (already read / setup)
+    quantity : str; default='mass'
+        'mass', 'area', 'volume', or 'length'
+    group_by : str; default='property'
+        'property', 'material' (first MID of the property), or 'element_type'
+    apply_wtmass : bool; default=True
+        multiply mass by PARAM,WTMASS when quantity='mass'
+
+    Returns
+    -------
+    result : dict
+        - ``quantity`` : str
+        - ``group_by`` : str
+        - ``wtmass`` : float (1.0 when quantity != 'mass' or apply_wtmass=False)
+        - ``total`` : float
+        - ``centroid`` : (3,) float ndarray (NaN if total == 0)
+        - ``nskipped_elements`` : int
+        - ``groups`` : dict[str, dict] mapping label ->
+          ``{'value': float, 'moment': (3,) ndarray, 'centroid': (3,) ndarray, 'count': int}``
+    """
+    if group_by not in ('property', 'material', 'element_type'):
+        raise ValueError("group_by must be 'property', 'material', or 'element_type'")
+    if quantity not in _NO_QUANTITY_BY_NAME:
+        raise ValueError("quantity must be 'mass', 'area', 'volume', or 'length'")
+
+    skip_types = _NO_QUANTITY_BY_NAME[quantity]
+    wtmass = float(model.wtmass) if (quantity == 'mass' and apply_wtmass) else 1.0
+    pid_to_mid = _pid_to_first_mid(model) if group_by == 'material' else {}
+
+    groups: dict[str, dict[str, Any]] = {}
+    nskipped = 0
+
+    for card in model.element_cards:
+        if card.n == 0:
+            continue
+        is_mass_card = card.type in _MASS_CARD_TYPES
+        if is_mass_card and quantity != 'mass':
+            continue
+        if card.type in skip_types:
+            nskipped += int(card.n)
+            continue
+
+        getter = getattr(card, quantity, None)
+        centroid_fn = getattr(card, 'center_of_mass', None) if quantity == 'mass' else None
+        if centroid_fn is None:
+            centroid_fn = getattr(card, 'centroid', None)
+        if getter is None or centroid_fn is None:
+            nskipped += int(card.n)
+            continue
+        try:
+            values = np.asarray(getter(), dtype='float64') * wtmass
+            centroids = np.asarray(centroid_fn(), dtype='float64')
+        except (AttributeError, NotImplementedError, TypeError, ValueError, KeyError, RuntimeError):
+            nskipped += int(card.n)
+            continue
+
+        if values.shape != (card.n,) or centroids.shape != (card.n, 3):
+            nskipped += int(card.n)
+            continue
+
+        keep = np.isfinite(values) & (values != 0.0) & np.all(np.isfinite(centroids), axis=1)
+        if not np.any(keep):
+            continue
+        values = values[keep]
+        centroids = centroids[keep]
+        moments = values[:, np.newaxis] * centroids
+
+        if is_mass_card or group_by == 'element_type':
+            label = card.type
+            grp = groups.setdefault(label, {'value': 0.0, 'moment': np.zeros(3), 'count': 0})
+            grp['value'] += float(values.sum())
+            grp['moment'] += moments.sum(axis=0)
+            grp['count'] += int(len(values))
+            continue
+
+        if group_by == 'property':
+            if hasattr(card, 'property_id'):
+                pids = np.asarray(card.property_id, dtype='int64')[keep]
+            else:
+                pids = np.zeros(len(values), dtype='int64')
+            upids, inv, counts = np.unique(pids, return_inverse=True, return_counts=True)
+            val_sums = np.bincount(inv, weights=values)
+            mom_sums = np.column_stack([
+                np.bincount(inv, weights=moments[:, j]) for j in range(3)
+            ])
+            for pid, vsum, msum, cnt in zip(upids.tolist(), val_sums, mom_sums, counts.tolist()):
+                label = f'PID {pid}'
+                grp = groups.setdefault(label, {'value': 0.0, 'moment': np.zeros(3), 'count': 0})
+                grp['value'] += float(vsum)
+                grp['moment'] += msum
+                grp['count'] += int(cnt)
+        else:  # group_by == 'material'
+            if hasattr(card, 'material_id') and not hasattr(card, 'property_id'):
+                mids = np.asarray(card.material_id, dtype='int64')[keep]
+            elif hasattr(card, 'property_id'):
+                pids = np.asarray(card.property_id, dtype='int64')[keep]
+                mids = np.array([pid_to_mid.get(int(p), 0) for p in pids], dtype='int64')
+            else:
+                mids = np.zeros(len(values), dtype='int64')
+            umids, inv, counts = np.unique(mids, return_inverse=True, return_counts=True)
+            val_sums = np.bincount(inv, weights=values)
+            mom_sums = np.column_stack([
+                np.bincount(inv, weights=moments[:, j]) for j in range(3)
+            ])
+            for mid, vsum, msum, cnt in zip(umids.tolist(), val_sums, mom_sums, counts.tolist()):
+                label = f'MID {mid}'
+                grp = groups.setdefault(label, {'value': 0.0, 'moment': np.zeros(3), 'count': 0})
+                grp['value'] += float(vsum)
+                grp['moment'] += msum
+                grp['count'] += int(cnt)
+
+    total = float(sum(g['value'] for g in groups.values()))
+    total_moment = sum((g['moment'] for g in groups.values()), np.zeros(3, dtype='float64'))
+    total_centroid = total_moment / total if total else np.full(3, np.nan)
+    for grp in groups.values():
+        grp['centroid'] = grp['moment'] / grp['value'] if grp['value'] else np.full(3, np.nan)
+
+    return {
+        'quantity': quantity,
+        'group_by': group_by,
+        'wtmass': wtmass,
+        'total': total,
+        'centroid': total_centroid,
+        'nskipped_elements': nskipped,
+        'groups': groups,
+    }
 
     #for pid, eids in pid_eids.items():
         #prop = model.properties[pid]

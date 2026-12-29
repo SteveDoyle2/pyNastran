@@ -67,6 +67,48 @@ MATERIAL = 'Material'
 ELEMENT = 'Element'
 GLOBAL = 'Global'
 
+# Patran-style nodal averaging domain names
+AVERAGING_DOMAIN_ALL = 'All'
+AVERAGING_DOMAIN_PROPERTY = 'By Property'
+AVERAGING_DOMAIN_MATERIAL = 'By Material'
+AVERAGING_DOMAIN_ELEMENT_TYPE = 'By Element Type'
+AVERAGING_DOMAIN_NONE = 'None'
+AVERAGING_DOMAINS = (
+    AVERAGING_DOMAIN_ALL,
+    AVERAGING_DOMAIN_PROPERTY,
+    AVERAGING_DOMAIN_MATERIAL,
+    AVERAGING_DOMAIN_ELEMENT_TYPE,
+    AVERAGING_DOMAIN_NONE,
+)
+_AVERAGING_DOMAIN_ALIASES = {
+    'all': AVERAGING_DOMAIN_ALL,
+    'all entities': AVERAGING_DOMAIN_ALL,
+    'property': AVERAGING_DOMAIN_PROPERTY,
+    'by property': AVERAGING_DOMAIN_PROPERTY,
+    'pid': AVERAGING_DOMAIN_PROPERTY,
+    'material': AVERAGING_DOMAIN_MATERIAL,
+    'by material': AVERAGING_DOMAIN_MATERIAL,
+    'mid': AVERAGING_DOMAIN_MATERIAL,
+    'element type': AVERAGING_DOMAIN_ELEMENT_TYPE,
+    'by element type': AVERAGING_DOMAIN_ELEMENT_TYPE,
+    'etype': AVERAGING_DOMAIN_ELEMENT_TYPE,
+    'none': AVERAGING_DOMAIN_NONE,
+    'unaveraged': AVERAGING_DOMAIN_NONE,
+    'element': AVERAGING_DOMAIN_NONE,
+}
+
+
+def normalize_averaging_domain(domain: str) -> str:
+    """Normalizes a Patran-style averaging domain name to its canonical form."""
+    if not isinstance(domain, str):
+        raise ValueError(f'averaging_domain={domain!r} must be a string; '
+                         f'allowed={list(AVERAGING_DOMAINS)}')
+    key = domain.strip().lower()
+    if key in _AVERAGING_DOMAIN_ALIASES:
+        return _AVERAGING_DOMAIN_ALIASES[key]
+    raise ValueError(f'averaging_domain={domain!r} is not supported; '
+                     f'allowed={list(AVERAGING_DOMAINS)}')
+
 # if |projected target x| < this (0.06 degrees from the normal), the
 # projection is singular and the transformed components are NaN
 _PROJECTION_TOL = 1e-3
@@ -126,6 +168,9 @@ class ResultGeometry:
         shell MCID; -1 means THETA is used
     element_pid : (nelement,) int np.ndarray
         property id; -1 if unknown
+    element_mid : (nelement,) int np.ndarray
+        material id; -1 if unknown (multi-material PCOMP/PCOMPG uses -(pid+1)
+        so distinct multi-material laminates stay in separate material domains)
     property_ply_theta : dict[int, dict[int, float]]
         PCOMP/PCOMPG property id -> {ply id: ply THETA (degrees)}; PCOMP ply
         ids are 1, 2, ... (including LAM=SYM plies), PCOMPG are global ply ids
@@ -144,6 +189,7 @@ class ResultGeometry:
                  element_theta: Optional[np.ndarray]=None,
                  element_mcid: Optional[np.ndarray]=None,
                  element_pid: Optional[np.ndarray]=None,
+                 element_mid: Optional[np.ndarray]=None,
                  property_ply_theta: Optional[dict[int, dict[int, float]]]=None,
                  element_type: Optional[np.ndarray]=None):
         """
@@ -174,6 +220,7 @@ class ResultGeometry:
         element_theta = _default_array(element_theta, nelement, 0.0, 'float64')
         element_mcid = _default_array(element_mcid, nelement, -1, 'int64')
         element_pid = _default_array(element_pid, nelement, -1, 'int64')
+        element_mid = _default_array(element_mid, nelement, -1, 'int64')
         if element_type is None:
             element_type = np.full(nelement, '', dtype='|U1')
         assert len(element_type) == nelement, (len(element_type), nelement)
@@ -191,6 +238,7 @@ class ResultGeometry:
             element_theta = element_theta[isort]
             element_mcid = element_mcid[isort]
             element_pid = element_pid[isort]
+            element_mid = element_mid[isort]
             element_type_index = element_type_index[isort]
 
         self.coords = coords
@@ -203,6 +251,7 @@ class ResultGeometry:
         self.element_theta = element_theta
         self.element_mcid = element_mcid
         self.element_pid = element_pid
+        self.element_mid = element_mid
         self.property_ply_theta = {} if property_ply_theta is None else property_ply_theta
         self.element_type_names = element_type_names
         self.element_type_index = element_type_index
@@ -247,9 +296,11 @@ class ResultGeometry:
         element_theta = np.zeros(nelement, dtype='float64')
         element_mcid = np.full(nelement, -1, dtype='int64')
         element_pid = np.full(nelement, -1, dtype='int64')
+        element_mid = np.full(nelement, -1, dtype='int64')
         element_type = []
         node_ids = []
         properties = bdf_model.properties
+        pid_to_mid = _get_property_mid_map(properties)
         for i, (eid, elem) in enumerate(bdf_model.elements.items()):
             element_id[i] = eid
             element_type.append(elem.type)
@@ -261,6 +312,14 @@ class ResultGeometry:
             pid = getattr(elem, 'pid', None)
             if pid is not None and pid > 0:
                 element_pid[i] = pid
+                mid = pid_to_mid.get(pid, -1)
+                if mid != -1:
+                    element_mid[i] = mid
+            else:
+                # CONROD has mid directly on the element
+                mid = getattr(elem, 'mid', None)
+                if isinstance(mid, (int, np.integer)) and mid > 0:
+                    element_mid[i] = int(mid)
             etype = elem.type
             if etype in _SHELL_TYPES:
                 theta_mcid = elem.theta_mcid
@@ -282,6 +341,7 @@ class ResultGeometry:
                    element_theta=element_theta,
                    element_mcid=element_mcid,
                    element_pid=element_pid,
+                   element_mid=element_mid,
                    property_ply_theta=get_property_ply_theta(bdf_model),
                    element_type=np.array(element_type, dtype='str'))
 
@@ -321,7 +381,9 @@ class ResultGeometry:
         thetas = []
         mcids = []
         pids = []
+        mids = []
         etypes = []
+        prop_pid_sorted, prop_mid_sorted = _get_vectorized_property_mid_arrays(model)
         for card in model.element_cards:
             nodes = getattr(card, 'nodes', None)
             if card.n == 0 or card.type in mass_types or nodes is None or nodes.ndim != 2:
@@ -333,7 +395,18 @@ class ResultGeometry:
             node_ids.append(np.where(nodes > 0, nodes, 0).ravel())
 
             pid = getattr(card, 'property_id', None)
-            pids.append(np.full(nelement, -1, dtype='int64') if pid is None else pid)
+            pid_arr = np.full(nelement, -1, dtype='int64') if pid is None else np.asarray(pid, dtype='int64')
+            pids.append(pid_arr)
+            elem_mid = getattr(card, 'material_id', None)
+            if elem_mid is not None:
+                mid_arr = np.where(elem_mid > 0, elem_mid, -1).astype('int64', copy=False)
+            elif len(prop_pid_sorted) and pid is not None:
+                ip = np.clip(np.searchsorted(prop_pid_sorted, pid_arr), 0, len(prop_pid_sorted) - 1)
+                is_match = (pid_arr > 0) & (prop_pid_sorted[ip] == pid_arr)
+                mid_arr = np.where(is_match, prop_mid_sorted[ip], -1)
+            else:
+                mid_arr = np.full(nelement, -1, dtype='int64')
+            mids.append(mid_arr)
             cordm = np.zeros(nelement, dtype='int64')
             theta = np.zeros(nelement, dtype='float64')
             mcid = np.full(nelement, -1, dtype='int64')
@@ -353,17 +426,17 @@ class ResultGeometry:
             element_node_offset = np.zeros(len(nnode) + 1, dtype='int64')
             np.cumsum(nnode, out=element_node_offset[1:])
             out = (np.hstack(element_ids), element_node_offset, np.hstack(node_ids),
-                   np.hstack(cordms), np.hstack(thetas), np.hstack(mcids), np.hstack(pids),
-                   np.hstack(etypes))
+                   np.hstack(cordms), np.hstack(thetas), np.hstack(mcids),
+                   np.hstack(pids), np.hstack(mids), np.hstack(etypes))
         else:
             out = (np.zeros(0, dtype='int64'), np.zeros(1, dtype='int64'),
-                   np.zeros(0, dtype='int64'), None, None, None, None, None)
+                   np.zeros(0, dtype='int64'), None, None, None, None, None, None)
         (element_id, element_node_offset, element_node_id,
-         cordm, theta, mcid, pid, etype) = out
+         cordm, theta, mcid, pid, mid, etype) = out
         return cls(get_resolved_coords(model.coord), node_id, xyz_cid0,
                    element_id, element_node_offset, element_node_id,
                    element_cordm=cordm, element_theta=theta,
-                   element_mcid=mcid, element_pid=pid,
+                   element_mcid=mcid, element_pid=pid, element_mid=mid,
                    property_ply_theta=_get_vectorized_property_ply_theta(model),
                    element_type=etype)
 
@@ -419,6 +492,48 @@ class ResultGeometry:
         names = np.append(self.element_type_names, '')
         itype = np.where(ielement >= 0, self.element_type_index[ielement], -1)
         return names[itype]
+
+    def get_element_domain_id(self, eids: np.ndarray, domain: str) -> np.ndarray:
+        """
+        Gets the integer averaging-domain ID for each element (Patran logic).
+
+        Parameters
+        ----------
+        eids : (n,) int np.ndarray
+            element ids
+        domain : str
+            'All', 'By Property', 'By Material', 'By Element Type', 'None'
+
+        Returns
+        -------
+        domain_id : (n,) int64 np.ndarray
+            Elements with the same domain_id are averaged together at shared nodes;
+            elements with different domain_ids are not averaged across the boundary.
+        """
+        domain = normalize_averaging_domain(domain)
+        eids = np.asarray(eids, dtype='int64')
+        if domain == AVERAGING_DOMAIN_ALL:
+            return np.zeros(len(eids), dtype='int64')
+        if domain == AVERAGING_DOMAIN_NONE:
+            return eids.copy()
+
+        ielement = self.element_index(eids, allow_missing=True)
+        if domain == AVERAGING_DOMAIN_PROPERTY:
+            if len(self.element_pid) == 0:
+                return np.full(len(eids), -1, dtype='int64')
+            return np.where(ielement >= 0, self.element_pid[np.maximum(ielement, 0)], -1)
+        if domain == AVERAGING_DOMAIN_MATERIAL:
+            if len(self.element_mid) == 0:
+                return np.full(len(eids), -1, dtype='int64')
+            return np.where(ielement >= 0, self.element_mid[np.maximum(ielement, 0)], -1)
+        if domain == AVERAGING_DOMAIN_ELEMENT_TYPE:
+            if len(self.element_type_index) == 0:
+                return np.full(len(eids), -1, dtype='int64')
+            return np.where(
+                ielement >= 0,
+                self.element_type_index[np.maximum(ielement, 0)].astype('int64'),
+                -1)
+        raise RuntimeError(domain)  # pragma: no cover
 
     def element_nodes(self, eids: np.ndarray, ncorner: np.ndarray,
                       ) -> np.ndarray:
@@ -502,6 +617,81 @@ def get_resolved_coords(coord: Any) -> dict[int, Coord]:
                                              coord.origin, coord.i, coord.k):
         coords[cid] = coord_classes[coord_type](cid, origin, origin + k, origin + i, rid=0)
     return coords
+
+
+def _get_property_mid_map(properties: dict[int, Any]) -> dict[int, int]:
+    """Maps property id -> representative material id (-1 if none)."""
+    pid_to_mid: dict[int, int] = {}
+    for pid, prop in properties.items():
+        ptype = prop.type
+        if ptype == 'PSHELL':
+            for attr in ('mid1', 'mid2', 'mid3', 'mid4'):
+                mid = getattr(prop, attr, None)
+                if isinstance(mid, (int, np.integer)) and mid > 0:
+                    pid_to_mid[pid] = int(mid)
+                    break
+        elif ptype in {'PCOMP', 'PCOMPG'}:
+            mids = [int(m) for m in getattr(prop, 'mids', []) if m is not None and m > 0]
+            unique_mids = set(mids)
+            if len(unique_mids) == 1:
+                pid_to_mid[pid] = mids[0]
+            elif len(unique_mids) > 1:
+                # distinct multi-material laminates don't share a single MID
+                pid_to_mid[pid] = -(int(pid) + 1)
+        else:
+            mid = getattr(prop, 'mid', None)
+            if isinstance(mid, (int, np.integer)) and mid > 0:
+                pid_to_mid[pid] = int(mid)
+    return pid_to_mid
+
+
+def _get_vectorized_property_mid_arrays(model: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Returns sorted (property_id, material_id) arrays for a vectorized BDF."""
+    pids_list = []
+    mids_list = []
+    for card in getattr(model, 'property_cards', []):
+        if card.n == 0:
+            continue
+        pid = getattr(card, 'property_id', None)
+        mat = getattr(card, 'material_id', None)
+        if pid is None or mat is None:
+            continue
+        pid_arr = np.asarray(pid, dtype='int64')
+        ptype = card.type
+        if ptype == 'PSHELL':
+            # (n, 4): mid1, mid2, mid3, mid4; pick first positive entry per row
+            mat2d = np.asarray(mat, dtype='int64')
+            if mat2d.ndim == 2:
+                mid_arr = np.full(len(pid_arr), -1, dtype='int64')
+                for col in range(mat2d.shape[1]):
+                    need = (mid_arr < 0) & (mat2d[:, col] > 0)
+                    mid_arr[need] = mat2d[need, col]
+            else:
+                mid_arr = np.where(mat2d > 0, mat2d, -1)
+        elif ptype in {'PCOMP', 'PCOMPG', 'PCOMPS'}:
+            mat1d = np.asarray(mat, dtype='int64')
+            mid_arr = np.full(len(pid_arr), -1, dtype='int64')
+            for i, (pidi, (i0, i1)) in enumerate(zip(pid_arr.tolist(), card.ilayer.tolist())):
+                umids = np.unique(mat1d[i0:i1])
+                umids = umids[umids > 0]
+                if len(umids) == 1:
+                    mid_arr[i] = int(umids[0])
+                elif len(umids) > 1:
+                    mid_arr[i] = -(int(pidi) + 1)
+        else:
+            mat1d = np.asarray(mat, dtype='int64')
+            if mat1d.ndim == 1 and len(mat1d) == len(pid_arr):
+                mid_arr = np.where(mat1d > 0, mat1d, -1)
+            else:
+                continue
+        pids_list.append(pid_arr)
+        mids_list.append(mid_arr)
+    if not pids_list:
+        return np.zeros(0, dtype='int64'), np.zeros(0, dtype='int64')
+    all_pids = np.hstack(pids_list)
+    all_mids = np.hstack(mids_list)
+    isort = np.argsort(all_pids, kind='stable')
+    return all_pids[isort], all_mids[isort]
 
 
 def _get_vectorized_property_ply_theta(model: Any) -> dict[int, dict[int, float]]:

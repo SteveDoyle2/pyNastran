@@ -54,6 +54,7 @@ from pyNastran.gui.gui_objects.settings import (
     CORNER_TEXT_SIZE_MIN, CORNER_TEXT_SIZE_MAX,
 
     COORD_SCALE_MIN, COORD_SCALE_MAX, COORD_LINEWIDTH,
+    SHOW_SCALE_BAR, SCALE_BAR_UNITS,
     ABOVE_RANGE_COLOR, BELOW_RANGE_COLOR,
     LEGEND_TEXT_COLOR, LEGEND_TEXT_COLOR_AUTO, LEGEND_TEXT_SHADOW,
     LEGEND_LENGTH, LEGEND_LENGTH_MIN, LEGEND_LENGTH_MAX,
@@ -255,6 +256,8 @@ class PreferencesWindow(PyDialog):
         self._coord_linewidth = data.get('coord_linewidth', COORD_LINEWIDTH)
         self._use_gradient_background = data['use_gradient_background']  # bool
         self._show_corner_coord = data['show_corner_coord']
+        self._show_scale_bar = data.get('show_scale_bar', SHOW_SCALE_BAR)
+        self._scale_bar_units = data.get('scale_bar_units', SCALE_BAR_UNITS)
         self._annotation_size = data['annotation_size']  # int
 
         #self.out_data = data
@@ -527,6 +530,18 @@ class PreferencesWindow(PyDialog):
         self.corner_coord_label = QLabel('Show Corner Triad:')
         self.corner_coord_checkbox = QCheckBox()
         self.corner_coord_checkbox.setChecked(self._show_corner_coord)
+
+        # Physical scale bar
+        self.show_scale_bar_label = QLabel('Show Scale Bar:')
+        self.show_scale_bar_checkbox = QCheckBox()
+        self.show_scale_bar_checkbox.setChecked(self._show_scale_bar)
+        self.show_scale_bar_checkbox.setToolTip(
+            'Shows an auto-scaling physical ruler in model units at the bottom of the view')
+        self.scale_bar_units_label = QLabel('Scale Bar Units:')
+        self.scale_bar_units_edit = QLineEdit(self._scale_bar_units)
+        self.scale_bar_units_edit.setPlaceholderText('e.g. in, mm, m')
+        self.scale_bar_units_edit.setToolTip(
+            'Optional unit suffix appended to the scale bar label (e.g., in, mm, m)')
 
         self.coord_linewidth_label = QLabel('Line Width:')
         self.coord_linewidth_edit = create_line_width_edit(self, self._coord_linewidth)
@@ -971,6 +986,10 @@ class PreferencesWindow(PyDialog):
             (self.coord_linewidth_label, self.coord_linewidth_edit,
              self.coord_linewidth_button),
         ])
+        scale_bar = _make_group_box('Scale Bar', [
+            (self.show_scale_bar_label, self.show_scale_bar_checkbox),
+            (self.scale_bar_units_label, self.scale_bar_units_edit),
+        ])
         edges = _make_group_box('Edges', [
             (self.edges_visible_label, self.edges_visible_checkbox),
             (self.edges_black_label, self.edges_black_checkbox),
@@ -985,7 +1004,7 @@ class PreferencesWindow(PyDialog):
 
         self._general_group_columns = [
             [window, background, highlight, text, edges, animation],
-            [camera, legend, coords],
+            [camera, legend, coords, scale_bar],
         ]
         left, right = [_stack_group_boxes(groups)
                        for groups in self._general_group_columns]
@@ -1388,6 +1407,8 @@ class PreferencesWindow(PyDialog):
         self.coord_scale_edit.editingFinished.connect(self.on_coord_scale)
         self.coord_scale_button.clicked.connect(self.on_default_coord_scale)
         self.corner_coord_checkbox.clicked.connect(self.on_corner_coord)
+        self.show_scale_bar_checkbox.clicked.connect(self.on_scale_bar)
+        self.scale_bar_units_edit.textChanged.connect(self.on_scale_bar)
 
         self.coord_text_scale_edit.valueChanged.connect(self.on_coord_text_scale)
         self.coord_text_scale_edit.editingFinished.connect(self.on_coord_text_scale)
@@ -1511,6 +1532,12 @@ class PreferencesWindow(PyDialog):
         self.gradient_scale_checkbox.setChecked(True)
         self.on_gradient_scale()
         self.corner_coord_checkbox.setChecked(True)
+        self.show_scale_bar_checkbox.blockSignals(True)
+        self.show_scale_bar_checkbox.setChecked(SHOW_SCALE_BAR)
+        self.show_scale_bar_checkbox.blockSignals(False)
+        self.scale_bar_units_edit.blockSignals(True)
+        self.scale_bar_units_edit.setText(SCALE_BAR_UNITS)
+        self.scale_bar_units_edit.blockSignals(False)
 
         self.background_color1_int = tuple([round(val * 255) for val in BACKGROUND_COLOR])
         self.background_color2_int = tuple([round(val * 255) for val in BACKGROUND_COLOR2])
@@ -1558,6 +1585,7 @@ class PreferencesWindow(PyDialog):
             self.on_horizontal_legend()
             self.on_out_of_range_colors()
             self.on_legend_style()
+            self.on_scale_bar()
             settings.set_coord_linewidth(settings.coord_linewidth, render=False)
 
             settings.set_highlight_color(self.highlight_color_float, render=False)
@@ -1900,6 +1928,15 @@ class PreferencesWindow(PyDialog):
         self._coord_linewidth = value
         if self.win_parent is not None:
             self.settings.set_coord_linewidth(value)
+
+    def on_scale_bar(self, *unused_args) -> None:
+        """shows/hides the physical scale bar and updates its unit label"""
+        self._show_scale_bar = self.show_scale_bar_checkbox.isChecked()
+        self._scale_bar_units = self.scale_bar_units_edit.text().strip()
+        if self.win_parent is not None:
+            self.settings.set_scale_bar(
+                show=self._show_scale_bar,
+                units=self._scale_bar_units)
 
     def on_horizontal_legend(self) -> None:
         """puts the legend along the top (checked) or the right side"""

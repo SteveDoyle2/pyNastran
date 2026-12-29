@@ -6,6 +6,7 @@ defines:
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 import os
+import re
 from typing import Optional, TYPE_CHECKING
 import numpy as np
 
@@ -29,6 +30,8 @@ from pyNastran.gui.menus.groups_modify.groups import (
     Group, _get_collapsed_text, get_random_group_colors, GROUP_REPRESENTATIONS)
 #from .groups_modify.color_display import ColorDisplay
 from pyNastran.gui.utils.vtk.gui_utils import add_actors_to_gui, remove_actors_from_gui
+from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
+from pyNastran.gui.utils.group_utils import resolve_group_spec
 from pyNastran.gui.menus.highlight.highlight import create_highlighted_actors
 from pyNastran.gui.menus.groups_modify.utils import get_groups_sorted_by_name
 if TYPE_CHECKING:  # pragma: no cover
@@ -42,6 +45,26 @@ USE_LINEEDIT = True
 MAX_EDIT_SIZE = 100_000
 # groups that can't be edited (or given display properties)
 LOCKED_GROUP_NAMES = ('main', 'anti-main')
+
+SELECT_BY_CRITERIA = (
+    'Element IDs',
+    'Property IDs',
+    'Material IDs',
+    'Element Types',
+    'BDF Set',
+    'Spatial Clip',
+    'Spatial BBox',
+)
+
+_SELECT_BY_PLACEHOLDERS = {
+    'Element IDs': 'e.g. 1:10 20',
+    'Property IDs': 'e.g. 1 2 10:20',
+    'Material IDs': 'e.g. 1 2',
+    'Element Types': 'e.g. CQUAD4 CTRIA3',
+    'BDF Set': 'e.g. 100 200 (SET1/SET3 IDs)',
+    'Spatial Clip': 'e.g. y>0; z<10',
+    'Spatial BBox': 'e.g. 0,10, None,None, -5,5',
+}
 
 
 class GroupsModify(PyDialog):
@@ -156,6 +179,24 @@ class GroupsModify(PyDialog):
         self.nodes_edit.setToolTip("The active nodes in the group.\n"
                                    'These are automatically set and are for informational purposes.')
 
+        # add / remove criterion selector
+        self.select_by_label = QLabel('Select By:')
+        self.select_by_combo = QComboBox()
+        self.select_by_combo.addItems(SELECT_BY_CRITERIA)
+        self.select_by_combo.setToolTip(
+            'Criterion used by Add Elements, Remove Elements, and their Show buttons')
+
+        # boolean operations on selected groups
+        self.boolean_label = QLabel('Boolean:')
+        self.union_button = QPushButton('Union')
+        self.intersect_button = QPushButton('Intersect')
+        self.subtract_button = QPushButton('Subtract')
+        self.invert_button = QPushButton('Invert')
+        self.union_button.setToolTip('Creates a new group with the union of the selected groups')
+        self.intersect_button.setToolTip('Creates a new group with the intersection of the selected groups')
+        self.subtract_button.setToolTip('Subtracts later selected groups from the first selected group')
+        self.invert_button.setToolTip('Creates a new group with the complement of the selected group (main - group)')
+
         # add
         self.add_label = QLabel('Add Elements:')
         if USE_LINEEDIT:
@@ -250,6 +291,9 @@ class GroupsModify(PyDialog):
         self.nodes_edit.setStyleSheet(QLINEEDIT_DISABLED)
         #self.nodes_highlight_button.setEnabled(False)
 
+        self.select_by_label.setEnabled(False)
+        self.select_by_combo.setEnabled(False)
+
         self.add_label.setEnabled(False)
         self.add_button.setEnabled(False)
         self.add_edit.setEnabled(False)
@@ -289,6 +333,10 @@ class GroupsModify(PyDialog):
         grid.addWidget(self.nodes_edit, irow, 1)
         #grid.addWidget(self.nodes_button, irow, 2)
         #grid.addWidget(self.nodes_highlight_button, irow, 3)
+        irow += 1
+
+        grid.addWidget(self.select_by_label, irow, 0)
+        grid.addWidget(self.select_by_combo, irow, 1)
         irow += 1
 
         grid.addWidget(self.add_label, irow, 0)
@@ -339,9 +387,18 @@ class GroupsModify(PyDialog):
         main_create_delete.addWidget(self.create_group_button)
         main_create_delete.addWidget(self.delete_group_button)
 
+        boolean_box = QHBoxLayout()
+        boolean_box.addWidget(self.boolean_label)
+        boolean_box.addWidget(self.union_button)
+        boolean_box.addWidget(self.intersect_button)
+        boolean_box.addWidget(self.subtract_button)
+        boolean_box.addWidget(self.invert_button)
+        boolean_box.addStretch()
+
         vbox = QVBoxLayout()
         # the group list takes the extra height
         vbox.addWidget(self.table, stretch=1)
+        vbox.addLayout(boolean_box)
         vbox.addLayout(hbox)
         vbox.addLayout(grid)
         vbox.addLayout(main_create_delete)
@@ -379,6 +436,12 @@ class GroupsModify(PyDialog):
         self.name_button.clicked.connect(self.on_default_name)
         self.elements_button.clicked.connect(self.on_default_elements)
         self.elements_highlight_button.clicked.connect(self.on_highlight_elements)
+
+        self.select_by_combo.currentTextChanged.connect(self.on_select_by_changed)
+        self.union_button.clicked.connect(self.on_union_groups)
+        self.intersect_button.clicked.connect(self.on_intersect_groups)
+        self.subtract_button.clicked.connect(self.on_subtract_groups)
+        self.invert_button.clicked.connect(self.on_invert_group)
 
         self.add_button.clicked.connect(self.on_add)
         self.add_highlight_button.clicked.connect(self.on_highlight_add)
@@ -568,31 +631,85 @@ class GroupsModify(PyDialog):
         """highlights the active elements"""
         self.on_highlight(eids=self.eids)
 
+    def on_select_by_changed(self, criterion: str) -> None:
+        """Updates placeholder text for Add/Remove boxes when Select By changes."""
+        placeholder = _SELECT_BY_PLACEHOLDERS.get(criterion, '')
+        if hasattr(self.add_edit, 'setPlaceholderText'):
+            self.add_edit.setPlaceholderText(placeholder)
+            self.remove_edit.setPlaceholderText(placeholder)
+
+    def _parse_bbox_text(self, text: str) -> list[Optional[float]]:
+        """Parses 6 comma/space-separated bbox tokens (None/* for open bounds)."""
+        tokens = [t for t in re.split(r'[,\s;]+', text.strip()) if t]
+        if len(tokens) != 6:
+            raise ValueError('Spatial BBox needs 6 values: xmin, xmax, ymin, ymax, zmin, zmax')
+        bbox: list[Optional[float]] = []
+        for tok in tokens:
+            if tok.lower() in ('none', '*', 'null'):
+                bbox.append(None)
+            else:
+                bbox.append(float(tok))
+        return bbox
+
+    def _resolve_criterion_eids(self, edit) -> tuple[np.ndarray, bool]:
+        """Resolves element IDs from ``edit`` according to ``self.select_by_combo``."""
+        criterion = self.select_by_combo.currentText()
+        if criterion == 'Element IDs':
+            return check_patran_syntax(edit, pound=self.elements_pound)
+
+        text = str(edit.text()).strip()
+        if not text or self.win_parent is None:
+            edit.setStyleSheet(QLINEEDIT_ERROR)
+            return np.zeros(0, dtype='int64'), False
+
+        gui = self.win_parent
+        try:
+            if criterion == 'Property IDs':
+                spec = {'property_ids': text}
+            elif criterion == 'Material IDs':
+                spec = {'material_ids': text}
+            elif criterion == 'Element Types':
+                spec = {'element_types': text}
+            elif criterion == 'BDF Set':
+                spec = {'set_ids': text}
+            elif criterion == 'Spatial Clip':
+                clips = [c.strip() for c in text.split(';') if c.strip()]
+                spec = {'clip': clips}
+            elif criterion == 'Spatial BBox':
+                spec = {'bbox': self._parse_bbox_text(text)}
+            else:
+                raise ValueError(f'Unknown criterion={criterion!r}')
+            eids = resolve_group_spec(gui, spec)
+        except Exception:
+            edit.setStyleSheet(QLINEEDIT_ERROR)
+            return np.zeros(0, dtype='int64'), False
+
+        edit.setStyleSheet(QLINEEDIT_GOOD)
+        return eids, True
+
     def on_highlight_add(self) -> None:
         """highlights the elements to add"""
-        eids, is_valid = check_patran_syntax(self.add_edit, pound=self.elements_pound)
+        eids, is_valid = self._resolve_criterion_eids(self.add_edit)
         if not is_valid:
-            #self.add_edit.setStyleSheet(QLINEEDIT_ERROR)
             return
         self.on_highlight(eids=eids)
 
     def on_highlight_remove(self) -> None:
         """highlights the elements to remove"""
-        eids, is_valid = check_patran_syntax(self.remove_edit)
+        eids, is_valid = self._resolve_criterion_eids(self.remove_edit)
         if not is_valid:
-            #self.remove_edit.setStyleSheet(QLINEEDIT_ERROR)
             return
         self.on_highlight(eids=eids)
 
     def on_add(self) -> None:
         self.remove_highlight_actor()
-        eids, is_valid = check_patran_syntax(self.add_edit, pound=self.elements_pound)
+        eids, is_valid = self._resolve_criterion_eids(self.add_edit)
         #adict, is_valid = check_patran_syntax_dict(self.add_edit)
         if not is_valid:
             #self.add_edit.setStyleSheet(QLINEEDIT_ERROR)
             return
 
-        self.eids = np.unique(np.hstack([self.eids, eids]))
+        self.eids = np.unique(np.hstack([self.eids, eids])).astype('int64')
         self._update_nids_from_eids()
 
         #self.nids = np.unique(np.hstack([self.nids, nids]))
@@ -607,18 +724,43 @@ class GroupsModify(PyDialog):
         if self.out_data[self.active_key].is_visible:
             self._update_gui_display()
 
-    def _update_nids_from_eids(self) -> None:
+    def _get_nids_for_eids(self, eids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Filters ``eids`` to valid model elements and returns ``(valid_eids, nids)``."""
+        eids = np.unique(np.asarray(eids, dtype='int64'))
         gui = self.win_parent
-        if gui is not None:
-            model: BDF = gui.models['main']
+        if gui is None:
+            return eids, np.zeros(0, dtype='int64')
+
+        models = getattr(gui, 'models', None)
+        if isinstance(models, dict) and 'main' in models and hasattr(models['main'], 'elements'):
+            model: BDF = models['main']
             # typed (or stale) ids may not be in the model; drop them
             # instead of crashing in get_node_ids_with_elements
-            is_valid = np.array([eid in model.elements for eid in self.eids], dtype='bool')
+            is_valid = np.array([eid in model.elements for eid in eids], dtype='bool')
             if not is_valid.all():
-                bad_eids = self.eids[~is_valid]
+                bad_eids = eids[~is_valid]
                 gui.log_warning(f'skipping element ids not in the model: {bad_eids.tolist()}')
-                self.eids = self.eids[is_valid]
-            self.nids = model.get_node_ids_with_elements(self.eids, return_array=True)
+                eids = eids[is_valid]
+            nids = model.get_node_ids_with_elements(eids, return_array=True)
+            return eids, np.asarray(nids, dtype='int64')
+
+        # Fall back to VTK cell connectivity (e.g., nastranv, non-BDF, headless)
+        all_eids = np.asarray(gui.element_ids, dtype='int64')
+        is_valid = np.isin(eids, all_eids)
+        if not is_valid.all():
+            bad_eids = eids[~is_valid]
+            gui.log_warning(f'skipping element ids not in the model: {bad_eids.tolist()}')
+            eids = eids[is_valid]
+        icells = np.where(np.isin(all_eids, eids))[0]
+        if len(icells) == 0:
+            return eids, np.zeros(0, dtype='int64')
+        ipoints = get_cell_point_ids(gui.grid, icells)
+        all_nids = np.asarray(gui.node_ids, dtype='int64')
+        return eids, np.unique(all_nids[ipoints]).astype('int64')
+
+    def _update_nids_from_eids(self) -> None:
+        if self.win_parent is not None:
+            self.eids, self.nids = self._get_nids_for_eids(self.eids)
 
     def _apply_cids_eids_nids(self) -> None:
         #ctext = _get_collapsed_text(self.cids)
@@ -633,7 +775,7 @@ class GroupsModify(PyDialog):
 
     def on_remove(self) -> None:
         self.remove_highlight_actor()
-        eids, is_valid = check_patran_syntax(self.remove_edit)
+        eids, is_valid = self._resolve_criterion_eids(self.remove_edit)
         #adict, is_valid = check_patran_syntax_dict(self.remove_edit)
 
         if not is_valid:
@@ -642,7 +784,7 @@ class GroupsModify(PyDialog):
 
         #self.eids = _remove(adict, ['e', 'elem', 'element'], self.eids)
         #self.cids = _remove(adict, ['c', 'cid', 'coord'], self.cids)
-        self.eids = np.setdiff1d(self.eids, eids)
+        self.eids = np.setdiff1d(self.eids, eids).astype('int64')
         self._update_nids_from_eids()
         self._apply_cids_eids_nids()
 
@@ -651,6 +793,93 @@ class GroupsModify(PyDialog):
         self.on_update_main()
         if self.out_data[self.active_key].is_visible:
             self._update_gui_display()
+
+    def _unique_group_name(self, base_name: str) -> str:
+        """Returns a sanitized group name not already in ``self.keys``."""
+        clean = ' '.join(base_name.split()).strip()
+        if not clean:
+            clean = 'Group'
+        name = clean
+        suffix = 2
+        while name in self.keys:
+            name = f'{clean} ({suffix})'
+            suffix += 1
+        return name
+
+    def _add_computed_group(self, base_name: str, eids: np.ndarray) -> str:
+        """Creates a new group from ``eids`` in ``self.out_data`` and selects it."""
+        self.remove_highlight_actor()
+        name = self._unique_group_name(base_name)
+        valid_eids, nids = self._get_nids_for_eids(eids)
+        irow = self.nrows
+        group = Group(
+            name,
+            element_str='',
+            node_str='',
+            elements_pound=self.elements_pound,
+            nodes_pound=self.nodes_pound,
+            editable=True)
+        group.element_ids = valid_eids
+        group.node_ids = nids
+        self.out_data[irow] = group
+        self.nrows += 1
+        self.active_key = irow
+        self.keys = get_groups_sorted_by_name(self.out_data)
+        self.recreate_table()
+        self._load_display_widgets()
+        return name
+
+    def on_union_groups(self) -> Optional[str]:
+        """Creates a new group as the union of the selected groups."""
+        rows = self._selected_rows()
+        if len(rows) < 2:
+            return None
+        groups = [self.out_data[irow] for irow in rows]
+        eids = np.unique(np.concatenate([g.element_ids for g in groups])).astype('int64')
+        label = ' | '.join(g.name for g in groups)
+        base_name = f'Union: {label}' if len(label) <= 40 else 'Union'
+        return self._add_computed_group(base_name, eids)
+
+    def on_intersect_groups(self) -> Optional[str]:
+        """Creates a new group as the intersection of the selected groups."""
+        rows = self._selected_rows()
+        if len(rows) < 2:
+            return None
+        groups = [self.out_data[irow] for irow in rows]
+        eids = np.asarray(groups[0].element_ids, dtype='int64')
+        for g in groups[1:]:
+            eids = np.intersect1d(eids, g.element_ids).astype('int64')
+        label = ' & '.join(g.name for g in groups)
+        base_name = f'Intersect: {label}' if len(label) <= 40 else 'Intersect'
+        return self._add_computed_group(base_name, eids)
+
+    def on_subtract_groups(self) -> Optional[str]:
+        """Creates a new group by subtracting later selected groups from the first."""
+        rows = self._selected_rows()
+        if len(rows) < 2:
+            return None
+        groups = [self.out_data[irow] for irow in rows]
+        base = np.asarray(groups[0].element_ids, dtype='int64')
+        remove = np.unique(np.concatenate([g.element_ids for g in groups[1:]])).astype('int64')
+        eids = np.setdiff1d(base, remove).astype('int64')
+        label = ' - '.join(g.name for g in groups)
+        base_name = f'Subtract: {label}' if len(label) <= 40 else f'Subtract: {groups[0].name}'
+        return self._add_computed_group(base_name, eids)
+
+    def on_invert_group(self) -> Optional[str]:
+        """Creates a new group as the complement of the selected group (main - group)."""
+        rows = self._selected_rows()
+        if len(rows) != 1 or self.keys[rows[0]] == 'main':
+            return None
+        group = self.out_data[rows[0]]
+        if 'main' in self.keys:
+            main_eids = np.asarray(self.out_data[self.keys.index('main')].element_ids, dtype='int64')
+        elif self.win_parent is not None:
+            main_eids = np.asarray(self.win_parent.element_ids, dtype='int64')
+        else:
+            main_eids = np.zeros(0, dtype='int64')
+        eids = np.setdiff1d(main_eids, group.element_ids).astype('int64')
+        return self._add_computed_group(f'Invert: {group.name}', eids)
 
     def on_default_name(self) -> None:
         self.remove_highlight_actor()
@@ -776,6 +1005,14 @@ class GroupsModify(PyDialog):
                        self.point_size_label, self.point_size_spinner):
             widget.setEnabled(enabled)
         self.delete_group_button.setEnabled(enabled)
+
+        selected_rows = self._selected_rows()
+        multi = len(selected_rows) >= 2
+        self.union_button.setEnabled(multi)
+        self.intersect_button.setEnabled(multi)
+        self.subtract_button.setEnabled(multi)
+        self.invert_button.setEnabled(
+            len(selected_rows) == 1 and self.keys[selected_rows[0]] != 'main')
 
     def set_display(self, **kwargs) -> list[str]:
         """
@@ -932,6 +1169,9 @@ class GroupsModify(PyDialog):
         self.name_button.setEnabled(enabled)
         #self.elements_label.setEnabled(enabled)
         self.elements_button.setEnabled(enabled)
+
+        self.select_by_label.setEnabled(enabled)
+        self.select_by_combo.setEnabled(enabled)
 
         self.add_label.setEnabled(enabled)
         self.add_button.setEnabled(enabled)

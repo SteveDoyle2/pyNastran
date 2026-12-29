@@ -12,7 +12,8 @@ from qtpy.QtGui import QFont
 from qtpy import QtGui
 from qtpy.QtWidgets import (
     QApplication, QLabel, QPushButton, QLineEdit, QComboBox, QWidget, QRadioButton,
-    QButtonGroup, QGridLayout, QHBoxLayout, QVBoxLayout, QCheckBox, QColorDialog)
+    QButtonGroup, QGridLayout, QHBoxLayout, QVBoxLayout, QCheckBox, QColorDialog,
+    QDoubleSpinBox)
 
 from pyNastran.utils.numpy_utils import float_types
 from pyNastran.utils.locale import func_str, func_str_or_none
@@ -130,6 +131,13 @@ class LegendPropertiesWindow(PyDialog):
         self._above_range_color = tuple(data['above_range_color'])
         self._use_below_range_color = data['use_below_range_color']
         self._below_range_color = tuple(data['below_range_color'])
+
+        self._threshold_min = data.get('threshold_min', None)
+        self._use_threshold_min = data.get('use_threshold_min', self._threshold_min is not None)
+        self._threshold_max = data.get('threshold_max', None)
+        self._use_threshold_max = data.get('use_threshold_max', self._threshold_max is not None)
+        self._nan_color = tuple(data.get('nan_color', (1., 1., 1.)))
+        self._nan_opacity = float(data.get('nan_opacity', 1.0))
 
         self._default_is_low_to_high = data['is_low_to_high']
 
@@ -417,6 +425,10 @@ class LegendPropertiesWindow(PyDialog):
             self.colormap_label, self.colormap_edit, self.colormap_button,
             self.above_range_checkbox, self.above_range_color_edit,
             self.below_range_checkbox, self.below_range_color_edit,
+            self.threshold_min_checkbox, self.threshold_min_edit,
+            self.threshold_max_checkbox, self.threshold_max_edit,
+            self.nan_color_label, self.nan_color_edit,
+            self.nan_opacity_label, self.nan_opacity_edit,
         ]
         for obj in objs:
             obj.setVisible(enable)
@@ -531,6 +543,35 @@ class LegendPropertiesWindow(PyDialog):
         self.below_range_color_edit = QPushButtonColor(_color_int(self._below_range_color))
         self.below_range_color_edit.setEnabled(self._use_below_range_color)
 
+        # threshold (values outside [threshold_min, threshold_max] are masked to NaN)
+        self.threshold_min_checkbox = QCheckBox('Threshold Min:')
+        self.threshold_min_checkbox.setChecked(bool(self._use_threshold_min))
+        self.threshold_min_checkbox.setToolTip('Mask fringe values below this threshold to NaN')
+        tmin_initial = self._threshold_min if self._threshold_min is not None else self._min
+        self.threshold_min_edit = QFloatEdit(func_str_or_none(tmin_initial))
+        self.threshold_min_edit.setEnabled(bool(self._use_threshold_min))
+
+        self.threshold_max_checkbox = QCheckBox('Threshold Max:')
+        self.threshold_max_checkbox.setChecked(bool(self._use_threshold_max))
+        self.threshold_max_checkbox.setToolTip('Mask fringe values above this threshold to NaN')
+        tmax_initial = self._threshold_max if self._threshold_max is not None else self._max
+        self.threshold_max_edit = QFloatEdit(func_str_or_none(tmax_initial))
+        self.threshold_max_edit.setEnabled(bool(self._use_threshold_max))
+
+        self.nan_color_label = QLabel('NaN Color:')
+        self.nan_color_edit = QPushButtonColor(_color_int(self._nan_color))
+        self.nan_color_edit.setToolTip('Color of NaN (including thresholded) cells/nodes')
+
+        self.nan_opacity_label = QLabel('NaN Opacity:')
+        self.nan_opacity_edit = QDoubleSpinBox()
+        self.nan_opacity_edit.setRange(0.0, 1.0)
+        self.nan_opacity_edit.setSingleStep(0.05)
+        self.nan_opacity_edit.setDecimals(2)
+        self.nan_opacity_edit.setValue(self._nan_opacity)
+        self.nan_opacity_edit.setToolTip(
+            'Opacity of NaN (including thresholded) cells/nodes\n'
+            '0.0: hidden; 0.15: ghosted context; 1.0: solid')
+
         # --------------------------------------------------------------
         # the header
         self.grid2_title = QLabel('Color Scale:')
@@ -587,6 +628,10 @@ class LegendPropertiesWindow(PyDialog):
                 self.colormap_label, self.colormap_edit, self.colormap_button,
                 self.above_range_checkbox, self.above_range_color_edit,
                 self.below_range_checkbox, self.below_range_color_edit,
+                self.threshold_min_checkbox, self.threshold_min_edit,
+                self.threshold_max_checkbox, self.threshold_max_edit,
+                self.nan_color_label, self.nan_color_edit,
+                self.nan_opacity_label, self.nan_opacity_edit,
             ]
             for obj in objs:
                 obj.hide()
@@ -682,6 +727,22 @@ class LegendPropertiesWindow(PyDialog):
         grid.addWidget(self.below_range_color_edit, irow, 1)
         irow += 1
 
+        grid.addWidget(self.threshold_min_checkbox, irow, 0)
+        grid.addWidget(self.threshold_min_edit, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.threshold_max_checkbox, irow, 0)
+        grid.addWidget(self.threshold_max_edit, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.nan_color_label, irow, 0)
+        grid.addWidget(self.nan_color_edit, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.nan_opacity_label, irow, 0)
+        grid.addWidget(self.nan_opacity_edit, irow, 1)
+        irow += 1
+
         ok_cancel_box = QHBoxLayout()
         ok_cancel_box.addWidget(self.apply_button)
         ok_cancel_box.addWidget(self.ok_button)
@@ -730,6 +791,9 @@ class LegendPropertiesWindow(PyDialog):
         self.below_range_checkbox.clicked.connect(self.on_below_range_checkbox)
         self.above_range_color_edit.clicked.connect(self.on_above_range_color)
         self.below_range_color_edit.clicked.connect(self.on_below_range_color)
+        self.threshold_min_checkbox.clicked.connect(self.on_threshold_min_checkbox)
+        self.threshold_max_checkbox.clicked.connect(self.on_threshold_max_checkbox)
+        self.nan_color_edit.clicked.connect(self.on_nan_color)
 
         self.animate_button.clicked.connect(self.on_animate)
 
@@ -780,6 +844,9 @@ class LegendPropertiesWindow(PyDialog):
         self.nlabels_edit.setFont(font)
         self.labelsize_edit.setFont(font)
         self.ncolors_edit.setFont(font)
+        self.threshold_min_edit.setFont(font)
+        self.threshold_max_edit.setFont(font)
+        self.nan_opacity_edit.setFont(font)
 
     def on_animate(self) -> None:
         """opens the animation window"""
@@ -889,6 +956,21 @@ class LegendPropertiesWindow(PyDialog):
             self._below_range_color = color
             self.below_range_color_edit.set_color(color)
 
+    def on_threshold_min_checkbox(self) -> None:
+        """enables the threshold min line edit"""
+        self.threshold_min_edit.setEnabled(self.threshold_min_checkbox.isChecked())
+
+    def on_threshold_max_checkbox(self) -> None:
+        """enables the threshold max line edit"""
+        self.threshold_max_edit.setEnabled(self.threshold_max_checkbox.isChecked())
+
+    def on_nan_color(self) -> None:
+        """picks the color for NaN (and thresholded) values"""
+        color = self._pick_color(self._nan_color, 'Choose a NaN color')
+        if color is not None:
+            self._nan_color = color
+            self.nan_color_edit.set_color(color)
+
     def _pick_color(self, color: tuple[float, float, float],
                     title: str) -> Optional[tuple[float, float, float]]:
         """pops a color dialog; None if canceled"""
@@ -948,6 +1030,8 @@ class LegendPropertiesWindow(PyDialog):
 
         flag_fringe = True
         min_value = max_value = format_value = nlabels = ncolors = labelsize = colormap = None
+        use_threshold_min = use_threshold_max = False
+        threshold_min = threshold_max = None
         if self._icase_fringe is not None:
             min_value, flag1 = check_float(self.min_edit)
             max_value, flag2 = check_float(self.max_edit)
@@ -962,7 +1046,27 @@ class LegendPropertiesWindow(PyDialog):
             colormap = _colormap_from_index(self.colormap_edit.currentIndex())
             if flag_fmt and 'i' in format_value:
                 format_value = '%i'
-            flag_fringe = all([flag1, flag2, flag3, flag4, flag5, flag6, flag_fmt])
+            use_threshold_min = self.threshold_min_checkbox.isChecked()
+            use_threshold_max = self.threshold_max_checkbox.isChecked()
+            flag_tmin = True
+            flag_tmax = True
+            if use_threshold_min:
+                threshold_min, flag_tmin = check_float(self.threshold_min_edit)
+            else:
+                self.threshold_min_edit.setStyleSheet(QLINEEDIT_GOOD)
+            if use_threshold_max:
+                threshold_max, flag_tmax = check_float(self.threshold_max_edit)
+            else:
+                self.threshold_max_edit.setStyleSheet(QLINEEDIT_GOOD)
+            if (flag_tmin and flag_tmax and
+                    threshold_min is not None and threshold_max is not None and
+                    threshold_min > threshold_max):
+                self.threshold_min_edit.setStyleSheet(QLINEEDIT_ERROR)
+                self.threshold_max_edit.setStyleSheet(QLINEEDIT_ERROR)
+                flag_tmin = False
+                flag_tmax = False
+            flag_fringe = all([flag1, flag2, flag3, flag4, flag5, flag6,
+                               flag_fmt, flag_tmin, flag_tmax])
 
         flag_disp = True
         scale = phase = None
@@ -996,6 +1100,13 @@ class LegendPropertiesWindow(PyDialog):
             self.out_data['above_range_color'] = self._above_range_color
             self.out_data['use_below_range_color'] = self.below_range_checkbox.isChecked()
             self.out_data['below_range_color'] = self._below_range_color
+
+            self.out_data['use_threshold_min'] = use_threshold_min
+            self.out_data['threshold_min'] = threshold_min
+            self.out_data['use_threshold_max'] = use_threshold_max
+            self.out_data['threshold_max'] = threshold_max
+            self.out_data['nan_color'] = self._nan_color
+            self.out_data['nan_opacity'] = float(self.nan_opacity_edit.value())
 
             self.out_data['is_low_to_high'] = self.low_to_high_radio.isChecked()
             self.out_data['is_discrete'] = self.discrete_checkbox.isChecked()

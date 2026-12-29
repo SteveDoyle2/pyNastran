@@ -12,10 +12,10 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.femutils.coord_transforms import (
-    #xyz_to_rtz_array,
-    #xyz_to_rtp_array, # xyz to xxx transforms
+    xyz_to_rtz_array,
+    xyz_to_rtp_array,  # xyz to xxx transforms
     rtz_to_xyz_array as cylindrical_to_rectangular,
-    rtp_to_xyz_array as spherical_to_rectangular, # xxx to xyz transforms
+    rtp_to_xyz_array as spherical_to_rectangular,  # xxx to xyz transforms
     #rtz_to_rtp_array, rtp_to_rtz_array, # rtp/rtz and rtz/rtp transforms
     cylindrical_rotation_matrix, spherical_rotation_matrix,
 )
@@ -1501,36 +1501,56 @@ class COORD(VectorizedBaseCard):
         xyz_cid0 = xyz_cidr @ beta + origin
         return xyz_cid0
 
-    def transform_global_xyz_to_local_coord_id(self, xyz_cid0: np.ndarray, local_coord_id: int) -> np.ndarray:
-        xyz_cid0 = np.atleast_2d(xyz_cid0)
+    def transform_global_xyz_to_local_and_rect_coord_id(
+            self, xyz_cid0: np.ndarray, local_coord_id: int,
+    ) -> tuple[np.ndarray, np.ndarray, str, str]:
+        """
+        Transforms basic (cid=0) xyz coordinates to ``local_coord_id``.
 
+        Returns
+        -------
+        xyz_cid : (n, 3) float ndarray
+            Native components in ``local_coord_id``:
+            - R: (x, y, z)
+            - C: (R, theta_deg, z)
+            - S: (rho, theta_deg, phi_deg)
+        xyz_rect : (n, 3) float ndarray
+            Rectangular (x, y, z) relative to the coord origin along its axes.
+        card_type : str
+            e.g. 'CORD2R', 'CORD2C', 'CORD1S'
+        coord_type : str
+            'R', 'C', or 'S'
+        """
+        xyz_cid0 = np.atleast_2d(np.asarray(xyz_cid0, dtype='float64'))
+        if local_coord_id not in self.xyz_to_global_transform:
+            raise KeyError(f'coord={local_coord_id} not found; coords={self.coord_id.tolist()}')
         Ti = self.xyz_to_global_transform[local_coord_id]
         assert Ti.shape == (3, 3), Ti.shape
         T = Ti.T
 
-        icid = self.index(local_coord_id)
+        icid = int(np.asarray(self.index(local_coord_id)).squeeze())
         assert self.coord_id[icid] == local_coord_id
         origin = self.origin[icid, :]
 
-        xyz_local = xyz_cid0 - origin # [np.newaxis, :]
+        xyz_local = xyz_cid0 - origin
         assert xyz_local.shape == xyz_cid0.shape
-        xyz_cid = xyz_local @ T
+        xyz_rect = xyz_local @ T
 
-        coord_type = self.coord_type[icid]
+        coord_type = str(self.coord_type[icid])
+        card_type = f'CORD{int(self.icoord[icid])}{coord_type}'
         if coord_type == 'R':
-            pass
-            #xyz_cidr = xyz[icp, :]
-        #elif coord_type == 'C':
-            #xyz_cidr = cylindrical_to_rectangular(xyz[icp, :])
-        #elif coord_type == 'S':
-            #xyz_cidr = spherical_to_rectangular(xyz[icp, :])
+            xyz_cid = xyz_rect
+        elif coord_type == 'C':
+            xyz_cid = xyz_to_rtz_array(xyz_rect)
+        elif coord_type == 'S':
+            xyz_cid = xyz_to_rtp_array(xyz_rect)
         else:
             raise NotImplementedError(coord_type)
-        #xyz_cid0i = xyz_cidr @ beta + origin
-        #xyz_cid0i - origin = xyz_cidr @ beta
+        return xyz_cid, xyz_rect, card_type, coord_type
 
-
-        assert coord_type == 'R', coord_type
+    def transform_global_xyz_to_local_coord_id(self, xyz_cid0: np.ndarray, local_coord_id: int) -> np.ndarray:
+        xyz_cid, _xyz_rect, _card_type, _coord_type = (
+            self.transform_global_xyz_to_local_and_rect_coord_id(xyz_cid0, local_coord_id))
         return xyz_cid
 
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:

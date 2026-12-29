@@ -80,7 +80,7 @@ def bdf_mirror(bdf_filename: PathLike | BDF,
     mirror_model = model
     nid_offset, plane = _mirror_nodes(model, mirror_model, plane=plane)
     eid_offset = _mirror_elements(model, mirror_model, nid_offset, plane=plane)
-    _mirror_loads(model, mirror_model, nid_offset, eid_offset)
+    _mirror_loads(model, mirror_model, nid_offset, eid_offset, plane=plane)
     _mirror_aero(model, mirror_model, nid_offset, plane=plane)
     return model, nid_offset, eid_offset
 
@@ -292,6 +292,14 @@ def _plane_to_iy(plane: str) -> tuple[int, str]:
     return iy, plane_sorted
 
 
+def _plane_to_R(plane: str) -> np.ndarray:
+    """gets the 3x3 reflection matrix for the mirror plane"""
+    iy, _ = _plane_to_iy(plane)
+    R = np.eye(3, dtype='float64')
+    R[iy, iy] = -1.0
+    return R
+
+
 def _get_eid_offset(model: BDF, use_eid_offset: bool) -> int:
     eid_offset = 0
     eid_max_elements = 0
@@ -372,7 +380,7 @@ def _mirror_elements(model: BDF,
                           plane=plane)
 
     if model.masses:
-        __mirror_masses(model, mirror_model, nid_offset, eid_offset)
+        __mirror_masses(model, mirror_model, nid_offset, eid_offset, plane=plane)
 
     if model.rigid_elements:
         __mirror_rigid_elements(model, mirror_model, nid_offset, eid_offset)
@@ -432,6 +440,7 @@ def __mirror_elements(model: BDF, mirror_model: BDF,
             print(nodes)
             raise
 
+    R = _plane_to_R(plane)
     update_mcids = False
     element_cids = set([])
     etypes_skipped = set([])
@@ -565,14 +574,41 @@ def __mirror_elements(model: BDF, mirror_model: BDF,
                 element_cids.add(element.cid)
                 element2.cid += cid_offset
         elif etype == 'CBUSH':
-            nodes2 = [node_id + nid_offset for node_id in nodes1]
-            g0 = element2.g0 + nid_offset if element2.g0 is not None else None
+            nodes2 = [node_id + nid_offset if (node_id is not None and node_id > 0) else node_id
+                      for node_id in nodes1]
+            g0 = (element2.g0 + nid_offset
+                  if (element2.g0 is not None and element2.g0 > 0)
+                  else element2.g0)
             element2.g0 = g0
             element2.nodes = nodes2
-            #  TODO: ocid
-            if isinstance(element.cid, int) and update_mcids:
-                element_cids.add(element.cid)
-                element2.cid += cid_offset
+
+            if element2.x is not None and any(xi is not None for xi in element2.x):
+                x_vec = np.array(
+                    [0.0 if xi is None else float(xi) for xi in element2.x],
+                    dtype='float64')
+                element2.x = (R @ x_vec).tolist()
+
+            ocid = element.OCid()
+            if ocid == 0:
+                if element2.si is not None and any(v is not None for v in element2.si):
+                    si_vec = np.array(
+                        [0.0 if v is None else float(v) for v in element2.si],
+                        dtype='float64')
+                    element2.si = (R @ si_vec).tolist()
+            elif ocid is not None and ocid > 0:
+                if element2.si is not None and any(v is not None for v in element2.si):
+                    coord = element.ocid_ref if element.ocid_ref is not None else model.Coord(ocid)
+                    si_local = np.array(
+                        [0.0 if v is None else float(v) for v in element2.si],
+                        dtype='float64')
+                    si_basic = coord.beta().T @ si_local
+                    element2.si = (R @ si_basic).tolist()
+                element2.ocid = 0
+
+            cid = element.Cid()
+            if cid is not None and cid > 0:
+                element_cids.add(cid)
+                element2.cid = cid + cid_offset
         elif etype == 'CBUSH1D':
             ga = element2.nodes[0] + nid_offset if element2.nodes[0] is not None else None
             gb = element2.nodes[1] + nid_offset if element2.nodes[1] is not None else None
@@ -633,26 +669,69 @@ def __mirror_elements(model: BDF, mirror_model: BDF,
 
 
 def __mirror_masses(model: BDF, mirror_model: BDF,
-                    nid_offset: int, eid_offset: int) -> None:
+                    nid_offset: int, eid_offset: int,
+                    plane: str='xz') -> None:
     """mirrors model.masses"""
+    R = _plane_to_R(plane)
+    S = np.zeros((6, 6), dtype='float64')
+    S[:3, :3] = R
+    S[3:, 3:] = -R
+
     for eid, element in sorted(model.masses.items()):
         eid_mirror = eid + eid_offset
 
         if element.type == 'CONM2':
-            old_nid = element.nid
+            old_nid = element.Nid()
             new_nid = old_nid + nid_offset
             mass = element.mass
-            cid = element.cid
-            X = element.X
-            I = element.I
+            cid = element.Cid()
+            X = np.asarray(element.X, dtype='float64').copy()
+            I = np.asarray(element.I, dtype='float64')
+            # Physical 3x3 inertia tensor (negative off-diagonals per Nastran QRG)
+            I_mat = np.array([
+                [I[0], -I[1], -I[3]],
+                [-I[1], I[2], -I[4]],
+                [-I[3], -I[4], I[5]],
+            ], dtype='float64')
+
+            if cid > 0:
+                coord = element.cid_ref if element.cid_ref is not None else model.Coord(cid)
+                beta = coord.beta()
+                X = beta.T @ X
+                I_mat = beta.T @ I_mat @ beta
+                cid_new = 0
+            else:
+                cid_new = cid
+
+            X2 = R @ X
+            I_mat2 = R @ I_mat @ R.T
+            I2 = np.array([
+                I_mat2[0, 0],
+                -I_mat2[1, 0],
+                I_mat2[1, 1],
+                -I_mat2[2, 0],
+                -I_mat2[2, 1],
+                I_mat2[2, 2],
+            ], dtype='float64')
             mirror_model.add_conm2(eid_mirror, new_nid, mass,
-                                   cid=cid, X=X, I=I, comment='')
+                                   cid=cid_new, X=X2, I=I2, comment='')
         elif element.type == 'CONM1':
             new_nid = element.node_ids[0] + nid_offset
-            mass_matrix = element.mass_matrix
+            M = np.asarray(element.mass_matrix, dtype='float64')
             cid = element.Cid()
-            mirror_model.add_conm1(eid_mirror, new_nid, mass_matrix,
-                                   cid=cid, comment='')
+            if cid > 0:
+                coord = element.cid_ref if element.cid_ref is not None else model.Coord(cid)
+                beta = coord.beta()
+                T6 = np.zeros((6, 6), dtype='float64')
+                T6[:3, :3] = beta
+                T6[3:, 3:] = beta
+                M = T6.T @ M @ T6
+                cid_new = 0
+            else:
+                cid_new = cid
+            mass_matrix2 = S @ M @ S.T
+            mirror_model.add_conm1(eid_mirror, new_nid, mass_matrix2,
+                                   cid=cid_new, comment='')
         elif element.type == 'CMASS1':
             old_node_ids = [element.G1(), element.G2()]
             new_nids = [nid + nid_offset if nid is not None else None
@@ -777,9 +856,15 @@ def __mirror_rigid_elements(model: BDF, mirror_model: BDF,
 
 
 def _mirror_loads(model: BDF, mirror_model: BDF,
-                  nid_offset: int=0, eid_offset: int=0) -> None:
+                  nid_offset: int=0, eid_offset: int=0,
+                  plane: str='xz') -> None:
     """
-    Mirrors the loads.  A mirrored force acts in the same direction.
+    Mirrors the loads across the symmetry plane.
+
+    - ``FORCE`` direction vector is reflected as a true vector: ``v' = R @ v``.
+    - ``MOMENT`` direction vector is reflected as a pseudovector: ``m' = -R @ m``.
+    - ``PLOAD`` node winding is reversed so pressure direction stays consistent
+      with flipped shell normals.
 
     Considers:
      - PLOAD4
@@ -789,13 +874,14 @@ def _mirror_loads(model: BDF, mirror_model: BDF,
      - TEMP, QVOL, QHBDY, QBDY1, QBDY2, QBDY3
 
     """
+    R = _plane_to_R(plane)
     # unmirrorable loads
     skip_loads = {
         'FORCEAX', 'TEMPAX', 'PRESAX',
     }
     for sid_, loads in model.loads.items():
+        loads_new = []
         for load in loads:
-            loads_new = []
             load_type = load.type
             if load_type == 'PLOAD4':
                 g1 = None
@@ -806,16 +892,28 @@ def _mirror_loads(model: BDF, mirror_model: BDF,
                     g34 = load.g34 + nid_offset
 
                 eids = [eid + eid_offset for eid in load.eids]
+                nvector = load.nvector
+                if nvector is not None and load.cid in (None, 0):
+                    nvector = R @ np.asarray(nvector, dtype='float64')
                 load = PLOAD4(
                     load.sid, eids, load.pressures, g1, g34,
-                    cid=load.cid, nvector=load.nvector,
+                    cid=load.cid, nvector=nvector,
                     surf_or_line=load.surf_or_line,
                     line_load_dir=load.line_load_dir, comment='')
                 loads_new.append(load)
 
             elif load_type == 'FORCE':
-                load = FORCE(load.sid, load.node + nid_offset, load.mag, load.xyz,
-                             cid=load.cid, comment='')
+                cid = load.Cid()
+                xyz = np.asarray(load.xyz, dtype='float64')
+                if cid > 0:
+                    coord = load.cid_ref if load.cid_ref is not None else model.Coord(cid)
+                    xyz = coord.beta().T @ xyz
+                    cid_new = 0
+                else:
+                    cid_new = cid
+                xyz2 = R @ xyz
+                load = FORCE(load.sid, load.node_id + nid_offset, load.mag, xyz2,
+                             cid=cid_new, comment='')
                 loads_new.append(load)
             elif load_type == 'FORCE1':
                 load = FORCE1(load.sid, load.node + nid_offset, load.mag,
@@ -828,8 +926,17 @@ def _mirror_loads(model: BDF, mirror_model: BDF,
                 loads_new.append(load)
 
             elif load_type == 'MOMENT':
-                load = MOMENT(load.sid, load.node + nid_offset, load.mag, load.xyz,
-                              cid=load.cid, comment='')
+                cid = load.Cid()
+                xyz = np.asarray(load.xyz, dtype='float64')
+                if cid > 0:
+                    coord = load.cid_ref if load.cid_ref is not None else model.Coord(cid)
+                    xyz = coord.beta().T @ xyz
+                    cid_new = 0
+                else:
+                    cid_new = cid
+                xyz2 = -(R @ xyz)
+                load = MOMENT(load.sid, load.node_id + nid_offset, load.mag, xyz2,
+                              cid=cid_new, comment='')
                 loads_new.append(load)
             elif load_type == 'MOMENT1':
                 load = MOMENT1(load.sid, load.node + nid_offset, load.mag,
@@ -842,7 +949,8 @@ def _mirror_loads(model: BDF, mirror_model: BDF,
                 loads_new.append(load)
 
             elif load_type == 'PLOAD':
-                nodes = [nid + nid_offset for nid in load.nodes]
+                nodes = [nid + nid_offset for nid in load.node_ids]
+                nodes = [nodes[0]] + nodes[1:][::-1]
                 load = PLOAD(load.sid, load.pressure, nodes, comment='')
                 loads_new.append(load)
             elif load_type == 'PLOAD2':
@@ -1216,19 +1324,14 @@ def _asymmetrically_mirror_coords(model: BDF,
         log.debug(f'  cid={cid} -> {cid_new}')
 
         if coord.type in {'CORD2R', 'CORD2C', 'CORD2S'}:
+            if cid_new in mirror_model.coords:
+                continue
+            iy, _ = _plane_to_iy(plane)
             i, j, unused_k = coord.beta().copy()
             origin = coord.origin.copy()
-            if plane == 'xz':
-                origin[1] *= -1
-                i[1] *= -1
-                j[1] *= -1
-            elif plane == 'xy':
-                origin[2] *= -1
-                i[2] *= -1
-                j[2] *= -1
-            else:
-                log.warning(f'skipping coord_id={coord.cid}')
-                return
+            origin[iy] *= -1
+            i[iy] *= -1
+            j[iy] *= -1
             #k = np.cross(i, j)
             coord_obj = coord_map[coord.type]  # CORD2R/C/S
             coord_new = coord_obj.add_ijk(cid_new, origin=origin, i=i, j=j, k=None,

@@ -618,6 +618,14 @@ class DispForceVectorResults(VectorResultsCommon):
         """elemental -> nodal"""
         return False, []
 
+    def has_averaging_domain(self, i: int, res_name: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging domain (All / By Property / By Material / ...)"""
+        return False, []
+
+    def get_averaging_domain(self, i: int, res_name: str) -> str:
+        """Returns the active averaging domain ('All' when unsplit)."""
+        return 'All'
+
     def get_vector_size(self, itime: int, res_name: str) -> int:
         """vector_size=1 is the default and displacement has 3 components"""
         return 3

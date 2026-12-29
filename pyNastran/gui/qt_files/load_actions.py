@@ -94,6 +94,12 @@ class LoadActions(BaseGui):
         has_results = False
         infile_name, load_function, filter_index, formats, geometry_format2 = out
         if load_function is not None:
+            if not is_model and not os.path.exists(infile_name) and geometry_format:
+                msg = f'input file={infile_name!r} does not exist'
+                gui.log_error(msg)
+                gui.log_error(print_bad_path(infile_name))
+                return True
+
             #settings: Settings = gui.settings
             #if settings.use_startup_directory and os.path.exists(settings.startup_directory):
                 #last_dir = settings.startup_directory
@@ -112,10 +118,20 @@ class LoadActions(BaseGui):
                 gui.grid_mapper.ScalarVisibilityOff()
                 #self.grid_mapper.SetLookupTable(self.color_function)
             gui.name = name
+
+            # clear out old format-specific data before resetting grids/actors
+            prev_model_obj = self.model_objs.pop(name, None)
+            if gui.model_type is not None:
+                clear_name = 'clear_' + gui.model_type
+                if prev_model_obj is not None and hasattr(prev_model_obj, clear_name):
+                    getattr(prev_model_obj, clear_name)()
+                elif hasattr(gui, clear_name):
+                    getattr(gui, clear_name)()
+                gui.model_type = None
+
             gui._reset_model(name)
 
-            # clear out old data (before the alt grid loop below, which
-            # overwrites name)
+            # clear out old menu/group data
             if name == 'main':
                 # the Fluent/Cart3D loaders refill this
                 if gui.cfd_regions_obj is not None:
@@ -128,34 +144,13 @@ class LoadActions(BaseGui):
                 gui.groups = {}
                 gui.group_active = 'main'
                 remove_group_actors(gui, render=False)
-
-            # reset alt grids
-            names = gui.alt_grids.keys()
-            for name in names:
-                gui.alt_grids[name].Reset()
-                gui.alt_grids[name].Modified()
-
-            if not is_model and not os.path.exists(infile_name) and geometry_format:
-                msg = f'input file={infile_name!r} does not exist'
-                gui.log_error(msg)
-                gui.log_error(print_bad_path(infile_name))
-                return
-
-            # clear out old data
-            if gui.model_type is not None:
-                clear_name = 'clear_' + gui.model_type
-                try:
-                    dy_method = getattr(self, clear_name)  # 'self.clear_nastran()'
-                    dy_method()
-                except Exception:
-                    self.gui.log_error("method %r does not exist" % clear_name)
-            gui.log_info(f'reading {geometry_format} file {display_name!r}')
-            if name == 'main':
                 # the loader sets the categories of the new model (if it has any)
                 gui.model_browser_obj.clear()
                 gui.model_check_obj.clear()
                 if gui.contact_display_obj is not None:
                     gui.contact_display_obj.clear()
+
+            gui.log_info(f'reading {geometry_format} file {display_name!r}')
 
             try:
                 time0 = time_module.time()
@@ -199,7 +194,7 @@ class LoadActions(BaseGui):
                 gui.log_error(msg)
                 if stop_on_failure or gui.dev:
                     raise
-                #return
+                return True
             #self.vtk_panel.Update()
             gui.rend.ResetCamera()
 

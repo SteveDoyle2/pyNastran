@@ -148,7 +148,7 @@ class VtkIO:
                 i = np.where(cell_type == cell_types)[0]
                 offset_size = cell_type_to_offset_size[cell_type]
                 cell_offsets[i] = offset_size
-            vtk_cell_offsets = numpy_to_vtk(cell_offsets, deep=0,
+            vtk_cell_offsets = numpy_to_vtk(cell_offsets, deep=1,
                                             array_type=VTK_ID_TYPE)
             grid.SetCells(vtk_cell_types, vtk_cell_offsets, vtk_cells)
         else:

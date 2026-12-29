@@ -273,14 +273,14 @@ def create_vtk_cells_of_constant_element_type(grid: vtkUnstructuredGrid,
 
     # Cell types
     # 5 = vtkTriangle().GetCellType()
-    cell_types = np.full(nelements, etype_int, dtype='int8')
+    cell_types = np.full(nelements, etype_int, dtype='uint8')
     vtk_cell_types = numpy_to_vtk(
-        cell_types, deep=0,
+        cell_types, deep=1,
         array_type=vtkUnsignedCharArray().GetDataType())
 
     if _USE_LEGACY_SET_CELLS:
         vtk_cells.SetCells(nelements, cells_id_type)
-        vtk_cell_offsets = numpy_to_vtk(cell_offsets, deep=0,
+        vtk_cell_offsets = numpy_to_vtk(cell_offsets, deep=1,
                                         array_type=VTK_ID_TYPE)
         grid.SetCells(vtk_cell_types, vtk_cell_offsets, vtk_cells)
     else:
@@ -349,12 +349,12 @@ def create_vtk_cells_of_constant_element_types(grid: vtkUnstructuredGrid,
 
     # Cell types
     vtk_cell_types = numpy_to_vtk(
-        cell_types_array, deep=0,
+        cell_types_array, deep=1,
         array_type=vtkUnsignedCharArray().GetDataType())
 
     if _USE_LEGACY_SET_CELLS:
         vtk_cells.SetCells(nelements, cells_id_type)
-        vtk_cell_offsets = numpy_to_vtk(cell_offsets_array, deep=0,
+        vtk_cell_offsets = numpy_to_vtk(cell_offsets_array, deep=1,
                                         array_type=VTK_ID_TYPE)
         grid.SetCells(vtk_cell_types, vtk_cell_offsets, vtk_cells)
     else:
@@ -564,7 +564,7 @@ def map_element_centroid_to_node_fringe_result(
     for point_id, res in out_results_node.items():
         meani = np.average(res)
         point_results[point_id] = meani
-    vtk_point_results = numpy_to_vtk(point_results, deep=0, array_type=VTK_FLOAT)
+    vtk_point_results = numpy_to_vtk(point_results, deep=1, array_type=VTK_FLOAT)
     vtk_point_results.SetName('name')
 
     #points.SetData(points_array)

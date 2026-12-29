@@ -90,6 +90,10 @@ def update_screen_scaled_actors(gui: MainWindow) -> None:
             if _set_if_changed(glyph.GetScaleFactor(), scale_factor):
                 glyph.SetScaleFactor(scale_factor)
 
+    scale_bar = getattr(gui, 'scale_bar', None)
+    if scale_bar is not None and scale_bar.is_shown:
+        scale_bar.update()
+
 
 def install_screen_scale_observer(gui: MainWindow) -> int:
     """

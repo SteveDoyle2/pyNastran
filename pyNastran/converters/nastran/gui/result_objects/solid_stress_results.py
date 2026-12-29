@@ -8,7 +8,9 @@ from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import SolidStressStrainData, get_solid_cases
 from pyNastran.op2.tools.result_transforms import (
     MATERIAL, SOLID_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names,
-    is_transformable_result)
+    is_transformable_result,
+    AVERAGING_DOMAIN_ALL, AVERAGING_DOMAIN_NONE, AVERAGING_DOMAINS,
+    normalize_averaging_domain)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.op2 import OP2
@@ -99,6 +101,7 @@ class SolidStrainStressResults2(VectorResultsCommon):
         self.min_max_method = '' # self.has_derivation_transform(i, name)[1]['derivation'][0]
         self.transform = self.has_coord_transform(i, name)[1][0]
         self.nodal_combine = self.has_nodal_combine_transform(i, name)[1][0]
+        self.averaging_domain = AVERAGING_DOMAIN_ALL
 
         self.dim = cases[0].data.ndim
         for case in cases:
@@ -131,7 +134,7 @@ class SolidStrainStressResults2(VectorResultsCommon):
         #location = 'node'
 
         # the GUI-independent data/nodal averaging object
-        self.data = SolidStressStrainData(cases, element_id)
+        self.data = SolidStressStrainData(cases, element_id, geometry=geometry)
         # transform name -> data in that frame; filled as needed
         self.transformed_data: dict[str, SolidStressStrainData] = {MATERIAL: self.data}
 
@@ -248,6 +251,7 @@ class SolidStrainStressResults2(VectorResultsCommon):
                          methods_keys: Optional[list[int]]=None,
                          # unused
                          nodal_combine: str='', # Centroid
+                         averaging_domain: str='',
                          **kwargs) -> None:
         assert len(kwargs) == 0, kwargs
         transforms = self.has_coord_transform(itime, res_name)[1]
@@ -279,6 +283,12 @@ class SolidStrainStressResults2(VectorResultsCommon):
         #self.min_max_method = min_max_method
         self.nodal_combine = nodal_combine
         self.transform = transform
+        domains = self.has_averaging_domain(itime, res_name)[1]
+        if averaging_domain:
+            averaging_domain = normalize_averaging_domain(averaging_domain)
+        self.averaging_domain = (
+            averaging_domain if averaging_domain in domains else AVERAGING_DOMAIN_ALL
+        )
 
     def _method_keys_to_layer_indices(self,
                                       methods_keys: Optional[list[int]]=None,
@@ -297,9 +307,11 @@ class SolidStrainStressResults2(VectorResultsCommon):
         #self.layer_indices = (1, )
     def set_to_centroid(self):
         self.layer_indices = (0, )
-    def set_to_node(self, nodal_combine: str):
+    def set_to_node(self, nodal_combine: str,
+                    averaging_domain: str=AVERAGING_DOMAIN_ALL):
         self.layer_indices = (1, )
         self._set_nodal_combine_transform(nodal_combine)
+        self.averaging_domain = normalize_averaging_domain(averaging_domain)
 
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
@@ -343,6 +355,17 @@ class SolidStrainStressResults2(VectorResultsCommon):
         """elemental -> nodal (only applies for Corner)"""
         return True, ['Absolute Max', 'Mean', 'Max', 'Min',
                       'Difference', 'Std. Dev.',]
+
+    def has_averaging_domain(self, i: int, res_name: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging domain (only applies for Corner)"""
+        if self.geometry is None:
+            return True, [AVERAGING_DOMAIN_ALL, AVERAGING_DOMAIN_NONE]
+        return True, list(AVERAGING_DOMAINS)
+
+    def get_averaging_domain(self, i: int, res_name: str) -> str:
+        if self.get_location(i, res_name) != 'node':
+            return AVERAGING_DOMAIN_ALL
+        return self.averaging_domain
     # 'Nodal Max'
     def has_output_checks(self, i: int, resname: str) -> tuple[bool, bool, bool,
                                                                bool, bool, bool]:
@@ -389,7 +412,8 @@ class SolidStrainStressResults2(VectorResultsCommon):
             annotation_label = f'Solid {title} ({layer_str}, {transform}{header}): {result}'
         else:
             #'Solid Stress; Corner (Mean; Static): von Mises'
-            annotation_label = f'Solid {title} ({layer_str}, {self.nodal_combine}, {transform}{header}): {result}'
+            domain = '' if self.averaging_domain == AVERAGING_DOMAIN_ALL else f'{self.averaging_domain}, '
+            annotation_label = f'Solid {title} ({layer_str}, {self.nodal_combine}, {domain}{transform}{header}): {result}'
         #return self.uname
         return annotation_label
 
@@ -407,7 +431,7 @@ class SolidStrainStressResults2(VectorResultsCommon):
         #if self.is_linked_scale_factor:
             #itime = 0
         return itime, (itime, iresult, self.layer_indices, self.min_max_method,
-                       self.nodal_combine, self.transform)
+                       self.nodal_combine, self.transform, self.averaging_domain)
 
     #def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:
         #(itime, iresult, header) = case_tuple
@@ -516,8 +540,18 @@ class SolidStrainStressResults2(VectorResultsCommon):
                           iresult: int | str) -> np.ndarray:
         """Corner; derive, then combine at the nodes"""
         unused_nids, data = self._get_data((itime, iresult)).get_result(
-            iresult, itime, location='node', nodal_combine=self.nodal_combine)
+            iresult, itime, location='node', nodal_combine=self.nodal_combine,
+            averaging_domain=self.averaging_domain, geometry=self.geometry)
         return data
+
+    def get_domain_fringe_result(self, itime: int, case_tuple: CaseTuple,
+                                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Gets (node_ids, domain_ids, values) for split-mesh nodal plotting."""
+        (itime, iresult, header) = case_tuple
+        ids, data = self._get_data((itime, iresult)).get_result(
+            iresult, itime, location='node', nodal_combine=self.nodal_combine,
+            averaging_domain=self.averaging_domain, geometry=self.geometry)
+        return ids[:, 0], ids[:, 1], data
 
     #def _get_complex_data(self, itime: int) -> np.ndarray:
         #return self._get_real_data(itime)
@@ -540,10 +574,13 @@ class SolidStrainStressResults2(VectorResultsCommon):
     def _get_fringe_data_dense(self, itime: int,
                                case_tuple: CaseTuple) -> np.ndarray:
         data = self._get_fringe_data_sparse(itime, case_tuple)
+        location = self.get_location(0, 0)
+        if location == 'node' and self.averaging_domain != AVERAGING_DOMAIN_ALL:
+            return data
         if self.is_dense:
             return data
 
-        if self.get_location(0, 0) == 'node':
+        if location == 'node':
             nnode = len(self.node_id)
             result_out = np.full(nnode, np.nan, dtype=data.dtype)
             result_out[self.inode] = data

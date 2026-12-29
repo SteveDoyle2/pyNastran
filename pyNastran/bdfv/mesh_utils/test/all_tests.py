@@ -15,6 +15,12 @@ from pyNastran.bdfv.mesh_utils.test.test_forces_moments import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_mass_properties import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_remove_unused import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_extract_subset import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_renumber import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_merge import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_mirror import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_topology import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_extract_bodies import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_cut_moi import *
 #from pyNastran.bdfv.mesh_utils.test.test_sum_loads import *
 #from pyNastran.bdfv.mesh_utils.test.test_refine import *
 #from pyNastran.bdfv.mesh_utils.test.test_flutter import *

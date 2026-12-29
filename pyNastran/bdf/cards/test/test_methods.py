@@ -137,6 +137,99 @@ class TestMethods(unittest.TestCase):
         model.validate()
         save_load_deck(model)
 
+    def test_eigrl_continuations(self):
+        """tests EIGRL continuation parsing, validation, and round-trip"""
+        model = BDF(debug=False)
+
+        # Single continuation line with multiple space-separated options
+        model.add_card_lines([
+            'EIGRL         10      0.   5000.               1       7     50.',
+            '        NORM=MAX NUMS=2',
+        ], 'EIGRL')
+        e10 = model.methods[10]
+        assert e10.options == ['NORM', 'NUMS'], e10.options
+        assert e10.values == ['MAX', 2], e10.values
+
+        # Explicit Fi boundaries split across 8-char fixed fields
+        model.add_card_lines([
+            'EIGRL         20      0.   5000.                                    MASS',
+            '        NUMS=3 F1=500. F2=2000.',
+        ], 'EIGRL')
+        e20 = model.methods[20]
+        assert e20.options == ['NUMS', 'F1', 'F2'], e20.options
+        assert e20.values == [3, 500.0, 2000.0], e20.values
+
+        # Spaces around '=' (including '=' landing in the next 8-char field)
+        model.add_card_lines([
+            'EIGRL         30      0.   5000.                                    MASS',
+            '        NUMS = 2 ALPH = 0.8',
+        ], 'EIGRL')
+        e30 = model.methods[30]
+        assert e30.options == ['NUMS', 'ALPH'], e30.options
+        assert e30.values == [2, 0.8], e30.values
+
+        model.add_card_lines([
+            'EIGRL         31      0.   5000.                                    MASS',
+            '        NUMS = 2 MSGLVL = 1',
+        ], 'EIGRL')
+        e31 = model.methods[31]
+        assert e31.options == ['NUMS', 'MSGLVL'], e31.options
+        assert e31.values == [2, 1], e31.values
+
+        # Multiple continuation lines
+        model.add_card_lines([
+            'EIGRL         40      0.   5000.                                    MASS',
+            '        NUMS=3 F1=500.',
+            '        F2=2000.',
+        ], 'EIGRL')
+        e40 = model.methods[40]
+        assert e40.options == ['NUMS', 'F1', 'F2'], e40.options
+        assert e40.values == [3, 500.0, 2000.0], e40.values
+
+        # Long continuation line wraps cleanly at 64 chars (cols 9-72)
+        e50 = model.add_eigrl(
+            50, v1=0.0, v2=10000.0, norm='MASS',
+            options=['NUMS', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8'],
+            values=[9, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0, 6400.0, 8000.0],
+        )
+        written = e50.write_card(size=8).splitlines()
+        assert len(written) >= 3, written
+        for line in written[1:]:
+            assert len(line) <= 72, line
+
+        # size=16 with options falls back to small-field EIGRL (Nastran rejects EIGRL* + options)
+        # and formats scientific-notation floats with uppercase 'E'
+        e60 = model.add_eigrl(
+            60, v1=0.0, v2=5000.0, norm='MASS',
+            options=['NUMS', 'ALPH'], values=[2, 1e-5],
+        )
+        w16 = e60.write_card(size=16)
+        assert w16.startswith('EIGRL '), w16
+        assert 'ALPH=1E-05' in w16, w16
+
+        model.pop_parse_errors()
+        model.validate()
+        save_load_deck(model, run_test_bdf=False)
+
+        # Strict validation: reject unknown/generic options, bad ranges, conflicts
+        bad_cases = [
+            dict(sid=101, options=['FOO'], values=[1]),
+            dict(sid=102, options=['NUMS'], values=[0]),
+            dict(sid=103, options=['NUMS'], values=[17]),
+            dict(sid=104, options=['ALPH'], values=[0.0]),
+            dict(sid=105, options=['ALPH'], values=[1.5]),
+            dict(sid=106, norm='MASS', options=['NORM'], values=['MAX']),
+            dict(sid=107, v1=0.0, v2=1000.0, options=['NUMS', 'F1', 'F2'], values=[3, 500.0, 400.0]),
+            dict(sid=108, v1=0.0, v2=1000.0, options=['NUMS', 'F1', 'F2'], values=[2, 200.0, 500.0]),
+            dict(sid=109, v1=100.0, v2=1000.0, options=['NUMS', 'F1'], values=[2, 50.0]),
+            dict(sid=110, options=['NUMS', 'NUMS'], values=[2, 3]),
+        ]
+        for kwargs in bad_cases:
+            bad_model = BDF(debug=False)
+            bad_model.add_eigrl(**kwargs)
+            with self.assertRaises(ValueError, msg=f'expected ValueError for {kwargs}'):
+                bad_model.validate()
+
     def test_eigc_clan_minimal(self):
         """EIGC CLAN needs only the shifts and NJi (MBLKSZ/IBLKSZ/KSTEPS default
         to 7/2/5 and are written blank); round trip is exact."""

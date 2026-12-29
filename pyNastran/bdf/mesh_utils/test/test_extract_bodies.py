@@ -8,7 +8,8 @@ from cpylog import SimpleLogger
 import pyNastran
 from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.mesh_utils.extract_bodies import (
-    extract_bodies, extract_bodies_from_connectivity, get_free_node_ids,
+    extract_bodies, extract_bodies_from_connectivity,
+    get_connected_bodies, get_free_node_ids,
     _connected_components_numpy)
 try:
     from scipy.sparse import coo_matrix
@@ -287,8 +288,99 @@ class TestExtractBodies(unittest.TestCase):
         model.add_conm2(100, 11, 1.0)
         model.add_mpc(1, [3, 12], [1, 1], [1., -1.])
         self.assertEqual(get_free_node_ids(model).tolist(), [10, 11])
+        self.assertEqual(get_free_node_ids(model, include_masses=True).tolist(), [10])
         self.assertEqual(get_free_node_ids(model, mpc_id=None).tolist(), [10, 11, 12])
+        self.assertEqual(get_free_node_ids(model, mpc_id=None, include_masses=True).tolist(),
+                         [10, 12])
         self.assertEqual(len(extract_bodies(model)), 1)
+        self.assertEqual(len(extract_bodies(model, include_masses=True)), 2)
+
+    def test_get_connected_bodies(self):
+        """get_connected_bodies returns sorted per-body dicts, largest first"""
+        model = _model()
+        self.assertEqual(get_connected_bodies(model), [])
+
+        model.add_grid(99, [0., 0., 0.])
+        self.assertEqual(get_connected_bodies(model), [])
+
+        # Body A: 3 rods (nids 1-4, eids 1-3) + RBE2 to nid 5 (rigid eid 50)
+        _add_rods(model, 3, nid0=1, eid0=1)
+        model.add_grid(5, [4., 1., 0.])
+        model.add_rbe2(50, 4, '123456', [5])
+
+        # Body B: 1 rod (nids 11-12, eid 11) + MPC to nid 13
+        _add_rods(model, 1, nid0=11, eid0=11)
+        model.add_grid(13, [2., 11., 0.])
+        model.add_mpc(1, [12, 13], [1, 1], [1., -1.])
+
+        # Standalone CONM2 on nid 20
+        model.add_grid(20, [0., 20., 0.])
+        model.add_conm2(200, 20, 1.5)
+
+        bodies = get_connected_bodies(model)
+        self.assertEqual(len(bodies), 3)
+        self.assertEqual(bodies[0]['node_ids'].tolist(), [1, 2, 3, 4, 5])
+        self.assertEqual(bodies[0]['element_ids'].tolist(), [1, 2, 3])
+        self.assertEqual(bodies[0]['rigid_element_ids'].tolist(), [50])
+        self.assertEqual(bodies[1]['node_ids'].tolist(), [11, 12, 13])
+        self.assertEqual(bodies[1]['element_ids'].tolist(), [11])
+        self.assertEqual(bodies[1]['rigid_element_ids'].tolist(), [])
+        self.assertEqual(bodies[2]['node_ids'].tolist(), [20])
+        self.assertEqual(bodies[2]['element_ids'].tolist(), [200])
+        self.assertEqual(bodies[2]['rigid_element_ids'].tolist(), [])
+        for body in bodies:
+            for key in ('node_ids', 'element_ids', 'rigid_element_ids'):
+                self.assertEqual(body[key].dtype, np.int64)
+
+        # include_masses=False drops the standalone CONM2 body
+        bodies_no_mass = get_connected_bodies(model, include_masses=False)
+        self.assertEqual(len(bodies_no_mass), 2)
+        self.assertEqual(bodies_no_mass[0]['node_ids'].tolist(), [1, 2, 3, 4, 5])
+        self.assertEqual(bodies_no_mass[1]['node_ids'].tolist(), [11, 12, 13])
+
+        # mpc_id=None drops nid 13 from Body B
+        bodies_no_mpc = get_connected_bodies(model, mpc_id=None, include_masses=False)
+        self.assertEqual(bodies_no_mpc[1]['node_ids'].tolist(), [11, 12])
+
+        # element_ids filter
+        bodies_sub = get_connected_bodies(model, element_ids=[1, 11, 200])
+        self.assertEqual([b['element_ids'].tolist() for b in bodies_sub],
+                         [[11], [1], [200]])
+
+    def test_grounded_elements_do_not_connect_bodies(self):
+        """
+        Grounded CELAS2, CBUSH, and CMASS2 (node 0 / None) must never
+        spuriously connect separate bodies through node 0.
+        """
+        model = _model()
+        model.add_pbush(5, k=[100., 100., 100.])
+
+        _add_rods(model, 2, nid0=1, eid0=1)    # nids 1-3, eids 1-2
+        _add_rods(model, 1, nid0=11, eid0=11)  # nids 11-12, eid 11
+
+        # Grounded springs, bushes, and scalar masses on both bodies
+        model.add_celas2(101, 1000., [1, 0], c1=1, c2=0)
+        model.add_celas2(102, 1000., [11, 0], c1=1, c2=0)
+        model.add_cbush(201, 5, [2, 0], [0., 1., 0.], None)
+        model.add_cbush(202, 5, [12, None], [0., 1., 0.], None)
+        model.add_cmass2(301, 2.0, [3, 0], c1=1, c2=0)
+        model.add_cmass2(302, 2.0, [12, 0], c1=1, c2=0)
+
+        body_eids = extract_bodies(model)
+        self.assertEqual(_body_ids(body_eids), [
+            ([1, 2, 101, 201], []),
+            ([11, 102, 202], []),
+        ])
+
+        bodies = get_connected_bodies(model, include_masses=True)
+        self.assertEqual(len(bodies), 2)
+        self.assertEqual(bodies[0]['node_ids'].tolist(), [1, 2, 3])
+        self.assertEqual(bodies[0]['element_ids'].tolist(), [1, 2, 101, 201, 301])
+        self.assertEqual(bodies[1]['node_ids'].tolist(), [11, 12])
+        self.assertEqual(bodies[1]['element_ids'].tolist(), [11, 102, 202, 302])
+        for body in bodies:
+            self.assertNotIn(0, body['node_ids'])
+        self.assertEqual(len(get_free_node_ids(model, include_masses=True)), 0)
 
     def test_extract_bodies_file(self):
         """read from a file: cbar_orientation.bdf is 8 unconnected bars"""

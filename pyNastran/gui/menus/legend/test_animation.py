@@ -6,8 +6,10 @@ import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
-from pyNastran.gui.menus.legend.animation import AnimationWindow
+from pyNastran.gui.menus.legend.animation import AnimationWindow, get_animation_flags
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
+from pyNastran.gui.utils.scene_animations import (
+    TurntableAnimator, ClipSweepAnimator, ExplodeSweepAnimator)
 from pyNastran.converters.nastran.test_nastran_gui import NastranGUI, MODEL_PATH
 
 
@@ -184,6 +186,79 @@ class TestAnimationWindow(UsesQApplication):
         assert not window.box_results.isVisible()
         assert window.box_deflection.isVisible()
         assert window.scale_edit.isVisible()
+        window.close()
+
+    def test_scene_animation_modes(self) -> None:
+        """
+        Tests the non-displacement scene animation modes in AnimationWindow:
+         - Animate Turntable
+         - Animate Clip Sweep
+         - Animate Explode
+        """
+        dirname = MODEL_PATH / 'solid_bending'
+        gui = NastranGUI()
+        gui.load_nastran_geometry(dirname / 'solid_bending.bdf')
+
+        data = _animation_data(0, 0, 0)
+        data['scale'] = 0.0
+        data['default_scale'] = 0.0
+        data['phase'] = None
+        data['default_phase'] = None
+        window = AnimationWindow(data, is_gui=False)
+        window.is_gui = True
+        window.gui = gui
+        window.show()
+
+        for label, mode_key, box_attr, cls in [
+            ('Animate Turntable', 'turntable', 'box_turntable', TurntableAnimator),
+            ('Animate Clip Sweep', 'clip_sweep', 'box_clip_sweep', ClipSweepAnimator),
+            ('Animate Explode', 'explode', 'box_explode', ExplodeSweepAnimator),
+        ]:
+            assert label in window.animation_types
+            assert get_animation_flags(mode_key) == (False, False, False)
+            idx = window.animation_types.index(label)
+            window.animation_type_edit.setCurrentIndex(idx)
+            assert window._animate_type == mode_key
+            assert getattr(window, box_attr).isVisible()
+            assert not window.box_results.isVisible()
+            assert not window.box_deflection.isVisible()
+            assert not window.box_scale.isVisible()
+            assert not window.box_time.isVisible()
+            assert not window.box_trajectory.isVisible()
+
+            # scale == 0.0 and no displacement case must still validate cleanly
+            passed, _ = window.on_validate()
+            assert passed, f'{label} should validate with scale=0.0'
+            animator = window._build_scene_animator()
+            assert isinstance(animator, cls)
+
+        # Validation rejects invalid mode-specific inputs
+        window.animation_type_edit.setCurrentIndex(
+            window.animation_types.index('Animate Turntable'))
+        window.turntable_angle_edit.setText('0.0')
+        passed, _ = window.on_validate()
+        assert not passed
+        window.turntable_angle_edit.setText('180.0')
+        window.turntable_direction_edit.setCurrentIndex(1)
+        passed, _ = window.on_validate()
+        assert passed
+        anim = window._build_scene_animator()
+        assert isinstance(anim, TurntableAnimator)
+        assert anim.angle == 180.0 and anim.direction == -1
+
+        window.animation_type_edit.setCurrentIndex(
+            window.animation_types.index('Animate Explode'))
+        window.explode_factor_edit.setText('-0.5')
+        passed, _ = window.on_validate()
+        assert not passed
+        window.explode_factor_edit.setText('0.75')
+        window.explode_axis_edit.setText('z')
+        passed, _ = window.on_validate()
+        assert passed
+        anim = window._build_scene_animator()
+        assert isinstance(anim, ExplodeSweepAnimator)
+        assert anim.factor == 0.75 and anim.axis == 'z'
+
         window.close()
 
 

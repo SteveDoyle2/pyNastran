@@ -20,11 +20,6 @@ from typing import Any, Optional, TYPE_CHECKING
 from itertools import count
 
 import numpy as np
-try:
-    import matplotlib.pyplot as plt  # pylint: disable=unused-import
-    IS_MATPLOTLIB = True
-except ModuleNotFoundError:  # pragma: no cover
-    IS_MATPLOTLIB = False
 
 from cpylog import SimpleLogger
 from pyNastran.utils import PathLike
@@ -403,19 +398,14 @@ def load_moi_data(csv_filename: PathLike) -> tuple[np.ndarray, np.ndarray, np.nd
     avg_centroid : (nstation, 3) float ndarray
         section centroid ``(x, y, z)``
     """
-    import pandas as pd
     # 'station, dx, dz, A, '
     # 'Ix, Iy, Iz, Ixy, Ixz, Iyz, J, '
-    # 'Ex*Ix, Ex*Iy, Ex*Iz, Ex*Ixy, Ex*Ixz, Ix*Iyz, '
-    # 'Ey*Ix, Ey*Iy, Ey*Iz, Ey*Ixy, Ey*Ixz, Iy*Iyz, '
+    # 'Ex*Ix, Ex*Iy, Ex*Iz, Ex*Ixy, Ex*Ixz, Ex*Iyz, '
+    # 'Ey*Ix, Ey*Iy, Ey*Iz, Ey*Ixy, Ey*Ixz, Ey*Iyz, '
     # 'GJ,'
     # 'xcentroid, ycentroid, zcentroid')
-    df = pd.read_csv(csv_filename)
-    df.columns = df.columns.str.strip(' #')
-    # print(df.columns)
-    y = df['station'].to_numpy()
-    A = df['A'].to_numpy()
-
+    #
+    # Pure numpy implementation (does not require pandas).
     # The column *names* are local-frame labels and carry no global meaning --
     # on a swept cut there is no right answer for which in-plane product is
     # "Ixz" vs "Iyz", so they are not worth arguing about.  What does matter is
@@ -427,12 +417,32 @@ def load_moi_data(csv_filename: PathLike) -> tuple[np.ndarray, np.ndarray, np.nd
     # which permuted the last two columns on load.  `plot_compare_inertia` takes
     # `Ixz = I[:, 5]` straight off this, so it plotted the ~1e-14 out-of-plane
     # term instead of the real one (2.4e3 on the wing) -- a flat-zero curve.
-    I = df[['Ix', 'Iy', 'Iz', 'Ixy', 'Ixz', 'Iyz']].to_numpy()
-    ExI = df[['Ex*Ix', 'Ex*Iy', 'Ex*Iz', 'Ex*Ixy', 'Ex*Ixz', 'Ex*Iyz']].to_numpy()
-    EyI = df[['Ey*Ix', 'Ey*Iy', 'Ey*Iz', 'Ey*Ixy', 'Ey*Ixz', 'Ey*Iyz']].to_numpy()
-    GJ = df['GJ'].to_numpy()
-    J = df['J'].to_numpy()
-    avg_centroid = df[['xcentroid', 'ycentroid', 'zcentroid']].to_numpy()
+    with open(csv_filename, 'r', encoding='utf-8') as csv_file:
+        first_line = csv_file.readline()
+    columns = [col.strip(' #') for col in first_line.strip().split(',')]
+    if 'station' in columns:
+        skiprows = 0 if first_line.lstrip().startswith('#') else 1
+        data = np.loadtxt(csv_filename, delimiter=',', comments='#',
+                          skiprows=skiprows, ndmin=2)
+        col_idx = {name: i for i, name in enumerate(columns)}
+        y = data[:, col_idx['station']]
+        A = data[:, col_idx['A']]
+        I = data[:, [col_idx[c] for c in ('Ix', 'Iy', 'Iz', 'Ixy', 'Ixz', 'Iyz')]]
+        ExI = data[:, [col_idx[c] for c in ('Ex*Ix', 'Ex*Iy', 'Ex*Iz', 'Ex*Ixy', 'Ex*Ixz', 'Ex*Iyz')]]
+        EyI = data[:, [col_idx[c] for c in ('Ey*Ix', 'Ey*Iy', 'Ey*Iz', 'Ey*Ixy', 'Ey*Ixz', 'Ey*Iyz')]]
+        GJ = data[:, col_idx['GJ']]
+        J = data[:, col_idx['J']]
+        avg_centroid = data[:, [col_idx[c] for c in ('xcentroid', 'ycentroid', 'zcentroid')]]
+    else:
+        data = np.loadtxt(csv_filename, delimiter=',', comments='#', ndmin=2)
+        y = data[:, 0]
+        A = data[:, 3]
+        I = data[:, 4:10]
+        J = data[:, 10]
+        ExI = data[:, 11:17]
+        EyI = data[:, 17:23]
+        GJ = data[:, 23]
+        avg_centroid = data[:, 24:27]
     return y, A, I, J, ExI, EyI, GJ, avg_centroid
 
 
@@ -1256,6 +1266,8 @@ def plot_inertia(log: SimpleLogger,
     ifig : int
         the next unused figure number
     """
+    import matplotlib.pyplot as plt
+
     absI = np.abs(I)
     absExI = np.abs(ExI)
     # absGJ = np.abs(GJ)
@@ -2304,6 +2316,8 @@ def plot_compare_inertia(log: SimpleLogger,
     ifig : int
         the next unused figure number
     """
+    import matplotlib.pyplot as plt
+
     xx = f'{x}{x}'
     xy = f'{x}{y}'
     xz = f'{x}{z}'

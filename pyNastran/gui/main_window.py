@@ -5,6 +5,7 @@
 # standard library
 import sys
 import os.path
+from copy import deepcopy
 import json
 import importlib
 import importlib.metadata
@@ -1039,19 +1040,69 @@ class MainWindow(GuiCommon, NastranIO):
         Runs the reload button.
 
         Reload allows you to edit the input model and "reload" the data
-        without having to go to the pulldown menu.  If you don't like
-        this behavior, implement the self.on_reload_nastran() or similar
-        method for a given format.
+        without having to go to the pulldown menu, preserving previous
+        settings (camera, results files, active result case(s), geometry
+        properties, coordinate system visibility, and active group).
+        If you don't like this behavior, implement the self.on_reload_nastran()
+        or similar method for a given format.
         """
+        if self.infile_name is None or self.format is None:
+            self.log_error('No model has been loaded to reload.')
+            return
+
         camera = self.get_camera_data()
-        unused_title = self.title
-        case = self.icase
+        prev_icase = self.icase
+        prev_icase_fringe = self.icase_fringe
+        prev_icase_disp = self.icase_disp
+        prev_icase_vector = self.icase_vector
+        prev_results_filenames = list(self.results_filenames)
+        if not prev_results_filenames and self.out_filename is not None:
+            prev_results_filenames = [self.out_filename]
+        prev_geom_props = {
+            key: deepcopy(prop) for key, prop in self.geometry_properties.items()
+        }
+        prev_axes_visible = {
+            cid: bool(axis.GetVisibility()) for cid, axis in self.axes.items()
+        }
+        prev_group_active = self.group_active
 
         on_reload_name = 'on_reload_%s' % self.format
+        model_obj = getattr(self.load_actions, 'model_objs', {}).get('main')
         if hasattr(self, on_reload_name):
             getattr(self, on_reload_name)()  # on_reload_nastran
+        elif model_obj is not None and hasattr(model_obj, on_reload_name):
+            getattr(model_obj, on_reload_name)()  # e.g. on_reload_usm3d
         else:
-            self.on_load_geometry(self.infile_name, self.format, stop_on_failure=False)
+            is_failed = self.on_load_geometry(
+                self.infile_name, self.format, stop_on_failure=False)
+            if is_failed:
+                return
+
+        # reload any previously loaded results files that still exist on disk
+        for res_filename in prev_results_filenames:
+            if isinstance(res_filename, (str, os.PathLike)) and os.path.exists(res_filename):
+                self.on_load_results(res_filename)
+
+        # restore previous geometry properties for actors that still exist
+        matching_props = {}
+        for prop_name, old_prop in prev_geom_props.items():
+            if prop_name in self.geometry_properties:
+                new_prop = self.geometry_properties[prop_name]
+                if type(old_prop) is type(new_prop):
+                    matching_props[prop_name] = old_prop
+        if matching_props:
+            self.edit_geometry_properties_obj.on_update_geometry_properties(
+                matching_props, write_log=False)
+            self.edit_geometry_properties_obj._save_geometry_properties(matching_props)
+
+        # restore coordinate system visibility for matching coordinate IDs
+        for cid, is_visible in prev_axes_visible.items():
+            if cid in self.axes:
+                self.axes[cid].SetVisibility(is_visible)
+
+        # restore active group if it still exists in the reloaded model
+        if prev_group_active != 'main' and prev_group_active in self.groups:
+            self.post_group_by_name(prev_group_active)
 
         if self.out_filename is None:
             msg = '%s - %s' % (self.format, self.infile_name)
@@ -1059,7 +1110,25 @@ class MainWindow(GuiCommon, NastranIO):
             msg = '%s - %s - %s' % (self.format, self.infile_name, self.out_filename)
         self.window_title = msg
         self.log_command('self.on_reload()')
-        self.cycle_results(case)
+
+        # restore previous active result case(s) safely
+        if prev_icase in self.result_cases:
+            self.cycle_results(prev_icase)
+        elif prev_icase_fringe is not None and prev_icase_fringe in self.result_cases:
+            self.cycle_results(prev_icase_fringe)
+        if (prev_icase_disp is not None and prev_icase_disp in self.result_cases
+                and self.icase_disp != prev_icase_disp):
+            self._set_case(
+                self.result_cases[prev_icase_disp][1][1],
+                prev_icase_disp, explicit=True,
+                is_fringe=False, is_disp=True, is_vector=False)
+        if (prev_icase_vector is not None and prev_icase_vector in self.result_cases
+                and self.icase_vector != prev_icase_vector):
+            self._set_case(
+                self.result_cases[prev_icase_vector][1][1],
+                prev_icase_vector, explicit=True,
+                is_fringe=False, is_disp=False, is_vector=True)
+
         self.on_set_camera_data(camera, show_log=False)
 
     def _save_settings(self):

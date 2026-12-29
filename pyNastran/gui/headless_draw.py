@@ -107,11 +107,12 @@ def mark_min_max(gui: MainWindow, icase: int,
 
 
 def _create_label(gui: MainWindow, text: str, xyz: np.ndarray,
-                  color: tuple[float, float, float]) -> vtkProp:
+                  color: tuple[float, float, float],
+                  display_offset: tuple[int, int]=(0, 20)) -> vtkProp:
     """adds a 3d text label (with a white box) just above xyz"""
     annotation = gui.create_annotation(text, *xyz)
     # put the label above the marker instead of on top of it
-    annotation.SetDisplayOffset(0, 20)
+    annotation.SetDisplayOffset(*display_offset)
     prop = annotation.GetTextProperty()
     prop.SetColor(*color)
     # a box keeps the label readable on top of a same-colored fringe
@@ -119,6 +120,136 @@ def _create_label(gui: MainWindow, text: str, xyz: np.ndarray,
     prop.SetBackgroundColor(1., 1., 1.)
     prop.SetBackgroundOpacity(0.75)
     return annotation
+
+
+def _estimate_label_size(text: str) -> tuple[float, float]:
+    """Approximate pixel (width, height) of a billboard label box."""
+    lines = text.splitlines() or ['']
+    max_chars = max(len(line) for line in lines)
+    return float(max(64, 7 * max_chars + 14)), float(18 * len(lines) + 8)
+
+
+def compute_decluttered_offsets(
+    screen_xy: np.ndarray,
+    box_sizes: list[tuple[float, float]],
+    base_offset: tuple[int, int]=(0, 20),
+    pad: int=6,
+) -> list[tuple[int, int]]:
+    """
+    Computes per-label 2D display offsets ``(ox, oy)`` (in pixels) so
+    neighboring billboard labels do not overlap in screen space.
+
+    Parameters
+    ----------
+    screen_xy : (n, 2) float ndarray
+        projected 2D display coordinates ``(x, y)`` of each label anchor
+    box_sizes : list[(width, height)]
+        estimated pixel bounding-box size of each label
+    base_offset : (int, int); default=(0, 20)
+        preferred display offset when there is no overlap
+    pad : int; default=6
+        minimum pixel gap between adjacent label boxes
+
+    Returns
+    -------
+    offsets : list[(int, int)]
+        pixel ``(ox, oy)`` display offset for each label
+    """
+    n = len(box_sizes)
+    if n <= 1:
+        return [base_offset] * n
+    pts = np.asarray(screen_xy, dtype='float64').reshape(n, 2)
+    bx0, by0 = base_offset
+
+    # Precompute radial search directions (up/up-right/up-left first)
+    angles = np.radians([90, 45, 135, 0, 180, -45, -135, -90,
+                         22.5, 67.5, 112.5, 157.5, -22.5, -67.5, -112.5, -157.5])
+    unit_dirs = [(float(np.cos(a)), float(np.sin(a))) for a in angles]
+
+    placed: list[tuple[float, float, float, float]] = []  # (x0, y0, x1, y1)
+    offsets: list[tuple[int, int]] = []
+
+    def _overlaps(x0: float, y0: float, x1: float, y1: float) -> bool:
+        for px0, py0, px1, py1 in placed:
+            if not (x1 + pad <= px0 or px1 + pad <= x0 or y1 + pad <= py0 or py1 + pad <= y0):
+                return True
+        return False
+
+    for i in range(n):
+        sx, sy = float(pts[i, 0]), float(pts[i, 1])
+        w, h = box_sizes[i]
+        if not (np.isfinite(sx) and np.isfinite(sy)):
+            offsets.append(base_offset)
+            continue
+
+        # Candidate 0: base_offset
+        cx, cy = sx + bx0, sy + by0
+        if not _overlaps(cx - 0.5 * w, cy, cx + 0.5 * w, cy + h):
+            placed.append((cx - 0.5 * w, cy, cx + 0.5 * w, cy + h))
+            offsets.append(base_offset)
+            continue
+
+        chosen = base_offset
+        step_x = max(w * 0.65, 50.0)
+        step_y = max(h + pad, 28.0)
+        found = False
+        for ring in range(1, 9):
+            for ux, uy in unit_dirs:
+                ox = int(round(bx0 + ring * step_x * ux))
+                oy = int(round(by0 + ring * step_y * uy))
+                cx, cy = sx + ox, sy + oy
+                if not _overlaps(cx - 0.5 * w, cy, cx + 0.5 * w, cy + h):
+                    placed.append((cx - 0.5 * w, cy, cx + 0.5 * w, cy + h))
+                    chosen = (ox, oy)
+                    found = True
+                    break
+            if found:
+                break
+        if not found:
+            # Fallback: stack vertically above the last ring
+            ox = bx0
+            oy = int(round(by0 + (i + 1) * (h + pad)))
+            placed.append((sx + ox - 0.5 * w, sy + oy, sx + ox + 0.5 * w, sy + oy + h))
+            chosen = (ox, oy)
+        offsets.append(chosen)
+    return offsets
+
+
+def declutter_labels(
+    gui: MainWindow,
+    actors: list[vtkProp],
+    base_offset: tuple[int, int]=(0, 20),
+    pad: int=6,
+) -> list[tuple[int, int]]:
+    """
+    Updates ``SetDisplayOffset`` on every billboard text label in ``actors``
+    using the current camera so neighboring labels do not overlap.
+    """
+    label_actors = [a for a in actors
+                    if hasattr(a, 'SetDisplayOffset') and hasattr(a, 'GetPosition')
+                    and hasattr(a, 'GetInput')]
+    if len(label_actors) <= 1:
+        return [base_offset] * len(label_actors)
+    rend = getattr(gui, 'rend', None)
+    if rend is None:
+        return [base_offset] * len(label_actors)
+
+    screen_xy = np.zeros((len(label_actors), 2), dtype='float64')
+    box_sizes: list[tuple[float, float]] = []
+    for i, actor in enumerate(label_actors):
+        x, y, z = actor.GetPosition()
+        rend.SetWorldPoint(float(x), float(y), float(z), 1.0)
+        rend.WorldToDisplay()
+        dx, dy, _dz = rend.GetDisplayPoint()
+        screen_xy[i, 0] = dx
+        screen_xy[i, 1] = dy
+        box_sizes.append(_estimate_label_size(str(actor.GetInput() or '')))
+
+    offsets = compute_decluttered_offsets(screen_xy, box_sizes,
+                                          base_offset=base_offset, pad=pad)
+    for actor, (ox, oy) in zip(label_actors, offsets):
+        actor.SetDisplayOffset(ox, oy)
+    return offsets
 
 
 def _create_point_actor(gui: MainWindow, xyz: np.ndarray,
@@ -168,7 +299,8 @@ def highlight_ids(gui: MainWindow,
                   label: bool=True,
                   icase: Optional[int]=None,
                   max_labels: int=50,
-                  name: Optional[str]=None) -> list[vtkProp]:
+                  name: Optional[str]=None,
+                  declutter: bool=True) -> list[vtkProp]:
     """
     Highlights (and labels) nodes and/or elements.
 
@@ -250,6 +382,8 @@ def highlight_ids(gui: MainWindow,
                         text += f'\n{value}'
                     xyz = xyz_grid[get_cell_point_ids(gui.grid, [icell]), :].mean(axis=0)
                     actors.append(_create_label(gui, text, xyz, color))
+    if declutter and label:
+        declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 
@@ -369,6 +503,8 @@ def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
         label = arrow.get('label')
         if label:
             actors.append(_create_label(gui, str(label), tip, color))
+    if declutter and label:
+        declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 
@@ -448,6 +584,8 @@ def draw_patches(gui: MainWindow, patches: list[dict[str, Any]],
     for text, xyz, color in labels:
         # a darker label than the patch, so it reads on top of it
         actors.append(_create_label(gui, text, xyz, tuple(0.5 * value for value in color)))
+    if declutter and label:
+        declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 
@@ -520,6 +658,8 @@ def draw_spheres(gui: MainWindow, spheres: list[dict[str, Any]],
         actors.append(actor)
     for text, xyz, color in labels:
         actors.append(_create_label(gui, text, xyz, tuple(0.6 * value for value in color)))
+    if declutter and label:
+        declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 
@@ -549,6 +689,8 @@ def draw_labels(gui: MainWindow, labels: list[dict[str, Any]],
             raise ValueError(f'label xyz must be 3 floats: {label}')
         color = tuple(float(value) for value in label.get('color', (0., 0., 0.)))
         actors.append(_create_label(gui, str(label['text']), xyz, color))
+    if declutter and label:
+        declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 

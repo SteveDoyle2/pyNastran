@@ -43,7 +43,7 @@ layer/corner first, and are then derived/combined ("derive, then average").
 from __future__ import annotations
 import copy
 import warnings
-from typing import Callable, Optional, TYPE_CHECKING
+from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
 
@@ -52,6 +52,8 @@ from pyNastran.femutils.utils import abs_nan_min_max, hypot_nanstd
 from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d, max_shear, principal_2d
 from pyNastran.op2.tools.result_transforms import (
     PLY, MATERIAL, ELEMENT,
+    AVERAGING_DOMAIN_ALL, AVERAGING_DOMAIN_NONE, AVERAGING_DOMAINS,
+    normalize_averaging_domain,
     PLATE_NCORNER_BY_ELEMENT_TYPE, COMPOSITE_NCORNER_BY_ELEMENT_TYPE,
     ResultGeometry, get_coord_axes, normalize_transform_target,
     get_plate_element_axes_from_geometry, get_plate_material_axes,
@@ -169,8 +171,41 @@ def derive_layers(data: np.ndarray, method: str, axis: int=-1) -> np.ndarray:
         return DERIVATION_MAP[method](data, axis)
 
 
+def _reduce_groups(vals: np.ndarray, istart: np.ndarray, counts: np.ndarray,
+                   method: str, dtype: np.dtype) -> np.ndarray:
+    """Vectorized group reduction shared by combine_at_nodes and combine_at_node_domains."""
+    with np.errstate(invalid='ignore', divide='ignore'):
+        if method in {'Max', 'Min', 'Absolute Max', 'Difference'}:
+            # fmax/fmin ignore nan
+            maxi = np.fmax.reduceat(vals, istart, axis=0)
+            mini = np.fmin.reduceat(vals, istart, axis=0)
+            if method == 'Max':
+                out = maxi
+            elif method == 'Min':
+                out = mini
+            elif method == 'Difference':
+                out = maxi - mini
+            else:
+                out = get_abs_max(mini, maxi, dtype=dtype)
+        else:
+            # stays in the input precision: std = hypot(dev) / sqrt(n) has no
+            # squares to underflow (see hypot_nanstd); the divisions can round
+            # a ~1e-38 value to a subnormal, which is a correct result
+            with np.errstate(under='ignore'):
+                is_nan = np.isnan(vals)
+                vals0 = np.where(is_nan, 0.0, vals)
+                nvalid = np.add.reduceat(~is_nan, istart, axis=0).astype(vals.dtype)
+                mean = np.add.reduceat(vals0, istart, axis=0) / nvalid
+                if method == 'Mean':
+                    out = mean
+                else:  # Std. Dev.
+                    dev = np.where(is_nan, 0.0, vals - np.repeat(mean, counts, axis=0))
+                    out = np.hypot.reduceat(dev, istart, axis=0) / np.sqrt(nvalid)
+    return out.astype(dtype, copy=False)
+
+
 def combine_at_nodes(node_id: np.ndarray, values: np.ndarray,
-                  method: str) -> tuple[np.ndarray, np.ndarray]:
+                     method: str) -> tuple[np.ndarray, np.ndarray]:
     """
     Combines the element-corner values at each node into a single value
     (e.g., nodal averaging).
@@ -209,35 +244,117 @@ def combine_at_nodes(node_id: np.ndarray, values: np.ndarray,
     if len(nids) == 0:
         return nids, values[:0].copy()
     vals = values[isort]
+    return nids, _reduce_groups(vals, istart, counts, method, dtype)
 
-    with np.errstate(invalid='ignore', divide='ignore'):
-        if method in {'Max', 'Min', 'Absolute Max', 'Difference'}:
-            # fmax/fmin ignore nan
-            maxi = np.fmax.reduceat(vals, istart, axis=0)
-            mini = np.fmin.reduceat(vals, istart, axis=0)
-            if method == 'Max':
-                out = maxi
-            elif method == 'Min':
-                out = mini
-            elif method == 'Difference':
-                out = maxi - mini
-            else:
-                out = get_abs_max(mini, maxi, dtype=dtype)
-        else:
-            # stays in the input precision: std = hypot(dev) / sqrt(n) has no
-            # squares to underflow (see hypot_nanstd); the divisions can round
-            # a ~1e-38 value to a subnormal, which is a correct result
-            with np.errstate(under='ignore'):
-                is_nan = np.isnan(vals)
-                vals0 = np.where(is_nan, 0.0, vals)
-                nvalid = np.add.reduceat(~is_nan, istart, axis=0).astype(vals.dtype)
-                mean = np.add.reduceat(vals0, istart, axis=0) / nvalid
-                if method == 'Mean':
-                    out = mean
-                else:  # Std. Dev.
-                    dev = np.where(is_nan, 0.0, vals - np.repeat(mean, counts, axis=0))
-                    out = np.hypot.reduceat(dev, istart, axis=0) / np.sqrt(nvalid)
-    return nids, out.astype(dtype, copy=False)
+
+def combine_at_node_domains(node_id: np.ndarray,
+                            domain_id: np.ndarray,
+                            values: np.ndarray,
+                            method: str,
+                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Combines element-corner values at each (node_id, domain_id) pair without
+    averaging across domain boundaries (Patran-style averaging domain).
+
+    Parameters
+    ----------
+    node_id : (n,) int np.ndarray
+        node id of each element-corner value
+    domain_id : (n,) int np.ndarray
+        averaging domain id of each element-corner value (e.g., PID, MID,
+        element type index, or EID for unaveraged)
+    values : (n,) or (n, m) float np.ndarray
+        the element-corner values
+    method : str
+        'Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.'
+
+    Returns
+    -------
+    nids : (k,) int np.ndarray
+        node id for each unique (node_id, domain_id) group (sorted by node, domain)
+    dids : (k,) int np.ndarray
+        domain id for each unique (node_id, domain_id) group
+    nodal_values : (k,) or (k, m) float np.ndarray
+        the combined values
+    """
+    method = _check_method(method, NODAL_COMBINE_METHODS, 'nodal_combine')
+    node_id = np.asarray(node_id, dtype='int64')
+    domain_id = np.asarray(domain_id, dtype='int64')
+    values = np.asarray(values)
+    assert len(node_id) == len(domain_id) == len(values), (
+        len(node_id), len(domain_id), values.shape)
+    dtype = values.dtype
+    if len(node_id) == 0:
+        return node_id.copy(), domain_id.copy(), values[:0].copy()
+
+    isort = np.lexsort((domain_id, node_id))
+    n_sorted = node_id[isort]
+    d_sorted = domain_id[isort]
+    vals = values[isort]
+
+    is_new = np.empty(len(n_sorted), dtype=bool)
+    is_new[0] = True
+    is_new[1:] = (n_sorted[1:] != n_sorted[:-1]) | (d_sorted[1:] != d_sorted[:-1])
+    istart = np.flatnonzero(is_new)
+    counts = np.diff(np.append(istart, len(n_sorted)))
+    return n_sorted[istart], d_sorted[istart], _reduce_groups(vals, istart, counts, method, dtype)
+
+
+def _resolve_domain_ids(eids: np.ndarray,
+                        averaging_domain: str,
+                        geometry: Optional[ResultGeometry]) -> np.ndarray:
+    """Computes per-row domain IDs for element IDs."""
+    domain = normalize_averaging_domain(averaging_domain)
+    if domain == AVERAGING_DOMAIN_ALL:
+        return np.zeros(len(eids), dtype='int64')
+    if domain == AVERAGING_DOMAIN_NONE:
+        return np.asarray(eids, dtype='int64')
+    if geometry is None:
+        raise ValueError(
+            f'geometry is required for averaging_domain={averaging_domain!r}; '
+            'pass geometry=ResultGeometry.from_bdf(bdf_model)')
+    return geometry.get_element_domain_id(eids, domain)
+
+
+def _expand_element_values_to_nodes(eids: np.ndarray,
+                                    values: np.ndarray,
+                                    geometry: ResultGeometry,
+                                    ncorner: Optional[np.ndarray]=None,
+                                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Expands elemental values to (element_id, node_id, value) rows using
+    ResultGeometry connectivity (skipping blank/zero midside slots).
+    """
+    ielement = geometry.element_index(eids, allow_missing=True)
+    valid = ielement >= 0
+    if not np.all(valid):
+        ielement = ielement[valid]
+        eids = eids[valid]
+        values = values[valid]
+        if ncorner is not None:
+            ncorner = ncorner[valid]
+    if len(eids) == 0:
+        return (np.zeros(0, dtype='int64'), np.zeros(0, dtype='int64'),
+                values[:0].copy())
+
+    start = geometry.element_node_offset[ielement]
+    nnode_all = geometry.element_node_offset[ielement + 1] - start
+    if ncorner is not None:
+        nnode = np.minimum(ncorner, nnode_all)
+    else:
+        nnode = nnode_all
+    total = int(nnode.sum())
+    if total == 0:
+        return (np.zeros(0, dtype='int64'), np.zeros(0, dtype='int64'),
+                values[:0].copy())
+
+    offsets = np.cumsum(nnode) - nnode
+    inode = np.repeat(start - offsets, nnode) + np.arange(total)
+    nids = geometry.element_node_id[inode]
+    elem_idx = np.repeat(np.arange(len(eids)), nnode)
+    used = nids > 0
+    elem_idx = elem_idx[used]
+    return eids[elem_idx], nids[used], values[elem_idx]
 
 
 def filter_ids(all_element_id: np.ndarray,
@@ -493,6 +610,7 @@ class PlateStressStrainData(_StressStrainData):
         else:
             self.layer_names = ('membrane', 'curvature')
             self._results = {'fiber_curvature': 0, **PLATE_RESULTS}
+        self.geometry = geometry
         out = setup_plate_centroid_node_data(cases, geometry, element_id)
         (self.element_id, self.centroid_data, self.element_node, self.node_data,
          self.is_corner_output) = out
@@ -705,6 +823,8 @@ class PlateStressStrainData(_StressStrainData):
                    derivation: Optional[str]='Absolute Max',
                    nodal_combine: str='Mean',
                    element_id: Optional[np.ndarray]=None,
+                   averaging_domain: str=AVERAGING_DOMAIN_ALL,
+                   geometry: Optional[ResultGeometry]=None,
                    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Gets a derived/averaged plate stress/strain.
@@ -736,11 +856,17 @@ class PlateStressStrainData(_StressStrainData):
             subset of elements to use; for location='node', only the nodes
             on these elements are returned and only these elements are
             averaged
+        averaging_domain : str; default='All'
+            Patran-style averaging domain for location='node':
+            'All', 'By Property', 'By Material', 'By Element Type', 'None'
+        geometry : ResultGeometry; default=None
+            geometry providing PID/MID/element type; defaults to self.geometry
 
         Returns
         -------
-        ids : (n,) int np.ndarray
-            element ids (centroid) or node ids (node)
+        ids : (n,) or (n, 2) int np.ndarray
+            element ids (centroid), node ids (node with averaging_domain='All'),
+            or [node_id, domain_id] pairs (node with averaging_domain!='All')
         values : (n,) or (n, nlayer) float np.ndarray
             the values; (n, nlayer) if derivation is None
         """
@@ -752,18 +878,19 @@ class PlateStressStrainData(_StressStrainData):
         location = location.lower()
         if location in {'centroid', 'element'}:
             ids = self.element_id
+            eids = self.element_id
             data = self.centroid_data[itime][:, ilayer, :]
         elif location in {'node', 'corner'}:
             ids = self.element_node[:, 1]
+            eids = self.element_node[:, 0]
             data = self.node_data[itime][:, ilayer, :]
         else:
             raise ValueError(f'location={location!r} is not supported; allowed=[centroid, node]')
 
-        mask = self._element_mask(
-            self.element_id if location in {'centroid', 'element'} else self.element_node[:, 0],
-            element_id)
+        mask = self._element_mask(eids, element_id)
         if mask is not None:
             ids = ids[mask]
+            eids = eids[mask]
             data = data[mask, :, :]
 
         # derive (per layer)
@@ -773,7 +900,15 @@ class PlateStressStrainData(_StressStrainData):
             values = derive_layers(values, derivation, axis=1)
 
         if location in {'node', 'corner'}:
-            ids, values = combine_at_nodes(ids, values, nodal_combine)
+            domain = normalize_averaging_domain(averaging_domain)
+            if domain == AVERAGING_DOMAIN_ALL:
+                ids, values = combine_at_nodes(ids, values, nodal_combine)
+            else:
+                geom = self.geometry if geometry is None else geometry
+                dids = _resolve_domain_ids(eids, domain, geom)
+                unids, udids, values = combine_at_node_domains(
+                    ids, dids, values, nodal_combine)
+                ids = np.column_stack([unids, udids])
         return ids, values
 
 
@@ -794,13 +929,15 @@ class SolidStressStrainData(_StressStrainData):
     _results = SOLID_RESULTS
 
     def __init__(self, cases: list[RealSolidArray],
-                 element_id: Optional[np.ndarray]=None):
+                 element_id: Optional[np.ndarray]=None,
+                 geometry: Optional[ResultGeometry]=None):
         super().__init__()
         assert len(cases) > 0, 'no solid cases found'
         case0 = cases[0]
         self.is_stress = case0.is_stress
         self.is_von_mises = case0.is_von_mises
         self.times = case0._times
+        self.geometry = geometry
         out = setup_solid_centroid_node_data(cases, element_id)
         self.element_id, self.centroid_data, self.element_node, self.node_data = out
         self.node_id = np.unique(self.element_node[:, 1])
@@ -808,6 +945,8 @@ class SolidStressStrainData(_StressStrainData):
     @classmethod
     def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
                  is_stress: bool=True,
+                 bdf_model: Optional[BDF]=None,
+                 geometry: Optional[ResultGeometry]=None,
                  element_id: Optional[np.ndarray]=None,
                  prefix: str='') -> SolidStressStrainData:
         """
@@ -815,6 +954,8 @@ class SolidStressStrainData(_StressStrainData):
 
         See PlateStressStrainData.from_op2 for the parameters.
         """
+        if geometry is None and bdf_model is not None:
+            geometry = ResultGeometry.from_bdf(bdf_model)
         if element_id is not None:
             element_id = np.unique(element_id)
         cases = get_solid_cases(op2_model, subcase_id, is_stress, prefix=prefix,
@@ -822,7 +963,7 @@ class SolidStressStrainData(_StressStrainData):
         if len(cases) == 0:
             word = 'stress' if is_stress else 'strain'
             raise RuntimeError(f'no real solid {word} results found for subcase={subcase_id}')
-        return cls(cases, element_id=element_id)
+        return cls(cases, element_id=element_id, geometry=geometry)
 
     def transform_to_element(self, geometry: ResultGeometry) -> SolidStressStrainData:
         """Transforms xx..xz from the PSOLID CORDM frame into the solid element frame."""
@@ -905,6 +1046,8 @@ class SolidStressStrainData(_StressStrainData):
                    location: str='centroid',
                    nodal_combine: str='Mean',
                    element_id: Optional[np.ndarray]=None,
+                   averaging_domain: str=AVERAGING_DOMAIN_ALL,
+                   geometry: Optional[ResultGeometry]=None,
                    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Gets a derived/averaged solid stress/strain.
@@ -924,11 +1067,17 @@ class SolidStressStrainData(_StressStrainData):
             'Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.'
         element_id : (n,) int np.ndarray; default=None -> all
             subset of elements to use
+        averaging_domain : str; default='All'
+            Patran-style averaging domain for location='node':
+            'All', 'By Property', 'By Material', 'By Element Type', 'None'
+        geometry : ResultGeometry; default=None
+            geometry providing PID/MID/element type; defaults to self.geometry
 
         Returns
         -------
-        ids : (n,) int np.ndarray
-            element ids (centroid) or node ids (node)
+        ids : (n,) or (n, 2) int np.ndarray
+            element ids (centroid), node ids (node with averaging_domain='All'),
+            or [node_id, domain_id] pairs (node with averaging_domain!='All')
         values : (n,) float np.ndarray
         """
         iresult = self._result_name(result)
@@ -947,11 +1096,20 @@ class SolidStressStrainData(_StressStrainData):
         mask = self._element_mask(eids, element_id)
         if mask is not None:
             ids = ids[mask]
+            eids = eids[mask]
             data = data[mask, :]
 
         values = self._compute(data, iresult)
         if location in {'node', 'corner'}:
-            ids, values = combine_at_nodes(ids, values, nodal_combine)
+            domain = normalize_averaging_domain(averaging_domain)
+            if domain == AVERAGING_DOMAIN_ALL:
+                ids, values = combine_at_nodes(ids, values, nodal_combine)
+            else:
+                geom = self.geometry if geometry is None else geometry
+                dids = _resolve_domain_ids(eids, domain, geom)
+                unids, udids, values = combine_at_node_domains(
+                    ids, dids, values, nodal_combine)
+                ids = np.column_stack([unids, udids])
         return ids, values
 
 
@@ -976,7 +1134,8 @@ class CompositeStressStrainData(_StressStrainData):
     _results = COMPOSITE_RESULTS
 
     def __init__(self, cases: list[RealCompositePlateArray],
-                 element_id: Optional[np.ndarray]=None):
+                 element_id: Optional[np.ndarray]=None,
+                 geometry: Optional[ResultGeometry]=None):
         """
         Parameters
         ----------
@@ -985,6 +1144,8 @@ class CompositeStressStrainData(_StressStrainData):
             (e.g., CTRIA3 and CQUAD4)
         element_id : (n,) int np.ndarray; default=None -> all
             the elements to keep
+        geometry : ResultGeometry; default=None
+            element connectivity/PID/MID for optional nodal averaging
         """
         super().__init__()
         assert len(cases) > 0, 'no composite cases found'
@@ -992,6 +1153,7 @@ class CompositeStressStrainData(_StressStrainData):
         self.is_stress = case0.is_stress
         self.is_von_mises = case0.is_von_mises
         self.times = case0._times
+        self.geometry = geometry
         out = setup_composite_data(cases, element_id)
         self.element_id, self.ply_id, self.centroid_data = out
         # 3 (tri) or 4 (quad) for each element in element_id
@@ -1007,19 +1169,23 @@ class CompositeStressStrainData(_StressStrainData):
     @classmethod
     def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
                  is_stress: bool=True,
+                 bdf_model: Optional[BDF]=None,
+                 geometry: Optional[ResultGeometry]=None,
                  element_id: Optional[np.ndarray]=None) -> CompositeStressStrainData:
         """
         Loads the composite plate stress/strain from an OP2.
 
         See PlateStressStrainData.from_op2 for the parameters.
         """
+        if geometry is None and bdf_model is not None:
+            geometry = ResultGeometry.from_bdf(bdf_model)
         if element_id is not None:
             element_id = np.unique(element_id)
         cases = get_composite_cases(op2_model, subcase_id, is_stress, element_id=element_id)
         if len(cases) == 0:
             word = 'stress' if is_stress else 'strain'
             raise RuntimeError(f'no real composite {word} results found for subcase={subcase_id}')
-        return cls(cases, element_id=element_id)
+        return cls(cases, element_id=element_id, geometry=geometry)
 
     def transform_to_material(self, geometry: ResultGeometry) -> CompositeStressStrainData:
         """Transforms ply results from each ply frame into the laminate 0-deg material frame."""
@@ -1162,9 +1328,13 @@ class CompositeStressStrainData(_StressStrainData):
                    ply: str | int | tuple[int, ...]='all',
                    derivation: Optional[str]='Absolute Max',
                    element_id: Optional[np.ndarray]=None,
+                   location: str='centroid',
+                   nodal_combine: str='Mean',
+                   averaging_domain: str=AVERAGING_DOMAIN_ALL,
+                   geometry: Optional[ResultGeometry]=None,
                    ) -> tuple[np.ndarray, np.ndarray]:
         """
-        Gets a derived composite stress/strain at the element centroids.
+        Gets a derived composite stress/strain at element centroids or nodes.
 
         Parameters
         ----------
@@ -1182,11 +1352,22 @@ class CompositeStressStrainData(_StressStrainData):
             None: don't reduce; returns one column per selected ply
         element_id : (n,) int np.ndarray; default=None -> all
             subset of elements to use
+        location : str; default='centroid'
+            'centroid' : elemental values
+            'node'     : centroidal values expanded to element nodes and combined
+        nodal_combine : str; default='Mean'
+            how element values at a node are combined (location='node')
+        averaging_domain : str; default='All'
+            Patran-style averaging domain for location='node':
+            'All', 'By Property', 'By Material', 'By Element Type', 'None'
+        geometry : ResultGeometry; default=None
+            geometry providing connectivity/PID/MID; defaults to self.geometry
 
         Returns
         -------
-        eids : (n,) int np.ndarray
-            the element ids
+        ids : (n,) or (n, 2) int np.ndarray
+            element ids (centroid), node ids (node with averaging_domain='All'),
+            or [node_id, domain_id] pairs (node with averaging_domain!='All')
         values : (n,) or (n, nply) float np.ndarray
             the values; (n, nply) if derivation is None
 
@@ -1211,7 +1392,337 @@ class CompositeStressStrainData(_StressStrainData):
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore', RuntimeWarning)
                 values = derive_layers(values, derivation, axis=1)
-        return eids, values
+
+        location = location.lower()
+        if location in {'centroid', 'element'}:
+            return eids, values
+        if location not in {'node', 'corner'}:
+            raise ValueError(f'location={location!r} is not supported; allowed=[centroid, node]')
+
+        geom = self.geometry if geometry is None else geometry
+        if geom is None:
+            raise ValueError(
+                'geometry is required for composite nodal averaging; '
+                'pass geometry=ResultGeometry.from_bdf(bdf_model)')
+        exp_eids, exp_nids, exp_vals = _expand_element_values_to_nodes(
+            eids, values, geom)
+        domain = normalize_averaging_domain(averaging_domain)
+        if domain == AVERAGING_DOMAIN_ALL:
+            return combine_at_nodes(exp_nids, exp_vals, nodal_combine)
+        dids = _resolve_domain_ids(exp_eids, domain, geom)
+        unids, udids, combined = combine_at_node_domains(
+            exp_nids, dids, exp_vals, nodal_combine)
+        return np.column_stack([unids, udids]), combined
+
+
+class ElementScalarData:
+    """
+    Centroidal element scalar data (e.g., Element Strain Energy, Kinetic Energy,
+    Strain Energy Density) with optional Patran-style domain-aware nodal averaging.
+
+    Example
+    -------
+    >>> ese = ElementEnergyData.from_op2(op2_model, subcase_id=1, bdf_model=bdf_model)
+    >>> eids, val = ese.get_result('energy')
+    >>> nid_pid, val = ese.get_result('density', location='node',
+    ...                               nodal_combine='Mean',
+    ...                               averaging_domain='By Property')
+    """
+    def __init__(self,
+                 element_id: np.ndarray,
+                 values: np.ndarray,
+                 geometry: Optional[ResultGeometry]=None):
+        """
+        Parameters
+        ----------
+        element_id : (nelement,) int np.ndarray
+            element ids corresponding to values
+        values : (nelement,) or (ntime, nelement) float np.ndarray
+            centroidal scalar value per element
+        geometry : ResultGeometry; default=None
+            element connectivity, PID, MID, and element type for nodal averaging
+        """
+        element_id = np.asarray(element_id, dtype='int64')
+        values = np.asarray(values)
+        if values.ndim == 1:
+            assert len(values) == len(element_id), (len(values), len(element_id))
+            values = values[np.newaxis, :]
+        elif values.ndim == 2:
+            assert values.shape[1] == len(element_id), (values.shape, len(element_id))
+        else:
+            raise ValueError(f'values.ndim={values.ndim}; expected 1 or 2')
+        self.element_id = element_id
+        self.centroid_data = values
+        self.geometry = geometry
+
+    @property
+    def ntimes(self) -> int:
+        return self.centroid_data.shape[0]
+
+    def get_result(self,
+                   itime: int=0,
+                   location: str='centroid',
+                   nodal_combine: str='Mean',
+                   averaging_domain: str=AVERAGING_DOMAIN_ALL,
+                   element_id: Optional[np.ndarray]=None,
+                   geometry: Optional[ResultGeometry]=None,
+                   ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets centroidal or nodally-averaged element scalar values.
+
+        Returns
+        -------
+        ids : (n,) or (n, 2) int np.ndarray
+            element ids (centroid), node ids (node + 'All'), or
+            [node_id, domain_id] pairs (node + domain != 'All')
+        values : (n,) float np.ndarray
+        """
+        eids = self.element_id
+        values = self.centroid_data[itime]
+        if element_id is not None:
+            mask = np.isin(eids, element_id)
+            eids = eids[mask]
+            values = values[mask]
+
+        location = location.lower()
+        if location in {'centroid', 'element'}:
+            return eids, values
+        if location not in {'node', 'corner'}:
+            raise ValueError(f'location={location!r} is not supported; allowed=[centroid, node]')
+
+        geom = self.geometry if geometry is None else geometry
+        if geom is None:
+            raise ValueError(
+                'geometry is required for elemental->nodal averaging; '
+                'pass geometry=ResultGeometry.from_bdf(bdf_model)')
+        exp_eids, exp_nids, exp_vals = _expand_element_values_to_nodes(
+            eids, values, geom)
+        domain = normalize_averaging_domain(averaging_domain)
+        if domain == AVERAGING_DOMAIN_ALL:
+            return combine_at_nodes(exp_nids, exp_vals, nodal_combine)
+        dids = _resolve_domain_ids(exp_eids, domain, geom)
+        unids, udids, combined = combine_at_node_domains(
+            exp_nids, dids, exp_vals, nodal_combine)
+        return np.column_stack([unids, udids]), combined
+
+
+ENERGY_RESULTS = {
+    'energy': 0,
+    'percent': 1,
+    'density': 2,
+}
+_ENERGY_ALIASES = {
+    'ese': 'energy',
+    'strain_energy': 'energy',
+    'kinetic_energy': 'energy',
+    'percent_of_total': 'percent',
+    'sed': 'density',
+    'strain_energy_density': 'density',
+    'energy_density': 'density',
+}
+
+
+def get_energy_cases(op2_model: OP2, key: int | tuple,
+                     energy_type: str='strain') -> list[Any]:
+    """
+    Gets the real element strain/kinetic/unit-kinetic energy tables for a subcase.
+    """
+    energy_type = energy_type.lower()
+    attr_map = {
+        'strain': ('strain_energy', 'strain_energy'),
+        'kinetic': ('kinetic_energy', 'kinetic_energy'),
+        'unit_kinetic': ('unit_kinetic_energy', 'kinetic_energy'),
+    }
+    if energy_type not in attr_map:
+        raise ValueError(f'energy_type={energy_type!r} not supported; allowed={list(attr_map)}')
+    container_attr, suffix = attr_map[energy_type]
+    container = getattr(op2_model.op2_results, container_attr)
+    subcase_id = _subcase_id(key)
+    cases = []
+    for attr in dir(container):
+        if not attr.endswith(f'_{suffix}'):
+            continue
+        res_dict = getattr(container, attr, None)
+        if not isinstance(res_dict, dict):
+            continue
+        if key in res_dict:
+            case = res_dict[key]
+        else:
+            matches = [v for k, v in res_dict.items() if _subcase_id(k) == subcase_id]
+            if not matches:
+                continue
+            case = matches[0]
+        if not case.is_complex:
+            cases.append(case)
+    return cases
+
+
+class ElementEnergyData:
+    """
+    Element Strain Energy (ESE) / Kinetic Energy / Unit Kinetic Energy with
+    Patran-style domain-aware nodal averaging.
+
+    Example
+    -------
+    >>> ese = ElementEnergyData.from_op2(op2_model, subcase_id=1, bdf_model=bdf_model)
+    >>> eids, val = ese.get_result('energy')
+    >>> nids, val = ese.get_result('energy', location='node', nodal_combine='Mean')
+    >>> nid_pid, val = ese.get_result('energy', location='node',
+    ...                               nodal_combine='Mean',
+    ...                               averaging_domain='By Property')
+    """
+    _results = ENERGY_RESULTS
+
+    def __init__(self,
+                 element_id: np.ndarray,
+                 centroid_data: np.ndarray,
+                 times: Optional[np.ndarray]=None,
+                 geometry: Optional[ResultGeometry]=None):
+        """
+        Parameters
+        ----------
+        element_id : (nelement,) int np.ndarray
+            sorted unique element ids
+        centroid_data : (ntime, nelement, 3) float np.ndarray
+            [energy, percent, density]
+        times : (ntime,) np.ndarray; default=None
+        geometry : ResultGeometry; default=None
+        """
+        element_id = np.asarray(element_id, dtype='int64')
+        centroid_data = np.asarray(centroid_data)
+        assert centroid_data.ndim == 3 and centroid_data.shape[2] == 3, centroid_data.shape
+        assert centroid_data.shape[1] == len(element_id), (centroid_data.shape, len(element_id))
+        self.element_id = element_id
+        self.centroid_data = centroid_data
+        self.times = np.arange(centroid_data.shape[0]) if times is None else times
+        self.geometry = geometry
+
+    @property
+    def ntimes(self) -> int:
+        return self.centroid_data.shape[0]
+
+    @property
+    def result_names(self) -> list[str]:
+        return list(ENERGY_RESULTS)
+
+    @classmethod
+    def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
+                 energy_type: str='strain',
+                 bdf_model: Optional[BDF]=None,
+                 geometry: Optional[ResultGeometry]=None,
+                 element_id: Optional[np.ndarray]=None) -> ElementEnergyData:
+        """
+        Loads element strain/kinetic/unit-kinetic energy from an OP2.
+
+        Parameters
+        ----------
+        op2_model : OP2
+            the results
+        subcase_id : int | tuple
+            subcase id or full OP2 results key
+        energy_type : str; default='strain'
+            'strain', 'kinetic', or 'unit_kinetic'
+        bdf_model : BDF; default=None
+            optional BDF model to build ResultGeometry (for nodal averaging / domains)
+        geometry : ResultGeometry; default=None
+            pre-built ResultGeometry
+        element_id : (n,) int np.ndarray; default=None -> all
+            optional subset of element ids to keep
+        """
+        if geometry is None and bdf_model is not None:
+            geometry = ResultGeometry.from_bdf(bdf_model)
+        cases = get_energy_cases(op2_model, subcase_id, energy_type=energy_type)
+        if len(cases) == 0:
+            raise RuntimeError(
+                f'no real {energy_type} energy results found for subcase={subcase_id}')
+
+        ntimes = cases[0].data.shape[0]
+        times = cases[0]._times
+        # collect all unique element ids across all element-type tables
+        all_eids_list = []
+        per_case_slices = []
+        for case in cases:
+            eids_case = []
+            for itime in range(ntimes):
+                itotals = np.where(case.element[itime, :] == 100000000)[0]
+                itotal = int(itotals[0]) if len(itotals) else case.element.shape[1]
+                eids_t = case.element[itime, :itotal]
+                eids_case.append((itotal, eids_t))
+                all_eids_list.append(eids_t)
+            per_case_slices.append((case, eids_case))
+
+        all_eids = np.unique(np.hstack(all_eids_list)).astype('int64')
+        if element_id is not None:
+            all_eids = np.intersect1d(all_eids, np.asarray(element_id, dtype='int64'))
+
+        dtype = cases[0].data.dtype
+        centroid_data = np.full((ntimes, len(all_eids), 3), np.nan, dtype=dtype)
+        for case, eids_case in per_case_slices:
+            for itime, (itotal, eids_t) in enumerate(eids_case):
+                if itotal == 0:
+                    continue
+                idx = np.searchsorted(all_eids, eids_t)
+                valid = (idx < len(all_eids)) & (all_eids[np.minimum(idx, len(all_eids) - 1)] == eids_t)
+                if np.any(valid):
+                    centroid_data[itime, idx[valid], :] = case.data[itime, :itotal, :][valid, :]
+
+        return cls(all_eids, centroid_data, times=times, geometry=geometry)
+
+    def _result_col(self, result: str | int) -> int:
+        if isinstance(result, (int, np.integer)):
+            col = int(result)
+            if 0 <= col < 3:
+                return col
+            raise ValueError(f'result={result!r} out of range [0, 2]')
+        key = _ENERGY_ALIASES.get(result.lower(), result.lower())
+        if key in ENERGY_RESULTS:
+            return ENERGY_RESULTS[key]
+        raise ValueError(f'result={result!r} is not supported; allowed={list(ENERGY_RESULTS)}')
+
+    def get_result(self, result: str | int='energy',
+                   itime: int=0,
+                   location: str='centroid',
+                   nodal_combine: str='Mean',
+                   averaging_domain: str=AVERAGING_DOMAIN_ALL,
+                   element_id: Optional[np.ndarray]=None,
+                   geometry: Optional[ResultGeometry]=None,
+                   ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets centroidal or nodally-averaged element energy / percent / density.
+
+        Parameters
+        ----------
+        result : str | int; default='energy'
+            'energy' (or 'ese'), 'percent', 'density' (or 'sed'), or 0/1/2
+        itime : int; default=0
+            time/mode/load step index
+        location : str; default='centroid'
+            'centroid' or 'node'
+        nodal_combine : str; default='Mean'
+            'Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.'
+        averaging_domain : str; default='All'
+            Patran-style averaging domain for location='node':
+            'All', 'By Property', 'By Material', 'By Element Type', 'None'
+        element_id : (n,) int np.ndarray; default=None -> all
+            optional subset of elements
+        geometry : ResultGeometry; default=None
+            defaults to self.geometry
+
+        Returns
+        -------
+        ids : (n,) or (n, 2) int np.ndarray
+            element ids (centroid), node ids (node + 'All'), or
+            [node_id, domain_id] pairs (node + domain != 'All')
+        values : (n,) float np.ndarray
+        """
+        col = self._result_col(result)
+        geom = self.geometry if geometry is None else geometry
+        scalar = ElementScalarData(self.element_id, self.centroid_data[itime, :, col],
+                                   geometry=geom)
+        return scalar.get_result(
+            itime=0, location=location, nodal_combine=nodal_combine,
+            averaging_domain=averaging_domain, element_id=element_id,
+            geometry=geom)
 
 
 def curvature_to_fiber_data(data: np.ndarray, z: np.ndarray,

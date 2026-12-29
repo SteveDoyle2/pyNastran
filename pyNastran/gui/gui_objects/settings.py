@@ -136,6 +136,9 @@ COORD_SCALE_MIN = 0.1  # percent (Preferences)
 COORD_SCALE_MAX = 1000.  # percent (Preferences)
 COORD_LINEWIDTH = 2.0  # pixels; the axis shafts of the model coordinate systems
 
+SHOW_SCALE_BAR = False
+SCALE_BAR_UNITS = ''
+
 MAGNIFY = 5
 MAGNIFY_MIN = 1
 MAGNIFY_MAX = 10
@@ -699,6 +702,10 @@ class Settings:
         self.coord_text_scale = COORD_TEXT_SCALE  # float
         self.coord_linewidth = COORD_LINEWIDTH
 
+        # physical scale bar
+        self.show_scale_bar = SHOW_SCALE_BAR
+        self.scale_bar_units = SCALE_BAR_UNITS
+
         self.animation_frame_rate = ANIMATION_FRAME_RATE
         self.animation_time = ANIMATION_TIME
         # Animate Trajectory menu options
@@ -714,6 +721,11 @@ class Settings:
         self.above_range_color = ABOVE_RANGE_COLOR  # rgb floats
         self.use_below_range_color = False
         self.below_range_color = BELOW_RANGE_COLOR  # rgb floats
+
+        # fringe value threshold (values outside [threshold_min, threshold_max]
+        # are masked to NaN); runtime-only, not persisted across sessions
+        self.threshold_min: Optional[float] = None
+        self.threshold_max: Optional[float] = None
 
         # legend style
         self.legend_text_color = LEGEND_TEXT_COLOR    # rgb floats
@@ -745,6 +757,10 @@ class Settings:
         if hasattr(self.parent, 'scalar_bar'):
             self.parent.scalar_bar.set_text_size(self.legend_text_size)
             self.parent.scalar_bar.set_style()
+        if hasattr(self.parent, 'scale_bar'):
+            self.set_scale_bar(
+                show=self.show_scale_bar, units=self.scale_bar_units,
+                render=False, quiet=True)
         self.set_gradient_background(self.use_gradient_background, render=True, quiet=True)
 
     def add_settings_to_dict(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -810,6 +826,10 @@ class Settings:
             'coord_scale': self.coord_scale,
             'coord_linewidth': self.coord_linewidth,
             'coord_text_scale': self.coord_text_scale,
+
+            # physical scale bar
+            'show_scale_bar': self.show_scale_bar,
+            'scale_bar_units': self.scale_bar_units,
             # str
             'colormap': self.colormap,
             'lighting': self.lighting,
@@ -960,6 +980,12 @@ class Settings:
         self.coord_text_scale = force_ranged(
             self.coord_text_scale,
             min_value=COORD_TEXT_SCALE_MIN / 100., max_value=COORD_TEXT_SCALE_MAX / 100.)
+
+        # physical scale bar
+        _set_setting(self, settings, setting_keys, ['show_scale_bar'],
+                     default=SHOW_SCALE_BAR, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['scale_bar_units'],
+                     default=SCALE_BAR_UNITS, save=True, auto_type=str)
 
         # this is for the 3d annotation
         _set_setting(self, settings, setting_keys, ['annotation_color'],
@@ -1570,6 +1596,46 @@ class Settings:
         """Sets the opacity of NaN fringe values (0: hidden, 1: solid)"""
         self.set_nan_color(self.nan_color, opacity, render=render)
 
+    def set_fringe_threshold(self,
+                             threshold_min: Optional[float]=None,
+                             threshold_max: Optional[float]=None,
+                             render: bool=True,
+                             quiet: bool=False) -> None:
+        """
+        Masks fringe values outside [threshold_min, threshold_max] to NaN.
+
+        Parameters
+        ----------
+        threshold_min : float or None; default=None
+            values strictly below this are set to NaN (None: no lower bound)
+        threshold_max : float or None; default=None
+            values strictly above this are set to NaN (None: no upper bound)
+        render : bool; default=True
+            rerender
+        quiet : bool; default=False
+            don't log the command
+        """
+        if threshold_min is not None:
+            threshold_min = float(threshold_min)
+            if not np.isfinite(threshold_min):
+                raise ValueError(f'threshold_min={threshold_min!r} must be finite')
+        if threshold_max is not None:
+            threshold_max = float(threshold_max)
+            if not np.isfinite(threshold_max):
+                raise ValueError(f'threshold_max={threshold_max!r} must be finite')
+        if (threshold_min is not None and threshold_max is not None and
+                threshold_min > threshold_max):
+            raise ValueError(
+                f'threshold_min={threshold_min} > threshold_max={threshold_max}')
+        self.threshold_min = threshold_min
+        self.threshold_max = threshold_max
+        self._refresh_fringe()
+        if render and hasattr(self.parent, 'vtk_interactor'):
+            self.parent.vtk_interactor.Render()
+        if not quiet:
+            self.parent.log_command(
+                f'self.settings.set_fringe_threshold({threshold_min!r}, {threshold_max!r})')
+
     def set_highlight_opacity(self, opacity: float) -> None:
         """
         Set the highlight opacity
@@ -1782,10 +1848,39 @@ class Settings:
                 f'use_background={self.use_legend_background}, '
                 f'background_color={self.legend_background_color})')
 
+    def set_scale_bar(self, show: Optional[bool]=None,
+                      units: Optional[str]=None,
+                      render: bool=True, quiet: bool=False) -> None:
+        """Shows/hides the physical scale bar and/or sets its unit suffix"""
+        if show is not None:
+            self.show_scale_bar = bool(show)
+        if units is not None:
+            self.scale_bar_units = str(units).strip()
+        parent = self.parent
+        scale_bar = getattr(parent, 'scale_bar', None)
+        if scale_bar is not None:
+            scale_bar.set_units(self.scale_bar_units)
+            scale_bar.set_visible(self.show_scale_bar)
+        actions = getattr(parent, 'actions', None)
+        if actions and 'show_scale_bar' in actions:
+            action = actions['show_scale_bar']
+            if action.isChecked() != self.show_scale_bar:
+                action.blockSignals(True)
+                action.setChecked(self.show_scale_bar)
+                action.blockSignals(False)
+        if render and hasattr(parent, 'vtk_interactor'):
+            parent.vtk_interactor.Render()
+        if not quiet:
+            parent.log_command(
+                f'self.settings.set_scale_bar(show={self.show_scale_bar}, '
+                f'units={self.scale_bar_units!r})')
+
     def _update_legend_style(self) -> None:
         """reapplies the legend style (e.g., the auto text color after a background change)"""
         if hasattr(self.parent, 'scalar_bar'):
             self.parent.scalar_bar.set_style()
+        if hasattr(self.parent, 'scale_bar'):
+            self.parent.scale_bar.set_style()
 
     def set_colormap(self, colormap: str, render: bool=True) -> None:
         """

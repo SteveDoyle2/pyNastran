@@ -10,7 +10,8 @@ from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import CompositeStressStrainData
 from pyNastran.op2.tools.result_transforms import (
     PLY, COMPOSITE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names,
-    is_transformable_result)
+    is_transformable_result,
+    AVERAGING_DOMAIN_ALL, AVERAGING_DOMAINS, normalize_averaging_domain)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.tables.oes_stressStrain.real.oes_composite_plates import RealCompositePlateArray
@@ -99,7 +100,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         name = (0, 0, '')
 
         # the GUI-independent (element, ply) data and ply derivation object
-        self.data = CompositeStressStrainData([case], element_id)
+        self.data = CompositeStressStrainData([case], element_id, geometry=geometry)
         # transform name -> data in that frame; filled as needed
         self.transformed_data: dict[str, CompositeStressStrainData] = {PLY: self.data}
         self.ielement = get_rows(element_id, self.data.element_id, element_rows)
@@ -108,6 +109,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         self.min_max_method = self.has_derivation_transform(i, name)[1]['derivation'][0]
         self.transform = self.has_coord_transform(i, name)[1][0]
         self.nodal_combine = self.has_nodal_combine_transform(i, name)[1][0]
+        self.averaging_domain = AVERAGING_DOMAIN_ALL
         #assert len(element_id) >= self.case.
 
         self.is_dense = False
@@ -201,6 +203,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
                          methods_keys: Optional[list[int]]=None,
                          # unused
                          nodal_combine: str='', # Centroid
+                         averaging_domain: str='',
                          **kwargs) -> None:  # type: ignore
         assert len(kwargs) == 0, kwargs
         transforms = self.has_coord_transform(itime, res_name)[1]
@@ -245,6 +248,12 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         self.min_max_method = min_max_method
         self.nodal_combine = nodal_combine
         self.transform = transform
+        domains = self.has_averaging_domain(itime, res_name)[1]
+        if averaging_domain:
+            averaging_domain = normalize_averaging_domain(averaging_domain)
+        self.averaging_domain = (
+            averaging_domain if averaging_domain in domains else AVERAGING_DOMAIN_ALL
+        )
 
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
@@ -293,8 +302,20 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         return True, out
     def has_nodal_combine_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
         """elemental -> nodal"""
-        return True, ['Centroid']
-        #return True, ['Absolute Max', 'Min', 'Max']
+        if self.geometry is None:
+            return True, ['Centroid']
+        return True, ['Centroid', 'Absolute Max', 'Mean', 'Min', 'Max', 'Std. Dev.', 'Difference']
+
+    def has_averaging_domain(self, i: int, res_name: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging domain"""
+        if self.geometry is None:
+            return False, []
+        return True, list(AVERAGING_DOMAINS)
+
+    def get_averaging_domain(self, i: int, res_name: str) -> str:
+        if self.nodal_combine == 'Centroid':
+            return AVERAGING_DOMAIN_ALL
+        return self.averaging_domain
     def has_output_checks(self, i: int, resname: str) -> tuple[bool, bool, bool,
                                                                bool, bool, bool]:
         is_enabled_fringe = is_checked_fringe = True
@@ -333,7 +354,12 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #'Compostite Plate Stress 11 (Layers 2:10 12, Absolute Max; Static)'
         title = self.get_legend_title(itime, case_tuple)
         transform = '' if self.transform == PLY else f'{self.transform}, '
-        annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {transform}{header})'
+        combine = '' if self.nodal_combine == 'Centroid' else f'{self.nodal_combine}, '
+        domain = (
+            '' if self.nodal_combine == 'Centroid' or self.averaging_domain == AVERAGING_DOMAIN_ALL
+            else f'{self.averaging_domain}, '
+        )
+        annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {combine}{domain}{transform}{header})'
         #return self.uname
         return annotation_label
 
@@ -403,7 +429,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #if self.is_linked_scale_factor:
             #itime = 0
 
-        return itime, (itime, iresult, self.layer_indices, self.min_max_method, self.transform)
+        return itime, (itime, iresult, self.layer_indices, self.min_max_method,
+                       self.nodal_combine, self.transform, self.averaging_domain)
 
     #def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:
         #(itime, iresult, header) = case_tuple
@@ -445,15 +472,34 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         return result
 
     def _get_real_data(self, case_tuple: CaseTuple) -> np.ndarray:
-        """gets the sparse (only elements with results) data"""
+        """gets the sparse (only elements/nodes with results) data"""
         (itime, iresult, header) = case_tuple
         if self.layer_indices == (-1, ):
             # All Layers
             self.layer_indices = self._get_default_tuple_indices()
         plies = self.data.ply_id[list(self.layer_indices)]
-        unused_eids, data = self._get_data(case_tuple).get_result(
-            iresult, itime, ply=tuple(plies), derivation=self.min_max_method)
+        if self.nodal_combine == 'Centroid':
+            unused_eids, data = self._get_data(case_tuple).get_result(
+                iresult, itime, ply=tuple(plies), derivation=self.min_max_method)
+        else:
+            unused_ids, data = self._get_data(case_tuple).get_result(
+                iresult, itime, ply=tuple(plies), derivation=self.min_max_method,
+                location='node', nodal_combine=self.nodal_combine,
+                averaging_domain=self.averaging_domain, geometry=self.geometry)
         return data
+
+    def get_domain_fringe_result(self, itime: int, case_tuple: CaseTuple,
+                                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Gets (node_ids, domain_ids, values) for split-mesh nodal plotting."""
+        (itime, iresult, header) = case_tuple
+        if self.layer_indices == (-1, ):
+            self.layer_indices = self._get_default_tuple_indices()
+        plies = self.data.ply_id[list(self.layer_indices)]
+        ids, data = self._get_data(case_tuple).get_result(
+            iresult, itime, ply=tuple(plies), derivation=self.min_max_method,
+            location='node', nodal_combine=self.nodal_combine,
+            averaging_domain=self.averaging_domain, geometry=self.geometry)
+        return ids[:, 0], ids[:, 1], data
 
     #def _get_complex_data(self, itime: int) -> np.ndarray:
         #return self._get_real_data(itime)
@@ -478,6 +524,24 @@ class CompositeStrainStressResults2(VectorResultsCommon):
 
     def _get_fringe_data_dense(self, itime: int, case_tuple: CaseTuple) -> np.ndarray:
         """gets the dense stress/strain result"""
+        if self.nodal_combine != 'Centroid':
+            if self.averaging_domain != AVERAGING_DOMAIN_ALL:
+                return self._get_fringe_data_sparse(itime, case_tuple)
+            (itime_c, iresult, header) = case_tuple
+            if self.layer_indices == (-1, ):
+                self.layer_indices = self._get_default_tuple_indices()
+            plies = self.data.ply_id[list(self.layer_indices)]
+            nids, vals = self._get_data(case_tuple).get_result(
+                iresult, itime_c, ply=tuple(plies), derivation=self.min_max_method,
+                location='node', nodal_combine=self.nodal_combine,
+                averaging_domain=AVERAGING_DOMAIN_ALL, geometry=self.geometry)
+            all_nids = self.geometry.node_id
+            result_out = np.full(len(all_nids), np.nan, dtype=vals.dtype)
+            inodes = np.searchsorted(all_nids, nids)
+            valid = (inodes < len(all_nids)) & (all_nids[np.minimum(inodes, len(all_nids) - 1)] == nids)
+            result_out[inodes[valid]] = vals[valid]
+            return result_out
+
         normi = self._get_fringe_data_sparse(itime, case_tuple)
         if self.is_dense:
             return normi
@@ -539,7 +603,9 @@ class CompositeStrainStressResults2(VectorResultsCommon):
 
     def get_location(self, unused_i: int, unused_res_name: str) -> str:
         """the result type"""
-        return self.location
+        if self.nodal_combine == 'Centroid':
+            return 'centroid'
+        return 'node'
 
     #-------------------------------------
     def get_methods(self, itime: int, res_name: str) -> list[str]:

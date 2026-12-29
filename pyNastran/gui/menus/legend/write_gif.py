@@ -56,7 +56,8 @@ def setup_animation(scale, istep=None,
                     icase_vector_start=None, icase_vector_end=None, icase_vector_delta=None,
 
                     time: float=2.0, animation_profile: str='0 to scale',
-                    fps: int=30, animate_in_gui: bool=False) -> tuple[
+                    fps: int=30, animate_in_gui: bool=False,
+                    animate_scene: bool=False) -> tuple[
                     # phases2, icases_fringe2, icases_disp2, icases_vector2,
                     list[float], list[int], list[int], list[int],
                     # isteps2, scales2, analysis_time, onesided, endpoint,
@@ -109,7 +110,7 @@ def setup_animation(scale, istep=None,
     endpoint : bool
         should the endpoint be included
     """
-    if animate_scale or animate_phase:
+    if animate_scale or animate_phase or animate_scene:
         # ignored for time
         assert isinstance(fps, integer_types), f'fps={fps:d} must be an integer'
 
@@ -142,6 +143,15 @@ def setup_animation(scale, istep=None,
             icase_disp_start, icase_disp_end, icase_disp_delta,
             icase_vector_start, icase_vector_end, icase_vector_delta)
         icases_fringe, icases_disp, icases_vector, isteps, scales, analysis_time, fps = out
+    elif animate_scene:
+        onesided = True
+        is_symmetric = False
+        endpoint = False
+        out = setup_animate_scene(
+            scale,
+            icase_fringe, icase_disp, icase_vector,
+            time, fps)
+        icases_fringe, icases_disp, icases_vector, isteps, scales, analysis_time = out
     else:
         raise NotImplementedError('animate_scale=%s animate_phase=%s animate_time=%s' % (
             animate_scale, animate_phase, animate_time))
@@ -442,6 +452,18 @@ def setup_animate_time(scale: float, time: float, fps: int,
 
     isteps = np.linspace(0, nfiles, num=nfiles, endpoint=True, dtype='int32')
     return icases_fringe, icases_disp, icases_vector, isteps, scales, analysis_time, fps
+
+
+def setup_animate_scene(scale: float,
+                        icase_fringe: Optional[int],
+                        icase_disp: Optional[int],
+                        icase_vector: Optional[int],
+                        time: float, fps: int):
+    """Gets the inputs for a non-displacement scene animation (turntable/clip/explode)."""
+    nframes = max(2, int(round(time * fps)))
+    isteps = np.arange(nframes, dtype='int32')
+    scales = np.full(nframes, scale, dtype='float64')
+    return icase_fringe, icase_disp, icase_vector, isteps, scales, time
 
 
 def get_analysis_time(time: float, onesided: bool=True) -> float:

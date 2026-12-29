@@ -175,8 +175,9 @@ def _add_card_to_bdfv(modelv: BDFv, elem) -> None:
         else:
             modelv.add_card(card, elem_type)
 
-def bdf_to_bdf_vectorized(model: BDF,
-                          clean_parent: bool=True) -> BDFv:
+def bdf_to_bdfv(model: BDF,
+                clean_parent: bool=True,
+                run_geom_check: bool=True) -> BDFv:
     modelv = BDFv(log=model.log)
     log = modelv.log
     for nid, node in model.nodes.items():
@@ -203,7 +204,7 @@ def bdf_to_bdf_vectorized(model: BDF,
                 cd=monpnt.cd,
                 comment=monpnt.comment)
         else:
-            raise NotImplementedError(monpnt)
+            _add_card_to_bdfv(modelv, monpnt)
 
     assert isinstance(model.suport1, dict), model.suport1
     for sid, suport in model.suport1.items():
@@ -335,8 +336,11 @@ def bdf_to_bdf_vectorized(model: BDF,
                         raise TypeError(f'{key} is invalid')
 
         assert len(attrs) == 0, attrs
-    modelv.setup()
+    modelv.setup(run_geom_check=run_geom_check)
     return modelv
+
+
+bdf_to_bdf_vectorized = bdf_to_bdfv
 
 
 REMOVE_ATTRSV = [
@@ -1104,9 +1108,9 @@ def _v2b_acoustic(modelv: BDFv, model: BDF) -> list[str]:
         model.card_count['MICPNT'] = micpnt.n
     return ['acmodl', 'amlreg', 'micpnt']
 
-def bdf_vectorized_to_bdf(modelv: BDFv,
-                          clean_parent: bool=False,
-                          include_grid: bool=True) -> BDF:
+def bdfv_to_bdf(modelv: BDFv,
+                clean_parent: bool=False,
+                include_grid: bool=True) -> BDF:
     """
     Converts a vectorized BDF into a non-vectorized BDF
 
@@ -1273,7 +1277,10 @@ def _copy_common(model: BDF | BDFv,
 
         # verify they're the same base type
         # e.g., params is a dict
-        if objv is not None:
+        if key == 'case_control_deck' and isinstance(obj, str):
+            from pyNastran.bdf.case_control_deck import CaseControlDeck
+            obj = CaseControlDeck(obj.splitlines(), log=model_out.log)
+        if objv is not None and not (key == 'debug' and obj is None):
             assert obj is not None, key
             assert isinstance(obj, type(objv)), (key, type(obj), type(objv))
 
@@ -1307,9 +1314,9 @@ def _copy_common(model: BDF | BDFv,
     #print(model_out)
 
     if isinstance(model, BDF):
-        func_to_model = bdf_to_bdf_vectorized
+        func_to_model = bdf_to_bdfv
     else:
-        func_to_model = bdf_vectorized_to_bdf
+        func_to_model = bdfv_to_bdf
 
     for modeli in model.initial_superelement_models:
         modelvi = func_to_model(
@@ -1320,3 +1327,6 @@ def _copy_common(model: BDF | BDFv,
         for key in COMMON:
             delattr(model, key)
         del model.initial_superelement_models
+
+
+bdf_vectorized_to_bdf = bdfv_to_bdf

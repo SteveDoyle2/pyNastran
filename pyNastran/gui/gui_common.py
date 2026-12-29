@@ -79,6 +79,7 @@ from pyNastran.gui.gui_objects.gui_result import GuiResult # , NormalResult
 from pyNastran.gui.gui_objects.displacements import (
     DisplacementResults, # ForceTableResults, ElementalTableResults,
 )
+from pyNastran.gui.gui_objects.vector_glyphs import get_vector_glyph_provider
 
 #if qt_version == 'pyqt6':
     #def _update_shortcut(shortcut: str):
@@ -360,6 +361,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 'area_pick' : False,
                 'highlight' : False,
                 'zoom' : False,
+                'show_scale_bar' : False,
             }
 
         is_visible = True
@@ -380,6 +382,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('load_custom_result',   'Load Custom Results...',    '',                  'Loads a custom results file', self.on_load_custom_results, is_visible),
 
                 ('save_vtk',      'Export VTK...',             '',             'Export a VTK file', self.on_save_vtk, is_visible),
+                ('export_3d',     'Export 3D...',              '',             'Export interactive 3D HTML, glTF/GLB, or VTK', self.on_export_3d, is_visible),
                 ('export_recipe', 'Export Headless Recipe...', '',             'Export the current view as a headless JSON recipe', self.on_export_recipe, is_visible),
                 ('script',        'Run Python Script...',      'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
             ] + recent_file_tools
@@ -403,6 +406,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 #
                 # core menus
                 ('legend',             'Modify Legend...',           'legend.png',      'Set Legend', self.legend_obj.set_legend_menu, is_visible),
+                ('show_scale_bar',     'Show Scale Bar',             '',                'Show/Hide the physical scale bar', self.on_show_scale_bar, is_visible),
                 ('animation',          'Create Animation...',        'animation.png',   'Create Animation', self.legend_obj.set_animation_menu, is_visible),
                 ('calculator',         'Result Calculator...',       '',                'Create results from expressions of other results', self.calculator_obj.set_calculator_menu, is_visible),
                 ('clipping',           'Set Clipping...',            '',                'Set Clipping', self.clipping_obj.set_clipping_menu, is_visible),
@@ -504,6 +508,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         if hasattr(self, 'cutting_plane_obj'):
             tools.append(('cutting_plane', 'Cutting Plane...', 'cutting_plane.png', 'Create Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible))
+        if hasattr(self, 'path_probe_obj'):
+            tools.append(('path_probe', 'Path Probe...', '', 'Probe results along a 2D or 3D surface path', self.path_probe_obj.set_path_probe_menu, is_visible))
 
         if 'nastran' in self.fmt_order:
             tools += [
@@ -621,7 +627,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'camera_reset', '',
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
-            'legend', 'animation', 'geo_properties',
+            'legend', 'show_scale_bar', 'animation', 'geo_properties',
             '', 'model_browser', 'goto_id', 'show_all_elements', '',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
@@ -631,9 +637,10 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                           'create_groups_by_visible_result',
                           'create_groups_by_model_group',]
 
+        path_probe = ['path_probe'] if hasattr(self, 'path_probe_obj') else []
         menu_view += [
             '', 'clipping', 'view', #'axis',
-        ]
+        ] + path_probe
         if self.html_logging:
             self.actions['log_dock_widget'] = self.log_dock_widget.toggleViewAction()
             self.actions['log_dock_widget'].setStatusTip("Show/Hide application log")
@@ -646,7 +653,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         menu_file = [
             'load_geometry', 'load_results', '',
-            'load_custom_result', 'save_vtk', 'export_recipe', '',
+            'load_custom_result', 'save_vtk', 'export_3d', 'export_recipe', '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
         if NFILES_TO_SAVE:
@@ -730,6 +737,17 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.actions['show_command'].setChecked(settings.show_command)
         self.actions['show_warning'].setChecked(settings.show_warning)
         self.actions['show_error'].setChecked(settings.show_error)
+        if 'show_scale_bar' in self.actions:
+            self.actions['show_scale_bar'].setChecked(settings.show_scale_bar)
+
+    def on_show_scale_bar(self, checked: Optional[bool]=None) -> None:
+        """Shows/hides the physical scale bar"""
+        if checked is None:
+            if 'show_scale_bar' in self.actions:
+                checked = self.actions['show_scale_bar'].isChecked()
+            else:
+                checked = not self.settings.show_scale_bar
+        self.settings.set_scale_bar(show=bool(checked))
 
     def add_tools_menu_group(self, group: str, tools: list[Tool],
                              formats: Optional[dict[str, tuple[str, ...]]]=None,
@@ -1503,6 +1521,13 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             return
         self._setup_element_mask()
 
+    def _get_active_display_grid(self):
+        """Returns the active SplitMesh.ugrid when a split nodal fringe is shown, else self.grid."""
+        active_split = getattr(self, '_active_split_mesh', None)
+        if active_split is not None:
+            return active_split.ugrid
+        return self.grid
+
     def show_ids_mask(self, ids_to_show: np.ndarray) -> None:
         """
         Shows only the specified cells of the main model
@@ -1534,14 +1559,15 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if not is_all:
             prop.BackfaceCullingOff()
 
+        display_grid = self._get_active_display_grid()
         if is_all:
-            self.grid_selected = self.grid
-            self.grid_mapper.SetInputData(self.grid)
+            self.grid_selected = display_grid
+            self.grid_mapper.SetInputData(display_grid)
         else:
             self.selection_node.SetSelectionList(numpy_to_vtk_idtype(ids_to_show))
             self.selection_node.Modified()
             self.selection.Modified()
-            self.extract_selection.SetInputData(0, self.grid)
+            self.extract_selection.SetInputData(0, display_grid)
             self.extract_selection.Update()
             # the output is updated in place when the grid changes
             self.grid_selected = self.extract_selection.GetOutput()
@@ -1560,7 +1586,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if edge_filter is None:
             return
         if is_all:
-            edge_filter.SetInputData(self.grid)
+            edge_filter.SetInputData(self._get_active_display_grid())
         else:
             edge_filter.SetInputConnection(self.extract_selection.GetOutputPort())
 
@@ -1855,7 +1881,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                  make_gif: bool=True,
                  stop_animation: bool=False, animate_in_gui: bool=True,
                  stop_animation_after_cycle: bool=True,
-                 animate_trajectory: bool=False) -> bool:
+                 animate_trajectory: bool=False,
+                 scene_animator=None) -> bool:
         """
         Makes an animated gif
 
@@ -1979,23 +2006,31 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 min_value=min_value, max_value=max_value)
 
         is_failed = True
-        if not(animate_fringe or animate_disp or animate_vector):
+        if not(animate_fringe or animate_disp or animate_vector) and scene_animator is None:
             msg = 'Either animate_fringe, animate_disp or animate_vector must be True'
             self.log_error(msg)
             self.stop_animation()
             return is_failed
 
+        animate_scene = (
+            scene_animator is not None and
+            not (animate_scale or animate_phase or animate_time)
+        )
+        icase_disp_setup = icase_disp if animate_disp else None
+        icase_vector_setup = icase_vector if animate_vector else None
+
         try:
             out = setup_animation(
                 scale, istep=istep,
                 animate_scale=animate_scale, animate_phase=animate_phase, animate_time=animate_time,
-                icase_fringe=icase_fringe, icase_disp=icase_disp, icase_vector=icase_vector,
+                icase_fringe=icase_fringe, icase_disp=icase_disp_setup, icase_vector=icase_vector_setup,
                 icase_fringe_start=icase_fringe_start, icase_fringe_end=icase_fringe_end, icase_fringe_delta=icase_fringe_delta,
                 icase_disp_start=icase_disp_start, icase_disp_end=icase_disp_end, icase_disp_delta=icase_disp_delta,
                 icase_vector_start=icase_vector_start, icase_vector_end=icase_vector_end, icase_vector_delta=icase_vector_delta,
                 time=time, fps=fps,
                 animation_profile=animation_profile,
-                animate_in_gui=animate_in_gui) # not used
+                animate_in_gui=animate_in_gui, # not used
+                animate_scene=animate_scene)
         except (AssertionError, ValueError, RuntimeError, NotImplementedError) as error:
             self.log_error(str(error))
             self.stop_animation()
@@ -2003,6 +2038,25 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         (phases, icases_fringe, icases_disp, icases_vector,
          isteps, scales,
          analysis_time, onesided, unused_endpoint) = out
+
+        if scene_animator is not None:
+            self.stop_animation(show_msg=False)
+            try:
+                scene_animator.setup(len(isteps))
+            except (ValueError, RuntimeError) as error:
+                self.log_error(f'Scene animation setup failed: {error}')
+                scene_animator.reset()
+                return is_failed
+            self._active_scene_animator = scene_animator
+            if istep is not None and animate_scene:
+                i = int(istep) % len(isteps)
+                is_valid = self.animation_update(
+                    -1, -1, -1, icases_fringe[i], icases_disp[i], icases_vector[i],
+                    scales[i], phases[i], animate_fringe, animate_vector,
+                    1.0, min_value, max_value)
+                scene_animator.update_frame(i)
+                self.vtk_interactor.Render()
+                return not is_valid
 
         icase_msg = _animation_icase_msg(
             animate_time,
@@ -2022,9 +2076,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                     max_value=max_value, min_value=min_value,
                     time=time, analysis_time=analysis_time, fps=fps, magnify=magnify,
                     onesided=onesided, nrepeat=nrepeat,
-                    make_images=make_images, delete_images=delete_images, make_gif=make_gif)
+                    make_images=make_images, delete_images=delete_images, make_gif=make_gif,
+                    scene_animator=scene_animator)
             except Exception as error:
                 self.log_error(str(error))
+                if scene_animator is not None:
+                    self.stop_animation(show_msg=False)
                 raise
                 # self.log_error(traceback.print_stack(f))
                 # self.log_error('\n' + ''.join(traceback.format_stack()))
@@ -2060,15 +2117,16 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             )
             self.log_command(msg)
             # onesided has no advantages for in-gui animations and creates confusion
-            scales, phases, icases_fringe, icases_disp, icases_vector, isteps = make_two_sided(
-                scales, phases, icases_fringe, icases_disp, icases_vector, isteps, onesided)
+            if not animate_scene:
+                scales, phases, icases_fringe, icases_disp, icases_vector, isteps = make_two_sided(
+                    scales, phases, icases_fringe, icases_disp, icases_vector, isteps, onesided)
 
             self._animate_in_gui(
                 min_value, max_value,
                 scales, phases,
                 icases_fringe, icases_disp, icases_vector,
                 animate_fringe, animate_vector,
-                fps)
+                fps, scene_animator=scene_animator)
             #is_failed = False
             #return is_failed
 
@@ -2181,16 +2239,20 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                         scales: list[float], phases: list[float],
                         icases_fringe: int, icases_disp: int, icases_vector: int,
                         animate_fringe: bool, animate_vector: bool,
-                        fps: int, animate_trajectory: bool=False):
+                        fps: int, animate_trajectory: bool=False,
+                        scene_animator=None):
         """helper method for ``make_gif``"""
         if hasattr(self, '_animation_timer_id'):
-            # the trajectory was just set up for this animation
-            self.stop_animation(show_msg=False, reset_trajectory=not animate_trajectory)
+            # the trajectory / scene_animator was just set up for this animation
+            self.stop_animation(show_msg=False,
+                                reset_trajectory=not animate_trajectory,
+                                reset_scene=scene_animator is None)
         callback = AnimationCallback(self, scales, phases,
                                      icases_fringe, icases_disp, icases_vector,
                                      animate_fringe, animate_vector,
                                      min_value, max_value,
-                                     animate_trajectory=animate_trajectory)
+                                     animate_trajectory=animate_trajectory,
+                                     scene_animator=scene_animator)
 
         # Sign up to receive TimerEvent
         observer_name = self.vtk_interactor.AddObserver('TimerEvent', callback.execute)
@@ -2210,16 +2272,23 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self._animation_timer_id = self.vtk_interactor.CreateRepeatingTimer(delay)
         # animation_timer_id = self.vtk_interactor.CreateRepeatingTimer(delay)
 
-    def stop_animation(self, show_msg: bool=True, reset_trajectory: bool=True):
+    def stop_animation(self, show_msg: bool=True, reset_trajectory: bool=True,
+                       reset_scene: bool=True):
         """
         removes the animation timer
 
         reset_trajectory : bool; default=True
             puts a model that was flown along a trajectory back (and its camera)
+        reset_scene : bool; default=True
+            resets any active scene animator (turntable/clip/explode)
         """
         is_failed = False
         if reset_trajectory and self.trajectory_obj.is_active:
             self.trajectory_obj.reset()
+        active_scene = getattr(self, '_active_scene_animator', None)
+        if reset_scene and active_scene is not None:
+            active_scene.reset()
+            self._active_scene_animator = None
         if DEBUG_ANIMATION and show_msg:
             print('  gui.stop_animation')
             print(self.observers)
@@ -2267,13 +2336,21 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 self.log_error(f'Invalid Displacement Case {icase_disp:d}{str(error)}')
                 return False
 
-        if icase_vector is not None and icase_vector != icase_vector0:
-            try:
-                # apply the nodal forces
-                self.update_forces_by_icase_scale_phase(icase_vector, arrow_scale, phase=phase)
-            except(AttributeError, KeyError) as error:
-                self.log_error(f'Invalid Vector Case {icase_vector:d}{str(error)}')
-                return False
+        if icase_vector is not None:
+            providers = getattr(self, 'vector_glyph_providers', [])
+            vec_obj, (vec_i, vec_res_name) = self.result_cases[icase_vector]
+            if get_vector_glyph_provider(providers, vec_obj, vec_i, vec_res_name) is not None:
+                vec_scale = 1.0 if normalized_fringe_scale is None else normalized_fringe_scale
+                self._show_provider_vector_glyphs(
+                    vec_obj, vec_i, vec_res_name,
+                    scale=vec_scale, phase=phase)
+            elif icase_vector != icase_vector0:
+                try:
+                    # apply the nodal forces
+                    self.update_forces_by_icase_scale_phase(icase_vector, arrow_scale, phase=phase)
+                except(AttributeError, KeyError) as error:
+                    self.log_error(f'Invalid Vector Case {icase_vector:d}{str(error)}')
+                    return False
 
         #-----------------------------------------------------------------------
         if icase_fringe is not None and icase_fringe != icase_fringe0:
@@ -2358,7 +2435,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                         fps: int=30, magnify: int=1,
                         onesided: bool=True, nrepeat: int=0,
                         make_images: bool=True, delete_images: bool=False,
-                        make_gif: bool=True, animate_trajectory: bool=False) -> bool:
+                        make_gif: bool=True, animate_trajectory: bool=False,
+                        scene_animator=None) -> bool:
         """
         Makes an animated gif
 
@@ -2430,6 +2508,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         """
         assert fps >= 1, fps
         nframes = ceil(analysis_time * fps)
+        if scene_animator is not None and isteps is not None:
+            nframes = max(nframes, len(isteps))
         assert nframes >= 2, nframes
         unused_duration = time / nframes  # frame time
         nframes = int(nframes)
@@ -2446,45 +2526,58 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             png_filenames = []
             fmt = gif_filename[:-4] + '_%%0%dd.png' % (len(str(nframes)))
 
+        own_scene_setup = (
+            scene_animator is not None and
+            not getattr(scene_animator, 'is_active', False)
+        )
+        if own_scene_setup:
+            scene_animator.setup(len(isteps))
+
         icase_fringe0 = -1
         icase_disp0 = -1
         icase_vector0 = -1
         is_failed = True
-        if make_images:
-            scale_max = max(abs(scales.max()), abs(scales.min()))
-            for istep, icase_fringe, icase_disp, icase_vector, scale, phase in zip(
-                    isteps, icases_fringe, icases_disp, icases_vector, scales, phases):
+        try:
+            if make_images:
+                scale_max = max(abs(scales.max()), abs(scales.min()))
+                for istep, icase_fringe, icase_disp, icase_vector, scale, phase in zip(
+                        isteps, icases_fringe, icases_disp, icases_vector, scales, phases):
 
-                # no deflection (e.g., a fringe-only time animation): full fringe
-                normalized_fringe_scale = scale / scale_max if scale_max > 0. else 1.
-                is_valid = self.animation_update(
-                    icase_fringe0, icase_disp0, icase_vector0,
-                    icase_fringe, icase_disp, icase_vector,
-                    scale, phase,
-                    animate_fringe, animate_vector,
-                    normalized_fringe_scale,
-                    min_value, max_value)
-                if not is_valid:
-                    return is_failed
-                if animate_trajectory:
-                    self.trajectory_obj.update_frame(istep)
-                # same as AnimationCallback; don't reload the case every frame
-                icase_fringe0 = icase_fringe
-                icase_disp0 = icase_disp
-                icase_vector0 = icase_vector
-                if gif_filename is not None:
+                    # no deflection (e.g., a fringe-only time animation): full fringe
+                    normalized_fringe_scale = scale / scale_max if scale_max > 0. else 1.
+                    is_valid = self.animation_update(
+                        icase_fringe0, icase_disp0, icase_vector0,
+                        icase_fringe, icase_disp, icase_vector,
+                        scale, phase,
+                        animate_fringe, animate_vector,
+                        normalized_fringe_scale,
+                        min_value, max_value)
+                    if not is_valid:
+                        return is_failed
+                    if animate_trajectory:
+                        self.trajectory_obj.update_frame(istep)
+                    if scene_animator is not None:
+                        scene_animator.update_frame(istep)
+                    # same as AnimationCallback; don't reload the case every frame
+                    icase_fringe0 = icase_fringe
+                    icase_disp0 = icase_disp
+                    icase_vector0 = icase_vector
+                    if gif_filename is not None:
+                        png_filename = fmt % istep
+                        self.on_take_screenshot(fname=png_filename, magnify=magnify,
+                                                show_msg=False)
+                        png_filenames.append(png_filename)
+                if gif_filename is None:
+                    # every frame was valid and there's no gif to write
+                    is_failed = False
+            else:
+                for istep in isteps:
                     png_filename = fmt % istep
-                    self.on_take_screenshot(fname=png_filename, magnify=magnify,
-                                            show_msg=False)
                     png_filenames.append(png_filename)
-            if gif_filename is None:
-                # every frame was valid and there's no gif to write
-                is_failed = False
-        else:
-            for istep in isteps:
-                png_filename = fmt % istep
-                png_filenames.append(png_filename)
-                check_path(png_filename, 'png_filename')
+                    check_path(png_filename, 'png_filename')
+        finally:
+            if own_scene_setup:
+                scene_animator.reset()
 
         if gif_filename is not None and png_filenames:
             is_failed = write_gif(
@@ -2680,6 +2773,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         is_coord_visible, coords = obj.has_coord_transform(i, resname)
         is_derivation_visible, min_max_averages_dict = obj.has_derivation_transform(i, resname)
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
+        is_domain_visible, averaging_domains = obj.has_averaging_domain(i, resname)
         (is_enabled_fringe, is_checked_fringe,
          is_enabled_disp, is_checked_disp,
          is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
@@ -2688,6 +2782,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.res_widget.set_coord_transform_visible(is_coord_visible, coords)
         self.res_widget.set_derivation_visible(is_derivation_visible, min_max_averages_dict) # min/max/avg
         self.res_widget.set_nodal_combine_visible(is_nodal_combine_visible, combine_methods)
+        if hasattr(self.res_widget, 'set_averaging_domain_visible'):
+            self.res_widget.set_averaging_domain_visible(is_domain_visible, averaging_domains)
         self.res_widget.set_output_checkbox(
             is_enabled_fringe, is_checked_fringe,
             is_enabled_disp, is_checked_disp,

@@ -263,6 +263,15 @@ class ResultsSidebar(QWidget):
             self.combine_pulldown.addItems(['Across Neighbors', 'Centroid Absolute Max'])
             self.combine_pulldown.setEnabled(False)
 
+            self.domain_label = QLabel('Averaging Domain:')
+            self.domain_pulldown = QComboBox(self)
+            self.domain_pulldown.addItems(['All', 'By Property', 'By Material', 'By Element Type', 'None'])
+            self.domain_pulldown.setToolTip(
+                'Patran-style nodal averaging domain (splits mesh at boundaries when not All)')
+            self.domain_pulldown.setEnabled(False)
+            self.domain_label.setVisible(False)
+            self.domain_pulldown.setVisible(False)
+
             if include_vector_checks:
                 self.fringe_checkbox = QCheckBox('Fringe')
                 self.fringe_checkbox.setChecked(True)
@@ -351,6 +360,18 @@ class ResultsSidebar(QWidget):
             self.combine_pulldown.setVisible(is_visible)
             update_combo_box(self.combine_pulldown,
                              combine_methods, is_visible)
+
+    def set_averaging_domain_visible(self, is_visible: bool,
+                                     domains: list[str]) -> None:
+        """
+        Sets visibility and choices of the Patran-style Averaging Domain
+        pulldown (All / By Property / By Material / By Element Type / None).
+        """
+        if self._use_new_sidebar:
+            self.domain_label.setVisible(is_visible)
+            self.domain_pulldown.setVisible(is_visible)
+            update_combo_box(self.domain_pulldown,
+                             domains, is_visible)
 
     def set_output_checkbox(self,
                             is_enabled_fringe: bool, is_checked_fringe: bool,
@@ -500,6 +521,7 @@ class ResultsSidebar(QWidget):
             hbox_avg = create_hbox_with_widgets([self.min_max_average_label, self.min_max_average_pulldown])
             hbox_coord = create_hbox_with_widgets([self.transform_coords_label, self.transform_coords_pulldown])
             hbox_combine = create_hbox_with_widgets([self.combine_label, self.combine_pulldown])
+            hbox_domain = create_hbox_with_widgets([self.domain_label, self.domain_pulldown])
             if 1:  # include_vector_checks:
                 hbox_checks = create_hbox_with_widgets([self.fringe_checkbox, self.disp_checkbox, self.vector_checkbox])
 
@@ -566,6 +588,7 @@ class ResultsSidebar(QWidget):
             vbox.addLayout(hbox_coord)
             vbox.addLayout(hbox_avg)
             vbox.addLayout(hbox_combine)
+            vbox.addLayout(hbox_domain)
             vbox.addLayout(hbox_checks)
         self._add_grid_to_vbox(vbox)
 
@@ -783,6 +806,10 @@ class ResultsSidebar(QWidget):
             coord = get_combo_box_text(self.transform_coords_pulldown)
             min_max_method = get_combo_box_text(self.min_max_average_pulldown)
             nodal_combine = get_combo_box_text(self.combine_pulldown)
+            averaging_domain = (
+                get_combo_box_text(self.domain_pulldown)
+                if self.domain_pulldown.isVisible() else ''
+            )
 
             #fringe is always active
             is_checked_fringe = self.fringe_checkbox.isChecked()  # self.fringe_checkbox.isEnabled() and
@@ -801,6 +828,8 @@ class ResultsSidebar(QWidget):
                 'is_checked_disp': is_checked_disp,
                 'is_checked_vector': is_checked_vector,
             }
+            if averaging_domain:
+                sidebar_kwargs['averaging_domain'] = averaging_domain
 
         #self.transform_coords_pulldown = QComboBox()
         #self.transform_coords_pulldown.addItem('Coord 0')

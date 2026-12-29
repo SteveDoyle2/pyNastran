@@ -11,14 +11,8 @@ from pyNastran.gui.matplotlib_backend import matplotlib_backend
 try:
     import matplotlib  # pylint: disable=unused-import
     IS_MATPLOTLIB = True
-except ModuleNotFoundError:  # pragma: no cover
+except ImportError:  # pragma: no cover
     IS_MATPLOTLIB = False
-
-try:
-    import pandas as pd
-    IS_PANDAS = True
-except ModuleNotFoundError:
-    IS_PANDAS = False
 
 from pyNastran import IS_CI
 
@@ -79,8 +73,6 @@ class TestStiffnessPlot(unittest.TestCase):
         Ixz and Iyz are both ~0 and swapping them is invisible.  Hence the
         distinct sentinel values below.
         """
-        if not IS_PANDAS:
-            return
         header = (
             '# station,dx,dz,A,'
             'Ix,Iy,Iz,Ixy,Ixz,Iyz,J,'
@@ -108,6 +100,78 @@ class TestStiffnessPlot(unittest.TestCase):
             assert np.allclose(avg_centroid, [row[24:27]]), avg_centroid
         finally:
             os.remove(csv_filename)
+
+    def test_load_moi_data_roundtrip(self):
+        """
+        ``load_moi_data`` round-trips a multi-station MOI CSV written by
+        ``cut_and_plot_moi`` cleanly using pure NumPy (no ``pandas``).
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        a, b, t = 20., 10., 0.1
+        E, nu = 1.0e7, 0.3
+        span, nspan, ntheta = 60., 12, 32
+        model, unused_pts = _build_ellipse_tube(
+            log, a, b, t, span, nspan, ntheta, E, nu)
+
+        ystations = np.array([15., 30., 45.])
+        coords = [CORD2R(7000 + i, rid=0, origin=[0., ys, 0.],
+                         zaxis=[0., ys, 1.], xzplane=[1., ys, 0.])
+                  for i, ys in enumerate(ystations)]
+        normal_plane = coords[0].j
+        x_vector = [0., 0., 1.]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dirname = Path(tmpdir)
+            csv_name = 'roundtrip_cut_data_vs_span.csv'
+            out_dict, _, _, _ = cut_and_plot_moi(
+                model, normal_plane, log, ystations, coords, x_vector,
+                dirname=dirname, plot=False, show=False, stop_on_failure=True,
+                cut_data_span_filename=csv_name,
+                beam_model_bdf_filename='',
+                thetas_csv_filename='roundtrip_thetas.csv')
+            (y, unused_L, A, I, J, ExI, EyI, GJ, avg_centroid) = unpack_moi(out_dict)
+
+            csv_path = dirname / csv_name
+            self.assertTrue(csv_path.exists())
+            y1, A1, I1, J1, ExI1, EyI1, GJ1, avg_centroid1 = load_moi_data(csv_path)
+
+            self.assertEqual(y1.shape, y.shape)
+            self.assertEqual(I1.shape, I.shape)
+            self.assertEqual(avg_centroid1.shape, avg_centroid.shape)
+            assert np.allclose(y, y1)
+            assert np.allclose(A, A1)
+            assert np.allclose(I, I1)
+            assert np.allclose(J, J1)
+            assert np.allclose(ExI, ExI1)
+            assert np.allclose(EyI, EyI1)
+            assert np.allclose(GJ, GJ1)
+            assert np.allclose(avg_centroid, avg_centroid1)
+
+    @unittest.skipUnless(IS_MATPLOTLIB, 'matplotlib is required for plotting')
+    def test_plot_inertia(self):
+        """``plot_inertia`` writes the expected PNGs when matplotlib is available."""
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        station = np.array([10., 20., 30.])
+        A = np.array([1.0, 2.0, 1.5])
+        I = np.ones((3, 6), dtype='float64')
+        J = np.array([2.0, 2.0, 2.0])
+        ExI = 1e7 * I
+        EyI = 1e7 * I
+        GJ = np.array([1e6, 1e6, 1e6])
+        avg_centroid = np.column_stack([np.zeros(3), station, np.zeros(3)])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dirname = Path(tmpdir)
+            ifig = plot_inertia(
+                log, station, A, I, J, ExI, EyI, GJ, avg_centroid,
+                dirname=dirname, save=True, show=False, ifig=50)
+            self.assertEqual(ifig, 54)
+            for fname in (
+                'normalized_inertia_vs_span.png',
+                'amoi_vs_span.png',
+                'e_amoi_vs_span.png',
+                'centroid_vs_span.png',
+            ):
+                self.assertTrue((dirname / fname).exists(), fname)
 
     def test_shell_inertia(self):
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
@@ -464,16 +528,15 @@ class TestStiffnessPlot(unittest.TestCase):
         (y, L, A, I, J,
          ExI, EyI, GJ, avg_centroid) = unpack_moi(out_dict)
 
-        if IS_PANDAS:
-            y1, A1, I1, J1, ExI1, EyI1, GJ1, avg_centroid1 = load_moi_data(cut_data_span_filename)
-            assert np.allclose(y, y1)
-            assert np.allclose(A, A1)
-            assert np.allclose(I, I1)
-            assert np.allclose(J, J1)
-            assert np.allclose(ExI, ExI1)
-            assert np.allclose(EyI, EyI1)
-            assert np.allclose(GJ, GJ1)
-            assert np.allclose(avg_centroid, avg_centroid1)
+        y1, A1, I1, J1, ExI1, EyI1, GJ1, avg_centroid1 = load_moi_data(cut_data_span_filename)
+        assert np.allclose(y, y1)
+        assert np.allclose(A, A1)
+        assert np.allclose(I, I1)
+        assert np.allclose(J, J1)
+        assert np.allclose(ExI, ExI1)
+        assert np.allclose(EyI, EyI1)
+        assert np.allclose(GJ, GJ1)
+        assert np.allclose(avg_centroid, avg_centroid1)
 
         # print(f'y = {y.tolist()}')
         # print(f'A = {A.tolist()}')
@@ -1435,7 +1498,6 @@ def _cleanup_moi_files(dirname: Path, tag: str) -> None:
         os.remove(dirname / f'{tag}amoi_vs_span.png')
         os.remove(dirname / f'{tag}e_amoi_vs_span.png')
         os.remove(dirname / f'{tag}centroid_vs_span.png')
-        os.remove(dirname / f'{tag}equivalent_beam_model.bdf')
         # os.remove(dirname / f'{tag}thetas.csv')
         # 'y_amoi_vs_span.png', 'y_bwb_saero.bdf',
         #
@@ -1446,6 +1508,7 @@ def _cleanup_moi_files(dirname: Path, tag: str) -> None:
     # bdf_merge(plane_bdf_filenames, bdf_filename_out='merge.bdf', renumber=True,
     #           encoding=None, size=8, is_double=False, cards_to_skip=None,
     #           log=None, skip_case_control_deck=False)
+    os.remove(dirname / f'{tag}equivalent_beam_model.bdf')
     os.remove(dirname / f'{tag}thetas.csv')
     # os.remove(dirname / 'equivalent_beam_model.bdf')
     os.remove(dirname / f'{tag}cut_data_vs_span.csv')

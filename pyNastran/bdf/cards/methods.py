@@ -884,6 +884,159 @@ class EIGR(Method):
         return self.comment + print_card_16(card)
 
 
+_EIGRL_FI_OPTIONS = frozenset(f'F{i}' for i in range(1, 16))
+_EIGRL_INT_OPTIONS = frozenset({'NUMS', 'ND', 'MSGLVL', 'MAXSET'})
+_EIGRL_FLOAT_OPTIONS = frozenset({'ALPH', 'V1', 'V2', 'SHFSCL'}) | _EIGRL_FI_OPTIONS
+_EIGRL_STR_OPTIONS = frozenset({'NORM'})
+_EIGRL_ALLOWED_OPTIONS = _EIGRL_INT_OPTIONS | _EIGRL_FLOAT_OPTIONS | _EIGRL_STR_OPTIONS
+_EIGRL_NORM_VALUES = frozenset({'MASS', 'MAX', 'AF'})
+
+
+def _is_eigrl_num_prefix(tok: str) -> bool:
+    """True if tok looks like a Nastran number (or partial scientific notation like '1E-0')."""
+    if not tok:
+        return False
+    has_digit = False
+    for ch in tok:
+        if ch.isdigit():
+            has_digit = True
+        elif ch not in '.+-eEdD':
+            return False
+    return has_digit
+
+
+def _is_eigrl_num_suffix(tok: str) -> bool:
+    """True if tok starts a numeric continuation (e.g. '0', '.0', '5', 'E-05')."""
+    if not tok or '=' in tok:
+        return False
+    ch0 = tok[0]
+    if ch0.isdigit() or ch0 == '.':
+        return True
+    if ch0 in 'eEdD' and len(tok) > 1 and (tok[1].isdigit() or tok[1] in '+-'):
+        return True
+    return False
+
+
+def _reconstruct_eigrl_option_text(fields: list[Any]) -> str:
+    """Reconstructs free-format EIGRL continuation text from fixed-width BDFCard fields."""
+    parts: list[str] = []
+    for field in fields:
+        if field is None:
+            if parts and parts[-1] != ' ':
+                parts.append(' ')
+            continue
+        s = str(field).strip()
+        if not s:
+            if parts and parts[-1] != ' ':
+                parts.append(' ')
+            continue
+        if parts and parts[-1] != ' ':
+            prev = parts[-1]
+            prev_last = prev.split()[-1]
+            first_tok = s.split()[0]
+
+            eq_idx = s.find('=')
+            if eq_idx != -1:
+                before_eq = s[:eq_idx].strip()
+                no_spaces_before_eq = (' ' not in before_eq)
+                starts_new_key = (
+                    no_spaces_before_eq
+                    and bool(before_eq)
+                    and before_eq[0].isalpha()
+                    and before_eq.isalnum()
+                )
+                starts_key_suffix = no_spaces_before_eq and (not before_eq or before_eq.isalnum())
+            else:
+                starts_new_key = False
+                starts_key_suffix = False
+
+            # Key split across 8-char boundary (e.g. 'NUMS=3 F' + '1=500.', 'NUMS=2 A' + 'LPH=1E-0')
+            key_split = prev_last.isalpha() and starts_key_suffix
+
+            num_val_split = False
+            str_val_split = False
+            if not starts_new_key and '=' in prev:
+                left, right = prev.rsplit('=', 1)
+                right_val = right.strip()
+                # Numeric value split across 8-char boundary (e.g. 'F3=400.' + '0 F4=800', 'ALPH=1E-0' + '5')
+                if _is_eigrl_num_prefix(right_val) and _is_eigrl_num_suffix(first_tok):
+                    num_val_split = True
+                # String value split across 8-char boundary (only NORM=MASS/MAX/AF)
+                elif right_val.isalpha() and first_tok.isalpha():
+                    left_words = left.split()
+                    if (
+                        left_words
+                        and left_words[-1].upper() == 'NORM'
+                        and (right_val + first_tok).upper() in _EIGRL_NORM_VALUES
+                    ):
+                        str_val_split = True
+
+            if key_split or num_val_split or str_val_split:
+                parts[-1] = prev + s
+            else:
+                parts.append(' ')
+                parts.append(s)
+        else:
+            parts.append(s)
+    return ''.join(parts).strip()
+
+
+def _cast_eigrl_option_value(option: str, raw_value: Any) -> int | float | str:
+    """Validates and casts a single EIGRL continuation option value to its expected type."""
+    if option in _EIGRL_INT_OPTIONS:
+        val = interpret_value(raw_value) if isinstance(raw_value, str) else raw_value
+        if isinstance(val, float) and val.is_integer():
+            val = int(val)
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError(f'EIGRL option {option!r} requires an integer; got {raw_value!r}')
+        return val
+    if option in _EIGRL_FLOAT_OPTIONS:
+        val = interpret_value(raw_value) if isinstance(raw_value, str) else raw_value
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(f'EIGRL option {option!r} requires a float; got {raw_value!r}')
+        return float(val)
+    if option in _EIGRL_STR_OPTIONS:
+        if not isinstance(raw_value, str):
+            raise ValueError(f'EIGRL option {option!r} requires a string; got {raw_value!r}')
+        return raw_value.strip().upper()
+    raise ValueError(
+        f'invalid EIGRL continuation option={option!r}; '
+        f'allowed={sorted(_EIGRL_ALLOWED_OPTIONS)}'
+    )
+
+
+def _parse_eigrl_options(fields: list[Any]) -> tuple[list[str], list[int | float | str]]:
+    """Parses EIGRL continuation fields into validated (options, values) lists."""
+    text = _reconstruct_eigrl_option_text(fields)
+    if not text:
+        return [], []
+
+    tokens = text.replace(',', ' ').replace('=', ' = ').split()
+    if len(tokens) % 3 != 0:
+        raise RuntimeError(
+            f'parsing EIGRL card incorrectly; text={text!r} fields={fields!r}'
+        )
+
+    options: list[str] = []
+    values: list[int | float | str] = []
+    for i in range(0, len(tokens), 3):
+        raw_opt, eq, raw_val = tokens[i], tokens[i + 1], tokens[i + 2]
+        if eq != '=' or raw_opt == '=' or raw_val == '=':
+            raise RuntimeError(
+                f'parsing EIGRL card incorrectly; text={text!r} fields={fields!r}'
+            )
+        opt = raw_opt.upper()
+        if opt not in _EIGRL_ALLOWED_OPTIONS:
+            raise ValueError(
+                f'invalid EIGRL continuation option={opt!r}; '
+                f'allowed={sorted(_EIGRL_ALLOWED_OPTIONS)}'
+            )
+        val = _cast_eigrl_option_value(opt, raw_val)
+        options.append(opt)
+        values.append(val)
+    return options, values
+
+
 class EIGRL(Method):
     """
     Defines data needed to perform real eigenvalue (vibration or buckling)
@@ -981,21 +1134,118 @@ class EIGRL(Method):
     def validate(self):
         assert self.norm in ['', 'MAX', 'MASS', 'AF'], f'norm={self.norm!r}'
         assert self.msglvl in [0, 1, 2, 3, 4, -999], f'msglvl={self.msglvl:d}'
+        if self.maxset is not None and self.maxset < 0:
+            raise ValueError(f'EIGRL maxset must be >= 0; got {self.maxset!r}')
         if len(self.options) != len(self.values):
             raise RuntimeError('len(options) != len(values); noptions=%s nvalues=%s\n'
                                'options=%s values=%s' % (len(self.options), len(self.values),
                                                          self.options, self.values))
-        for option, value in zip(self.options, self.values):
-            if option == 'NORM':
-                assert value in ['MAX', ], f'option={option!r} value={value}'
+
+        seen: set[str] = set()
+        nums: int | None = None
+        fi_map: dict[int, float] = {}
+        eff_v1 = self.v1
+        eff_v2 = self.v2
+
+        for raw_option, raw_value in zip(self.options, self.values):
+            option = raw_option.strip().upper() if isinstance(raw_option, str) else raw_option
+            if option not in _EIGRL_ALLOWED_OPTIONS:
+                raise ValueError(
+                    f'invalid EIGRL continuation option={option!r}; '
+                    f'allowed={sorted(_EIGRL_ALLOWED_OPTIONS)}'
+                )
+            if option in seen:
+                raise ValueError(f'duplicate EIGRL continuation option={option!r}')
+            seen.add(option)
+
+            value = _cast_eigrl_option_value(option, raw_value)
+
+            if option == 'NUMS':
+                if not (1 <= value <= 16):
+                    raise ValueError(f'EIGRL option NUMS must be in [1, 16]; got {value!r}')
+                nums = value
             elif option == 'ALPH':
-                # float
-                pass
-            elif option == 'NUMS':
-                # integer
-                pass
-            else:
-                raise NotImplementedError(f'option={option!r} value={value}')
+                if not (0.0 < value <= 1.0):
+                    raise ValueError(f'EIGRL option ALPH must be in (0.0, 1.0]; got {value!r}')
+            elif option in _EIGRL_FI_OPTIONS:
+                fi_map[int(option[1:])] = value
+            elif option == 'NORM':
+                if value not in _EIGRL_NORM_VALUES:
+                    raise ValueError(
+                        f'EIGRL option NORM must be in {sorted(_EIGRL_NORM_VALUES)}; got {value!r}'
+                    )
+                if self.norm != '':
+                    raise ValueError(
+                        f'EIGRL NORM specified in both parent ({self.norm!r}) '
+                        f'and continuation ({value!r})'
+                    )
+            elif option == 'V1':
+                if self.v1 is not None:
+                    raise ValueError(
+                        f'EIGRL V1 specified in both parent ({self.v1!r}) '
+                        f'and continuation ({value!r})'
+                    )
+                eff_v1 = value
+            elif option == 'V2':
+                if self.v2 is not None:
+                    raise ValueError(
+                        f'EIGRL V2 specified in both parent ({self.v2!r}) '
+                        f'and continuation ({value!r})'
+                    )
+                eff_v2 = value
+            elif option == 'ND':
+                if self.nd is not None:
+                    raise ValueError(
+                        f'EIGRL ND specified in both parent ({self.nd!r}) '
+                        f'and continuation ({value!r})'
+                    )
+                if value <= 0:
+                    raise ValueError(f'EIGRL option ND must be > 0; got {value!r}')
+            elif option == 'MSGLVL':
+                if self.msglvl != 0:
+                    raise ValueError(
+                        f'EIGRL MSGLVL specified in both parent ({self.msglvl!r}) '
+                        f'and continuation ({value!r})'
+                    )
+                if value not in (0, 1, 2, 3, 4):
+                    raise ValueError(f'EIGRL option MSGLVL must be in [0, 4]; got {value!r}')
+            elif option == 'MAXSET':
+                if self.maxset is not None:
+                    raise ValueError(
+                        f'EIGRL MAXSET specified in both parent ({self.maxset!r}) '
+                        f'and continuation ({value!r})'
+                    )
+                if value <= 0:
+                    raise ValueError(f'EIGRL option MAXSET must be > 0; got {value!r}')
+            elif option == 'SHFSCL':
+                if self.shfscl is not None:
+                    raise ValueError(
+                        f'EIGRL SHFSCL specified in both parent ({self.shfscl!r}) '
+                        f'and continuation ({value!r})'
+                    )
+
+        if fi_map:
+            sorted_indices = sorted(fi_map)
+            if nums is not None and max(sorted_indices) > nums - 1:
+                raise ValueError(
+                    f'EIGRL F{max(sorted_indices)} exceeds NUMS-1 ({nums - 1})'
+                )
+            prev_f: float | None = None
+            for idx in sorted_indices:
+                fi = fi_map[idx]
+                if prev_f is not None and not (prev_f < fi):
+                    raise ValueError(
+                        f'EIGRL Fi values must be strictly increasing; F{idx}={fi} <= {prev_f}'
+                    )
+                if eff_v1 is not None and not (eff_v1 < fi):
+                    raise ValueError(
+                        f'EIGRL F{idx}={fi} must be > V1={eff_v1}'
+                    )
+                if eff_v2 is not None and not (fi < eff_v2):
+                    raise ValueError(
+                        f'EIGRL F{idx}={fi} must be < V2={eff_v2}'
+                    )
+                prev_f = fi
 
     @classmethod
     def add_card(cls, card: BDFCard, comment: str=''):
@@ -1017,37 +1267,10 @@ class EIGRL(Method):
         msglvl = integer_or_blank(card, 5, 'msglvl', default=0)
         maxset = integer_or_blank(card, 6, 'maxset')
         shfscl = double_or_blank(card, 7, 'shfscl')
-
-        option_values = [interpret_value(field) for field in card[9:]]
-        options = []
-        values = []
-        for option_value in option_values:
-            try:
-                (option, value) = option_value.split('=')
-            except AttributeError:
-                msg = 'parsing EIGRL card incorrectly; option_values=%s\ncard=%s' % (
-                    option_values, card)
-                raise RuntimeError(msg)
-            options.append(option)
-            values.append(value)
-
-        #: Method for normalizing eigenvectors
-        #if sol in [103, 115, 146]:
-            ## normal modes,cyclic normal modes, flutter
-            #self.norm = string_or_blank(card, 8, 'norm', 'MASS')
-        #elif sol in [105, 110, 111, 116]:
-            ## buckling, modal complex eigenvalues,
-            ## modal frequency response,cyclic buckling
-            #self.norm = string_or_blank(card, 8, 'norm', 'MAX')
-        #else:
         norm = string_or_blank(card, 8, 'norm', default='')
 
-        #assert len(card) <= 9, f'len(EIGRL card) = {len(card):d}\ncard={card}'
-        assert len(card) <= 10, f'len(EIGRL card) = {len(card):d}\ncard={card}'
+        options, values = _parse_eigrl_options(card[9:])
 
-        #msg = 'norm=%s sol=%s' % (self.norm, sol)
-        #assert self.norm in ['MASS', 'MAX'],msg
-        #assert len(card) < 9,'card = %s' % (card.fields(0))
         return EIGRL(sid, v1, v2, nd, msglvl, maxset, shfscl, norm,
                      options, values, comment=comment)
 
@@ -1076,10 +1299,37 @@ class EIGRL(Method):
         return list_fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
-        card = self.repr_fields()
-        if size == 8:
-            return self.comment + print_card_8(card)
-        return self.comment + print_card_16(card)
+        msglvl = set_blank_if_default(self.msglvl, 0)
+        line1 = ['EIGRL', self.sid, self.v1, self.v2, self.nd, msglvl,
+                 self.maxset, self.shfscl, self.norm]
+        # Nastran rejects EIGRL* (large-field) combined with option=value
+        # continuation rows (UFM 426 / UFM 300), so use small-field when options exist.
+        if size == 8 or self.options:
+            msg = self.comment + print_card_8(line1)
+        else:
+            msg = self.comment + print_card_16(line1)
+
+        if self.options:
+            # Free-format option=value pairs in columns 9-72 (max 64 chars per continuation line)
+            tokens = [
+                f'{option}={str(value).upper() if isinstance(value, float) else value}'
+                for option, value in zip(self.options, self.values)
+            ]
+            cont_lines: list[str] = []
+            current = ''
+            for tok in tokens:
+                if not current:
+                    current = tok
+                elif len(current) + 1 + len(tok) <= 64:
+                    current = f'{current} {tok}'
+                else:
+                    cont_lines.append(current)
+                    current = tok
+            if current:
+                cont_lines.append(current)
+            for cont in cont_lines:
+                msg += f'        {cont}\n'
+        return msg
 
 
 def _load_isrr(nrows, card):

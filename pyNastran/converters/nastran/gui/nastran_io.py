@@ -237,6 +237,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         self.nelements = 0
         self.bar_eids = {}
         self.bar_lines = {}
+        self.has_caero = False
         self.gui.isubcase_name_map = {}
 
     def get_nastran_wildcard_geometry_results_functions(self):
@@ -1046,7 +1047,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         zfighting_offset = zfighting_offset0
         self._create_splines(model, box_id_to_caero_element_map, caero_points)
         gui: MainWindow = self.gui
-        if 'caero' in gui.alt_grids:
+        if self.has_caero and 'caero' in gui.alt_grids:
             self.set_caero_grid(model)
             self.set_caero_box_grid(model)
             if 'caero_interference' in gui.alt_grids:
@@ -1618,7 +1619,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         all_points_array[:, [1, 2]] += zfighting_offset
 
         # get the vtk object
-        vtk_points = numpy_to_vtk_points(all_points_array, deep=0)
+        vtk_points = numpy_to_vtk_points(all_points_array, deep=1)
         grid.SetPoints(vtk_points)
 
         # if missing_boxes:
@@ -3375,7 +3376,8 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         gui: MainWindow = self.gui
         gui_actions: dict[str, QAction] = gui.actions
         if hasattr(self, 'nastran_toolbar'):
-            gui.nastran_tools_menu.setVisible(True)
+            if hasattr(gui, 'nastran_tools_menu'):
+                gui.nastran_tools_menu.setVisible(True)
             gui.nastran_toolbar.setVisible(True)
             gui_actions['nastran'].setVisible(True)
         else:

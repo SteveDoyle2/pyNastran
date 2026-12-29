@@ -1,307 +1,220 @@
 """
+Solid element skinning utilities.
+
 defines:
- - get_solid_skin_faces(model)
+ - get_solid_skin_faces(model, element_ids=None)
+ - write_skin_solid_faces(model, skin_filename,
+                          write_solids=False, write_shells=True,
+                          size=8, is_double=False, encoding=None,
+                          punch=False, log=None)
+ - skin_solid_elements(model, skin_filename=None,
+                       write_solids=False, write_shells=True,
+                       size=8, is_double=False, encoding=None,
+                       punch=False, log=None, xref=True)
 
 """
-from collections import defaultdict
-from copy import deepcopy
+from __future__ import annotations
+from pathlib import PurePath
+from typing import Optional, TYPE_CHECKING
 
-from pyNastran.bdf.field_writer_8 import print_card_8
-from pyNastran.bdf.field_writer_16 import print_card_16
+from pyNastran.bdf.bdf import BDF, read_bdf
+from pyNastran.bdf.mesh_utils.free_faces import (
+    get_solid_skin_faces,
+    write_skin_solid_faces,
+    _write_skin_solid_faces,
+    _get_solid_prop_mid,
+)
+
+if TYPE_CHECKING:  # pragma: no cover
+    from cpylog import SimpleLogger
+    from pyNastran.utils import PathLike
 
 
-def write_skin_solid_faces(model, skin_filename,
-                           write_solids=False, write_shells=True,
-                           size=8, is_double=False, encoding=None):
-    """
-    Writes the skinned elements
+def skin_solid_elements(
+    model: BDF | PathLike,
+    skin_filename: Optional[PathLike] = None,
+    write_solids: bool = False,
+    write_shells: bool = True,
+    size: int = 8,
+    is_double: bool = False,
+    encoding: Optional[str] = None,
+    punch: bool = False,
+    log: Optional[SimpleLogger] = None,
+    xref: bool = True,
+) -> BDF:
+    """Create an in-memory BDF model containing the skinned exterior faces of solid elements.
+
+    Supports both linear solids (``CTETRA4``, ``CPENTA6``, ``CPYRAM5``, ``CHEXA8``)
+    and quadratic solids (``CTETRA10``, ``CPENTA15``, ``CPYRAM13``, ``CHEXA20``).
+    Optionally writes the resulting skin model to ``skin_filename``.
 
     Parameters
     ----------
-    model : BDF()
-        the BDF object
-    skin_filename : str
-        the file to write
+    model : BDF | PathLike
+        the BDF model (or path to a BDF file)
+    skin_filename : PathLike | None; default=None
+        if provided, writes the skinned BDF to this path
     write_solids : bool; default=False
-        write solid elements that have skinned faces
-    write_shells : bool; default=False
-        write newly created shell elements
-        if there are shells in the model, doesn't write these
+        include solid elements that have skinned faces (along with their
+        properties and materials)
+    write_shells : bool; default=True
+        create ``CTRIA3``/``CQUAD4``/``CTRIA6``/``CQUAD8`` shell elements
+        and corresponding ``PSHELL``/``MAT1`` cards on the exterior faces
     size : int; default=8
-        the field width
+        BDF field width when writing ``skin_filename``
     is_double : bool; default=False
-        double precision flag
-    encoding : str; default=None -> system default
-        the string encoding
-
-    """
-    if(len(model.element_ids) == 0 or len(model.material_ids) == 0 or
-       len(model.property_ids) == 0):
-        return
-    eid_set, face_map = get_solid_skin_faces(model)
-    if len(eid_set) == 0:
-        return
-
-    eid_set_to_write = set()
-    nid_set_to_write = set()
-    mid_set_to_write = set()
-    if write_solids:
-        for face, eids in eid_set.items():
-            eid_set_to_write.update(eids)
-            for eid in eids:
-                elem = model.elements[eid]
-                pid = elem.Pid()
-                prop = model.properties[pid] # PSOLID
-                mid = prop.Mid()
-                #print(prop)
-                nid_set_to_write.update(elem.node_ids)
-                mid_set_to_write.add(mid)
-                #print('added_mid (a) =', mid)
-    elif write_shells:
-        for face, eids in eid_set.items():
-            eid_set_to_write.update(eids)
-            nid_set_to_write.update(face)
-            for eid in eids:
-                elem = model.elements[eid]
-                pid = elem.Pid()
-                prop = model.properties[pid] # PSOLID
-                if prop.type in ['PSOLID', 'PLSOLID']:
-                    mid = prop.Mid()
-                elif prop.type in ['PCOMPS', 'PCOMPLS', 'PCOMP', 'PCOMPG']:
-                    mid = prop.mids[0]
-                else:
-                    raise NotImplementedError(prop)
-                #except TypeError:
-                    #model.log.warning('TypeError: skipping:%s' % prop)
-                    #raise
-                #except AttributeError:
-                    #model.log.warning('skipping:%s' % prop)
-                    #continue
-                mid_set_to_write.add(mid)
-                #print('added eid=%s pid=%s mid=%s (b)' % (eid, pid, mid))
-    else:
-        raise RuntimeError('write_solids=False write_shells=False')
-
-    eids_to_write = list(eid_set_to_write)
-    nids_to_write = list(nid_set_to_write)
-    mids_to_write = list(mid_set_to_write)
-
-    #element_ids_to_delete = set(model.element_ids) - eids_to_write
-
-    eid_shell = max(model.elements) + 1
-    pid_shell = max(model.properties) + 1
-    mid_shell = max(model.materials) + 1
-    _write_skin_solid_faces(model, skin_filename, face_map,
-                            nids_to_write, eids_to_write, mids_to_write, eid_set,
-                            eid_shell, pid_shell, mid_shell,
-                            write_solids=write_solids, write_shells=write_shells,
-                            size=size, is_double=is_double, encoding=encoding)
-
-
-def get_solid_skin_faces(model):
-    """
-    Gets the elements and faces that are skinned from solid elements.
-    This doesn't include internal faces or existing shells.
-
-    Parameters
-    ----------
-    model : BDF()
-        the BDF object
+        double precision flag when writing ``skin_filename``
+    encoding : str | None; default=None
+        file encoding when writing ``skin_filename``
+    punch : bool; default=False
+        passed to ``read_bdf`` if ``model`` is a path
+    log : SimpleLogger | None; default=None
+        logger for the skin model (defaults to ``model.log``)
+    xref : bool; default=True
+        cross-reference the returned skin model
 
     Returns
     -------
-    eid_set : dict[sorted_face] = eids
-       sorted_face : tuple(int, int, ...)
-           the face nids in sorted order
-       eids : list[int]
-           list of element ids with that face
-    face_map : dict[sorted_face] = face
-       sorted_face : tuple(int, int, ...)
-           the face nids in sorted order
-       face : list(int, int, ...)
-           the face nids
-
+    skin_model : BDF
+        the BDF model containing the skin mesh
     """
-    eid_faces = model.get_element_faces()
-    face_set = defaultdict(int)
-    eid_set = defaultdict(list)
-    face_map = {}
-    for eid, face in eid_faces:
-        #print(eid, face)
-        raw_face = deepcopy(face)
-        try:
-            face.sort()
-        except Exception:
-            print('face = %s' % str(face))
-            raise
-        tface = tuple(face)
-        #print(tface)
-        face_set[tface] += 1
-        eid_set[tface].append(eid)
-        face_map[tface] = raw_face
+    if isinstance(model, (str, PurePath)):
+        model = read_bdf(model, punch=punch, log=log)
 
-    #print('eid_set:')
-    #for tface, eidset in eid_set.items():
-        #print(tface, eidset)
+    if not write_solids and not write_shells:
+        raise RuntimeError('write_solids=False write_shells=False')
 
-    #print('face_set:')
-    #for tface, faceset in face_set.items():
-        #print(tface, faceset)
+    if skin_filename is not None:
+        write_skin_solid_faces(
+            model,
+            skin_filename,
+            write_solids=write_solids,
+            write_shells=write_shells,
+            size=size,
+            is_double=is_double,
+            encoding=encoding,
+            punch=punch,
+            log=log,
+        )
 
-    #print('face_map:')
-    #for tface, facemap in face_map.items():
-        #print(tface, facemap)
+    skin_model = BDF(log=log if log is not None else model.log)
+    eid_set, face_map = get_solid_skin_faces(model)
+    if len(eid_set) == 0:
+        return skin_model
 
-    del_faces = []
-    for face, face_count in face_set.items():
-        if face_count == 2:
-            del_faces.append(face)
+    eid_set_to_write: set[int] = set()
+    nid_set_to_write: set[int] = set()
+    pid_set_to_write: set[int] = set()
+    mid_set_to_write: set[int] = set()
+    solid_mids_all: set[int] = set()
 
-    for face in del_faces:
-        del face_set[face]
-        del eid_set[face]
-    return eid_set, face_map
+    for face, eids in eid_set.items():
+        eid_set_to_write.update(eids)
+        nid_set_to_write.update(nid for nid in face_map[face] if nid is not None)
 
-
-def _write_skin_solid_faces(model, skin_filename, face_map,
-                            nids_to_write, eids_to_write, mids_to_write, eid_set,
-                            eid_shell, pid_shell, mid_shell,
-                            write_solids=False, write_shells=True,
-                            size=8, is_double=False, encoding=None):
-    """
-    helper method for ``write_skin_solid_faces``
-
-    Parameters
-    ----------
-    model : BDF()
-        the BDF object
-    skin_filename : str
-        the file to write
-    face_map : dict[sorted_face] : face
-        sorted_face : list[int, int, int] / list[int, int, int, int]
-        face : list[int, int, int] / list[int, int, int, int]
-    nids_to_write : list[int, int, ...]
-        list of node ids to write
-    eids_to_write : list[int, int, ...]
-        list of element ids to write
-    mids_to_write : list[int, int, ...]
-        list of material ids to write
-    eid_set : dict[face] : eids
-        ???
-    eid_shell : int
-        the next id to use for the shell id
-    pid_shell : int
-        the next id to use for the shell property
-    mid_shell : int
-        the next id to use for the shell material
-    write_solids : bool; default=False
-        write solid elements that have skinned faces
-    write_shells : bool; default=True
-        write shell elements
-    size : int; default=8
-        the field width
-    is_double : bool; default=False
-        double precision flag
-    encoding : str; default=None -> system default
-        the string encoding
-
-    """
-    encoding = model.get_encoding(encoding)
-    with open(skin_filename, 'w', encoding=encoding) as bdf_file:
-        bdf_file.write('$ pyNastran: punch=True\n')
-        for nid in sorted(nids_to_write):
-            if nid is None:
-                continue
-            node = model.nodes[nid]
-            bdf_file.write(node.write_card(size=size, is_double=is_double))
-
-        for cid, coord in model.coords.items():
-            if cid == 0:
-                continue
-            bdf_file.write(coord.write_card(size=size, is_double=is_double))
-
+    for eid in eid_set_to_write:
+        elem = model.elements[eid]
         if write_solids:
-            for eid in sorted(eids_to_write):
-                elem = model.elements[eid]
-                bdf_file.write(elem.write_card(size=size))
-            for pid, prop in model.properties.items():
-                bdf_file.write(prop.write_card(size=size, is_double=is_double))
-            for mid in sorted(mids_to_write):
-                material = model.materials[mid]
-                bdf_file.write(material.write_card(size=size, is_double=is_double))
-            del eid, pid, mid
+            nid_set_to_write.update(nid for nid in elem.node_ids if nid is not None)
+        pid = elem.Pid()
+        if pid in model.properties:
+            pid_set_to_write.add(pid)
+            prop = model.properties[pid]
+            mid = _get_solid_prop_mid(prop)
+            if mid is not None:
+                mid_set_to_write.add(mid)
+                solid_mids_all.add(mid)
+            if write_solids and hasattr(prop, 'mids'):
+                solid_mids_all.update(m for m in prop.mids if m is not None)
 
-        if write_shells:
-            mids_to_write.sort()
-            for imid, mid in enumerate(mids_to_write):
-                card = ['PSHELL', pid_shell + imid, mid_shell + imid, 0.1]
-                try:
-                    msg = print_card_8(card)
-                except RuntimeError:
-                    msg = print_card_16(card)
-                bdf_file.write(msg)
+    # Copy non-zero coordinate systems (and any CORD1* reference nodes)
+    for cid, coord in model.coords.items():
+        if cid == 0:
+            continue
+        skin_model.add_card(coord.raw_fields(), coord.type)
+        if coord.type.startswith('CORD1'):
+            nid_set_to_write.update(nid for nid in coord.node_ids if nid is not None)
 
-                card = ['MAT1', mid_shell + imid, 3.e7, None, 0.3]
-                #bdf_file.write(model.materials[mid].comment)
-                try:
-                    msg = print_card_8(card)
-                except RuntimeError:
-                    msg = print_card_16(card)
-                bdf_file.write(msg)
+    # Copy GRID cards
+    for nid in sorted(nid_set_to_write):
+        node = model.nodes[nid]
+        skin_model.add_grid(
+            nid,
+            node.xyz.copy(),
+            cp=node.Cp(),
+            cd=node.Cd(),
+            ps=node.ps,
+            seid=node.SEid(),
+        )
 
-            for face, eids in eid_set.items():
-                face_raw = face_map[face]
-                nface = len(face)
-                #print("eids =", eids)
-                #assert len(eids) == 1, eids
-                #for eid in sorted(eids):
-                    #elem = model.elements[eid]
-                    #print(elem)
-                    #break
+    eid_shell = (max(model.elements) + 1) if model.elements else 1
+    pid_shell = (max(model.properties) + 1) if model.properties else 1
+    mid_shell = (max(model.materials) + 1) if model.materials else 1
 
-                assert len(eids) == 1, eids
+    if write_solids:
+        add_solid_map = {
+            'CTETRA': skin_model.add_ctetra,
+            'CPENTA': skin_model.add_cpenta,
+            'CPYRAM': skin_model.add_cpyram,
+            'CHEXA': skin_model.add_chexa,
+        }
+        for eid in sorted(eid_set_to_write):
+            elem = model.elements[eid]
+            add_solid_map[elem.type](eid, elem.Pid(), list(elem.node_ids))
+
+        for pid in sorted(pid_set_to_write):
+            prop = model.properties[pid]
+            skin_model.add_card(prop.raw_fields(), prop.type)
+
+        for mid in sorted(solid_mids_all):
+            if mid in model.materials:
+                mat = model.materials[mid]
+                skin_model.add_card(mat.raw_fields(), mat.type)
+
+    if write_shells:
+        mids_sorted = sorted(mid_set_to_write)
+        if len(mids_sorted) == 0:
+            skin_model.add_pshell(pid_shell, mid_shell, t=0.1)
+            skin_model.add_mat1(mid_shell, 3.0e7, None, 0.3)
+        else:
+            for imid, _mid in enumerate(mids_sorted):
+                skin_model.add_pshell(pid_shell + imid, mid_shell + imid, t=0.1)
+                skin_model.add_mat1(mid_shell + imid, 3.0e7, None, 0.3)
+
+        add_shell_map = {
+            3: skin_model.add_ctria3,
+            4: skin_model.add_cquad4,
+            6: skin_model.add_ctria6,
+            8: skin_model.add_cquad8,
+        }
+        for face, eids in eid_set.items():
+            face_raw = face_map[face]
+            nface = len(face_raw)
+            if nface not in add_shell_map:
+                raise NotImplementedError(f'face={face} len(face)={nface}')
+
+            if len(mids_sorted) == 0:
+                pid_out = pid_shell
+            else:
                 elem = model.elements[eids[0]]
-                #pid = next(model.properties.keys())
-                pid = elem.Pid()
-                prop = model.properties[pid]
-                if prop.type in ['PSOLID']: # 'PSHELL',
-                    mid = prop.Mid()
-                elif prop.type in ['PCOMPS', 'PCOMPLS']: # 'PSHELL',
-                    #print(prop.get_stats())
-                    mid = prop.Mid()
-                #elif prop.type in ['PCOMP', 'PCOMPG']:
-                    #mid = prop.mids[0]
-                else:
-                    raise NotImplementedError(prop)
+                prop = model.properties.get(elem.Pid())
+                mid = _get_solid_prop_mid(prop)
+                if mid is None:
+                    continue
+                imid = mids_sorted.index(mid)
+                pid_out = pid_shell + imid
 
-                #print('mids_to_write = %s' % mids_to_write)
-                #print('mids = ', model.materials.keys())
-                imid = mids_to_write.index(mid)
+            add_shell_map[nface](eid_shell, pid_out, list(face_raw))
+            eid_shell += 1
 
-                if nface == 3:
-                    card = ['CTRIA3', eid_shell, pid_shell + imid] + list(face_raw)
-                elif nface == 4:
-                    card = ['CQUAD4', eid_shell, pid_shell + imid] + list(face_raw)
-                elif nface == 4:
-                    card = ['CQUAD4', eid_shell, pid_shell + imid] + list(face_raw)
-                elif nface == 6:
-                    card = ['CTRIA6', eid_shell, pid_shell + imid] + list(face_raw)
-                elif nface == 8:
-                    card = ['CQUAD8', eid_shell, pid_shell + imid] + list(face_raw)
-                else:
-                    raise NotImplementedError('face=%s len(face)=%s' % (face, nface))
-                try:
-                    msg = print_card_8(card)
-                except RuntimeError:
-                    msg = print_card_16(card)
-                bdf_file.write(msg)
-                eid_shell += 1
+    if xref:
+        skin_model.cross_reference()
+    return skin_model
 
-                #elem = model.elements[eid]
-                #bdf_file.write(elem.write_card(size=size))
-            #for pid, prop in model.properties.items():
-                #bdf_file.write(prop.write_card(size=size, is_double=is_double))
-        bdf_file.write('ENDDATA\n')
-    #if 0:
-        #model = model.__class__.__init__()
-        #model.read_bdf(skin_filename)
+
+__all__ = [
+    'get_solid_skin_faces',
+    'write_skin_solid_faces',
+    '_write_skin_solid_faces',
+    'skin_solid_elements',
+]

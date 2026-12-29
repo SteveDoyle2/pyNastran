@@ -1185,6 +1185,15 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         with open(obj_filename, 'wb') as obj_file:
             dump(self, obj_file)
 
+    def to_bdf(self) -> BDF:
+        """Returns self (already a non-vectorized BDF)."""
+        return self
+
+    def to_bdfv(self, clean_parent: bool=False, run_geom_check: bool=True):
+        """Converts this non-vectorized BDF into a vectorized BDFv."""
+        from pyNastran.bdfv.to_bdf import bdf_to_bdfv
+        return bdf_to_bdfv(self, clean_parent=clean_parent, run_geom_check=run_geom_check)
+
     def load(self, obj_filename: PathLike='model.obj') -> None:
         """Loads a pickleable object"""
         #del self.log
@@ -1196,6 +1205,19 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         self.log.info(f'loading BDF obj {obj_filename}')
         with open(obj_filename, 'rb') as obj_file:
             obj = load(obj_file)
+
+        if not isinstance(obj, type(self)):
+            to_bdf = getattr(obj, 'to_bdf', None)
+            if to_bdf is None:
+                raise TypeError(
+                    f'Expected BDF or BDFv inside {obj_filename}, got {type(obj).__name__}'
+                )
+            if getattr(obj, 'log', None) is None:
+                obj.log = self.log
+            if getattr(obj, 'case_control_deck', None) is None and getattr(obj, 'case_control_lines', None):
+                obj.case_control_deck = CaseControlDeck(
+                    obj.case_control_lines, allow_tabs=getattr(obj, 'allow_tabs', False), log=self.log)
+            obj = to_bdf(clean_parent=False)
 
         # these are properties, functions, etc.
         keys_to_skip = [

@@ -15,6 +15,11 @@ from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array
 from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from pyNastran.gui.menus.clipping.clip_utils import keep_mask
+from pyNastran.gui.utils.group_utils import (
+    get_material_element_ids, get_element_type_element_ids,
+    get_set_element_ids, get_spatial_element_ids, resolve_group_spec,
+    _get_element_type_index_groups,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -48,7 +53,7 @@ def get_case_info(gui: MainWindow) -> dict[int, dict[str, Any]]:
     -------
     info : dict[int, dict]
         {icase: {title, path, subcase_id, subtitle, label, location, vector_size,
-        is_displacement, is_vector}}
+        is_displacement, is_vector, is_gpforce}}
         - path : the results-sidebar path, e.g.
           'Subcase 1 / Static / Stress / Composite Plate Stress / Max Principal';
           it tells stress from strain when the titles are the same
@@ -57,6 +62,8 @@ def get_case_info(gui: MainWindow) -> dict[int, dict[str, Any]]:
           (usable as ``icase_disp``)
         - is_vector : a 3-component result that can be drawn as arrows
           (usable as ``icase_vector``)
+        - is_gpforce : a GridPointForceResult usable for section-cut loads
+          (``section_cut_loads``)
     """
     info = {}
     paths = _get_case_paths(gui)
@@ -77,6 +84,7 @@ def get_case_info(gui: MainWindow) -> dict[int, dict[str, Any]]:
             'vector_size': vector_size,
             'is_displacement': is_displacement,
             'is_vector': is_vector,
+            'is_gpforce': hasattr(obj, 'gpforce_array'),
         }
     return info
 
@@ -244,7 +252,8 @@ def result_options(gui: MainWindow, icase: int | str,
                    methods: Optional[list[int | str]]=None,
                    layers: Optional[Iterable[int]]=None,
                    derivation: Optional[str]=None,
-                   nodal_combine: Optional[str]=None) -> dict[str, Any]:
+                   nodal_combine: Optional[str]=None,
+                   averaging_domain: Optional[str]=None) -> dict[str, Any]:
     """
     Checks the results-sidebar options of a case and turns them into the
     result object's ``set_sidebar_args`` keywords.
@@ -331,12 +340,19 @@ def result_options(gui: MainWindow, icase: int | str,
 
     for key, value, method_name in (
             ('min_max_method', derivation, 'has_derivation_transform'),
-            ('nodal_combine', nodal_combine, 'has_nodal_combine_transform')):
+            ('nodal_combine', nodal_combine, 'has_nodal_combine_transform'),
+            ('averaging_domain', averaging_domain, 'has_averaging_domain')):
         if value is None:
             continue
         is_option, options = getattr(obj, method_name)(i, resname)
         if isinstance(options, dict):
             options = options.get('derivation', [])
+        if key == 'averaging_domain' and isinstance(value, str):
+            from pyNastran.op2.tools.result_transforms import normalize_averaging_domain
+            try:
+                value = normalize_averaging_domain(value)
+            except ValueError:
+                pass
         if not is_option or value not in options:
             raise ValueError(f'icase={icase} ({title!r}): {key}={value!r} not in '
                              f'{options if is_option else []}')
@@ -1194,34 +1210,60 @@ def difference_case(gui: MainWindow, case_a: int | str, case_b: int | str,
 
 def get_id_groups(gui: MainWindow, by: str) -> dict[str, np.ndarray]:
     """
-    Element groups by the 'PropertyID' or 'MaterialID' result.
+    Element groups by 'property', 'material', or 'element_type'.
 
     Parameters
     ----------
     by : str
-        'property' or 'material'
+        'property', 'material', or 'element_type'
 
     Returns
     -------
     groups : dict[str, (n, ) int ndarray]
-        {'property 10': element ids, ...} sorted by id; elements without an
-        id (0, or NaN: e.g. a MaterialID of an element with no material) are
-        left out
-
-    Notes
-    -----
-    A composite has a 'MaterialID' per layer; the first one (layer 1) is used.
+        - ``by='property'``: ``{'property 10': element ids, ...}`` sorted by id
+        - ``by='material'``: ``{'material 1': element ids, ...}`` sorted by id
+          (includes every layer of multi-layer composites / PSHELL MID1-4)
+        - ``by='element_type'``: ``{'CQUAD4': element ids, ...}`` sorted by type
+        Elements without an id (0 or NaN) are left out.
     """
+    if by == 'element_type':
+        et_groups = _get_element_type_index_groups(gui)
+        all_eids = np.asarray(gui.element_ids, dtype='int64')
+        return {
+            str(etype): np.unique(all_eids[ielements]).astype('int64')
+            for etype, ielements in sorted(et_groups.items())
+            if len(ielements)
+        }
+
+    if by == 'material':
+        group_actions = getattr(gui, 'group_actions', None)
+        if group_actions is not None and hasattr(group_actions, '_get_element_property_material_ids'):
+            element_ids, unused_pids, mids = group_actions._get_element_property_material_ids()
+            if mids.size > 0:
+                element_ids = np.asarray(element_ids, dtype='int64')
+                groups: dict[str, np.ndarray] = {}
+                for mid in np.unique(mids):
+                    if mid <= 0:
+                        continue
+                    mask = (mids == mid).any(axis=1)
+                    groups[f'material {int(mid)}'] = np.unique(element_ids[mask]).astype('int64')
+                return groups
+
     result_names = {'property': ('PropertyID', 'property'), 'material': ('MaterialID', 'material')}
     if by not in result_names:
-        raise ValueError(f"by={by!r}; use 'property' or 'material'")
+        raise ValueError(f"by={by!r}; use 'property', 'material', or 'element_type'")
     result_name, label = result_names[by]
     try:
         ids = np.asarray(gui.find_result_by_name(result_name, restype='fringe'))
     except RuntimeError:
         raise ValueError(f'the model has no {result_name!r} result') from None
     if ids.ndim == 2:
-        ids = ids[:, 0]
+        groups = {}
+        for idi in np.unique(ids):
+            if idi == 0 or not np.isfinite(idi):
+                continue
+            groups[f'{label} {int(idi)}'] = gui.element_ids[(ids == idi).any(axis=1)]
+        return groups
     groups = {}
     for idi in np.unique(ids):
         if idi == 0 or not np.isfinite(idi):

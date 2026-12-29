@@ -1130,11 +1130,33 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         """Alias for :meth:`save`."""
         self.save(obj_filename=obj_filename, unxref=unxref)
 
+    def to_bdfv(self) -> BDF:
+        """Returns self (already a vectorized BDFv)."""
+        return self
+
+    def to_bdf(self, clean_parent: bool=False, include_grid: bool=True):
+        """Converts this vectorized BDFv into a non-vectorized BDF."""
+        from pyNastran.bdfv.to_bdf import bdfv_to_bdf
+        return bdfv_to_bdf(self, clean_parent=clean_parent, include_grid=include_grid)
+
     def load(self, obj_filename: PathLike='model.obj') -> None:
         """Loads a pickleable object"""
         self.log.info(f'loading BDF obj {obj_filename}')
         with open(obj_filename, 'rb') as obj_file:
             obj = load(obj_file)
+
+        if not isinstance(obj, type(self)):
+            to_bdfv = getattr(obj, 'to_bdfv', None)
+            if to_bdfv is None:
+                raise TypeError(
+                    f'Expected BDFv or BDF inside {obj_filename}, got {type(obj).__name__}'
+                )
+            if getattr(obj, 'log', None) is None:
+                obj.log = self.log
+            if getattr(obj, 'case_control_deck', None) is None and getattr(obj, 'case_control_lines', None):
+                obj.case_control_deck = CaseControlDeck(
+                    obj.case_control_lines, allow_tabs=getattr(obj, 'allow_tabs', False), log=self.log)
+            obj = to_bdfv(clean_parent=False)
 
         keys_to_skip = {
             'case_control_deck',
