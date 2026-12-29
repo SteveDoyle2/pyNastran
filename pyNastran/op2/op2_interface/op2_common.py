@@ -2335,6 +2335,7 @@ class OP2Common(Op2Codes, F06Writer):
             self.fdtype8 = self.fdtype
             self.struct_3i = Struct(self._endian + b'3i')
             self.struct_2i = Struct(self._endian + b'ii')
+            self.struct_9i = Struct(self._endian + b'9i')
             self.struct_8s_i = Struct(self._endian + b'8si')
             #self.op2_reader.read_block = self.op2_reader.read_block4
             #self.op2_reader.read_markers = self.op2_reader.read_markers4
@@ -2347,6 +2348,7 @@ class OP2Common(Op2Codes, F06Writer):
             # self.log.warning('64-bit precision is poorly supported')
             #raise NotImplementedError('64-bit precision is not supported')
             self.struct_q = Struct(self._endian + b'q')
+            self.struct_iqi = Struct(self._endian + b'iqi')
             self.struct_16s = Struct(self._endian + b'16s')
             #self.struct_8s = Struct(self._endian + b'8s')
             self.struct_2q = Struct(self._endian + b'2q')
@@ -2367,13 +2369,19 @@ class OP2Common(Op2Codes, F06Writer):
         if hasattr(self, 'struct_2q'):
             del self.struct_i, self.struct_2q, self.struct_16s, self.struct_16s_q
             del self.struct_q, self.struct_8s
+            if hasattr(self, 'struct_iqi'):
+                del self.struct_iqi
             if hasattr(self, 'struct_2i'):
                 del self.struct_2i
+            if hasattr(self, 'struct_9i'):
+                del self.struct_9i
             if hasattr(self, 'struct_3q'):  # geom
                 del self.struct_3q
 
         elif hasattr(self, 'struct_2i'):
             del self.struct_i, self.struct_2i, self.struct_3i, self.struct_8s, self.struct_8s_i
+            if hasattr(self, 'struct_9i'):
+                del self.struct_9i
         #out = [outi for outi in self.object_attributes() if 'struct_' in outi]
         #assert len(out) == 0, out
         x = 1

@@ -78,6 +78,8 @@ def _to_numpy(data: Any) -> np.ndarray | np.generic:
         return np.bytes_(data.encode('utf-8'))
     if isinstance(data, bytes):
         return np.bytes_(data)
+    if isinstance(data, np.void) and data.dtype.names is None:
+        return np.bytes_(bytes(data))
 
     if isinstance(data, np.generic):
         array = data

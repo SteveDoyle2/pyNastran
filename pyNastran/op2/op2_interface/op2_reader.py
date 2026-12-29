@@ -3309,6 +3309,24 @@ class OP2Reader:
         #data3 = self.read_block4()
         #data = data1 + data2 + data3
         op2: OP2 = self.op2
+        n0 = op2.n
+        raw = op2.f.read(36)
+        if len(raw) == 36:
+            n1, m1, _, n2, m2, _, n3, m3, _ = op2.struct_9i.unpack(raw)
+            if n1 == 4 and n2 == 4 and n3 == 4:
+                op2.n = n0 + 36
+                if m1 != markers[0] or m2 != markers[1] or m3 != markers[2]:
+                    markers_actual = (m1, m2, m3)
+                    for imarker, marker, marker_actual in zip(count(), markers, markers_actual):
+                        if marker != marker_actual:
+                            raise FortranMarkerError(
+                                f'imarker={imarker}; markers={markers}; '
+                                f'marker_actual={markers_actual} table_name={op2.table_name!r}')
+                if self.is_debug_file:
+                    for marker in markers:
+                        self.binary_debug.write('  read_markers -> [4, %i, 4]\n' % marker)
+                return
+        op2.f.seek(n0)
         data = self.read_3_blocks4()
         markers_actual = op2.struct_3i.unpack(data)
         for imarker, marker, marker_actual in zip(count(), markers, markers_actual):
@@ -3343,6 +3361,20 @@ class OP2Reader:
         """
         op2: OP2 = self.op2
         ni = op2.n
+        raw = op2.f.read(12)
+        if len(raw) == 12:
+            ndata, marker, _ = op2.struct_3i.unpack(raw)
+            if ndata == 4:
+                if rewind:
+                    op2.f.seek(ni)
+                else:
+                    op2.n = ni + 12
+                    if self.is_debug_file:
+                        msg = 'get_marker - [4, %i, 4]; macro_rewind=%s\n' % (
+                            marker, macro_rewind or rewind)
+                        self.binary_debug.write(msg)
+                return marker
+        op2.f.seek(ni)
         data = self.read_block4()
         marker, = op2.struct_i.unpack(data)
         if rewind:
@@ -3375,6 +3407,20 @@ class OP2Reader:
         """
         op2: OP2 = self.op2
         ni = op2.n
+        raw = op2.f.read(16)
+        if len(raw) == 16:
+            ndata, marker, _ = op2.struct_iqi.unpack(raw)
+            if ndata == 8:
+                if rewind:
+                    op2.f.seek(ni)
+                else:
+                    op2.n = ni + 16
+                    if self.is_debug_file:
+                        msg = 'get_marker - [8, %i, 8]; macro_rewind=%s\n' % (
+                            marker, macro_rewind or rewind)
+                        self.binary_debug.write(msg)
+                return marker
+        op2.f.seek(ni)
         data = self.read_block8()
         marker, = op2.struct_q.unpack(data)
         if rewind:

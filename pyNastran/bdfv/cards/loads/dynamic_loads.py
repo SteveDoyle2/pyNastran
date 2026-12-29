@@ -2539,9 +2539,11 @@ class QVECT(VectorizedBaseCard):
         return make_idim(self.n, self.nelement)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
+        from pyNastran.bdfv.cards.loads.thermal_loads import _thermal_node_ids, _chbdy_element_ids
         model = self.model
-        all_node_ids = self.model.grid.node_id
-        all_coord_ids = self.model.coord.coord_id
+        all_node_ids = _thermal_node_ids(model)
+        all_coord_ids = model.coord.coord_id
+        all_chbdy_ids = _chbdy_element_ids(model)
         uce = np.unique(self.ce)
         utabled = np.unique(self.tableds)
         uthermal_element = np.unique(self.element)
@@ -2551,8 +2553,9 @@ class QVECT(VectorizedBaseCard):
             self,
             missing,
             node=(all_node_ids, unode),
+            filter_node0=True,
             coord=(all_coord_ids, uce),
-            #thermal_element=(all_thermal_elements, uthermal_element),
+            element_id=(all_chbdy_ids, uthermal_element),
         )
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:

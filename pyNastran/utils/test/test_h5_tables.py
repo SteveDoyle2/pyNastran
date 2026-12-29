@@ -38,6 +38,7 @@ class TestH5Tables(unittest.TestCase):
             group.create_dataset('dt', data=1.5)
             group['subtitle'] = 'SUBTITLE'
             group.create_dataset('label', data=b'LABEL')
+            group.create_dataset('void_bytes', data=np.void(b'VOID'))
             group.create_dataset('empty', data=np.zeros((0, 3)))
             group.create_dataset('tables', data=['STRESS', 'FORCE'])
             data = group.create_dataset('data', data=np.zeros((2, 3)))
@@ -68,6 +69,7 @@ class TestH5Tables(unittest.TestCase):
             assert group['dt'][()] == 1.5
             assert group['subtitle'][()] == b'SUBTITLE'
             assert group['label'][()] == b'LABEL'
+            assert group['void_bytes'][()] == b'VOID'
             assert group['empty'].shape == (0, 3)
             assert group['tables'][()].tolist() == [b'STRESS', b'FORCE']
             assert np.array_equal(group['data'][1, :], [1., 2., 3.])
