@@ -487,6 +487,71 @@ class NormalResult(GuiResultCommon):
         """normal result is opt-in"""
         return True
 
+    def write_h5(self, h5_group) -> None:
+        """Writes this NormalResult to an HDF5 group (h5_tables.Group)."""
+        h5_group.attrs['class_obj'] = self.__class__.__name__
+        h5_group.attrs['version'] = '1.0'
+        h5_group.attrs['subcase_id'] = int(self.subcase_id)
+        h5_group.attrs['header'] = str(self.header)
+        h5_group.attrs['header_default'] = str(self.header_default)
+        h5_group.attrs['title'] = str(self.title)
+        h5_group.attrs['title_default'] = str(self.title_default)
+        h5_group.attrs['uname'] = str(self.uname)
+        h5_group.attrs['data_format'] = str(self.data_format)
+        h5_group.attrs['data_format_default'] = str(self.data_format_default)
+        h5_group.attrs['colormap'] = str(self.colormap)
+        h5_group.attrs['colormap_default'] = str(self.colormap_default)
+        h5_group.attrs['min_value'] = float(self.min_value)
+        h5_group.attrs['max_value'] = float(self.max_value)
+        h5_group.attrs['min_default'] = float(self.min_default)
+        h5_group.attrs['max_default'] = float(self.max_default)
+        for attr in ('nlabels', 'nlabels_default', 'labelsize', 'labelsize_default',
+                     'ncolors', 'ncolors_default'):
+            val = getattr(self, attr, None)
+            if val is not None:
+                h5_group.attrs[attr] = int(val)
+        normals = getattr(self, 'normals', None)
+        if normals is not None:
+            h5_group.create_dataset('data', data=np.asarray(normals))
+
+    @classmethod
+    def load_h5(cls, h5_group) -> NormalResult:
+        """Loads a NormalResult from an HDF5 group written by ``write_h5``."""
+        def _s(key: str, default: str='') -> str:
+            val = h5_group.attrs[key] if key in h5_group.attrs else default
+            if isinstance(val, (bytes, np.bytes_)):
+                return bytes(val).decode('utf-8')
+            return str(val)
+
+        def _opt_int(key: str) -> Optional[int]:
+            return int(h5_group.attrs[key]) if key in h5_group.attrs else None
+
+        obj = cls(
+            subcase_id=int(h5_group.attrs['subcase_id']),
+            header=_s('header_default', _s('header')),
+            title=_s('title_default', _s('title')),
+            nlabels=_opt_int('nlabels_default'),
+            labelsize=_opt_int('labelsize_default'),
+            ncolors=_opt_int('ncolors_default'),
+            colormap=_s('colormap_default', ''),
+            data_format=_s('data_format_default', '%.1f'),
+            uname=_s('uname', 'NormalResult'),
+        )
+        obj.header = _s('header', obj.header)
+        obj.title = _s('title', obj.title)
+        obj.data_format = _s('data_format', obj.data_format)
+        obj.colormap = _s('colormap', obj.colormap)
+        obj.nlabels = _opt_int('nlabels')
+        obj.labelsize = _opt_int('labelsize')
+        obj.ncolors = _opt_int('ncolors')
+        obj.min_value = float(h5_group.attrs['min_value'])
+        obj.max_value = float(h5_group.attrs['max_value'])
+        obj.min_default = float(h5_group.attrs['min_default'])
+        obj.max_default = float(h5_group.attrs['max_default'])
+        if 'data' in h5_group:
+            obj.normals = h5_group['data'][()]
+        return obj
+
     def __repr__(self):
         msg = 'NormalResult\n'
         msg += '    uname=%r\n' % self.uname
@@ -896,6 +961,91 @@ class GuiResult(GuiResultCommon):
     def get_fringe_vector_result(self, i: int, name: str) -> tuple[np.ndarray, None]:
         return self.get_fringe_result(i, name), None
 
+    def write_h5(self, h5_group) -> None:
+        """Writes this GuiResult to an HDF5 group (h5_tables.Group)."""
+        h5_group.attrs['class_obj'] = self.__class__.__name__
+        h5_group.attrs['version'] = '1.0'
+        h5_group.attrs['subcase_id'] = int(self.subcase_id)
+        h5_group.attrs['header'] = str(self.header)
+        h5_group.attrs['header_default'] = str(self.header_default)
+        h5_group.attrs['title'] = str(self.title)
+        h5_group.attrs['title_default'] = str(self.title_default)
+        h5_group.attrs['location'] = str(self.location)
+        h5_group.attrs['uname'] = str(self.uname)
+        h5_group.attrs['data_type'] = str(self.data_type)
+        h5_group.attrs['data_format'] = str(self.data_format)
+        h5_group.attrs['data_format_default'] = str(self.data_format_default)
+        h5_group.attrs['scale_type'] = str(self.scale_type)
+        h5_group.attrs['colormap'] = str(self.colormap)
+        h5_group.attrs['colormap_default'] = str(self.colormap_default)
+        h5_group.attrs['min_value'] = float(self.min_value)
+        h5_group.attrs['max_value'] = float(self.max_value)
+        h5_group.attrs['min_default'] = float(self.min_default)
+        h5_group.attrs['max_default'] = float(self.max_default)
+        h5_group.attrs['imin'] = int(self.imin)
+        h5_group.attrs['imax'] = int(self.imax)
+        for attr in ('nlabels', 'nlabels_default', 'labelsize', 'labelsize_default',
+                     'ncolors', 'ncolors_default'):
+            val = getattr(self, attr, None)
+            if val is not None:
+                h5_group.attrs[attr] = int(val)
+        h5_group.create_dataset('data', data=np.asarray(self.scalar))
+        if self.string_labels is not None:
+            codes = np.array(list(self.string_labels.keys()), dtype='int64')
+            names = [str(v) for v in self.string_labels.values()]
+            h5_group.create_dataset('label_codes', data=codes)
+            h5_group.create_dataset('label_names', data=names)
+
+    @classmethod
+    def load_h5(cls, h5_group) -> GuiResult:
+        """Loads a GuiResult from an HDF5 group written by ``write_h5``."""
+        def _s(key: str, default: str='') -> str:
+            val = h5_group.attrs[key] if key in h5_group.attrs else default
+            if isinstance(val, (bytes, np.bytes_)):
+                return bytes(val).decode('utf-8')
+            return str(val)
+
+        def _opt_int(key: str) -> Optional[int]:
+            return int(h5_group.attrs[key]) if key in h5_group.attrs else None
+
+        scalar = h5_group['data'][()]
+        labels = None
+        if 'label_codes' in h5_group and 'label_names' in h5_group:
+            codes = h5_group['label_codes'][()]
+            raw_names = h5_group['label_names'][()]
+            labels = {
+                int(c): (bytes(n).decode('utf-8') if isinstance(n, (bytes, np.bytes_)) else str(n))
+                for c, n in zip(codes, raw_names)
+            }
+
+        obj = cls(
+            subcase_id=int(h5_group.attrs['subcase_id']),
+            header=_s('header_default', _s('header')),
+            title=_s('title_default', _s('title')),
+            location=_s('location', 'node'),
+            scalar=scalar,
+            nlabels=_opt_int('nlabels_default'),
+            labelsize=_opt_int('labelsize_default'),
+            ncolors=_opt_int('ncolors_default'),
+            colormap=_s('colormap_default', ''),
+            data_format=_s('data_format_default', '%.2f'),
+            scale_type=_s('scale_type', ''),
+            uname=_s('uname', 'GuiResult'),
+            labels=labels,
+        )
+        obj.header = _s('header', obj.header)
+        obj.title = _s('title', obj.title)
+        obj.data_format = _s('data_format', obj.data_format)
+        obj.colormap = _s('colormap', obj.colormap)
+        obj.nlabels = _opt_int('nlabels')
+        obj.labelsize = _opt_int('labelsize')
+        obj.ncolors = _opt_int('ncolors')
+        obj.min_value = float(h5_group.attrs['min_value'])
+        obj.max_value = float(h5_group.attrs['max_value'])
+        obj.min_default = float(h5_group.attrs['min_default'])
+        obj.max_default = float(h5_group.attrs['max_default'])
+        return obj
+
     #def get_vector_result(self, i: int, name: str):
         #if self.is_real:
             #xyz = self.xyz + self.scales[i] * self.dxyz[i, :]
@@ -926,6 +1076,44 @@ class GuiResultIDs(GuiResult):
             subcase_id, header, title, location, scalar,
             mask_value, nlabels, labelsize, ncolors, colormap, data_map,
             data_format, uname)
+
+    def write_h5(self, h5_group) -> None:
+        """Writes this GuiResultIDs to an HDF5 group (h5_tables.Group)."""
+        super().write_h5(h5_group)
+        if self.ids is not None:
+            h5_group.create_dataset('ids', data=np.asarray(self.ids))
+
+    @classmethod
+    def load_h5(cls, h5_group) -> GuiResultIDs:
+        """Loads a GuiResultIDs from an HDF5 group written by ``write_h5``."""
+        base = GuiResult.load_h5(h5_group)
+        ids = h5_group['ids'][()] if 'ids' in h5_group else None
+        obj = cls(
+            subcase_id=base.subcase_id,
+            header=base.header_default,
+            title=base.title_default,
+            location=base.location,
+            ids=ids,
+            scalar=base.scalar,
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            data_format=base.data_format_default,
+            uname=base.uname,
+        )
+        obj.header = base.header
+        obj.title = base.title
+        obj.data_format = base.data_format
+        obj.colormap = base.colormap
+        obj.nlabels = base.nlabels
+        obj.labelsize = base.labelsize
+        obj.ncolors = base.ncolors
+        obj.min_value = base.min_value
+        obj.max_value = base.max_value
+        obj.min_default = base.min_default
+        obj.max_default = base.max_default
+        return obj
 
 
 def check_title(title: str, used_titles: set[str]) -> str:

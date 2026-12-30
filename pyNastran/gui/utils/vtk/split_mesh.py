@@ -14,7 +14,7 @@ from vtkmodules.vtkCommonCore import vtkPoints, vtkUnsignedCharArray
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkUnstructuredGrid
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
-from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array, numpy_to_vtk_idtype
+from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array, create_vtk_cell_array
 
 PAIR_DTYPE = np.dtype([('p', '<i8'), ('d', '<i8')])
 
@@ -109,11 +109,7 @@ def split_ugrid_by_domain(source_ugrid: vtkUnstructuredGrid,
     ugrid.SetPoints(pts)
 
     # Cells (exact same offsets and cell types, remapped connectivity)
-    cells_out = vtkCellArray()
-    cells_out.SetData(
-        numpy_to_vtk_idtype(np.ascontiguousarray(offsets)),
-        numpy_to_vtk_idtype(np.ascontiguousarray(new_conn)),
-    )
+    cells_out = create_vtk_cell_array(offsets, new_conn)
     cell_types = np.ascontiguousarray(get_cell_types_array(source_ugrid), dtype=np.uint8)
     vtk_types = vtkUnsignedCharArray()
     vtk_types.DeepCopy(numpy_to_vtk(cell_types, deep=1))
@@ -194,7 +190,9 @@ def update_split_mesh_points(split_mesh: SplitMesh, xyz: np.ndarray) -> None:
     """Updates split mesh point coordinates from unsplit ``(nnode, 3)`` xyz."""
     if len(split_mesh.split_to_orig_point) == 0:
         return
-    split_xyz = np.ascontiguousarray(xyz[split_mesh.split_to_orig_point])
+    pts_data = split_mesh.ugrid.GetPoints().GetData()
+    target_dtype = vtk_to_numpy(pts_data).dtype if pts_data is not None else xyz.dtype
+    split_xyz = np.ascontiguousarray(xyz[split_mesh.split_to_orig_point], dtype=target_dtype)
     split_mesh.ugrid.GetPoints().SetData(numpy_to_vtk(split_xyz, deep=1))
     split_mesh.ugrid.GetPoints().Modified()
     split_mesh.ugrid.Modified()

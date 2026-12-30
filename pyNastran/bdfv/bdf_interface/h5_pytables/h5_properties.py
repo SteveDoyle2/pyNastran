@@ -230,6 +230,8 @@ def _load_h5_pshell(prop: PSHELL,
     t = data['T']
     tst = data['TS']
     prop._save(property_id, material_id, t, twelveIt3, tst, nsm, z)
+    from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+    apply_optional_h5_columns(prop, property_id, data)
     prop.domain_id = domain_id
     #return prop
 
@@ -722,6 +724,8 @@ def _load_h5_pcomp(model: BDF, group: Group):
         property_id, nlayer, material_id, thickness,
         sout, theta, z0, nsm, shear_bonding, failure_theory,
         tref, ge, lam)
+    from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+    apply_optional_h5_columns(prop, property_id, identity)
 
     prop.domain_id = domain_id
     prop.write()

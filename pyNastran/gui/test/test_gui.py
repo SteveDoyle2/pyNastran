@@ -19,7 +19,6 @@ from pyNastran.bdf.errors import (CrossReferenceError, CardParseSyntaxError,
 
 from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.gui.formats import CLASS_MAP
-from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 
 from pyNastran.gui.arg_handling import determine_format
 from pyNastran.utils import print_bad_path, check_path
@@ -35,7 +34,7 @@ INPUT_FORMAT_TO_EXTENSION['nastran'].append('.dat')
 #pkg_path = pyNastran.__path__[0]
 #model_path = os.path.join(pkg_path, '..', 'models')
 
-class FakeGUI(FakeGUIMethods, NastranIO):
+class FakeGUI(FakeGUIMethods):
     """spoofs the gui for testing"""
 
     def __init__(self, formati, inputs=None):
@@ -50,7 +49,6 @@ class FakeGUI(FakeGUIMethods, NastranIO):
         """
         self._formati = formati
         FakeGUIMethods.__init__(self, inputs=inputs)
-        NastranIO.__init__(self)
         self.format_class_map = CLASS_MAP
 
     def load_geometry(self, input_filename: PathLike):
@@ -61,25 +59,23 @@ class FakeGUI(FakeGUIMethods, NastranIO):
             self.log.warning(self._formati)
             self.log.warning(cls)
             if cls is None:
-                # nastran_aero
                 self.log.warning('nastran_aero')
-                # load_geometry_name = f'load_nastran_geometry'
                 getattr(self, load_geometry_name)(input_filename)
+                cls_obj = self
             else:
                 self.log.warning('B')
                 cls_obj = cls(self)
                 getattr(cls_obj, load_geometry_name)(input_filename)
         elif hasattr(self, load_geometry_name):
             self.log.warning('C')
-            # self.load_nastran_geometry(bdf_filename, None)
             getattr(self, load_geometry_name)(input_filename)
-            cls = self
+            cls_obj = self
         else:
             self.log.warning('D')
             msg = f"load_geometry_name={load_geometry_name} doesn't exist"
             raise NotImplementedError(msg)
-        self._cls = cls
-        return cls
+        self._cls = cls_obj
+        return cls_obj
 
     def load_results(self, output_filename: PathLike):
         """loads a model"""

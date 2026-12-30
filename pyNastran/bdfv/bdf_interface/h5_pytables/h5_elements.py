@@ -271,7 +271,7 @@ def _load_h5_cbar(elem: CBAR, data, element_id):
       ('W1B', '<f8'), ('W2B', '<f8'), ('W3B', '<f8'),
       ('DOMAIN_ID', '<i8')])
     """
-    assert len(data.dtype) == 18, (data.dtype, len(data.dtype))
+    assert len(data.dtype) >= 18, (data.dtype, len(data.dtype))
     #nelements = len(element_id)
     element_id = element_id
     property_id = data['PID']
@@ -296,6 +296,8 @@ def _load_h5_cbar(elem: CBAR, data, element_id):
     #node_id = data['G']
     elem._save(element_id, property_id, nodes, g0, x,
                offt, pa, pb, wa, wb)
+    from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+    apply_optional_h5_columns(elem, element_id, data)
     #elem.coord_id = data['CID']
     #elem._mass = data['M']
     #elem.xyz_offset = np.stack([data['X1'], data['X2'], data['X3']], axis=1)
@@ -356,7 +358,7 @@ def _load_h5_cbeam(elem: CBEAM, data, element_id):
     return elem
 
 def _load_h5_shell(elem: CQUAD4, element_id, data):
-    assert len(data.dtype) == 9, (data.dtype, len(data.dtype))
+    assert len(data.dtype) >= 9, (data.dtype, len(data.dtype))
     # dtype([('EID', '<i8'), ('PID', '<i8'), ('G', '<i8', (4,)), ('THETA', '<f8'),
     #        ('ZOFFS', '<f8'), ('TFLAG', '<i8'), ('T', '<f8', (4,)),
     #        ('MCID', '<i8'), ('DOMAIN_ID', '<i8')])
@@ -370,6 +372,8 @@ def _load_h5_shell(elem: CQUAD4, element_id, data):
     T = data['T']
     elem._save(element_id, property_id, nodes,
                zoffset=zoffset, theta=theta, mcid=mcid, tflag=tflag, T=T)
+    from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+    apply_optional_h5_columns(elem, element_id, data)
 
 
 def _read_celas1_cdamp1(name: str, group: Table,

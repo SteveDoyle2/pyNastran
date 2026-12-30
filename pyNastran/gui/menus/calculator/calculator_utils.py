@@ -10,7 +10,7 @@ A safe numpy calculator for the GUI Calculator menu.  It's Qt/vtk free, so
 it can be tested and scripted on its own.
 
 Expressions are a restricted subset of Python:
- - numbers, + - * / // % ** (unary + -), comparisons, & | ~
+ - numbers, + - * / // % ** (unary + -), comparisons, & | ^ ~
  - calls to the whitelisted functions in ``FUNCTIONS`` (e.g., sqrt(r3))
  - names: results (r12 = result case 12), x/y/z/nid (nodal), eid
    (elemental), user variables, and the constants in ``CONSTANTS``
@@ -214,6 +214,39 @@ _ALLOWED_NODES = (
     ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE,
 )
 
+_OPERATOR_HINTS: dict[type[ast.AST], str] = {
+    ast.Pow: '** = exponent',
+    ast.BitXor: '^ = bitwise xor',
+    ast.BitAnd: '& = bitwise/boolean and',
+    ast.BitOr: '| = bitwise/boolean or',
+    ast.Invert: '~ = bitwise/boolean not',
+    ast.FloorDiv: '// = floor division',
+    ast.Mod: '% = modulo',
+}
+
+_SYNTAX_HINTS: tuple[tuple[str, str], ...] = (
+    ('&&', 'use & for element-wise and'),
+    ('||', 'use | for element-wise or'),
+    ('~=', 'use != for not equal'),
+)
+
+
+def _format_operator_hints(tree: ast.Module) -> str:
+    """
+    Describes non-obvious operators used in ``tree`` (for error messages),
+    e.g., ``^ = bitwise xor, ** = exponent``.
+    """
+    used_types = {type(node) for node in ast.walk(tree)}
+    hints = [desc for op_type, desc in _OPERATOR_HINTS.items() if op_type in used_types]
+    if ast.BitXor in used_types and ast.Pow not in used_types:
+        # users who write a^2 usually meant a**2
+        hints.append('** = exponent')
+    if (ast.BitAnd in used_types or ast.BitOr in used_types) and ast.Compare in used_types:
+        hints.append('parenthesize comparisons around &/|, e.g., (a > 0) & (b > 0)')
+    elif any(isinstance(node, ast.Compare) and len(node.ops) > 1 for node in ast.walk(tree)):
+        hints.append('chained comparisons need parentheses and &, e.g., (a < b) & (b < c)')
+    return ', '.join(hints)
+
 
 def check_variable_name(name: str) -> None:
     """
@@ -309,10 +342,17 @@ def parse_expression(expression: str) -> ast.Module:
     try:
         tree = ast.parse(expression, mode='exec')
     except SyntaxError as error:
-        raise ValueError(f'invalid syntax: {error.msg} (line {error.lineno})') from None
+        hints = [hint for token, hint in _SYNTAX_HINTS if token in expression]
+        suffix = f' ({", ".join(hints)})' if hints else ''
+        raise ValueError(f'invalid syntax: {error.msg} (line {error.lineno}){suffix}') from None
 
     for node in ast.walk(tree):
         if not isinstance(node, _ALLOWED_NODES):
+            if isinstance(node, ast.BoolOp):
+                raise ValueError("'and'/'or' are not allowed; use & / | with parentheses, "
+                                 'e.g., (a > 0) & (b > 0)')
+            if isinstance(node, ast.Not):
+                raise ValueError("'not' is not allowed; use ~ for element-wise not, e.g., ~(a > 0)")
             raise ValueError(f'{type(node).__name__!r} is not allowed in a calculator expression')
         if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float, complex)):
             raise ValueError(f'constant={node.value!r} is not allowed; only numbers are supported')
@@ -485,7 +525,9 @@ class VariableResolver:
             value = evaluate_tree(tree, variables)
         except (TypeError, ValueError, ZeroDivisionError, OverflowError) as error:
             # numpy shape mismatches, bad argument counts, ...
-            raise ValueError(f'{type(error).__name__}: {error}') from None
+            hints = _format_operator_hints(tree)
+            suffix = f' ({hints})' if hints else ''
+            raise ValueError(f'{type(error).__name__}: {error}{suffix}') from None
         return value, location
 
 

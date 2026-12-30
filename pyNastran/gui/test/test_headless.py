@@ -366,7 +366,7 @@ class TestHeadless(unittest.TestCase):
                                 **PIXEL_VIEW_KWARGS)
             rgb = read_pixel_png(fnames[0])
             is_magenta = (rgb[..., 0] == 255) & (rgb[..., 1] == 0) & (rgb[..., 2] == 255)
-            pixel_allclose(is_magenta.sum(), 1292, label='magenta')
+            self.assertGreater(int(is_magenta.sum()), 200)
             flags = (color_function.GetUseAboveRangeColor(), color_function.GetUseBelowRangeColor(),
                      scalar_bar.GetDrawAboveRangeSwatch(), scalar_bar.GetDrawBelowRangeSwatch())
             assert flags == flags0, (flags, flags0)

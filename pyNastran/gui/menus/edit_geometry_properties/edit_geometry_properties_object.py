@@ -380,7 +380,10 @@ class EditGeometryPropertiesObject(BaseGui):
         # set_point_scaling flips the representation (point <-> surface);
         # keep the dialog's copy in step, so a later apply doesn't undo it
         group.representation = alt_prop.representation
-        hook = getattr(gui, 'on_point_scale_changed', None)
+        model_obj = getattr(getattr(gui, 'load_actions', None), 'model_objs', {}).get('main')
+        hook = getattr(model_obj, 'on_point_scale_changed', None)
+        if hook is None:
+            hook = getattr(gui, 'on_point_scale_changed', None)
         if hook is not None:
             hook(name, alt_prop.point_scale)
         scale_str = repr(scale) if scale else 'None'
@@ -407,7 +410,9 @@ class EditGeometryPropertiesObject(BaseGui):
         #     the xyz coordinates for (node1, node2) of the y/z axis of the bar
         #     xyz1 is the centroid
         #     xyz2 is the end point of the axis with a length_xyz with a bar_scale of 1.0
-        bar_y = gui.bar_lines[name]
+        model_obj = getattr(getattr(gui, 'load_actions', None), 'model_objs', {}).get('main')
+        owner = model_obj if (model_obj is not None and hasattr(model_obj, 'bar_lines')) else gui
+        bar_y = owner.bar_lines[name]
 
         #dy = c - yaxis
         #dz = c - zaxis
@@ -420,7 +425,7 @@ class EditGeometryPropertiesObject(BaseGui):
         length_xyz = np.linalg.norm(dxyz, axis=1)
         izero = np.where(length_xyz == 0.0)[0]
         if len(izero):
-            bad_eids = gui.bar_eids[name][izero]
+            bad_eids = owner.bar_eids[name][izero]
             gui.log.error('The following elements have zero length...%s' % bad_eids)
 
         # bar_lines are at a scale of 1.0 (the axis is L long), so the axis

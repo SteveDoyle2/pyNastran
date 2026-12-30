@@ -28,7 +28,7 @@ from pyNastran.gui.utils.vtk.vectorized_geometry import (
     create_offset_arrays)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
-    from vtk import vtkUnstructuredGrid
+    from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
     from pyNastran.gui.gui_objects.settings import (
         OtherSettings)
 

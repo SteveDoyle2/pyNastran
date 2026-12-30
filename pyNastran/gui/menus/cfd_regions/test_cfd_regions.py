@@ -7,7 +7,7 @@ import numpy as np
 from qtpy.QtCore import Qt
 
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
-from pyNastran.gui.main_window import MainWindow
+from pyNastran.gui.main_window import MainWindow, _annotate_plugin_tool_text
 from pyNastran.utils.convert import convert_pressure
 from pyNastran.gui.menus.cfd_regions.cfd_regions import (
     ICOL_SHOW, CfdRegionsWindow, get_default_pressure_kind)
@@ -55,15 +55,17 @@ class TestCfdRegions(UsesQApplication):
         with tempfile.TemporaryDirectory() as tmp_dir:
             for is_groups in [False, True]:
                 gui = _make_gui(tmp_dir, is_groups)
+                cfd_text = _annotate_plugin_tool_text(
+                    [('cfd_regions', 'CFD Regions...')], gui.modules['cfd_regions'])[0][1]
                 tools_actions = [action.text() for action in gui.menu_tools.actions()]
-                assert 'CFD Regions...' not in tools_actions, tools_actions
+                assert cfd_text not in tools_actions, tools_actions
 
                 FluentIO(gui).load_fluent_geometry(_two_element_cp_model())
                 # on_load_geometry sets the format and rebuilds the Tools menu
                 gui.format = 'fluent'
                 gui.update_tools_menu()
                 tools_actions = [action.text() for action in gui.menu_tools.actions()]
-                assert 'CFD Regions...' in tools_actions, tools_actions
+                assert cfd_text in tools_actions, tools_actions
                 cfd = gui.cfd_regions_obj
                 assert cfd is gui.modules['cfd_regions']
                 assert _ncells_shown(gui) == 2

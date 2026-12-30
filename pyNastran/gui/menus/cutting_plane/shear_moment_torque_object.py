@@ -30,7 +30,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.gui_objects.settings import Settings
     from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
     from pyNastran.gui.qt_files.vtk_actor_actions import VtkActorActions
-    from vtk import vtkActor, vtkProperty
+    from pyNastran.gui.vtk_rendering_core import vtkActor, vtkProperty
 
 PLANE_NAME = 'smt_plane'
 LINE_NAME = 'smt_vector'

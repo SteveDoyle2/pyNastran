@@ -38,6 +38,8 @@ BASE_TOOL_SHORTCUTS = {
     #'reload': (               'Reload Model...',           'treload.png',       '',       'Remove the model and reload the same geometry file'),
     'load_geometry': 'Ctrl+O',
     'load_results': 'Ctrl+R',
+    'save_pynas': 'Ctrl+S',
+    'save_pynas_as': 'Ctrl+Shift+S',
     #'load_csv_user_geom': (   'Load CSV User Geometry...', '',                  '',       'Loads custom geometry file'),
     #'load_csv_user_points': ( 'Load CSV User Points...',   'user_points.png',   '',       'Loads CSV points'),
     #'load_custom_result': (   'Load Custom Results...',    '',                  '',       'Loads a custom results file'),

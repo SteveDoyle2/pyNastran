@@ -42,13 +42,13 @@ import ast
 from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
-from vtkmodules.vtkCommonCore import vtkDoubleArray
+from vtkmodules.vtkCommonCore import VTK_FLOAT
 from vtkmodules.vtkCommonDataModel import vtkDataObject
 from vtkmodules.vtkFiltersCore import vtkGlyph3D
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
-from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 from pyNastran.gui.qt_files.scalar_bar import fill_color_function
 from pyNastran.gui.utils.vtk.screen_scale import update_screen_scaled_actors
@@ -583,11 +583,10 @@ def set_point_scaling(gui: MainWindow, name: str,
     dim_max = float(gui.settings.dim_max) or 1.0
     diameters = sphere_diameters(value, size * dim_max, scale,
                                  min_size=min_size, value_range=value_range)
-    scale_array = vtkDoubleArray()
+    scale_array = numpy_to_vtk(
+        np.ascontiguousarray(diameters, dtype=np.float32),
+        deep=1, array_type=VTK_FLOAT)
     scale_array.SetName(GLYPH_SCALE_ARRAY)
-    scale_array.SetNumberOfValues(npoints)
-    for ipoint, diameter in enumerate(diameters):
-        scale_array.SetValue(ipoint, diameter)
     alt_grid.GetPointData().AddArray(scale_array)
 
     color_name = ''
@@ -595,11 +594,10 @@ def set_point_scaling(gui: MainWindow, name: str,
         colormap = colormap or gui.settings.colormap
         color_values, color_function, cmin, cmax = _color_function(
             color_values, colormap, color_range, color_scale)
-        color_array = vtkDoubleArray()
+        color_array = numpy_to_vtk(
+            np.ascontiguousarray(color_values, dtype=np.float32),
+            deep=1, array_type=VTK_FLOAT)
         color_array.SetName(GLYPH_COLOR_ARRAY)
-        color_array.SetNumberOfValues(npoints)
-        for ipoint, color_value in enumerate(color_values):
-            color_array.SetValue(ipoint, color_value)
         alt_grid.GetPointData().AddArray(color_array)
         color_name = GLYPH_COLOR_ARRAY
 

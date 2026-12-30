@@ -67,20 +67,11 @@ Cases = dict[int, Case]
 
 class NastranGuiResults(NastranGuiAttributes):
     """Defines OP2 specific methods NastranIO"""
-    def __init__(self):
-        super(NastranGuiResults, self).__init__()
+    def __init__(self, gui=None):
+        super().__init__(gui=gui)
         # maps element ids to GUI rows when self.element_ids isn't sorted
         # (e.g., cells grouped by element type); None -> sorted
         self.element_rows: Optional[ElementRowMap] = None
-        self._gui = None
-
-    @property
-    def gui(self):
-        return self if self._gui is None else self._gui
-
-    @gui.setter
-    def gui(self, value) -> None:
-        self._gui = value
 
     def _fill_grid_point_forces(self, cases: Cases,
                                 model: OP2, key, icase: int,
@@ -803,7 +794,7 @@ class NastranGuiResults(NastranGuiAttributes):
         #assert icase_old == ncases_old
         #icasei = icase_old
         log = model.log
-        settings: Settings = self.settings
+        settings: Settings = self.gui.settings
         nastran_settings: NastranSettings = settings.nastran_settings
         use_new_terms = settings.use_new_terms
         assert isinstance(icase, int), icase
@@ -923,7 +914,7 @@ class NastranGuiResults(NastranGuiAttributes):
                                    log: SimpleLogger,
                                    stop_on_failure: bool) -> int:
         """Creates the time accurate force objects"""
-        nastran_settings: NastranSettings = self.settings.nastran_settings
+        nastran_settings: NastranSettings = self.gui.settings.nastran_settings
 
         for _key, scalar in model.op2_results.scalars.items():
             print(key)
@@ -1024,7 +1015,7 @@ class NastranGuiResults(NastranGuiAttributes):
                                     log: SimpleLogger,
                                     stop_on_failure: bool) -> int:
         """Creates the time accurate strain objects"""
-        settings = self.settings
+        settings = self.gui.settings
         use_new_terms = settings.use_new_terms
         nastran_settings: NastranSettings = settings.nastran_settings
         if nastran_settings.strain and self.element_rows is None:

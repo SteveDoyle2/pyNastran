@@ -57,9 +57,53 @@ BarTypes = dict[str, Bar]
 PinFlagRelaseMap = dict[int, list[tuple[int, int]]] # tuple(nid, dof)
 
 
+def _gui_property(name: str, default: Any=None) -> property:
+    """Property on NastranGuiAttributes that forwards to self._gui when attached."""
+    private = f'_{name}'
+
+    def fget(self):
+        gui = getattr(self, '_gui', None)
+        if gui is not None and gui is not self:
+            return getattr(gui, name, default)
+        return getattr(self, private, default)
+
+    def fset(self, value) -> None:
+        gui = getattr(self, '_gui', None)
+        if gui is not None and gui is not self:
+            setattr(gui, name, value)
+        else:
+            setattr(self, private, value)
+
+    return property(fget, fset)
+
+
+def _gui_dict_property(name: str, map_name: str) -> property:
+    """Property for GuiAttributes dict-backed properties (model/nid_map/eid_map)."""
+    private = f'_{name}'
+
+    def fget(self):
+        gui = getattr(self, '_gui', None)
+        if gui is not None and gui is not self:
+            maps = getattr(gui, map_name, None)
+            if maps is not None:
+                return maps.get(gui.name, None)
+            return getattr(gui, name, None)
+        return getattr(self, private, None)
+
+    def fset(self, value) -> None:
+        gui = getattr(self, '_gui', None)
+        if gui is not None and gui is not self:
+            setattr(gui, name, value)
+        else:
+            setattr(self, private, value)
+
+    return property(fget, fset)
+
+
 class NastranGuiAttributes:
     """GUI specific geometry functions that don't involve PyQt/VTK"""
-    def __init__(self):
+    def __init__(self, gui=None):
+        self._gui = gui
         self.stress = {}
         self.strain = {}
 
@@ -73,51 +117,59 @@ class NastranGuiAttributes:
         self.plot_applied_loads = True
         self.plot_pressures = True  # make_offset_normals_dim must be True for this to work
 
-        # these are local variables
-        self.model = None
+        # local backing fields (used when standalone without a gui)
+        self._model = None
         self.model_results = None
         self.bar_lines = None
         self.bar_eids = None
-        self.xyz_cid0 = None
-        self.normals = None
+        self._xyz_cid0 = None
+        self._normals = None
         self.save_data = True # was False
-        #--------------------------------------
-
-        ##: flips the nastran CAERO aeroboxes
-        ##:   False -> borders of CAEROs can be seen
-        ##:   True  -> individual aeroboxes can be seen
-        #self.show_caero_boxes = False
-
-        #self.show_caero_actor = True  # show the caero mesh
-        # ---------------------------------------
 
         #: coordinate systems can be messy, so this is the
         #: list of coords to show
         self.show_cids = []
 
-        self.element_ids = None
-        self.node_ids = None
-        self.nid_map = None
-        self.eid_map = None
-        self.nnodes = None
-        self.nelements = None
-        self.model_type = None
-        self.isubcase_name_map = None
+        self._element_ids = None
+        self._node_ids = None
+        self._nid_map = None
+        self._eid_map = None
+        self._nnodes = None
+        self._nelements = None
+        self._model_type = None
+        self._isubcase_name_map = None
         self.has_caero = False
         self.dependents_nodes = set()
         self.icd_transform = {}
 
     @property
     def gui(self):
-        return self
+        return self if self._gui is None else self._gui
+
+    @gui.setter
+    def gui(self, value) -> None:
+        self._gui = value
+
+    model = _gui_dict_property('model', 'models')
+    nid_map = _gui_dict_property('nid_map', 'nid_maps')
+    eid_map = _gui_dict_property('eid_map', 'eid_maps')
+
+    element_ids = _gui_property('element_ids')
+    node_ids = _gui_property('node_ids')
+    nnodes = _gui_property('nnodes')
+    nelements = _gui_property('nelements')
+    model_type = _gui_property('model_type')
+    isubcase_name_map = _gui_property('isubcase_name_map')
+    xyz_cid0 = _gui_property('xyz_cid0')
+    normals = _gui_property('normals')
 
 
 class NastranGeometryHelper(NastranGuiAttributes):
     """
     Defines VTK/PyQt-less methods used by NastranIO-Geometry
     """
-    def __init__(self):
-        super(NastranGeometryHelper, self).__init__()
+    def __init__(self, gui=None):
+        super().__init__(gui=gui)
 
     def _get_bar_yz_arrays(self, model: BDF,
                            bar_beam_eids: list[int],

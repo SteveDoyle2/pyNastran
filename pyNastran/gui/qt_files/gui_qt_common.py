@@ -36,7 +36,6 @@ from pyNastran.gui.gui_objects.vector_glyphs import (
     VectorGlyphs, VectorGlyphProvider, get_vector_glyph_provider)
 from pyNastran.gui.qt_files.gui_attributes import GuiAttributes
 from pyNastran.gui.qt_files.colors import RED_FLOAT, WHITE_FLOAT, BLUE_FLOAT
-#from pyNastran.gui.vtk_common_core import VTK_VERSION
 from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk, VTK_VERSION_SPLIT
 from pyNastran.gui.qt_files.scalar_bar import fill_color_function, color_function_to_lookup_table
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
@@ -2492,7 +2491,9 @@ class GuiQtCommon(GuiAttributes):
         """
         grid = self.alt_grids[name]
         actor = self.geometry_actors[name]
-        values = np.asarray(values, dtype='float64')
+        values = np.asarray(values)
+        if not np.issubdtype(values.dtype, np.floating):
+            values = values.astype(np.float32)
         ncells = grid.GetNumberOfCells()
         if values.shape != (ncells,):
             raise ValueError(f'values.shape={values.shape}; expected ({ncells},) for the '
@@ -2805,11 +2806,13 @@ def normalize_forces(forces_array: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     mag = hypot_norm(forces_array, axis=1)
     #assert len(forces_array) == len(mag)
 
+    out_dtype = forces_array.dtype if np.issubdtype(forces_array.dtype, np.floating) else np.float32
     mag_max = mag.max()
     if mag_max > 0.:
-        new_forces = np.copy(forces_array / mag_max)
+        new_forces = np.asarray(forces_array / mag_max, dtype=out_dtype)
     else:
-        new_forces = np.copy(forces_array)
+        new_forces = np.array(forces_array, dtype=out_dtype, copy=True)
+    mag = np.asarray(mag, dtype=out_dtype)
     #mag /= mag_max
 
     #inonzero = np.where(mag > 0)[0]

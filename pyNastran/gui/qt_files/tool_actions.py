@@ -17,6 +17,7 @@ import numpy as np
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkIOImage import vtkPostScriptWriter, vtkBMPWriter, vtkJPEGWriter, vtkTIFFWriter, vtkPNGWriter
 from vtkmodules.vtkFiltersHybrid import vtkRenderLargeImage
+from vtkmodules.vtkRenderingCore import vtkActor2D, vtkWindowToImageFilter
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 
@@ -389,26 +390,63 @@ class ToolActions:
 
         if jpeg_quality is not None and isinstance(writer, vtkJPEGWriter):
             writer.SetQuality(jpeg_quality)
-        writer.SetInputConnection(render_large.GetOutputPort())
         writer.SetFileName(fname)
 
-        # Save the active camera before vtkRenderLargeImage tiles the viewport
-        # (prevents ViewAngle / WindowCenter / ParallelScale / ClippingRange drift
-        # across magnified screenshots and multi-frame GIFs) and pause split-view
-        # camera sync while tiling.
-        cam = self.rend.GetActiveCamera()
-        camera0 = vtkCamera()
-        camera0.DeepCopy(cam)
-        mgr = getattr(self.gui, 'split_view_manager', None)
-        prev_syncing = getattr(mgr, '_syncing_camera', False) if mgr is not None else False
-        if mgr is not None:
-            mgr._syncing_camera = True
-        try:
+        render_window = self.rend.GetRenderWindow()
+        if magnify == 1 and render_window is not None:
+            # At magnify=1, capture the rendered buffer directly via
+            # vtkWindowToImageFilter instead of vtkRenderLargeImage (whose
+            # Rescale2DActors/Restore2DActors can swap/corrupt 2D actor
+            # positions and coordinate systems).
+            render_window.Render()
+            w2i = vtkWindowToImageFilter()
+            w2i.SetInput(render_window)
+            w2i.SetViewport(*self.rend.GetViewport())
+            w2i.SetInputBufferTypeToRGB()
+            w2i.ReadFrontBufferOff()
+            w2i.Update()
+            writer.SetInputConnection(w2i.GetOutputPort())
             writer.Write()
-        finally:
-            cam.DeepCopy(camera0)
+        else:
+            writer.SetInputConnection(render_large.GetOutputPort())
+            # Save the active camera and 2D actor coordinates before
+            # vtkRenderLargeImage tiles the viewport (prevents camera drift and
+            # Restore2DActors position/coordinate-system corruption across
+            # magnified screenshots and multi-frame GIFs) and pause split-view
+            # camera sync while tiling.
+            cam = self.rend.GetActiveCamera()
+            camera0 = vtkCamera()
+            camera0.DeepCopy(cam)
+            saved_2d: list[tuple[vtkActor2D, int, tuple[float, ...], int, tuple[float, ...]]] = []
+            view_props = self.rend.GetViewProps()
+            for i in range(view_props.GetNumberOfItems()):
+                prop = view_props.GetItemAsObject(i)
+                if isinstance(prop, vtkActor2D):
+                    pc = prop.GetPositionCoordinate()
+                    p2c = prop.GetPosition2Coordinate()
+                    saved_2d.append((
+                        prop,
+                        pc.GetCoordinateSystem(), pc.GetValue(),
+                        p2c.GetCoordinateSystem(), p2c.GetValue(),
+                    ))
+            mgr = getattr(self.gui, 'split_view_manager', None)
+            prev_syncing = getattr(mgr, '_syncing_camera', False) if mgr is not None else False
             if mgr is not None:
-                mgr._syncing_camera = prev_syncing
+                mgr._syncing_camera = True
+            try:
+                writer.Write()
+            finally:
+                cam.DeepCopy(camera0)
+                for prop, cs1, val1, cs2, val2 in saved_2d:
+                    pc = prop.GetPositionCoordinate()
+                    pc.SetCoordinateSystem(cs1)
+                    pc.SetValue(*val1)
+                    p2c = prop.GetPosition2Coordinate()
+                    p2c.SetCoordinateSystem(cs2)
+                    p2c.SetValue(*val2)
+                    prop.Modified()
+                if mgr is not None:
+                    mgr._syncing_camera = prev_syncing
 
         #self.log_info("Saved screenshot: " + fname)
         if show_msg:
@@ -680,6 +718,100 @@ class ToolActions:
         written = export_3d(gui, out_str)
         gui.log_command(f'self.on_export_3d({written!r})')
         return written
+
+    def on_save_pynas(self, pynas_filename: Optional[str]=None,
+                      save_as: bool=False) -> str:
+        """
+        Saves the current GUI state to a ``.pynas`` HDF5 (PyTables) file.
+
+        Parameters
+        ----------
+        pynas_filename : str; default=None
+            Destination path.  When None/False:
+            - if ``save_as`` is False and ``gui.pynas_filename`` is already set,
+              overwrites ``gui.pynas_filename`` without prompting;
+            - otherwise opens a Save File dialog for ``*.pynas``.
+        save_as : bool; default=False
+            Always prompt for a filename when ``pynas_filename`` is None/False.
+
+        Returns
+        -------
+        written : str
+            The path written, or ``''`` if cancelled / failed.
+        """
+        gui = self.gui
+        if gui.grid is None:
+            gui.log_error('Save .pynas: no model is loaded')
+            return ''
+
+        if pynas_filename in {None, False}:
+            if not save_as and getattr(gui, 'pynas_filename', None):
+                pynas_filename = gui.pynas_filename
+            else:
+                title = 'Save pyNastranGUI Session As' if save_as else 'Save pyNastranGUI Session'
+                wildcard = 'pyNastranGUI Session (*.pynas)'
+                if getattr(gui, 'pynas_filename', None):
+                    default_filename = str(gui.pynas_filename)
+                elif gui.infile_name is not None:
+                    dirname_file = os.path.splitext(str(gui.infile_name))[0]
+                    default_filename = f'{dirname_file}.pynas'
+                else:
+                    default_filename = os.path.join(gui.last_dir, 'session.pynas')
+                pynas_filename, unused_wildcard = save_file_dialog(
+                    gui, title, default_filename, wildcard)
+                if not pynas_filename:
+                    return ''
+                gui.load_actions._set_last_dir(pynas_filename)
+
+        out_str = str(pynas_filename)
+        if not out_str.lower().endswith('.pynas'):
+            out_str = f'{out_str}.pynas'
+
+        from pyNastran.gui.gui_objects.pynas_io import write_pynas
+        write_pynas(gui, out_str)
+        gui.pynas_filename = out_str
+        gui.log_info(f'Saved session to {out_str!r}')
+        gui.log_command(f'self.on_save_pynas({out_str!r})')
+        return out_str
+
+    def on_load_pynas(self, pynas_filename: Optional[str]=None,
+                      plot: bool=True) -> str:
+        """
+        Loads a saved ``.pynas`` HDF5 (PyTables) session file into the GUI.
+
+        Parameters
+        ----------
+        pynas_filename : str; default=None -> popup file dialog
+            Path to the ``.pynas`` file.
+        plot : bool; default=True
+            Activate saved result case and render.
+
+        Returns
+        -------
+        loaded : str
+            The path loaded, or ``''`` if cancelled / failed.
+        """
+        gui = self.gui
+        if pynas_filename in {None, False}:
+            from qtpy.compat import getopenfilename
+            title = 'Open pyNastranGUI Session'
+            wildcard = 'pyNastranGUI Session (*.pynas)'
+            pynas_filename, unused_wildcard = getopenfilename(
+                parent=gui, caption=title, basedir=gui.last_dir, filters=wildcard)
+            if not pynas_filename:
+                return ''
+            gui.load_actions._set_last_dir(pynas_filename)
+
+        in_str = str(pynas_filename)
+        if not os.path.exists(in_str):
+            gui.log_error(f'Open .pynas: file {in_str!r} does not exist')
+            return ''
+
+        from pyNastran.gui.gui_objects.pynas_io import load_pynas
+        load_pynas(gui, in_str, plot=plot)
+        gui.log_info(f'Loaded session from {in_str!r}')
+        gui.log_command(f'self.on_load_pynas({in_str!r})')
+        return in_str
 
     #---------------------------------------------------------------------------
     def add_alt_geometry(self, grid: vtkUnstructuredGrid,

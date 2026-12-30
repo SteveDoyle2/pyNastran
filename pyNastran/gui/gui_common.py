@@ -386,6 +386,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('reload',               'Reload Model...',           'treload.png',       'Remove the model and reload the same geometry file', self.on_reload, is_visible),
                 ('load_geometry',        'Load &Geometry...',         'load_geometry.png', 'Loads a geometry input file', self.on_load_geometry, is_visible),
                 ('load_results',         'Load &Results...',          'load_results.png',  'Loads a results file', self.on_load_results, is_visible),
+                ('load_pynas',           'Open Session...',           '',                  'Opens a saved pyNastranGUI session (.pynas)', self.on_load_pynas, is_visible),
+                ('save_pynas',           '&Save',                     '',                  'Saves the current GUI session (.pynas)', self.on_save_pynas, is_visible),
+                ('save_pynas_as',        'Save &As...',               '',                  'Saves the current GUI session to a new .pynas file', self.on_save_pynas_as, is_visible),
                 ('load_csv_user_geom',   'Load CSV User Geometry...', '',                  'Loads custom geometry file', self.on_load_user_geom, is_visible),
                 ('load_csv_user_points', 'Load CSV User Points...',   'user_points.png',   'Loads CSV points', self.on_load_csv_points, is_visible),
                 ('load_custom_result',   'Load Custom Results...',    '',                  'Loads a custom results file', self.on_load_custom_results, is_visible),
@@ -671,6 +674,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         menu_file = [
             'load_geometry', 'load_results', '',
+            'load_pynas', 'save_pynas', 'save_pynas_as', '',
             'load_custom_result', 'save_vtk', 'export_3d', 'export_recipe', '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
@@ -1744,10 +1748,40 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.on_load_geometry(infile_name=infile_name, geometry_format=geometry_format,
                               name=name, plot=True, stop_on_failure=stop_on_failure)
 
-    def _update_menu_bar_to_format(self, fmt: str, method: str) -> None:
+    def _get_model_obj(self, name: str='main') -> Any:
+        """returns the active format IO object for ``name``, or None"""
+        load_actions = getattr(self, 'load_actions', None)
+        if load_actions is None:
+            return None
+        return getattr(load_actions, 'model_objs', {}).get(name)
+
+    def _call_model_obj(self, method_name: str, *args, **kwargs) -> Any:
+        """calls ``method_name`` on the active format IO object if it exists"""
+        model_obj = self._get_model_obj()
+        if model_obj is not None and hasattr(model_obj, method_name):
+            return getattr(model_obj, method_name)(*args, **kwargs)
+        return None
+
+    def toggle_caero_panels(self) -> None:
+        self._call_model_obj('toggle_caero_panels')
+
+    def toggle_caero_boxes(self) -> None:
+        self._call_model_obj('toggle_caero_boxes')
+
+    def toggle_conms(self) -> None:
+        self._call_model_obj('toggle_conms')
+
+    def toggle_mass_scaling(self) -> None:
+        self._call_model_obj('toggle_mass_scaling')
+
+    def _update_menu_bar_to_format(self, fmt: str, method: str, owner: Any=None) -> None:
         """customizes the gui to be nastran/cart3d-focused"""
+        if owner is None:
+            owner = self
         self.menu_bar_format = fmt
-        tools, menu_items = getattr(self, method)()
+        cleanup_name = f'_cleanup_{fmt}_tools_and_menu_items'
+        self._menu_bar_cleanup = getattr(owner, cleanup_name, None)
+        tools, menu_items = getattr(owner, method)()
         unused_actions = self._prepare_actions(self._icon_path, tools, self.checkables)
         self._update_menu(menu_items)
 
@@ -1757,12 +1791,20 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         method_cleanup = f'_cleanup_{self.menu_bar_format}_tools_and_menu_items'
 
         if self.menu_bar_format != self.format:
-            if self.menu_bar_format is not None and hasattr(self, method_cleanup):
+            if self.menu_bar_format is not None:
+                cleanup = getattr(self, '_menu_bar_cleanup', None)
+                if cleanup is None and hasattr(self, method_cleanup):
+                    cleanup = getattr(self, method_cleanup)
                 self.menu_bar_format = None
-                getattr(self, method_cleanup)()
+                self._menu_bar_cleanup = None
+                if cleanup is not None:
+                    cleanup()
 
-        if hasattr(self, method_new):
-            self._update_menu_bar_to_format(self.format, method_new)
+        model_obj = self._get_model_obj()
+        if model_obj is not None and hasattr(model_obj, method_new):
+            self._update_menu_bar_to_format(self.format, method_new, owner=model_obj)
+        elif hasattr(self, method_new):
+            self._update_menu_bar_to_format(self.format, method_new, owner=self)
                 #self._update_menu_bar_to_format(self.format)
                 #actions = self._prepare_actions(self._icon_path, self.tools, self.checkables)
                 #menu_items = self._create_menu_items(actions)

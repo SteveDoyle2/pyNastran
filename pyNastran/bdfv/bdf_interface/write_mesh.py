@@ -1,5 +1,6 @@
 from __future__ import annotations
-from typing import Optional, TYPE_CHECKING
+import os
+from typing import Any, Optional, TYPE_CHECKING
 from io import StringIO
 
 from pyNastran.utils import PathLike
@@ -22,10 +23,49 @@ class WriteMesh(BDFAttributes):
         #BDFAttributes.__init__(self)
         self.writer = Writer(self)
 
-    def write_h5(self, out_filename: PathLike):
-        from tables import File
-        with File(out_filename, 'w') as hdf5_file:
-            self.writer.write_h5(hdf5_file)
+    def write_h5_filename(self, out_filename: PathLike, root: str='/',
+                          write_ifile: bool=False,
+                          write_comments: bool=False) -> None:
+        """Writes the model to a PyTables HDF5 file at ``root``."""
+        import tables
+        with tables.open_file(str(out_filename), mode='w') as hdf5_file:
+            self.write_h5(hdf5_file, root=root,
+                          write_ifile=write_ifile,
+                          write_comments=write_comments)
+
+    def write_h5(self, out_filename: PathLike | File, root: Any='/',
+                 write_ifile: bool=False,
+                 write_comments: bool=False) -> None:
+        """
+        Writes the model to a PyTables HDF5 file or group.
+
+        Parameters
+        ----------
+        out_filename : PathLike | tables.File | h5_tables.Group/File
+            Destination filename, open PyTables ``File``, or ``h5_tables`` Group/File.
+        root : str | tables.Group; default='/'
+            Root path or group under which ``NASTRAN/INPUT`` is created.
+        write_ifile : bool; default=False
+            If True, writes ``NASTRAN/INPUT/FILES`` and an ``IFILE`` column on card tables.
+        write_comments : bool; default=False
+            If True, writes a ``COMMENT`` column on card tables.
+        """
+        if isinstance(out_filename, (str, os.PathLike)):
+            self.write_h5_filename(out_filename, root=root,
+                                   write_ifile=write_ifile,
+                                   write_comments=write_comments)
+            return
+        # h5_tables.Group / h5_tables.File wrapper
+        if hasattr(out_filename, '_node') and hasattr(out_filename, 'file'):
+            out_filename.attrs['class_obj'] = 'BDFv'
+            out_filename.attrs['version'] = '1.0'
+            self.writer.write_h5(out_filename.file._tables_file, root=out_filename._node,
+                                 write_ifile=write_ifile,
+                                 write_comments=write_comments)
+            return
+        self.writer.write_h5(out_filename, root=root,
+                             write_ifile=write_ifile,
+                             write_comments=write_comments)
 
     def write_bdf(self, out_filename: Optional[PathLike | StringIO]=None,
                   encoding: Optional[str]=None,
@@ -163,18 +203,39 @@ class WriteMesh(BDFAttributes):
             loads_size=loads_size)
 
 
+def _call_card_write_h5(card, h5file: File, group,
+                        write_ifile: bool, write_comments: bool) -> None:
+    """Calls ``card.write_h5``, passing ``write_ifile``/``write_comments`` when accepted."""
+    if not write_ifile and not write_comments:
+        card.write_h5(h5file, group)
+        return
+    import inspect
+    params = inspect.signature(card.write_h5).parameters
+    kwargs = {}
+    if 'write_ifile' in params:
+        kwargs['write_ifile'] = write_ifile
+    if 'write_comments' in params:
+        kwargs['write_comments'] = write_comments
+    card.write_h5(h5file, group, **kwargs)
+
+
 class Writer:
     def __init__(self, model: BDF):
         self.model = model
 
-    def write_h5(self, h5file: File):
-        nastran_group = h5file.create_group('/', 'NASTRAN')
+    def write_h5(self, h5file: File, root: Any='/',
+                 write_ifile: bool=False,
+                 write_comments: bool=False):
+        nastran_group = h5file.create_group(root, 'NASTRAN')
         input_group = h5file.create_group(nastran_group, 'INPUT')
+        if write_ifile:
+            from pyNastran.bdfv.bdf_interface.h5_pytables.utils import write_h5_files
+            write_h5_files(h5file, input_group, getattr(self.model, 'active_filenames', []))
         self.write_h5_parameters(h5file, input_group)
-        self.write_h5_nodes(h5file, input_group)
-        self.write_h5_elements(h5file, input_group)
-        self.write_h5_properties(h5file, input_group)
-        self.write_h5_materials(h5file, input_group)
+        self.write_h5_nodes(h5file, input_group, write_ifile=write_ifile, write_comments=write_comments)
+        self.write_h5_elements(h5file, input_group, write_ifile=write_ifile, write_comments=write_comments)
+        self.write_h5_properties(h5file, input_group, write_ifile=write_ifile, write_comments=write_comments)
+        self.write_h5_materials(h5file, input_group, write_ifile=write_ifile, write_comments=write_comments)
         # load_group = h5file.create_group(input_group, 'LOAD')
         # constraints_group = h5file.create_group(input_group, 'CONSTRAINTS')
 
@@ -182,16 +243,18 @@ class Writer:
         from pyNastran.bdf.bdf_interface.write_h5 import write_h5_parameters
         write_h5_parameters(self.model.params, h5file, input_group)
 
-    def write_h5_nodes(self, h5file: File, input_group):
+    def write_h5_nodes(self, h5file: File, input_group,
+                       write_ifile: bool=False, write_comments: bool=False):
         model = self.model
         node_group = h5file.create_group(input_group, 'NODE')
-        model.grid.write_h5(h5file, node_group)
+        _call_card_write_h5(model.grid, h5file, node_group, write_ifile, write_comments)
 
         if len(model.coord) > 1:
             coord_group = h5file.create_group(input_group, 'COORDINATE_SYSTEM')
-            model.coord.write_h5(h5file, coord_group)
+            _call_card_write_h5(model.coord, h5file, coord_group, write_ifile, write_comments)
 
-    def write_h5_elements(self, h5file: File, input_group):
+    def write_h5_elements(self, h5file: File, input_group,
+                          write_ifile: bool=False, write_comments: bool=False):
         element_group = h5file.create_group(input_group, 'ELEMENT')
         model = self.model
         elements = [
@@ -208,9 +271,11 @@ class Writer:
             model.ctetra, model.cpenta, model.chexa, model.cpyram, model.chexcz,
         ]
         for element in elements:
-            element.write_h5(h5file, element_group)
+            if len(element):
+                _call_card_write_h5(element, h5file, element_group, write_ifile, write_comments)
 
-    def write_h5_properties(self, h5file: File, input_group):
+    def write_h5_properties(self, h5file: File, input_group,
+                            write_ifile: bool=False, write_comments: bool=False):
         property_group = h5file.create_group(input_group, 'PROPERTY')
         model = self.model
         properties = [
@@ -219,16 +284,19 @@ class Writer:
             model.psolid,
         ]
         for prop in properties:
-            prop.write_h5(h5file, property_group)
+            if len(prop):
+                _call_card_write_h5(prop, h5file, property_group, write_ifile, write_comments)
 
-    def write_h5_materials(self, h5file: File, input_group):
+    def write_h5_materials(self, h5file: File, input_group,
+                           write_ifile: bool=False, write_comments: bool=False):
         material_group = h5file.create_group(input_group, 'MATERIAL')
         model = self.model
         materials = [
             model.mat1, #model.mat8,
         ]
         for mat in materials:
-            mat.write_h5(h5file, material_group)
+            if len(mat):
+                _call_card_write_h5(mat, h5file, material_group, write_ifile, write_comments)
 
     def write_bulk_data(self, bdf_file: TextIOLike,
                         size: int=8, is_double: bool=False,

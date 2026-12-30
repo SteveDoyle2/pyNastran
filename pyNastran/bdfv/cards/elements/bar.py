@@ -486,11 +486,14 @@ class CBAR(Element):
         return max(self.element_id.max(), self.property_id.max(),
                    self.nodes.max(), self.g0.max())
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),
@@ -511,6 +514,10 @@ class CBAR(Element):
             'W3B': Float64Col(pos=16),
             'DOMAIN_ID': Int64Col(pos=17),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         arr = np.empty(neid, dtype=table.dtype)
         arr["EID"] = self.element_id
@@ -531,6 +538,7 @@ class CBAR(Element):
         arr["W2B"] = self.wb[:, 1]
         arr["W3B"] = self.wb[:, 2]
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check

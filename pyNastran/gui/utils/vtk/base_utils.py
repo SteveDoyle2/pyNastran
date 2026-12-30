@@ -2,7 +2,9 @@
 import sys
 import numpy as np
 
-from pyNastran.gui.vtk_common_core import vtkIdTypeArray, vtkVersion, VTK_VERSION as vtk_version
+from pyNastran.gui.vtk_common_core import (
+    vtkIdTypeArray, vtkTypeInt32Array, vtkVersion, VTK_VERSION as vtk_version)
+from pyNastran.gui.vtk_interface import vtkCellArray
 from pyNastran.gui.vtk_util import (
     create_vtk_array, get_numpy_array_type,
     get_vtk_array_type, numpy_to_vtkIdTypeArray, # numpy_to_vtk,
@@ -20,6 +22,43 @@ else:  # pragma: no cover
     raise NotImplementedError(_VTK_ERROR_MESSAGE)
 
 _USE_LEGACY_CELL_TYPES = tuple(VTK_VERSION_SPLIT[:2]) < (9, 6)
+_INT32_MAX = np.iinfo(np.int32).max
+
+
+def create_vtk_cell_array(offsets: np.ndarray,
+                          connectivity: np.ndarray) -> vtkCellArray:
+    """Build a ``vtkCellArray`` from modern ``(offsets, connectivity)`` arrays.
+
+    Uses 32-bit storage (``vtkTypeInt32Array``, half the RAM of 64-bit
+    ``vtkIdTypeArray``) whenever all offsets and point indices fit in signed
+    32-bit integers, and falls back to 64-bit ``vtkIdTypeArray`` otherwise.
+    Compatible with VTK 9.0+ (including 9.4-latest).
+    """
+    offsets = np.ascontiguousarray(offsets).ravel()
+    connectivity = np.ascontiguousarray(connectivity).ravel()
+    if connectivity.dtype.itemsize <= 4 and np.issubdtype(connectivity.dtype, np.signedinteger):
+        conn_fits_32 = True
+    else:
+        conn_fits_32 = (len(connectivity) == 0 or int(connectivity.max()) <= _INT32_MAX)
+
+    use_32bit = (
+        len(connectivity) <= _INT32_MAX
+        and (len(offsets) == 0 or int(offsets[-1]) <= _INT32_MAX)
+        and conn_fits_32
+    )
+    if use_32bit:
+        int32_vtk_type = vtkTypeInt32Array().GetDataType()
+        vtk_offsets = numpy_to_vtk(
+            np.asarray(offsets, dtype=np.int32), deep=1, array_type=int32_vtk_type)
+        vtk_conn = numpy_to_vtk(
+            np.asarray(connectivity, dtype=np.int32), deep=1, array_type=int32_vtk_type)
+    else:
+        vtk_offsets = numpy_to_vtk_idtype(offsets, deep=1)
+        vtk_conn = numpy_to_vtk_idtype(connectivity, deep=1)
+
+    vtk_cells = vtkCellArray()
+    vtk_cells.SetData(vtk_offsets, vtk_conn)
+    return vtk_cells
 
 
 def get_cell_types_array(ugrid):

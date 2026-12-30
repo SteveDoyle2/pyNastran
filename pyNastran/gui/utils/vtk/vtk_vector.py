@@ -149,7 +149,7 @@ def build_vector_glyph_actor(glyphs: VectorGlyphs,
     point_data.SetVectors(numpy_to_vtk(glyphs.vectors, deep=1))
     is_colored = lookup_table is not None and glyphs.values is not None
     if is_colored:
-        point_data.SetScalars(numpy_to_vtk(glyphs.values.astype('float32'), deep=1))
+        point_data.SetScalars(numpy_to_vtk(glyphs.values, deep=1))
 
     glyph_filter = vtkGlyph3D()
     glyph_filter.SetInputData(poly)

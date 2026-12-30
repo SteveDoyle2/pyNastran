@@ -23,7 +23,9 @@ except ModuleNotFoundError:  # pyparsing is missing
 
 import vtkmodules
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtk import vtkRenderLargeImage, vtkAxesActor, vtkOrientationMarkerWidget
+from vtkmodules.vtkFiltersHybrid import vtkRenderLargeImage
+from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
+from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 
 from cpylog import SimpleLogger
 
@@ -128,11 +130,19 @@ def _check_coord_transforms(bdf_filename: str, op2_filename: str) -> tuple[int, 
     return ntransformed, ncomposite
 
 
-class NastranGUI(NastranIO, FakeGUIMethods):
+class NastranGUI(FakeGUIMethods):
     def __init__(self, inputs=None):
         FakeGUIMethods.__init__(self, inputs=inputs)
-        NastranIO.__init__(self)
+        self.nastran_io = NastranIO(self)
+        if not hasattr(self, 'load_actions'):
+            class _LoadActions:
+                def __init__(self, model_obj):
+                    self.model_objs = {'main': model_obj}
+            self.load_actions = _LoadActions(self.nastran_io)
+        else:
+            self.load_actions.model_objs['main'] = self.nastran_io
         self.build_fmts(['nastran', 'nastran_aero'], stop_on_failure=True)
+        self.nastran_io.stop_on_failure = True
         self.stop_on_failure = True
 
     def load_nastran_aero_geometry(self, bdf_filename: PathLike | BDF,
@@ -149,16 +159,25 @@ class NastranGUI(NastranIO, FakeGUIMethods):
                               plot: bool=True,
                               is_aero: bool=False,
                               stop_on_failure: bool=False):
-        super().load_nastran_geometry(
+        self.nastran_io.load_nastran_geometry(
             bdf_filename, name=name,
-            plot=plot, stop_on_failure=stop_on_failure)
+            plot=plot, is_aero=is_aero, stop_on_failure=stop_on_failure)
         self.validate_result_object_methods()
 
     def load_nastran_results(self, op2_filename: PathLike | OP2):
-        self.stop_on_failure = True
-        super().load_nastran_results(op2_filename)
+        self.nastran_io.stop_on_failure = True
+        self.nastran_io.load_nastran_results(op2_filename)
         self.validate_result_object_methods()
-        get_results_ugrid(self.gui)
+        get_results_ugrid(self)
+
+    def toggle_conms(self):
+        self.nastran_io.toggle_conms()
+
+    def add_user_coord(self, *args, **kwargs):
+        return self.nastran_io.add_user_coord(*args, **kwargs)
+
+    def _create_coord_from_text(self, *args, **kwargs):
+        return self.nastran_io._create_coord_from_text(*args, **kwargs)
 
     def write_result_cases(self):  # pramga: no cover
         case_id0 = 0
@@ -1546,12 +1565,21 @@ class TestNastranGUI(unittest.TestCase):
         assert test.create_groups_by_model_group() == len(model.model_groups)
         test.post_group_by_name('PID 2 PSHELL: skin')
 
-        # loading a different file through the menu path wipes the old
-        # model's groups (their ids aren't in the new model) and the
-        # active group, even if the new load fails before the Nastran
-        # group builder runs (the old model is already reset by then)
+        # a missing file fails before resetting the old model, so groups
+        # and the active group stay intact
         bdf_filename = MODEL_PATH / 'wingbox' / 'tmp_missing.bdf'
-        test.on_load_geometry(bdf_filename, geometry_format='nastran')
+        assert test.on_load_geometry(bdf_filename, geometry_format='nastran') is True
+        assert len(test.groups) == ngroups, (len(test.groups), ngroups)
+        assert test.group_active == 'PID 2 PSHELL: skin', test.group_active
+
+        # loading a different (existing) file through the menu path wipes the
+        # old model's groups (their ids aren't in the new model) and resets the
+        # active group, even if the new load fails mid-load
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_bdf = Path(tmpdir) / 'corrupt.bdf'
+            bad_bdf.write_text('BEGIN BULK\nGRID,NOT_AN_INT,0,bad,bad,bad\nENDDATA\n',
+                               encoding='utf-8')
+            assert test.on_load_geometry(bad_bdf, geometry_format='nastran') is True
         assert test.groups == {}, list(test.groups)
         assert test.group_active == 'main', test.group_active
 

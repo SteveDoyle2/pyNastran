@@ -243,6 +243,7 @@ class GuiAttributes:
 
         self.infile_name = None
         self.out_filename = None
+        self.pynas_filename: Optional[str] = None
         #: every results file loaded onto the current geometry (in load order)
         self.results_filenames: list[str] = []
 
@@ -311,10 +312,14 @@ class GuiAttributes:
         self._xyz_nominal = None
 
         self.nvalues = 9
-        self.nid_maps: dict[str, dict[int, int]] = {}
-        self.eid_maps: dict[str, dict[int, int]] = {}
+        self.node_ids = None
+        self.element_ids = None
+        self.xyz_cid0 = np.zeros((0, 3), dtype='float64')
+        self.isubcase_name_map: dict[int, Any] = {}
+        self.nid_maps: dict[str, dict[int, int]] = {'main': {}}
+        self.eid_maps: dict[str, dict[int, int]] = {'main': {}}
         self.name = 'main'
-        self.models = {}
+        self.models: dict[str, Any] = {'main': None}
         # {point actor name: (its alt grid, vtkGlyph3D)} while drawn as scaled
         # spheres (see pyNastran.gui.utils.vtk.point_scaling)
         self.point_glyphs: dict[str, tuple] = {}
@@ -507,7 +512,7 @@ class GuiAttributes:
     #-------------------------------------------------------------------
     # geom
     def clear_actor(self, actor_name: str) -> None:
-        if actor_name in self.gui.alt_grids:
+        if actor_name in self.alt_grids:
             del self.alt_grids[actor_name]
 
         rend: vtkRenderer = self.rend
@@ -1761,6 +1766,21 @@ class GuiAttributes:
     def on_export_3d(self, out_filename=None) -> str:
         """Exports the visible 3D view (.html, .glb, .gltf, .vtp, .vtu)."""
         return self.tool_actions.on_export_3d(out_filename=out_filename)
+
+    @start_stop_performance_mode
+    def on_save_pynas(self, pynas_filename=None) -> str:
+        """Saves the current GUI state to a .pynas file (File -> Save)."""
+        return self.tool_actions.on_save_pynas(pynas_filename=pynas_filename, save_as=False)
+
+    @start_stop_performance_mode
+    def on_save_pynas_as(self, pynas_filename=None) -> str:
+        """Saves the current GUI state to a new .pynas file (File -> Save As...)."""
+        return self.tool_actions.on_save_pynas(pynas_filename=pynas_filename, save_as=True)
+
+    @start_stop_performance_mode
+    def on_load_pynas(self, pynas_filename=None, plot: bool=True) -> str:
+        """Opens a saved .pynas session file (File -> Open Session...)."""
+        return self.tool_actions.on_load_pynas(pynas_filename=pynas_filename, plot=plot)
 
     @start_stop_performance_mode
     def on_load_csv_points(self, csv_filename: Optional[PathLike]=None,

@@ -61,3 +61,100 @@ def print_group(group: Group, indent: str='') -> str:
         msg += f'{indent}Table: {name}\n'
     print(msg)
     return msg
+
+
+def add_optional_h5_columns(h5_dict: dict[str, Any],
+                            card: Any,
+                            ids: np.ndarray,
+                            write_ifile: bool=False,
+                            write_comments: bool=False) -> tuple[Any, Any]:
+    """
+    Optionally appends ``IFILE`` and ``COMMENT`` columns to a PyTables table
+    schema dict (both default to False so standard MSC Nastran H5 tables are
+    unchanged).
+
+    Returns ``(ifile_arr, comments_bytes)`` for ``fill_optional_h5_columns``.
+    """
+    from tables import Int64Col, StringCol
+    pos = len(h5_dict)
+    ifile_arr = None
+    comments_bytes = None
+    n = len(ids)
+
+    if write_ifile:
+        h5_dict['IFILE'] = Int64Col(pos=pos)
+        pos += 1
+        card_ifile = getattr(card, 'ifile', None)
+        if card_ifile is not None and len(card_ifile) == n:
+            ifile_arr = np.asarray(card_ifile, dtype='int64')
+        else:
+            ifile_arr = np.zeros(n, dtype='int64')
+
+    if write_comments:
+        comment_dict = getattr(card, 'comment', None) or {}
+        comments_bytes = [
+            str(comment_dict.get(int(cid), '')).encode('utf-8')
+            for cid in ids
+        ]
+        max_len = max((len(c) for c in comments_bytes), default=1)
+        h5_dict['COMMENT'] = StringCol(itemsize=max(max_len, 1), pos=pos)
+
+    return ifile_arr, comments_bytes
+
+
+def fill_optional_h5_columns(arr: np.ndarray,
+                             ifile_arr: Any,
+                             comments_bytes: Any) -> None:
+    """Populates optional ``IFILE`` and ``COMMENT`` columns on a structured array."""
+    if ifile_arr is not None:
+        arr['IFILE'] = ifile_arr
+    if comments_bytes is not None:
+        arr['COMMENT'] = comments_bytes
+
+
+def apply_optional_h5_columns(card: Any, ids: np.ndarray, data: np.ndarray) -> None:
+    """Restores optional ``IFILE`` and ``COMMENT`` columns from a loaded table."""
+    names = data.dtype.names or ()
+    if 'IFILE' in names:
+        card.ifile = np.asarray(data['IFILE'], dtype='int32')
+    if 'COMMENT' in names:
+        comment_dict: dict[int, str] = {}
+        for cid, raw in zip(ids, data['COMMENT']):
+            if raw:
+                text = bytes(raw).decode('utf-8', errors='replace')
+                if text:
+                    comment_dict[int(cid)] = text
+        card.comment = comment_dict
+
+
+def write_h5_files(h5file: Any, input_group: Any, active_filenames: list[str]) -> None:
+    """Writes the ``bdfv`` file mapper (``IFILE`` -> ``FILENAME``) as a ``FILES`` table."""
+    if not active_filenames:
+        return
+    from tables import Int64Col, StringCol
+    encoded = [str(fname).encode('utf-8') for fname in active_filenames]
+    max_len = max((len(b) for b in encoded), default=1)
+    h5_dict = {
+        'IFILE': Int64Col(pos=0),
+        'FILENAME': StringCol(itemsize=max(max_len, 1), pos=1),
+    }
+    table = h5file.create_table(input_group, 'FILES', h5_dict)
+    arr = np.empty(len(encoded), dtype=table.dtype)
+    arr['IFILE'] = np.arange(len(encoded), dtype='int64')
+    arr['FILENAME'] = encoded
+    table.append(arr)
+
+
+def load_h5_files(model: Any, h5_node: Any) -> None:
+    """Reads the ``FILES`` table into ``model.active_filenames``."""
+    data = h5_node.read()
+    if len(data) == 0:
+        model.active_filenames = []
+        return
+    ifiles = data['IFILE']
+    fnames = [bytes(b).decode('utf-8', errors='replace') for b in data['FILENAME']]
+    max_ifile = int(np.max(ifiles))
+    out = [''] * (max_ifile + 1)
+    for ifile, fname in zip(ifiles, fnames):
+        out[int(ifile)] = fname
+    model.active_filenames = out

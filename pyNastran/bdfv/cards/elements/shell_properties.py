@@ -281,11 +281,14 @@ class PSHELL(Property):
     def max_id(self) -> int:
         return max(self.property_id.max(), self.material_id.max())
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         nprop = self.property_id.shape
         if nprop == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'PID': Int64Col(pos=0),
             'MID1': Int64Col(pos=1),
@@ -300,6 +303,10 @@ class PSHELL(Property):
             'MID4': Int64Col(pos=10),
             'DOMAIN_ID': Int64Col(pos=11),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.property_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         arr = np.empty(nprop, dtype=table.dtype)
         arr["PID"] = self.property_id
@@ -314,6 +321,7 @@ class PSHELL(Property):
         arr["Z2"] = self.z[:, 1]
         arr["NSM"] = self.nsm
         arr["DOMAIN_ID"] = np.ones(nprop, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check
@@ -1931,12 +1939,15 @@ class PCOMP(CompositeProperty):
     def max_id(self) -> int:
         return max(self.property_id.max(), self.material_id.max())
 
-    def write_h5(self, h5file, property_group):
+    def write_h5(self, h5file, property_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         nprop = self.property_id.shape
         if nprop == 0:
             return
         pcomp_group = h5file.create_group(property_group, 'PCOMP')
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
 
         h5_identity_dict = {
             'PID': Int64Col(pos=0),
@@ -1951,6 +1962,10 @@ class PCOMP(CompositeProperty):
             'PLY_LEN': Int64Col(pos=9),
             'DOMAIN_ID': Int64Col(pos=10),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_identity_dict, self, self.property_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         nlayer = len(self.material_id)
         identity_table = h5file.create_table(pcomp_group, 'IDENTITY', h5_identity_dict)
         arr = np.empty(nprop, dtype=identity_table.dtype)
@@ -1967,6 +1982,7 @@ class PCOMP(CompositeProperty):
         arr["PLY_POS"] = ilayer[:, 0]
         arr["PLY_LEN"] = self.nplies
         arr["DOMAIN_ID"] = np.ones(nprop, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         identity_table.append(arr)
 
         #----------------------------------

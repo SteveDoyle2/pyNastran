@@ -248,7 +248,8 @@ class ModelBrowserObject(BaseGui):
             keep = icells
         else:
             keep = np.unique(get_cell_point_ids(grid, icells))
-        nan_values = np.full(values.shape, np.nan)
+        out_dtype = values.dtype if np.issubdtype(values.dtype, np.floating) else np.float32
+        nan_values = np.full(values.shape, np.nan, dtype=out_dtype)
         nan_values[keep] = values[keep]
         array = numpy_to_vtk(nan_values, deep=1)
         array.SetName(HIGHLIGHT_ARRAY_NAME)

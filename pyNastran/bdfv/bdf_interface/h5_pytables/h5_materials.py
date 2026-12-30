@@ -19,6 +19,8 @@ def load_h5_material(model: BDF, input_group: Group):
         if name == 'MAT1':
             mat = model.mat1
             _load_mat1(mat, data, material_id, nmaterials)
+            from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+            apply_optional_h5_columns(mat, material_id, data)
         elif name == 'MAT2':
             mat = model.mat2
             # dtype([('MID', '<i8'), ('G11', '<f8'), ('G12', '<f8'), ('G13', '<f8'),

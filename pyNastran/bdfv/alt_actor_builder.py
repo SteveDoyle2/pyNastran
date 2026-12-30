@@ -8,7 +8,8 @@ from pyNastran.gui.vtk_common_core import vtkPoints
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkCellArray, vtkVertex
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.gui.utils.vtk.vectorized_geometry import build_vtk_geometry
+from pyNastran.gui.utils.vtk.vectorized_geometry import (
+    build_vtk_geometry, build_vtk_geometry_from_connectivity)
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type,
     create_vtk_cells_of_constant_element_types,
@@ -1273,21 +1274,14 @@ def _build_vtk_data_from_dnode(alt_grid: vtkUnstructuredGrid,
     """
     points = numpy_to_vtk_points(xyz)
 
-    cell_type_ = np.ones(nelement, dtype='int64') * cell_type
-    n_nodes = np.hstack([nnodes, nodes_index]).ravel()
+    cell_type_ = np.full(nelement, cell_type, dtype='uint8')
+    total_conn = nelement * dnode
+    offset_dtype = np.int32 if total_conn <= np.iinfo(np.int32).max else np.int64
+    offsets = np.arange(0, total_conn + 1, dnode, dtype=offset_dtype)
+    connectivity = np.ascontiguousarray(nodes_index).ravel()
 
-    # (nnodes+1) = 4+1 = 5
-    # [0, 5, 10, 15, 20, ... (nelements-1)*5]
-    #
-    # for 2 CQUAD4s elements (4 nodes; 5 columns including the node count of 4)
-    # [0, 5]
-    # should be length nelement
-    cell_offset = np.arange(0, nelement * (dnode + 1), dnode + 1)
-
-    nelement_total = nelement
-    build_vtk_geometry(
-        nelement_total, alt_grid,
-        n_nodes, cell_type_, cell_offset)
+    build_vtk_geometry_from_connectivity(
+        alt_grid, offsets, connectivity, cell_type_)
     alt_grid.SetPoints(points)
 
 

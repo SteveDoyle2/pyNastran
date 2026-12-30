@@ -322,11 +322,15 @@ def combine_into_gui(gui: MainWindow, models: dict[str, OP2],
             obj.label = title
             combined.isubcase_name_map[subcase_id] = [title, '', 1, title]
 
+    model_obj = getattr(getattr(gui, 'load_actions', None), 'model_objs', {}).get('main')
     if gui.format == 'nastranv':
-        gui.load_actions.model_objs['main'].load_op2_results(combined)
+        model_obj.load_op2_results(combined)
     else:
         _to_tuple_keys(combined)
-        gui.load_nastran_results(combined)
+        if model_obj is not None and hasattr(model_obj, 'load_nastran_results'):
+            model_obj.load_nastran_results(combined)
+        else:
+            gui.load_nastran_results(combined)
     gui.log_info(f'loaded combination subcase={subcase_id}: {title}')
     return combined
 

@@ -17,12 +17,19 @@ PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models'
 
 
-class _ClassicNastranGUI(NastranIO, FakeGUIMethods):
+class _ClassicNastranGUI(FakeGUIMethods):
     def __init__(self):
         FakeGUIMethods.__init__(self, inputs={'debug': False})
-        NastranIO.__init__(self)
+        self.nastran_io = NastranIO(self)
+        self.nastran_io.stop_on_failure = True
         self.stop_on_failure = True
         self.build_fmts(['nastran'], stop_on_failure=True)
+
+    def load_nastran_geometry(self, *args, **kwargs):
+        return self.nastran_io.load_nastran_geometry(*args, **kwargs)
+
+    def load_nastran_results(self, *args, **kwargs):
+        return self.nastran_io.load_nastran_results(*args, **kwargs)
 
 
 class _VectorNastranGUI(NastranV, FakeGUIMethods):

@@ -244,11 +244,11 @@ def map_elements1_quality_helper(self,
     nid_to_pid_map = defaultdict(list)
     pid = 0
 
-    log = self.log
+    log = self.gui.log
     grid = self.gui.grid
     self._build_plotels(model)
 
-    #print("map_elements...")
+    #log.debug("map_elements...")
     for (eid, element) in sorted(elements.items()):
         eid_map[eid] = i
         if i % 10000 == 0 and i > 0:
@@ -1174,7 +1174,7 @@ def map_elements1_no_quality_helper(self,
     nid_to_pid_map = defaultdict(list)
     pid = 0
 
-    log = self.log
+    log = self.gui.log
     grid = self.gui.grid
 
     # print("map_elements...")
@@ -1182,7 +1182,7 @@ def map_elements1_no_quality_helper(self,
     eid_map = self.gui.eid_map
     for (eid, element) in sorted(elements.items()):
         eid_map[eid] = i
-        if i % 5000 == 0 and i > 0:
+        if i % 10000 == 0 and i > 0:
             print('  map_elements (no quality) = %i' % i)
         etype = element.type
         # if element.Pid() >= 82:
@@ -1749,9 +1749,8 @@ def map_elements1_no_quality_helper(self,
                 grid.InsertNextCell(elem.GetCellType(), point_ids)
             else:
                 #print('removing\n%s' % (element))
-                self.log.warning('removing eid=%s; %s' % (eid, element.type))
+                self.gui.log.warning(f'removing eid={eid:d}; {element.type}')
                 del eid_map[eid]
-                self.gui.log_info("skipping %s" % element.type)
                 continue
         #elif etype == 'CBYDYP':
         elif etype == 'CHBDYE':
@@ -1937,7 +1936,7 @@ def create_ugrid_from_elements(gui: MainWindow,
     #eid_map = self.gui.eid_map
     for (eid, element) in sorted(elements.items()):
         #eid_map[eid] = i
-        if i % 5000 == 0 and i > 0:
+        if i % 10000 == 0 and i > 0:
             print('  map_elements (no quality) = %i' % i)
         etype = element.type
         # if element.Pid() >= 82:

@@ -5,11 +5,28 @@ import numpy as np
 
 from pyNastran.gui.vtk_common_core import vtkUnsignedCharArray, vtkPoints, VTK_ID_TYPE
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkCellArray, vtkVertex
-from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk, numpy_to_vtkIdTypeArray, VTK_VERSION_SPLIT
+from pyNastran.gui.utils.vtk.base_utils import (
+    numpy_to_vtk, numpy_to_vtkIdTypeArray, create_vtk_cell_array)
 
-_USE_LEGACY_SET_CELLS = (VTK_VERSION_SPLIT[0] == 9 and VTK_VERSION_SPLIT[1] < 6)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
+
+
+def build_vtk_geometry_from_connectivity(
+        ugrid: vtkUnstructuredGrid,
+        offsets: np.ndarray,
+        connectivity: np.ndarray,
+        cell_type: np.ndarray) -> None:
+    """Populate ``ugrid`` from modern VTK 9+ ``(offsets, connectivity)`` arrays.
+
+    Uses 32-bit ``vtkCellArray`` storage when all indices fit in ``int32`` and
+    2-arg ``ugrid.SetCells(vtk_cell_type, vtk_cells)`` (VTK 9.4-latest).
+    """
+    vtk_cells = create_vtk_cell_array(offsets, connectivity)
+    vtk_cell_type = numpy_to_vtk(
+        np.asarray(cell_type, dtype=np.uint8), deep=1,
+        array_type=vtkUnsignedCharArray().GetDataType())
+    ugrid.SetCells(vtk_cell_type, vtk_cells)
 
 
 
@@ -37,7 +54,7 @@ def build_vtk_geometry(nelement: int,
     #print('cells =', n_nodes)
     #print('cell_type =', cell_type)
     #print('cell_offset =', cell_offset)
-    cells = n_nodes
+    cells = np.ascontiguousarray(n_nodes).ravel()
     if cells.dtype.name == 'int64':
         pass
     elif cells.dtype.name == 'int32':
@@ -46,20 +63,15 @@ def build_vtk_geometry(nelement: int,
         raise NotImplementedError(cells.dtype.name)
     cell_id_type = numpy_to_vtkIdTypeArray(cells, deep=1)
     vtk_cell = vtkCellArray()
+    vtk_cell.ImportLegacyFormat(cell_id_type)
+    vtk_cell.ConvertTo32BitStorage()
 
     # Cell types
     vtk_cell_type = numpy_to_vtk(
-        cell_type, deep=deep,
+        np.asarray(cell_type, dtype=np.uint8), deep=deep,
         array_type=vtkUnsignedCharArray().GetDataType())
 
-    if _USE_LEGACY_SET_CELLS:
-        vtk_cell.SetCells(nelement, cell_id_type)
-        vtk_cell_offset = numpy_to_vtk(cell_offset, deep=1,
-                                       array_type=VTK_ID_TYPE)
-        ugrid.SetCells(vtk_cell_type, vtk_cell_offset, vtk_cell)
-    else:
-        vtk_cell.ImportLegacyFormat(cell_id_type)
-        ugrid.SetCells(vtk_cell_type, vtk_cell)
+    ugrid.SetCells(vtk_cell_type, vtk_cell)
     #settings = {}
 
 def create_offset_arrays(all_grid_id: np.ndarray,

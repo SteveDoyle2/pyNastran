@@ -5,6 +5,7 @@ coordinate systems, exploded views, id labels of a small region, and
 boundary conditions (SPC/SUPORT/RBE/CONM2).
 """
 from __future__ import annotations
+import os
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -16,7 +17,7 @@ from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkFiltersCore import vtkAppendPolyData, vtkFeatureEdges
 from vtkmodules.vtkFiltersGeometry import vtkGeometryFilter
 from vtkmodules.vtkFiltersCore import vtkExtractCells  # 9.3.0+
-from vtkmodules.vtkFiltersGeneral import vtkTransformFilter, vtkTransformPolyDataFilter
+from vtkmodules.vtkFiltersGeneral import vtkTransformFilter
 from vtkmodules.vtkFiltersSources import vtkArrowSource
 
 from pyNastran.gui.utils.vtk.point_scaling import GLYPH_SCALE_ARRAY, sphere_glyph
@@ -414,11 +415,11 @@ def _arrow_polydata(start: np.ndarray, vector: np.ndarray, length: float,
     matrix[:3, 3] = start
     transform = vtkTransform()
     transform.SetMatrix(matrix.ravel().tolist())
-    transform_filter = vtkTransformPolyDataFilter()
+    transform_filter = vtkTransformFilter()
     transform_filter.SetInputConnection(source.GetOutputPort())
     transform_filter.SetTransform(transform)
     transform_filter.Update()
-    return transform_filter.GetOutput()
+    return transform_filter.GetPolyDataOutput()
 
 
 def _arrow_actor(gui: MainWindow, polys: list[vtkPolyData],
@@ -1241,3 +1242,965 @@ def _create_line_actor(gui: MainWindow, lines: list[tuple[np.ndarray, np.ndarray
     actor.PickableOff()
     gui.rend.AddActor(actor)
     return actor
+
+
+def draw_hotspots(
+    gui: MainWindow,
+    hotspots: dict[str, Any] | list[dict[str, Any]],
+    *,
+    location: Optional[str]=None,
+    color: tuple[float, float, float]=(0.85, 0.1, 0.1),
+    point_size: float=14.,
+    data_format: str='%g',
+    declutter: bool=True,
+    name: Optional[str]=None,
+) -> list[vtkProp]:
+    """
+    Draws ranked hotspot markers and decluttered labels (from ``find_hotspots``).
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI
+    hotspots : dict or list[dict]
+        either the dict returned by ``find_hotspots`` or its ``'hotspots'`` list
+    location : str; default=None
+        ``'node'`` or ``'centroid'`` (inferred from ``hotspots['location']`` if dict)
+    color : (r, g, b); default=(0.85, 0.1, 0.1)
+        marker and label color
+    point_size : float; default=14.
+        marker size in pixels
+    data_format : str; default='%g'
+        value format string
+    declutter : bool; default=True
+        nudge overlapping 2D labels apart
+    name : str; default=None
+        optional named highlight set for ``gui.mark_actions.clear_highlight``
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        marker and label actors
+    """
+    if isinstance(hotspots, dict):
+        if location is None:
+            location = hotspots.get('location')
+        entries = hotspots.get('hotspots', [])
+    else:
+        entries = list(hotspots)
+    if not entries:
+        return []
+
+    entity_word = 'Node' if location == 'node' else 'Elem'
+    xyz = np.array([entry['xyz'] for entry in entries], dtype='float64')
+    actors: list[vtkProp] = [_create_point_actor(gui, xyz, color, point_size=point_size)]
+    label_color = tuple(0.75 * c for c in color)
+    for idx, entry in enumerate(entries, start=1):
+        rank = entry.get('rank', idx)
+        val_str = data_format % entry['value']
+        eid = entry['id']
+        pid = entry.get('pid')
+        pid_str = f' (PID {pid})' if pid is not None else ''
+        text = f'#{rank}: {val_str}\n{entity_word} {eid}{pid_str}'
+        actors.append(_create_label(gui, text, np.asarray(entry['xyz'], dtype='float64'), label_color))
+
+    if declutter:
+        declutter_labels(gui, actors)
+    if name is not None:
+        gui.mark_actions.add_highlight(name, actors)
+    return actors
+
+
+RBE_SPIDER_COLORS: dict[str, tuple[float, float, float]] = {
+    'RBE2': (0.1, 0.65, 0.2),
+    'RBE3': (0.65, 0.15, 0.75),
+    'other': (0.0, 0.6, 0.6),
+    'MPC': (0.0, 0.55, 0.9),
+}
+
+
+def draw_contact_glue(
+    gui: MainWindow,
+    *,
+    kinds: Optional[list[str]]=None,
+    set_ids: Optional[list[int]]=None,
+    opacity: float=0.8,
+    labels: bool=True,
+    name: Optional[str]='headless_contact',
+) -> tuple[list[vtkProp], dict[str, Any]]:
+    """
+    Draws Nastran contact (BCTSET) and glue (BGSET) source (blue) / target
+    (red) surfaces headlessly using the loaded ``contact_display`` plugin.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI with a Nastran model loaded
+    kinds : list[str]; default=None -> all
+        filter to ``'contact'`` and/or ``'glue'``
+    set_ids : list[int]; default=None -> all
+        filter to these BCTSET/BGSET set IDs
+    opacity : float; default=0.8
+        surface patch opacity
+    labels : bool; default=True
+        label each source/target region
+    name : str; default='headless_contact'
+        named highlight set for ``gui.mark_actions.clear_highlight``
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        the drawn patch and label actors
+    summary : dict[str, Any]
+        ``npairs``, ``nfaces``, and ``pairs`` list
+    """
+    contact_obj = getattr(gui, 'contact_display_obj', None)
+    if contact_obj is None:
+        contact_obj = getattr(gui, 'modules', {}).get('contact_display')
+    if contact_obj is None:
+        return [], {'npairs': 0, 'nfaces': 0, 'pairs': []}
+
+    pairs = list(getattr(contact_obj, 'pairs', []))
+    if kinds is not None:
+        kind_set = {k.lower() for k in kinds}
+        pairs = [p for p in pairs if p.kind.lower() in kind_set]
+    if set_ids is not None:
+        sid_set = {int(s) for s in set_ids}
+        pairs = [p for p in pairs if int(p.set_id) in sid_set]
+
+    patches = contact_obj.get_patches(pairs, opacity=opacity, label=labels) if pairs else []
+    actors: list[vtkProp] = []
+    if patches:
+        actors = draw_patches(gui, patches, name=name)
+    summary = {
+        'npairs': len(pairs),
+        'nfaces': len(patches),
+        'pairs': [
+            {
+                'kind': p.kind,
+                'set_id': int(p.set_id),
+                'source_id': int(p.source_id),
+                'target_id': int(p.target_id),
+            }
+            for p in pairs
+        ],
+    }
+    return actors, summary
+
+
+def draw_rbe_spiders(
+    gui: MainWindow,
+    model: Any,
+    *,
+    element_ids: Optional[list[int] | np.ndarray]=None,
+    include_mpcs: bool=True,
+    subcase_id: Optional[int]=None,
+    line_width: float=2.5,
+    point_size: float=12.,
+    labels: bool=False,
+    max_labels: int=50,
+    name: Optional[str]='headless_rbe_spiders',
+) -> tuple[list[vtkProp], dict[str, Any]]:
+    """
+    Draws RBE2/RBE3/rigid element spiders and MPC links with distinct colors
+    for independent vs. dependent nodes and element types.
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        line, point, and optional label actors
+    summary : dict[str, Any]
+        counts (``nrbe2``, ``nrbe3``, ``nother_rbe``, ``nmpc``, ``nlegs``)
+        and ``independent_nodes`` / ``dependent_nodes`` lists
+    """
+    xyz_by_nid = _node_xyz_lookup(gui)
+    eid_filter = None if element_ids is None else {int(e) for e in np.asarray(element_ids).ravel()}
+
+    lines_by_kind: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {
+        'RBE2': [], 'RBE3': [], 'other': [], 'MPC': [],
+    }
+    indep_pts: dict[str, list[np.ndarray]] = {'RBE2': [], 'RBE3': [], 'other': [], 'MPC': []}
+    dep_pts: list[np.ndarray] = []
+    indep_nids: set[int] = set()
+    dep_nids: set[int] = set()
+    label_specs: list[tuple[str, np.ndarray, tuple[float, float, float]]] = []
+    counts = {'RBE2': 0, 'RBE3': 0, 'other': 0, 'MPC': 0}
+
+    for eid, elem in getattr(model, 'rigid_elements', {}).items():
+        if eid_filter is not None and int(eid) not in eid_filter:
+            continue
+        etype = getattr(elem, 'type', 'other')
+        kind = etype if etype in ('RBE2', 'RBE3') else 'other'
+        ind_nodes = [int(n) for n in getattr(elem, 'independent_nodes', []) if n]
+        dep_nodes = [int(n) for n in getattr(elem, 'dependent_nodes', []) if n]
+        # RBE3 has refgrid as its single dependent node and weighted independent nodes;
+        # draw legs from the hub (single node) to all spoke nodes
+        if kind == 'RBE3':
+            hubs = [n for n in dep_nodes if n in xyz_by_nid]
+            spokes = [n for n in ind_nodes if n in xyz_by_nid]
+        else:
+            hubs = [n for n in ind_nodes if n in xyz_by_nid]
+            spokes = [n for n in dep_nodes if n in xyz_by_nid]
+        if not hubs or not spokes:
+            continue
+        counts[kind] += 1
+        for h in hubs:
+            indep_nids.add(h)
+            indep_pts[kind].append(xyz_by_nid[h])
+        for s in spokes:
+            dep_nids.add(s)
+            dep_pts.append(xyz_by_nid[s])
+            for h in hubs:
+                lines_by_kind[kind].append((xyz_by_nid[h], xyz_by_nid[s]))
+        if labels and len(label_specs) < max_labels:
+            label_specs.append((f'{etype} {eid}', xyz_by_nid[hubs[0]], RBE_SPIDER_COLORS[kind]))
+
+    if include_mpcs:
+        subcases = _bc_subcases(model, subcase_id)
+        mpc_ids = _subcase_set_ids(model, subcases, 'MPC')
+        if not mpc_ids and subcase_id is None:
+            mpc_ids = sorted(set(getattr(model, 'mpcs', {})) | set(getattr(model, 'mpcadds', {})))
+        for mpc_id in mpc_ids:
+            try:
+                mpc_cards = model.get_reduced_mpcs(mpc_id, consider_mpcadd=True)
+            except Exception:
+                mpc_cards = getattr(model, 'mpcs', {}).get(mpc_id, [])
+            for card in mpc_cards:
+                nids = [int(n) for n in getattr(card, 'nodes', []) if n and int(n) in xyz_by_nid]
+                if len(nids) < 2:
+                    continue
+                counts['MPC'] += 1
+                hub = nids[0]
+                indep_nids.add(hub)
+                indep_pts['MPC'].append(xyz_by_nid[hub])
+                for s in nids[1:]:
+                    dep_nids.add(s)
+                    dep_pts.append(xyz_by_nid[s])
+                    lines_by_kind['MPC'].append((xyz_by_nid[hub], xyz_by_nid[s]))
+                if labels and len(label_specs) < max_labels:
+                    label_specs.append((f'MPC {mpc_id}', xyz_by_nid[hub], RBE_SPIDER_COLORS['MPC']))
+
+    actors: list[vtkProp] = []
+    nlegs = 0
+    for kind, lines in lines_by_kind.items():
+        if lines:
+            nlegs += len(lines)
+            actors.append(_create_line_actor(gui, lines, RBE_SPIDER_COLORS[kind], line_width))
+        if indep_pts[kind]:
+            pts = np.array(indep_pts[kind], dtype='float64')
+            actors.append(_create_point_actor(gui, pts, RBE_SPIDER_COLORS[kind], point_size=point_size))
+    if dep_pts:
+        pts = np.array(dep_pts, dtype='float64')
+        actors.append(_create_point_actor(gui, pts, (0.2, 0.2, 0.2), point_size=0.6 * point_size))
+    for text, xyz_l, color in label_specs:
+        actors.append(_create_label(gui, text, xyz_l, tuple(0.8 * c for c in color)))
+    if label_specs:
+        declutter_labels(gui, actors)
+    if name is not None and actors:
+        gui.mark_actions.add_highlight(name, actors)
+
+    summary = {
+        'nrbe2': counts['RBE2'],
+        'nrbe3': counts['RBE3'],
+        'nother_rbe': counts['other'],
+        'nmpc': counts['MPC'],
+        'nlegs': nlegs,
+        'independent_nodes': sorted(indep_nids),
+        'dependent_nodes': sorted(dep_nids),
+    }
+    return actors, summary
+
+
+def draw_loads_and_bcs(
+    gui: MainWindow,
+    model: Any,
+    *,
+    load_id: Optional[int]=None,
+    subcase_id: Optional[int]=None,
+    show_bcs: Optional[list[str]]=None,
+    show_resultant: bool=True,
+    length: Optional[float]=None,
+    labels: bool=True,
+    max_labels: int=100,
+    name: Optional[str]='headless_loads_bcs',
+) -> tuple[list[vtkProp], dict[str, Any]]:
+    """
+    One-call free-body QA overlay combining boundary conditions (SPC/SUPORT/
+    RBE/CONM2) with applied FORCE/MOMENT/PLOAD4 load arrows and an optional
+    net resultant force arrow.
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        the drawn load arrow actors (BC actors are also added under ``name``)
+    summary : dict[str, Any]
+        ``load_id``, ``nforce_arrows``, ``nmoment_arrows``, ``npload4``,
+        ``resultant_force``, ``resultant_moment``, and ``bcs``
+    """
+    bc_summary = draw_boundary_conditions(
+        gui, model, show=show_bcs, subcase_id=subcase_id,
+        labels=labels, max_labels=max_labels, name=name, draw=True,
+    )
+
+    # resolve load_id from subcase or model
+    if load_id is None:
+        subcases = _bc_subcases(model, subcase_id)
+        load_ids = _subcase_set_ids(model, subcases, 'LOAD')
+        if load_ids:
+            load_id = load_ids[0]
+        else:
+            all_lids = sorted(set(getattr(model, 'loads', {})) |
+                              set(getattr(model, 'load_combinations', {})))
+            load_id = all_lids[0] if all_lids else None
+
+    xyz_by_nid = _node_xyz_lookup(gui)
+    arrows: list[dict[str, Any]] = []
+    nforce = 0
+    nmoment = 0
+    npload4 = 0
+    f_total = np.zeros(3, dtype='float64')
+    m_total = np.zeros(3, dtype='float64')
+    weighted_pos = np.zeros(3, dtype='float64')
+    weight_sum = 0.0
+
+    if load_id is not None:
+        try:
+            loads_list, scales_list = model.get_reduced_loads(
+                load_id, scale=1.0, consider_load_combinations=True,
+                skip_scale_factor0=True, stop_on_failure=False)
+        except Exception:
+            loads_list = getattr(model, 'loads', {}).get(load_id, [])
+            scales_list = [1.0] * len(loads_list)
+
+        for card, sf in zip(loads_list, scales_list):
+            ctype = getattr(card, 'type', '')
+            if ctype in ('FORCE', 'FORCE1', 'FORCE2'):
+                nid = int(card.node_id)
+                if nid not in xyz_by_nid:
+                    continue
+                vec = np.asarray(card.scaled_vector, dtype='float64') * float(sf)
+                mag = float(np.linalg.norm(vec))
+                if mag == 0.:
+                    continue
+                pos = xyz_by_nid[nid]
+                f_total += vec
+                m_total += np.cross(pos, vec)
+                weighted_pos += pos * mag
+                weight_sum += mag
+                arrows.append({'xyz': pos, 'vector': vec, 'kind': 'force', 'color': (0.95, 0.25, 0.1)})
+                nforce += 1
+            elif ctype in ('MOMENT', 'MOMENT1', 'MOMENT2'):
+                nid = int(card.node_id)
+                if nid not in xyz_by_nid:
+                    continue
+                vec = np.asarray(card.scaled_vector, dtype='float64') * float(sf)
+                if float(np.linalg.norm(vec)) == 0.:
+                    continue
+                pos = xyz_by_nid[nid]
+                m_total += vec
+                arrows.append({'xyz': pos, 'vector': vec, 'kind': 'moment', 'color': (0.95, 0.7, 0.05)})
+                nmoment += 1
+            elif ctype == 'PLOAD4':
+                npload4 += 1
+                pressures = [float(p) for p in getattr(card, 'pressures', []) if p is not None]
+                p_avg = float(np.mean(pressures)) * float(sf) if pressures else 0.0
+                if p_avg == 0.:
+                    continue
+                eids = getattr(card, 'eids', [])
+                for eid in eids:
+                    elem = model.elements.get(int(eid))
+                    if elem is None:
+                        continue
+                    try:
+                        centroid = np.asarray(elem.Centroid(), dtype='float64')
+                        normal = np.asarray(elem.Normal(), dtype='float64')
+                        area = float(elem.Area())
+                    except Exception:
+                        continue
+                    vec = p_avg * area * normal
+                    mag = float(np.linalg.norm(vec))
+                    if mag == 0.:
+                        continue
+                    f_total += vec
+                    m_total += np.cross(centroid, vec)
+                    weighted_pos += centroid * mag
+                    weight_sum += mag
+                    arrows.append({'xyz': centroid, 'vector': vec, 'kind': 'force', 'color': (0.85, 0.15, 0.55)})
+
+    if show_resultant and float(np.linalg.norm(f_total)) > 0.:
+        res_origin = (weighted_pos / weight_sum) if weight_sum > 0. else np.zeros(3)
+        res_label = f'Resultant |F|={np.linalg.norm(f_total):.3g}' if labels else None
+        arrow_spec: dict[str, Any] = {
+            'xyz': res_origin, 'vector': f_total, 'kind': 'force', 'color': (0.8, 0.0, 0.8),
+        }
+        if res_label:
+            arrow_spec['label'] = res_label
+        arrows.append(arrow_spec)
+
+    actors: list[vtkProp] = []
+    if arrows:
+        actors = draw_load_arrows(gui, arrows, length=length, name=name)
+
+    summary = {
+        'load_id': int(load_id) if load_id is not None else None,
+        'nforce_arrows': nforce,
+        'nmoment_arrows': nmoment,
+        'npload4': npload4,
+        'resultant_force': [float(v) for v in f_total],
+        'resultant_moment': [float(v) for v in m_total],
+        'bcs': bc_summary,
+    }
+    return actors, summary
+
+
+_BEAM_COMPONENT_ALIASES: dict[str, str] = {
+    'M1': 'Moment plane 1 (M1)',
+    'M2': 'Moment plane 2 (M2)',
+    'V1': 'Shear plane 1 (V1)',
+    'V2': 'Shear plane 2 (V2)',
+    'P': 'Axial (P)',
+    'T': 'Torque (T)',
+}
+
+
+def draw_beam_diagrams(
+    gui: MainWindow,
+    *,
+    component: str='M1',
+    subcase_id: Optional[int]=None,
+    itime: int=0,
+    element_ids: Optional[list[int] | np.ndarray]=None,
+    scale: Optional[float]=None,
+    label_max: bool=True,
+    bdf_model: Any=None,
+    op2_model: Any=None,
+    name: Optional[str]='headless_beam_diagram',
+) -> tuple[list[vtkProp], dict[str, Any]]:
+    """
+    Draws CBAR/CBEAM force/moment diagrams (M1, M2, V1, V2, P, T) headlessly,
+    reusing the math from ``pyNastran.gui.menus.beam_diagrams``.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI with a Nastran model and OP2 results loaded
+    component : str; default='M1'
+        short code (``'M1'``, ``'M2'``, ``'V1'``, ``'V2'``, ``'P'``, ``'T'``)
+        or full key in ``beam_diagrams.COMPONENTS``
+    subcase_id : int; default=None -> first available subcase
+        subcase to plot
+    itime : int; default=0
+        time/mode/frequency index in the force table
+    element_ids : array-like of int; default=None -> all CBAR/CBEAM
+        restrict diagram to these elements
+    scale : float; default=None -> auto (10% of model diagonal)
+        diagram height per unit force/moment
+    label_max : bool; default=True
+        label the element with the largest ``|value|``
+    bdf_model / op2_model : optional pre-loaded BDF / OP2
+        avoids re-reading from disk when already in memory
+    name : str; default='headless_beam_diagram'
+        named highlight set for ``gui.mark_actions.clear_highlight``
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        patch and optional max-label actors
+    summary : dict[str, Any]
+        ``component``, ``subcase_id``, ``nelements``, ``scale``, ``max_abs``,
+        ``max_element_id``, and ``rows``
+    """
+    from pyNastran.gui.menus.beam_diagrams.beam_diagrams import (
+        AUTO_SCALE_FRACTION, COMPONENTS, NEGATIVE_COLOR, POSITIVE_COLOR,
+        diagram_patches, get_beam_axes, get_diagram_tables, get_element_stations,
+    )
+    from pyNastran.bdf.bdf import read_bdf
+    from pyNastran.op2.op2 import read_op2
+
+    comp_key = _BEAM_COMPONENT_ALIASES.get(component.upper(), component)
+    if comp_key not in COMPONENTS:
+        raise ValueError(f'component={component!r}; use one of '
+                         f'{list(_BEAM_COMPONENT_ALIASES)} or {list(COMPONENTS)}')
+
+    if bdf_model is None:
+        bdf_model = getattr(gui, 'model', None)
+    if bdf_model is None and getattr(gui, 'infile_name', None):
+        bdf_model = read_bdf(gui.infile_name, log=gui.log)
+    if bdf_model is None:
+        raise ValueError('draw_beam_diagrams requires a loaded Nastran BDF model')
+
+    if op2_model is None:
+        out_file = getattr(gui, 'out_filename', None)
+        if not out_file:
+            res_files = getattr(gui, 'results_filenames', [])
+            out_file = res_files[-1] if res_files else None
+        if not out_file:
+            raise ValueError('draw_beam_diagrams requires loaded OP2 results (or op2_model=...)')
+        op2_model = read_op2(out_file, log=gui.log, load_geometry=False)
+
+    axes_by_eid = get_beam_axes(bdf_model, log=gui.log)
+    if element_ids is not None:
+        eid_set = {int(e) for e in np.asarray(element_ids).ravel()}
+        axes_by_eid = {eid: baxes for eid, baxes in axes_by_eid.items() if int(eid) in eid_set}
+
+    tables = get_diagram_tables(op2_model)
+    if not tables:
+        return [], {
+            'component': comp_key, 'subcase_id': subcase_id, 'nelements': 0,
+            'scale': 0.0, 'max_abs': 0.0, 'max_element_id': None, 'rows': [],
+        }
+
+    # pick matching subcase table dict {'CBAR': obj, 'CBEAM': obj}
+    if subcase_id is not None:
+        if subcase_id not in tables:
+            raise ValueError(f'subcase_id={subcase_id} not in beam force tables {sorted(tables)}')
+        subcase_tables = tables[subcase_id]
+    else:
+        subcase_id = next(iter(tables))
+        subcase_tables = tables[subcase_id]
+
+    axis_name = COMPONENTS[comp_key][2]
+    elem_data: list[tuple[Any, np.ndarray, np.ndarray]] = []
+    rows: list[dict[str, Any]] = []
+    max_abs = 0.0
+    max_info: Optional[tuple[int, float, np.ndarray]] = None
+
+    for eid, baxes in sorted(axes_by_eid.items()):
+        obj = subcase_tables.get(baxes.element_type)
+        if obj is None:
+            continue
+        try:
+            stations, values = get_element_stations(
+                obj, baxes.element_type, eid, comp_key, itime=itime)
+        except (KeyError, ValueError, IndexError):
+            continue
+        if len(values) == 0:
+            continue
+        elem_data.append((baxes, stations, values))
+        imax = int(np.argmax(np.abs(values)))
+        peak = float(values[imax])
+        abs_peak = abs(peak)
+        rows.append({
+            'element_id': int(eid),
+            'type': baxes.element_type,
+            'end_a': float(values[0]),
+            'end_b': float(values[-1]),
+            'max_abs': abs_peak,
+        })
+        if abs_peak >= max_abs:
+            max_abs = abs_peak
+            s_max = float(stations[imax])
+            xyz_max = baxes.xyz_a + s_max * (baxes.xyz_b - baxes.xyz_a)
+            max_info = (int(eid), peak, xyz_max)
+
+    if not elem_data:
+        return [], {
+            'component': comp_key, 'subcase_id': int(subcase_id) if subcase_id is not None else None,
+            'nelements': 0, 'scale': 0.0, 'max_abs': 0.0, 'max_element_id': None, 'rows': [],
+        }
+
+    if scale is None:
+        bounds = np.asarray(gui.grid.GetBounds(), dtype='float64')
+        diag = max(float(np.linalg.norm(bounds[1::2] - bounds[0::2])), 1e-6)
+        scale = (AUTO_SCALE_FRACTION * diag / max_abs) if max_abs > 0. else 1.0
+
+    patches: list[dict[str, Any]] = []
+    for baxes, stations, values in elem_data:
+        direction = baxes.yhat if axis_name == 'y' else baxes.zhat
+        for corners, sign in diagram_patches(
+                baxes.xyz_a, baxes.xyz_b, direction, stations, values, scale):
+            color = POSITIVE_COLOR if sign >= 0 else NEGATIVE_COLOR
+            patches.append({'corners': corners, 'color': color, 'opacity': 0.75})
+
+    actors: list[vtkProp] = []
+    if patches:
+        actors.extend(draw_patches(gui, patches, name=name))
+    if label_max and max_info is not None:
+        eid_max, val_max, xyz_max = max_info
+        lbl_actors = draw_labels(
+            gui,
+            [{'xyz': xyz_max, 'text': f'Max {comp_key}: {val_max:.3g} (Elem {eid_max})',
+              'color': (0.7, 0.0, 0.0)}],
+            name=name,
+        )
+        actors.extend(lbl_actors)
+
+    rows.sort(key=lambda r: -r['max_abs'])
+    summary = {
+        'component': comp_key,
+        'subcase_id': int(subcase_id) if subcase_id is not None else None,
+        'nelements': len(elem_data),
+        'scale': float(scale),
+        'max_abs': float(max_abs),
+        'max_element_id': max_info[0] if max_info is not None else None,
+        'rows': rows,
+    }
+    return actors, summary
+
+
+GEOM_DIFF_COLORS: dict[str, tuple[float, float, float]] = {
+    'added': (0.1, 0.75, 0.2),             # green
+    'removed': (0.9, 0.15, 0.15),          # red
+    'prop_mat_changed': (0.95, 0.55, 0.05),  # orange
+    'moved_nodes': (0.0, 0.65, 0.95),      # cyan
+}
+
+
+def _fields_equal(fields_a: list[Any], fields_b: list[Any],
+                  rtol: float=1e-6, atol: float=1e-12) -> bool:
+    """compares two BDF card field lists with numeric tolerance"""
+    # strip trailing None/blank fields
+    a = list(fields_a)
+    b = list(fields_b)
+    while a and (a[-1] is None or a[-1] == ''):
+        a.pop()
+    while b and (b[-1] is None or b[-1] == ''):
+        b.pop()
+    if len(a) != len(b):
+        return False
+    for va, vb in zip(a, b):
+        if va == vb:
+            continue
+        if isinstance(va, (int, float, np.number)) and isinstance(vb, (int, float, np.number)):
+            if not np.isclose(float(va), float(vb), rtol=rtol, atol=atol):
+                return False
+        else:
+            return False
+    return True
+
+
+def _property_material_ids(prop: Any) -> list[int]:
+    """extracts all positive material IDs referenced by a BDF property card"""
+    mids: list[int] = []
+    for attr in ('mid', 'mid1', 'mid2', 'mid3', 'mid4'):
+        val = getattr(prop, attr, None)
+        if isinstance(val, (int, np.integer)) and int(val) > 0:
+            mids.append(int(val))
+    raw_mids = getattr(prop, 'mids', None)
+    if raw_mids is not None:
+        for val in raw_mids:
+            if isinstance(val, (int, np.integer)) and int(val) > 0:
+                mids.append(int(val))
+    # deduplicate preserving order
+    seen: set[int] = set()
+    unique: list[int] = []
+    for m in mids:
+        if m not in seen:
+            seen.add(m)
+            unique.append(m)
+    return unique
+
+
+def _elem_pid(elem: Any) -> Optional[int]:
+    """gets an element's property ID (int or None)"""
+    pid = getattr(elem, 'pid', None)
+    if isinstance(pid, (int, np.integer)):
+        return int(pid)
+    if hasattr(elem, 'Pid'):
+        try:
+            val = elem.Pid()
+            return int(val) if val is not None else None
+        except Exception:
+            return None
+    return None
+
+
+def _draw_bdf_elements(
+    gui: MainWindow,
+    bdf: Any,
+    eids: list[int],
+    color: tuple[float, float, float],
+    opacity: float=0.85,
+    line_width: float=3.0,
+    name: Optional[str]=None,
+) -> list[vtkProp]:
+    """draws a set of BDF elements (shells, solids, 1D bars/beams/rods) as patches/lines"""
+    from pyNastran.gui.menus.contact_display.contact_display import (
+        NCORNERS, SOLID_FACES, SOLID_TYPES)
+
+    patches: list[dict[str, Any]] = []
+    lines: list[tuple[np.ndarray, np.ndarray]] = []
+    xyz_cache: dict[int, np.ndarray] = {}
+
+    def get_xyz(nid: int) -> Optional[np.ndarray]:
+        if nid in xyz_cache:
+            return xyz_cache[nid]
+        node = bdf.nodes.get(nid)
+        if node is None:
+            return None
+        xyz = np.asarray(node.get_position(), dtype='float64')
+        xyz_cache[nid] = xyz
+        return xyz
+
+    for eid in eids:
+        elem = bdf.elements.get(eid)
+        if elem is None:
+            continue
+        etype = getattr(elem, 'type', '')
+        nids = [int(n) for n in getattr(elem, 'node_ids', []) if n]
+        if etype in NCORNERS:
+            nc = NCORNERS[etype]
+            corners_nids = nids[:nc]
+            pts = [get_xyz(n) for n in corners_nids]
+            if any(p is None for p in pts) or len(pts) < 3:
+                continue
+            pts_arr = np.array(pts, dtype='float64')
+            if etype in SOLID_TYPES and len(pts_arr) in SOLID_FACES:
+                for face_idx in SOLID_FACES[len(pts_arr)]:
+                    patches.append({
+                        'corners': pts_arr[list(face_idx)],
+                        'color': color,
+                        'opacity': opacity,
+                    })
+            else:
+                patches.append({
+                    'corners': pts_arr,
+                    'color': color,
+                    'opacity': opacity,
+                })
+        elif len(nids) >= 2:
+            p0 = get_xyz(nids[0])
+            p1 = get_xyz(nids[1])
+            if p0 is not None and p1 is not None:
+                lines.append((p0, p1))
+
+    actors: list[vtkProp] = []
+    if patches:
+        actors.extend(draw_patches(gui, patches, name=name))
+    if lines:
+        line_actor = _create_line_actor(gui, lines, color, line_width)
+        actors.append(line_actor)
+        if name is not None:
+            gui.mark_actions.add_highlight(name, [line_actor])
+    return actors
+
+
+def draw_geometry_diff(
+    gui: MainWindow,
+    old_bdf: str | Any,
+    new_bdf: Optional[str | Any]=None,
+    *,
+    node_tol: float=1e-5,
+    prop_rtol: float=1e-6,
+    ghost_unchanged_opacity: Optional[float]=0.15,
+    max_moved_arrows: int=500,
+    opacity: float=0.85,
+    name: Optional[str]='headless_geometry_diff',
+) -> tuple[list[vtkProp], dict[str, Any]]:
+    """
+    Visualizes a Rev A (``old_bdf``) vs. Rev B (``new_bdf``) BDF diff in the
+    headless GUI:
+      - **Added elements** (green): in ``new_bdf`` only
+      - **Removed elements** (red): in ``old_bdf`` only (drawn at old xyz)
+      - **Property / Material changed elements** (orange): same element ID,
+        but element type, PID, property card fields (e.g., PSHELL thickness,
+        PCOMP plies), or referenced material card (e.g., MAT1 E/nu/rho) changed
+      - **Moved nodes** (cyan arrows + markers): nodes displaced by > ``node_tol``
+      - **Unchanged mesh**: ghosted to ``ghost_unchanged_opacity``
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI (typically with ``new_bdf`` loaded)
+    old_bdf : str or BDF
+        baseline (Rev A) BDF path or cross-referenced ``BDF`` object
+    new_bdf : str or BDF; default=None
+        revised (Rev B) BDF path or ``BDF``; defaults to ``gui.model`` or
+        ``gui.infile_name``
+    node_tol : float; default=1e-5
+        minimum node movement distance (model units) to flag as moved
+    prop_rtol : float; default=1e-6
+        relative tolerance for comparing property/material numeric fields
+    ghost_unchanged_opacity : float or None; default=0.15
+        opacity applied to the main model so diff overlays stand out
+        (None: leave main opacity unchanged)
+    max_moved_arrows : int; default=500
+        cap on drawn node-displacement arrows (largest movements kept)
+    opacity : float; default=0.85
+        opacity of added/removed/changed element patches
+    name : str; default='headless_geometry_diff'
+        named highlight set for ``gui.mark_actions.clear_highlight``
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        the drawn diff actors
+    summary : dict[str, Any]
+        JSON-serializable diff report including ``counts``,
+        ``added_element_ids``, ``removed_element_ids``,
+        ``prop_mat_changed_element_ids``, ``connectivity_changed_element_ids``,
+        ``changed_properties``, ``changed_materials``, ``moved_nodes``,
+        ``added_node_ids``, ``removed_node_ids``
+    """
+    from pyNastran.bdf.bdf import read_bdf
+    from pyNastran.gui.headless_view import set_opacity
+
+    if isinstance(old_bdf, (str, os.PathLike)):
+        bdf_old = read_bdf(str(old_bdf), log=gui.log)
+    else:
+        bdf_old = old_bdf
+        if not getattr(bdf_old, '_xref', False):
+            bdf_old.cross_reference()
+
+    if new_bdf is None:
+        new_bdf = getattr(gui, 'model', None) or getattr(gui, 'infile_name', None)
+    if new_bdf is None:
+        raise ValueError('draw_geometry_diff requires new_bdf (or a loaded Nastran model)')
+    if isinstance(new_bdf, (str, os.PathLike)):
+        bdf_new = read_bdf(str(new_bdf), log=gui.log)
+    else:
+        bdf_new = new_bdf
+        if not getattr(bdf_new, '_xref', False):
+            bdf_new.cross_reference()
+
+    # 1. Material diff
+    old_mats = getattr(bdf_old, 'materials', {})
+    new_mats = getattr(bdf_new, 'materials', {})
+    changed_materials: dict[int, dict[str, Any]] = {}
+    for mid in sorted(set(old_mats) | set(new_mats)):
+        m_old = old_mats.get(mid)
+        m_new = new_mats.get(mid)
+        if m_old is None:
+            changed_materials[int(mid)] = {
+                'status': 'added', 'old_type': None, 'new_type': m_new.type,
+            }
+        elif m_new is None:
+            changed_materials[int(mid)] = {
+                'status': 'removed', 'old_type': m_old.type, 'new_type': None,
+            }
+        elif (m_old.type != m_new.type or
+              not _fields_equal(m_old.raw_fields(), m_new.raw_fields(), rtol=prop_rtol)):
+            changed_materials[int(mid)] = {
+                'status': 'modified', 'old_type': m_old.type, 'new_type': m_new.type,
+            }
+
+    # 2. Property diff (both direct property field changes and referenced material changes)
+    old_props = getattr(bdf_old, 'properties', {})
+    new_props = getattr(bdf_new, 'properties', {})
+    changed_properties: dict[int, dict[str, Any]] = {}
+    for pid in sorted(set(old_props) | set(new_props)):
+        p_old = old_props.get(pid)
+        p_new = new_props.get(pid)
+        if p_old is None:
+            changed_properties[int(pid)] = {
+                'status': 'added', 'reason': 'added',
+                'old_type': None, 'new_type': p_new.type, 'changed_mids': [],
+            }
+            continue
+        if p_new is None:
+            changed_properties[int(pid)] = {
+                'status': 'removed', 'reason': 'removed',
+                'old_type': p_old.type, 'new_type': None, 'changed_mids': [],
+            }
+            continue
+        fields_diff = (
+            p_old.type != p_new.type or
+            not _fields_equal(p_old.raw_fields(), p_new.raw_fields(), rtol=prop_rtol)
+        )
+        mids_old = _property_material_ids(p_old)
+        mids_new = _property_material_ids(p_new)
+        mids_changed = [m for m in sorted(set(mids_old) | set(mids_new))
+                        if m in changed_materials]
+        if fields_diff or mids_changed:
+            if fields_diff and mids_changed:
+                reason = 'property_and_material'
+            elif fields_diff:
+                reason = 'property_fields'
+            else:
+                reason = 'material_changed'
+            changed_properties[int(pid)] = {
+                'status': 'modified',
+                'reason': reason,
+                'old_type': p_old.type,
+                'new_type': p_new.type,
+                'changed_mids': mids_changed,
+            }
+
+    # 3. Element diff
+    old_elems = getattr(bdf_old, 'elements', {})
+    new_elems = getattr(bdf_new, 'elements', {})
+    old_eids_set = set(old_elems)
+    new_eids_set = set(new_elems)
+    added_eids = sorted(int(e) for e in (new_eids_set - old_eids_set))
+    removed_eids = sorted(int(e) for e in (old_eids_set - new_eids_set))
+    prop_mat_changed_eids: list[int] = []
+    conn_changed_eids: list[int] = []
+
+    for eid in sorted(old_eids_set & new_eids_set):
+        e_old = old_elems[eid]
+        e_new = new_elems[eid]
+        pid_old = _elem_pid(e_old)
+        pid_new = _elem_pid(e_new)
+        if e_old.type != e_new.type or pid_old != pid_new or (
+                pid_new is not None and pid_new in changed_properties):
+            prop_mat_changed_eids.append(int(eid))
+        if getattr(e_old, 'node_ids', None) != getattr(e_new, 'node_ids', None):
+            conn_changed_eids.append(int(eid))
+
+    # 4. Node diff
+    old_nodes = getattr(bdf_old, 'nodes', {})
+    new_nodes = getattr(bdf_new, 'nodes', {})
+    added_nids = sorted(int(n) for n in (set(new_nodes) - set(old_nodes)))
+    removed_nids = sorted(int(n) for n in (set(old_nodes) - set(new_nodes)))
+    moved_entries: list[tuple[float, int, np.ndarray, np.ndarray]] = []
+    for nid in sorted(set(old_nodes) & set(new_nodes)):
+        xyz_old = np.asarray(old_nodes[nid].get_position(), dtype='float64')
+        xyz_new = np.asarray(new_nodes[nid].get_position(), dtype='float64')
+        delta = xyz_new - xyz_old
+        dist = float(np.linalg.norm(delta))
+        if dist > node_tol:
+            moved_entries.append((dist, int(nid), xyz_old, delta))
+    moved_entries.sort(key=lambda item: -item[0])
+
+    # 5. Render overlays
+    if ghost_unchanged_opacity is not None and 'main' in getattr(gui, 'geometry_actors', {}):
+        set_opacity(gui, float(ghost_unchanged_opacity))
+
+    actors: list[vtkProp] = []
+    if added_eids:
+        actors.extend(_draw_bdf_elements(
+            gui, bdf_new, added_eids, GEOM_DIFF_COLORS['added'],
+            opacity=opacity, name=name))
+    if removed_eids:
+        actors.extend(_draw_bdf_elements(
+            gui, bdf_old, removed_eids, GEOM_DIFF_COLORS['removed'],
+            opacity=opacity, name=name))
+    if prop_mat_changed_eids:
+        actors.extend(_draw_bdf_elements(
+            gui, bdf_new, prop_mat_changed_eids, GEOM_DIFF_COLORS['prop_mat_changed'],
+            opacity=opacity, name=name))
+    if moved_entries:
+        arrow_specs = [
+            {'xyz': xyz_old, 'vector': delta, 'kind': 'force',
+             'color': GEOM_DIFF_COLORS['moved_nodes']}
+            for unused_dist, unused_nid, xyz_old, delta in moved_entries[:max_moved_arrows]
+        ]
+        actors.extend(draw_load_arrows(gui, arrow_specs, name=name))
+
+    summary = {
+        'counts': {
+            'n_added_elements': len(added_eids),
+            'n_removed_elements': len(removed_eids),
+            'n_prop_mat_changed_elements': len(prop_mat_changed_eids),
+            'n_connectivity_changed_elements': len(conn_changed_eids),
+            'n_changed_properties': len(changed_properties),
+            'n_changed_materials': len(changed_materials),
+            'n_moved_nodes': len(moved_entries),
+            'n_added_nodes': len(added_nids),
+            'n_removed_nodes': len(removed_nids),
+        },
+        'added_element_ids': added_eids,
+        'removed_element_ids': removed_eids,
+        'prop_mat_changed_element_ids': prop_mat_changed_eids,
+        'connectivity_changed_element_ids': conn_changed_eids,
+        'changed_properties': changed_properties,
+        'changed_materials': changed_materials,
+        'moved_nodes': {
+            'count': len(moved_entries),
+            'max_displacement': float(moved_entries[0][0]) if moved_entries else 0.0,
+            'top_node_ids': [nid for unused_d, nid, unused_x, unused_v in moved_entries[:50]],
+        },
+        'added_node_ids': added_nids,
+        'removed_node_ids': removed_nids,
+    }
+    return actors, summary

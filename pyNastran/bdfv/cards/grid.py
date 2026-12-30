@@ -309,8 +309,11 @@ class GRID(VectorizedBaseCard):
         self.xyz = np.zeros((0, 3), dtype='float64')
         self._xyz_cid0 = np.zeros((0, 3), dtype='float64')
 
-    def write_h5(self, h5file, node_group):
+    def write_h5(self, h5file, node_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'ID': Int64Col(pos=0),  # Signed 64-bit integer
             'CP': Int64Col(pos=1),  # Signed 64-bit integer
@@ -320,6 +323,10 @@ class GRID(VectorizedBaseCard):
             'SEID': Int64Col(pos=5),  # Signed 64-bit integer
             'DOMAIN_ID': Int64Col(pos=6),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.node_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(node_group, 'GRID', h5_dict)
         ngrid = len(self)
         arr = np.empty(ngrid, dtype=table.dtype)
@@ -330,6 +337,7 @@ class GRID(VectorizedBaseCard):
         arr["PS"] = self.ps
         arr["SEID"] = self.seid
         arr["DOMAIN_ID"] = np.ones(ngrid, dtype='int32')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
         # table.flush()
 

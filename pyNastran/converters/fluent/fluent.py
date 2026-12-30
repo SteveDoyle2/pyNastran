@@ -112,7 +112,15 @@ class Fluent:
             h5_filename = base + ".h5"
         return h5_filename
 
-    def write_h5(self, h5_filename: PathLike = "", require_write: bool = True) -> bool:
+    def write_h5_filename(self, h5_filename: PathLike = "",
+                          require_write: bool = True,
+                          root: str = "/") -> bool:
+        """Writes the Fluent model to a PyTables HDF5 file at ``root``."""
+        return self.write_h5(h5_filename, require_write=require_write, root=root)
+
+    def write_h5(self, h5_filename: PathLike = "",
+                 require_write: bool = True,
+                 root: object = "/") -> bool:
         is_written = False
         try:
             import tables
@@ -120,9 +128,23 @@ class Fluent:
             if require_write:
                 raise
             return is_written
-        h5_filename = self._get_h5_filename(h5_filename)
 
-        h5file = tables.open_file(h5_filename, "w", driver="H5FD_CORE")
+        close_file = False
+        if hasattr(h5_filename, "_node") and hasattr(h5_filename, "file"):
+            # h5_tables.Group / h5_tables.File
+            h5_filename.attrs["class_obj"] = "Fluent"
+            h5_filename.attrs["version"] = "1.0"
+            h5file = h5_filename.file._tables_file
+            root_node = h5_filename._node
+        elif isinstance(h5_filename, tables.File):
+            h5file = h5_filename
+            root_node = h5file.get_node(root) if isinstance(root, str) else root
+        else:
+            h5_filename = self._get_h5_filename(h5_filename)
+            h5file = tables.open_file(h5_filename, "w", driver="H5FD_CORE")
+            root_node = h5file.get_node(root) if isinstance(root, str) else root
+            close_file = True
+
         names = [
             "node_id",
             "xyz",
@@ -133,23 +155,38 @@ class Fluent:
             "tris",
             "element_ids",
         ]
-        h5file.create_array(h5file.root, "format", ["fluent"])
+        h5file.create_array(root_node, "format", ["fluent"])
         # same tag as the BDF/OP2 h5 files (pyNastranGUI .h5 format detection)
-        h5file.root._v_attrs["format"] = "fluent"
+        root_node._v_attrs["format"] = "fluent"
         for name in names:
             datai = getattr(self, name)
-            h5file.create_array(h5file.root, name, datai)
+            h5file.create_array(root_node, name, datai)
         if self.result_labels:
             # {title: {code: label}} as one JSON string (keys become strings)
-            h5file.create_array(h5file.root, "result_labels",
+            h5file.create_array(root_node, "result_labels",
                                 [json.dumps(self.result_labels).encode("utf-8")])
 
-        h5file.close()
-        self.fluent_filename = h5_filename
+        if close_file:
+            h5file.close()
+            self.fluent_filename = h5_filename
         is_written = True
         return is_written
 
-    def read_h5(self, h5_filename: PathLike = "", require_load: bool = True) -> bool:
+    def load_h5_filename(self, h5_filename: PathLike = "",
+                         require_load: bool = True,
+                         root: str = "/") -> bool:
+        """Loads the Fluent model from a PyTables HDF5 file at ``root``."""
+        return self.load_h5(h5_filename, require_load=require_load, root=root)
+
+    def load_h5(self, h5_filename: PathLike = "",
+                require_load: bool = True,
+                root: object = "/") -> bool:
+        """Loads the Fluent model from a filename, ``tables.File``, or ``h5_tables.Group``."""
+        return self.read_h5(h5_filename, require_load=require_load, root=root)
+
+    def read_h5(self, h5_filename: PathLike = "",
+                require_load: bool = True,
+                root: object = "/") -> bool:
         is_loaded = False
         try:
             import tables
@@ -167,13 +204,25 @@ class Fluent:
             "tris",
             "element_ids",
         ]
-        h5_filename = self._get_h5_filename(h5_filename)
 
-        assert os.path.exists(h5_filename), print_bad_path(h5_filename)
-        h5file = tables.open_file(h5_filename, "r", driver="H5FD_CORE")
+        close_file = False
+        if hasattr(h5_filename, "_node") and hasattr(h5_filename, "file"):
+            h5file = h5_filename.file._tables_file
+            root_path = h5_filename._node._v_pathname
+        elif isinstance(h5_filename, tables.File):
+            h5file = h5_filename
+            root_path = root if isinstance(root, str) else root._v_pathname
+        else:
+            h5_filename = self._get_h5_filename(h5_filename)
+            assert os.path.exists(h5_filename), print_bad_path(h5_filename)
+            h5file = tables.open_file(h5_filename, "r", driver="H5FD_CORE")
+            root_path = root if isinstance(root, str) else root._v_pathname
+            close_file = True
+
+        prefix = root_path.rstrip("/")
 
         try:
-            table = h5file.get_node("/format")
+            table = h5file.get_node(f"{prefix}/format")
             formati = table.read()
             assert formati == [b"fluent"], f"format={formati!r}"
         except Exception:
@@ -181,7 +230,7 @@ class Fluent:
             print(h5file)
 
         for name in names:
-            table = h5file.get_node(f"/{name}")
+            table = h5file.get_node(f"{prefix}/{name}")
             datai = table.read()
             if name == "titles":
                 # strings are stored as bytes so cast them back to strings
@@ -191,12 +240,14 @@ class Fluent:
             else:
                 setattr(self, name, datai)
         self.result_labels = {}
-        if "/result_labels" in h5file:
-            text = h5file.get_node("/result_labels").read()[0].decode("utf-8")
+        labels_path = f"{prefix}/result_labels"
+        if labels_path in h5file:
+            text = h5file.get_node(labels_path).read()[0].decode("utf-8")
             self.result_labels = {
                 title: {int(code): label for code, label in labels.items()}
                 for title, labels in json.loads(text).items()}
-        h5file.close()
+        if close_file:
+            h5file.close()
         assert len(self.result_element_id) > 0, self.result_element_id
         assert len(self.element_ids) > 0, self.element_ids
         is_loaded = True

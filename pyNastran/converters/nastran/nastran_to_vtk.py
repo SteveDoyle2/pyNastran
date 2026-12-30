@@ -14,11 +14,17 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2_geom import OP2
 
 
-class NastranGUI(NastranIO, FakeGUIMethods):
+class NastranGUI(FakeGUIMethods):
     def __init__(self, inputs=None):
         FakeGUIMethods.__init__(self, inputs=inputs)
-        NastranIO.__init__(self)
+        self.nastran_io = NastranIO(self)
         self.build_fmts(['nastran'], stop_on_failure=True)
+
+    def load_nastran_geometry(self, *args, **kwargs):
+        return self.nastran_io.load_nastran_geometry(*args, **kwargs)
+
+    def load_nastran_results(self, *args, **kwargs):
+        return self.nastran_io.load_nastran_results(*args, **kwargs)
 
 
 def nastran_to_vtk(bdf_filename: PathLike | BDF,

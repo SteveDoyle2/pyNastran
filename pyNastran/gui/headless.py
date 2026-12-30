@@ -51,8 +51,10 @@ import tempfile
 from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonDataModel import vtkImageData
-from vtkmodules.vtkRenderingCore import vtkDataSetMapper, vtkProp, vtkTextActor
+from vtkmodules.vtkRenderingCore import (
+    vtkDataSetMapper, vtkProp, vtkTextActor, vtkWindowToImageFilter)
 from vtkmodules.vtkFiltersCore import vtkImageAppend
 from vtkmodules.vtkImagingCore import vtkImageExtractComponents
 from vtkmodules.vtkImagingSources import vtkImageCanvasSource2D
@@ -72,18 +74,21 @@ from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES
 from pyNastran.gui.menus.clipping.clip_utils import (
     CLIP_MODES, parse_clip, box_clips, check_box, rotate_box)
 from pyNastran.gui.headless_cases import (
-    find_case, find_cases, get_case_info, get_current_fringe_case, get_group_cells,
-    get_id_groups, get_property_element_ids)
+    HOTSPOT_CLUSTER_MODES, HOTSPOT_MODES,
+    find_case, find_cases, find_hotspots, get_case_info, get_current_fringe_case,
+    get_group_cells, get_id_groups, get_property_element_ids)
 from pyNastran.gui.headless_cases import result_options as result_options_kwargs
 from pyNastran.gui.headless_view import (
-    RENDER_QUALITIES, VIEWS, _actor_labels, _sanitize, _view_name, get_camera,
-    get_group_bounds, hide_actors, load_camera, parse_view, read_camera,
+    RENDER_QUALITIES, VIEWS, _actor_labels, _sanitize, _view_name, auto_frame,
+    get_camera, get_group_bounds, hide_actors, load_camera, parse_view, read_camera,
     save_camera, set_opacity, set_render_quality, set_view)
 from pyNastran.gui.headless_draw import (
     HIGHLIGHT_NAME, MAX_EXPLODE_GROUPS, AUTO_LABEL_MODES, BOUNDARY_CONDITIONS,
-    draw_boundary_conditions, draw_exploded, draw_free_edges, draw_labels,
-    draw_load_arrows, draw_patches, draw_spheres, declutter_labels,
-    highlight_ids, label_region, mark_min_max,
+    GEOM_DIFF_COLORS, RBE_SPIDER_COLORS,
+    draw_beam_diagrams, draw_boundary_conditions, draw_contact_glue,
+    draw_exploded, draw_free_edges, draw_geometry_diff, draw_hotspots, draw_labels,
+    draw_load_arrows, draw_loads_and_bcs, draw_patches, draw_rbe_spiders,
+    draw_spheres, declutter_labels, highlight_ids, label_region, mark_min_max,
     show_coords)
 from pyNastran.gui.headless_animation import (
     ANIMATION_EXTENSIONS, _animation_ext, _check_animation, _save_animation,
@@ -495,6 +500,10 @@ def validate_save_views_args(
     section_cuts: Optional[list[dict[str, Any]]]=None,
     path_probes: Optional[list[dict[str, Any]]]=None,
     export_3d_filename: Optional[str]=None,
+    contact_glue: Optional[bool | dict[str, Any]]=None,
+    rbe_spiders: Optional[bool | dict[str, Any]]=None,
+    loads_and_bcs: Optional[bool | dict[str, Any]]=None,
+    beam_diagrams: Optional[str | dict[str, Any]]=None,
 ) -> dict[str, Any]:
     """
     Validates all ``save_views`` arguments against the loaded GUI without
@@ -505,7 +514,8 @@ def validate_save_views_args(
     if views is None:
         views = ['iso']
     for view in views:
-        parse_view(view)
+        if view != 'auto':
+            parse_view(view)
     if quality not in RENDER_QUALITIES:
         raise ValueError(f'quality={quality!r} not in {list(RENDER_QUALITIES)}')
     if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
@@ -795,7 +805,11 @@ def save_views(gui: MainWindow,
                ruler_units: Optional[str]=None,
                section_cuts: Optional[list[dict[str, Any]]]=None,
                path_probes: Optional[list[dict[str, Any]]]=None,
-               export_3d_filename: Optional[str]=None) -> list[str]:
+               export_3d_filename: Optional[str]=None,
+               contact_glue: Optional[bool | dict[str, Any]]=None,
+               rbe_spiders: Optional[bool | dict[str, Any]]=None,
+               loads_and_bcs: Optional[bool | dict[str, Any]]=None,
+               beam_diagrams: Optional[str | dict[str, Any]]=None) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -1219,6 +1233,19 @@ def save_views(gui: MainWindow,
         if boundary_conditions:
             draw_boundary_conditions(gui, _bdf_model(gui), show=boundary_conditions,
                                      subcase_id=bc_subcase_id, name=HIGHLIGHT_NAME)
+        if contact_glue:
+            cg_kwargs = dict(contact_glue) if isinstance(contact_glue, dict) else {}
+            draw_contact_glue(gui, name=HIGHLIGHT_NAME, **cg_kwargs)
+        if rbe_spiders:
+            rbe_kwargs = dict(rbe_spiders) if isinstance(rbe_spiders, dict) else {}
+            draw_rbe_spiders(gui, _bdf_model(gui), name=HIGHLIGHT_NAME, **rbe_kwargs)
+        if loads_and_bcs:
+            lb_kwargs = dict(loads_and_bcs) if isinstance(loads_and_bcs, dict) else {}
+            draw_loads_and_bcs(gui, _bdf_model(gui), name=HIGHLIGHT_NAME, **lb_kwargs)
+        if beam_diagrams:
+            bd_kwargs = (dict(beam_diagrams) if isinstance(beam_diagrams, dict)
+                         else {'component': str(beam_diagrams)})
+            draw_beam_diagrams(gui, name=HIGHLIGHT_NAME, **bd_kwargs)
         if section_cuts:
             for sc in section_cuts:
                 extra_actors.extend(draw_section_cut(gui, **sc))
@@ -1291,7 +1318,9 @@ def save_views(gui: MainWindow,
                                           label_ids=label_ids,
                                           max_auto_labels=max_auto_labels,
                                           highlight_actors=highlight_actors,
-                                          highlight_labels=highlight_labels)
+                                          highlight_labels=highlight_labels,
+                                          highlight_element_ids=highlight_element_ids,
+                                          highlight_node_ids=highlight_node_ids)
         if export_3d_filename is not None:
             out_dir = os.path.dirname(os.path.abspath(str(export_3d_filename)))
             if out_dir:
@@ -1546,7 +1575,9 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                       label_ids: Optional[str]=None,
                       max_auto_labels: int=200,
                       highlight_actors: Optional[list]=None,
-                      highlight_labels: bool=True) -> list[str]:
+                      highlight_labels: bool=True,
+                      highlight_element_ids: Optional[np.ndarray]=None,
+                      highlight_node_ids: Optional[np.ndarray]=None) -> list[str]:
     """
     writes one image per group (None is the full model) and view
     (camera: one image per group with that camera); animation_kwargs: a gif
@@ -1605,6 +1636,22 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                     load_camera(gui, camera, bounds=bounds if fit_camera else None, zoom=zoom)
                     if roll:
                         gui.rend.GetActiveCamera().Roll(roll)
+                elif view == 'auto':
+                    if highlight_element_ids is not None or highlight_node_ids is not None:
+                        auto_frame(gui, element_ids=highlight_element_ids,
+                                   node_ids=highlight_node_ids)
+                    elif icells is not None:
+                        auto_frame(gui, element_ids=gui.element_ids[icells])
+                    elif bounds is not None:
+                        auto_frame(gui, bounds=bounds)
+                    else:
+                        auto_frame(gui)
+                    vtk_cam = gui.rend.GetActiveCamera()
+                    if zoom != 1.0:
+                        vtk_cam.Zoom(zoom)
+                    if roll:
+                        vtk_cam.Roll(roll)
+                    vtk_cam.Modified()
                 else:
                     set_view(gui, view, zoom=zoom, bounds=bounds, roll=roll)
                 if highlight_actors and highlight_labels:
@@ -1841,6 +1888,286 @@ def _remove_title(gui: MainWindow) -> None:
     actor = _TITLE_ACTORS.pop(id(gui), None)
     if actor is not None:
         gui.rend.RemoveViewProp(actor)
+
+
+def reset_scene(gui: MainWindow, *,
+                reset_camera: bool=True,
+                view: str | tuple[float, float, float]='iso',
+                clear_highlights: bool=True,
+                render: bool=False) -> dict[str, Any]:
+    """
+    Resets visual state on a cached headless GUI without reloading the model.
+
+    Clears temporary overlays, named highlight sets, title captions, clip
+    planes, fringe thresholds, active group isolation, undeformed ghost
+    visibility, and opacity/representation overrides so consecutive headless
+    or MCP calls never leak visual state into one another.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI
+    reset_camera : bool; default=True
+        re-fit the camera to the full model using ``view``
+    view : str or (dx, dy, dz); default='iso'
+        camera direction when ``reset_camera=True``
+    clear_highlights : bool; default=True
+        clear all named highlight sets (highlights, contact, beam diagrams, etc.)
+    render : bool; default=False
+        call ``gui.Render()`` after resetting
+
+    Returns
+    -------
+    summary : dict[str, Any]
+        what was reset: ``cleared_highlights``, ``title_removed``,
+        ``clips_cleared``, ``threshold_cleared``, ``group_reset``,
+        ``camera_reset``
+    """
+    title_removed = id(gui) in _TITLE_ACTORS
+    _remove_title(gui)
+
+    cleared_highlights: list[str] = []
+    if clear_highlights and hasattr(gui, 'mark_actions'):
+        cleared_highlights = list(gui.mark_actions.clear_highlight('.*', render=False))
+
+    clips_cleared = False
+    clipping_obj = getattr(gui, 'clipping_obj', None)
+    if clipping_obj is not None and hasattr(clipping_obj, 'set_clip_planes'):
+        had_clips = bool(getattr(clipping_obj, 'planes', None))
+        clipping_obj.set_clip_planes([], render=False)
+        clips_cleared = had_clips
+
+    threshold_cleared = False
+    settings = getattr(gui, 'settings', None)
+    if settings is not None and hasattr(settings, 'set_fringe_threshold'):
+        had_threshold = (getattr(settings, 'threshold_min', None) is not None or
+                         getattr(settings, 'threshold_max', None) is not None)
+        if had_threshold:
+            settings.set_fringe_threshold(None, None, render=False, quiet=True)
+            threshold_cleared = True
+
+    group_reset = False
+    if getattr(gui, 'group_active', 'main') != 'main' and 'main' in getattr(gui, 'groups', {}):
+        gui.post_group_by_name('main')
+        group_reset = True
+
+    if 'main' in getattr(gui, 'geometry_actors', {}):
+        main_actor = gui.geometry_actors['main']
+        main_actor.SetVisibility(True)
+        prop = main_actor.GetProperty()
+        prop.SetOpacity(1.0)
+        prop.SetRepresentationToSurface()
+        if hasattr(gui, 'geometry_properties') and 'main' in gui.geometry_properties:
+            gui.geometry_properties['main'].opacity = 1.0
+    if UNDEFORMED_ACTOR in getattr(gui, 'geometry_actors', {}):
+        gui.geometry_actors[UNDEFORMED_ACTOR].SetVisibility(False)
+    if getattr(gui, 'edge_actor', None) is not None:
+        gui.edge_actor.GetProperty().SetOpacity(1.0)
+    if getattr(gui, 'rend', None) is not None:
+        gui.rend.SetUseDepthPeeling(False)
+
+    camera_reset = False
+    if reset_camera and getattr(gui, 'grid', None) is not None and gui.grid.GetNumberOfPoints() > 0:
+        set_view(gui, view)
+        camera_reset = True
+
+    if render:
+        gui.Render()
+
+    return {
+        'cleared_highlights': cleared_highlights,
+        'title_removed': title_removed,
+        'clips_cleared': clips_cleared,
+        'threshold_cleared': threshold_cleared,
+        'group_reset': group_reset,
+        'camera_reset': camera_reset,
+    }
+
+
+def render_to_bytes(
+    gui: MainWindow,
+    *,
+    fmt: str='png',
+    width: Optional[int]=None,
+    height: Optional[int]=None,
+    magnify: int=1,
+    jpeg_quality: Optional[int]=None,
+) -> bytes:
+    """
+    Captures the current offscreen VTK render window directly to PNG or JPEG
+    bytes in memory (no temporary file I/O).
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI
+    fmt : str; default='png'
+        ``'png'``, ``'jpg'``, or ``'jpeg'``
+    width / height : int; default=None
+        optional temporary render window size (restored afterwards)
+    magnify : int; default=1
+        integer resolution multiplier
+    jpeg_quality : int; default=None
+        JPEG quality 0..100 when ``fmt`` is ``'jpg'``/``'jpeg'``
+
+    Returns
+    -------
+    image_bytes : bytes
+        the encoded image bytes
+    """
+    fmt_low = fmt.lower().lstrip('.')
+    if fmt_low == 'png':
+        writer = vtkPNGWriter()
+    elif fmt_low in ('jpg', 'jpeg'):
+        writer = vtkJPEGWriter()
+        if jpeg_quality is not None:
+            writer.SetQuality(int(jpeg_quality))
+    else:
+        raise ValueError(f"fmt={fmt!r}; use 'png' or 'jpg'")
+
+    render_window = gui.render_window
+    orig_size = render_window.GetSize()
+    resized = width is not None or height is not None
+    try:
+        if resized:
+            new_w = int(width) if width is not None else orig_size[0]
+            new_h = int(height) if height is not None else orig_size[1]
+            render_window.SetSize(new_w, new_h)
+        render_window.Render()
+        w2i = vtkWindowToImageFilter()
+        w2i.SetInput(render_window)
+        w2i.SetScale(int(magnify), int(magnify))
+        w2i.SetInputBufferTypeToRGB()
+        w2i.ReadFrontBufferOff()
+        w2i.Update()
+
+        writer.SetInputConnection(w2i.GetOutputPort())
+        writer.WriteToMemoryOn()
+        writer.Write()
+        result_arr = writer.GetResult()
+        return bytes(vtk_to_numpy(result_arr))
+    finally:
+        if resized:
+            render_window.SetSize(*orig_size)
+
+
+def save_hotspot_tiles(
+    gui: MainWindow,
+    png_filename: str,
+    icase: int | str,
+    n_hotspots: int=4,
+    *,
+    mode: str='abs',
+    cluster_by: str='radius',
+    radius: Optional[float]=None,
+    radius_fraction: float=0.05,
+    threshold: Optional[float]=None,
+    threshold_fraction: Optional[float]=None,
+    element_ids: Optional[np.ndarray]=None,
+    property_ids: Optional[list[int]]=None,
+    clips: Optional[list[str]]=None,
+    overview_view: str | tuple[float, float, float]='iso',
+    margin: float=2.0,
+    auto_ghost_if_occluded: bool=True,
+    ghost_opacity: float=0.15,
+    ncols: Optional[int]=None,
+    width: int=800,
+    height: int=500,
+    padding: int=4,
+    background: tuple[float, float, float]=(1., 1., 1.),
+    **save_views_kwargs: Any,
+) -> tuple[str, dict[str, Any]]:
+    """
+    One-call hotspot report sheet: Tile 1 is the full-model overview with
+    ranked hotspot markers (``#1..#N``), and the remaining tiles are
+    ``auto_frame``-zoomed close-ups of each hotspot (auto-ghosting the main
+    mesh if a hotspot is occluded internally).
+
+    Returns
+    -------
+    out_filename : str
+        the stitched tile sheet path
+    hotspot_result : dict[str, Any]
+        the dict from ``find_hotspots`` (each hotspot also gets an
+        ``'auto_frame'`` entry with its visibility/occlusion info)
+    """
+    hs_result = find_hotspots(
+        gui, icase, n_hotspots=n_hotspots, mode=mode, cluster_by=cluster_by,
+        radius=radius, radius_fraction=radius_fraction,
+        threshold=threshold, threshold_fraction=threshold_fraction,
+        element_ids=element_ids, property_ids=property_ids, clips=clips,
+    )
+    hotspots = hs_result['hotspots']
+    icase_id = hs_result['icase']
+    location = hs_result['location']
+
+    if ncols is None:
+        ntiles = 1 + len(hotspots)
+        ncols = 2 if ntiles <= 4 else 3
+
+    out_dir = os.path.dirname(os.path.abspath(png_filename))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tile_files: list[str] = []
+
+        # Tile 0: full-model overview with all hotspot markers
+        overview_png = os.path.join(tmp_dir, 'tile_00_overview.png')
+        hs_actors = draw_hotspots(gui, hs_result, name='__hotspot_overview__')
+        try:
+            save_views(
+                gui, overview_png, views=[overview_view], icase=icase_id,
+                width=width, height=height,
+                title=f"Overview: {hs_result['title']} (top {len(hotspots)})",
+                **save_views_kwargs,
+            )
+        finally:
+            gui.mark_actions.clear_highlight(r'__hotspot_overview__$', render=False)
+            del hs_actors
+        tile_files.append(overview_png)
+
+        # Tiles 1..N: auto-framed close-up of each hotspot
+        entity_word = 'Node' if location == 'node' else 'Elem'
+        for h in hotspots:
+            rank = h['rank']
+            tile_png = os.path.join(tmp_dir, f'tile_{rank:02d}.png')
+            frame_kwargs: dict[str, Any] = {
+                'bounds': tuple(h['cluster_bounds']),
+                'margin': margin,
+                'apply': True,
+                'auto_ghost_if_occluded': False,
+            }
+            if location == 'centroid':
+                frame_kwargs['element_ids'] = h['member_ids']
+            else:
+                frame_kwargs['node_ids'] = h['member_ids']
+            frame_info = auto_frame(gui, **frame_kwargs)
+            h['auto_frame'] = {
+                'direction': frame_info['direction'],
+                'visible_fraction': frame_info['visible_fraction'],
+                'occluded': frame_info['occluded'],
+            }
+            tile_kwargs = dict(save_views_kwargs)
+            if frame_info['occluded'] and auto_ghost_if_occluded:
+                tile_kwargs.setdefault('opacity', ghost_opacity)
+            pid_str = f" PID {h['pid']}" if h['pid'] is not None else ''
+            tile_title = f"#{rank}: {h['value']:.4g} ({entity_word} {h['id']}{pid_str})"
+            hl_kwargs: dict[str, Any] = (
+                {'highlight_element_ids': [h['id']]} if location == 'centroid'
+                else {'highlight_node_ids': [h['id']]}
+            )
+            save_views(
+                gui, tile_png, camera=frame_info['camera'], icase=icase_id,
+                width=width, height=height, title=tile_title,
+                **hl_kwargs, **tile_kwargs,
+            )
+            tile_files.append(tile_png)
+
+        _join_images(tile_files, png_filename, ncols=ncols, padding=padding,
+                     background=background)
+
+    return png_filename, hs_result
 
 
 def save_tiles(gui: MainWindow, png_filename: str, tiles: list[dict[str, Any]],

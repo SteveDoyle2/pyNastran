@@ -2,6 +2,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import numpy as np
 
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
     from tables import Group
@@ -23,6 +25,7 @@ def load_h5_node(model: BDF, input_group: Group):
             ps = data['PS']
             seid = data['SEID']
             grid._save(node_id, cp, cd, xyz, ps, seid, comment=None)
+            apply_optional_h5_columns(grid, node_id, data)
             grid.domain_id = data['DOMAIN_ID']
             grid.n = len(grid.node_id)
             grid._xyz_cid0 = np.full((grid.n, 3), np.nan, dtype=grid.xyz.dtype)

@@ -15,6 +15,7 @@ import pyNastran
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
 from pyNastran.converters.cart3d.cart3d_io import Cart3dIO
+from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.converters.fluent.fluent import read_fluent
 from pyNastran.gui.arg_handling import determine_format, get_h5_format
 from pyNastran.gui.formats import (
@@ -46,13 +47,14 @@ class TestFormats(unittest.TestCase):
     def test_format_class_map(self) -> None:
         """
         Tests (exact checks, no tolerances):
-         - built-in lookup, nastran_aero -> None, unknown -> KeyError / not in
+         - built-in lookup, nastran/nastran_aero -> NastranIO, unknown -> KeyError / not in
          - iterating lists the formats without importing them
          - overrides win and don't modify CLASS_MAP
         """
         self.assertIs(CLASS_MAP['cart3d'], Cart3dIO)
         self.assertIn('cart3d', CLASS_MAP)
-        self.assertIsNone(CLASS_MAP['nastran_aero'])
+        self.assertIs(CLASS_MAP['nastran'], NastranIO)
+        self.assertIs(CLASS_MAP['nastran_aero'], NastranIO)
         self.assertNotIn('fake_format', CLASS_MAP)
         with self.assertRaises(KeyError):
             CLASS_MAP['fake_format']

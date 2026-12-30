@@ -923,12 +923,15 @@ class CTRIA3(ShellElement):
         ]
         return headers
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -940,6 +943,10 @@ class CTRIA3(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -954,6 +961,7 @@ class CTRIA3(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check
@@ -1391,12 +1399,15 @@ class CTRIAR(ShellElement):
         itflag = (self.tflag == 0)
         self.T[itflag] *= xyz_scale
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -1408,6 +1419,10 @@ class CTRIAR(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -1422,6 +1437,7 @@ class CTRIAR(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     def write_file_8(self, bdf_file: TextIOLike,
@@ -1831,12 +1847,15 @@ class CQUAD4(ShellElement):
         super().check_types()
         assert self.T.dtype.name in NUMPY_FLOATS, self.T.dtype.name
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -1848,6 +1867,10 @@ class CQUAD4(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -1862,6 +1885,7 @@ class CQUAD4(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     def _setup_write(self, size: int=8) -> tuple[np.ndarray, np.ndarray, np.ndarray,
@@ -2354,12 +2378,15 @@ class CQUADR(ShellElement):
         return max(self.element_id.max(), self.property_id.max(),
                    self.nodes.max(), self.mcid.max())
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -2371,6 +2398,10 @@ class CQUADR(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -2385,6 +2416,7 @@ class CQUADR(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check
@@ -2779,12 +2811,15 @@ class CTRIA6(ShellElement):
         itflag = (self.tflag == 0)
         self.T[itflag] *= xyz_scale
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -2796,6 +2831,10 @@ class CTRIA6(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -2810,6 +2849,7 @@ class CTRIA6(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check
@@ -3297,12 +3337,15 @@ class CQUAD8(ShellElement):
         return max(self.element_id.max(), self.property_id.max(),
                    self.nodes.max(), self.mcid.max())
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -3314,6 +3357,10 @@ class CQUAD8(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -3328,6 +3375,7 @@ class CQUAD8(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check
@@ -3712,12 +3760,15 @@ class CQUAD(ShellElement):
         used_dict['node_id'].append(self.nodes.ravel())
         used_dict['coord_id'].append(self.mcid[self.mcid >= 0])
 
-    def write_h5(self, h5file, element_group):
+    def write_h5(self, h5file, element_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
         nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
@@ -3729,6 +3780,10 @@ class CQUAD(ShellElement):
             'MCID': Int64Col(pos=7),
             'DOMAIN_ID': Int64Col(pos=8),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.element_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(element_group, self.type, h5_dict)
         T = self.T.copy()
         inan = np.isnan(T)
@@ -3743,6 +3798,7 @@ class CQUAD(ShellElement):
         arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     @parse_check

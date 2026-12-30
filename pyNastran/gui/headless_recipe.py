@@ -77,7 +77,8 @@ from pyNastran.gui.headless import (
     save_split_view, validate_save_views_args)
 from pyNastran.gui.headless_animation import ANIMATION_EXTENSIONS
 from pyNastran.gui.headless_cases import (
-    CONTROLLING_BY, ENVELOPE_MODES, controlling_labels, find_case, find_cases,
+    CONTROLLING_BY, ENVELOPE_MODES, HOTSPOT_CLUSTER_MODES, HOTSPOT_MODES,
+    controlling_labels, find_case, find_cases, find_hotspots,
     match_case, envelope_case, calculator_case, difference_case, probe_case,
     case_stats, envelope_summary, get_case_info, get_property_element_ids,
     result_options)
@@ -138,6 +139,11 @@ QUERY_KEYS = {
     'path_probe': (
         'icase', 'start', 'end', 'mode', 'projection_dir', 'npoints',
         'start_is_node', 'end_is_node', 'csv_filename', 'plot_filename',
+    ),
+    'hotspots': (
+        'icase', 'n_hotspots', 'mode', 'cluster_by', 'radius', 'radius_fraction',
+        'threshold', 'threshold_fraction', 'element_ids', 'property_ids', 'group',
+        'clip', 'max_member_ids',
     ),
 }
 
@@ -538,6 +544,23 @@ def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, A
                 if isinstance(npoints, bool) or not isinstance(npoints, int) or npoints < 2:
                     raise ValueError(
                         f'{where} (path_probe): npoints={npoints!r} must be an int >= 2')
+        elif kind == 'hotspots':
+            if 'icase' not in options:
+                raise ValueError(f"{where} (hotspots) requires 'icase'")
+            mode = options.get('mode', 'abs')
+            if mode not in HOTSPOT_MODES:
+                raise ValueError(f'{where} (hotspots): mode={mode!r} not in {HOTSPOT_MODES}')
+            cluster_by = options.get('cluster_by', 'radius')
+            if cluster_by not in HOTSPOT_CLUSTER_MODES:
+                raise ValueError(
+                    f'{where} (hotspots): cluster_by={cluster_by!r} not in {HOTSPOT_CLUSTER_MODES}')
+            if 'n_hotspots' in options:
+                nh = options['n_hotspots']
+                if isinstance(nh, bool) or not isinstance(nh, int) or nh < 1:
+                    raise ValueError(
+                        f'{where} (hotspots): n_hotspots={nh!r} must be an int >= 1')
+            for clipi in options.get('clip') or []:
+                parse_clip(clipi)
 
 
 def _resolve(dirname: str, filename: Optional[str]) -> Optional[str]:
@@ -711,6 +734,23 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
             if kwargs.get(fkey) is not None and output_dir is not None:
                 kwargs[fkey] = _resolve(output_dir, kwargs[fkey])
         out.update(probe_path(gui, **kwargs))
+    elif kind == 'hotspots':
+        icase = find_case(gui, _case(gui, options['icase'], names))
+        eids = group_eids if group_eids is not None else _query_ids(options.get('element_ids'))
+        pids = _query_ids(options.get('property_ids'))
+        hs_kwargs = {
+            k: options[k] for k in (
+                'n_hotspots', 'mode', 'cluster_by', 'radius', 'radius_fraction',
+                'threshold', 'threshold_fraction', 'max_member_ids')
+            if k in options
+        }
+        out.update(find_hotspots(
+            gui, icase,
+            element_ids=eids,
+            property_ids=None if pids is None else pids.tolist(),
+            clips=options.get('clip'),
+            **hs_kwargs,
+        ))
     else:
         contains = options.get('contains', '').lower()
         out['cases'] = {
@@ -965,6 +1005,9 @@ def validate_recipe_execution(
                 if options.get('icase') is not None:
                     icase = _case(gui, options['icase'], names)
                     find_case(gui, icase)
+            elif kind == 'hotspots':
+                icase = _case(gui, options['icase'], names)
+                find_case(gui, icase)
         except ValueError as exc:
             raise ValueError(f'{where}: {exc}') from exc
 

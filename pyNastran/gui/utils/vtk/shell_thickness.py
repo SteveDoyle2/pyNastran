@@ -34,7 +34,7 @@ from vtkmodules.vtkCommonDataModel import (
 )
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
-from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array, numpy_to_vtk_idtype
+from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array, create_vtk_cell_array
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -162,7 +162,11 @@ def extrude_shells_to_3d(
         out.ShallowCopy(ugrid)
         return out
 
-    xyz = vtk_to_numpy(vtk_pts.GetData()).astype(np.float64, copy=False)
+    xyz = vtk_to_numpy(vtk_pts.GetData())
+    pts_dtype = xyz.dtype if np.issubdtype(xyz.dtype, np.floating) else np.dtype(np.float32)
+    xyz = xyz.astype(pts_dtype, copy=False)
+    scale_val = pts_dtype.type(scale)
+    half_val = pts_dtype.type(0.5)
     npoints_orig = xyz.shape[0]
 
     ct_arr = get_cell_types_array(ugrid)
@@ -203,13 +207,13 @@ def extrude_shells_to_3d(
         if np.any(valid_q):
             quad_extrude_cells = quad_cells[valid_q]
             q_rows = q_rows[valid_q]
-            q_thick = np.maximum(q_thick[valid_q], 0.0) * float(scale)
+            q_thick = np.maximum(q_thick[valid_q].astype(pts_dtype, copy=False), pts_dtype.type(0.0)) * scale_val
             q_off = (
-                _get_corner_values(data.offset, q_rows, 4)
+                _get_corner_values(data.offset, q_rows, 4).astype(pts_dtype, copy=False)
                 if (use_offset and data.offset is not None)
                 else np.zeros_like(q_thick)
             )
-            q_off = np.where(np.isfinite(q_off), q_off, 0.0)
+            q_off = np.where(np.isfinite(q_off), q_off, pts_dtype.type(0.0))
 
             # Extract first 4 corner point ids of each quad
             q_starts = offsets_in[quad_extrude_cells]
@@ -217,7 +221,7 @@ def extrude_shells_to_3d(
             p = xyz[q_pids]  # (nq, 4, 3)
 
             if data.normals is not None:
-                normals = data.normals[q_rows]
+                normals = data.normals[q_rows].astype(pts_dtype, copy=False)
             else:
                 # Diagonal cross product (p2 - p0) x (p3 - p1) is robust for
                 # warped quads and matches right-hand rule for (p0, p1, p2, p3)
@@ -235,7 +239,7 @@ def extrude_shells_to_3d(
 
             if quad_extrude_cells.size:
                 n_hat = normals / n_norm  # (nq, 3)
-                half_t = 0.5 * q_thick
+                half_t = half_val * q_thick
                 p_bot = p + (q_off - half_t)[:, :, np.newaxis] * n_hat[:, np.newaxis, :]
                 p_top = p + (q_off + half_t)[:, :, np.newaxis] * n_hat[:, np.newaxis, :]
 
@@ -257,20 +261,20 @@ def extrude_shells_to_3d(
         if np.any(valid_t):
             tri_extrude_cells = tri_cells[valid_t]
             t_rows = t_rows[valid_t]
-            t_thick = np.maximum(t_thick[valid_t], 0.0) * float(scale)
+            t_thick = np.maximum(t_thick[valid_t].astype(pts_dtype, copy=False), pts_dtype.type(0.0)) * scale_val
             t_off = (
-                _get_corner_values(data.offset, t_rows, 3)
+                _get_corner_values(data.offset, t_rows, 3).astype(pts_dtype, copy=False)
                 if (use_offset and data.offset is not None)
                 else np.zeros_like(t_thick)
             )
-            t_off = np.where(np.isfinite(t_off), t_off, 0.0)
+            t_off = np.where(np.isfinite(t_off), t_off, pts_dtype.type(0.0))
 
             t_starts = offsets_in[tri_extrude_cells]
             t_pids = conn_in[t_starts[:, np.newaxis] + np.arange(3, dtype=np.int64)]
             p = xyz[t_pids]  # (nt, 3, 3)
 
             if data.normals is not None:
-                normals = data.normals[t_rows]
+                normals = data.normals[t_rows].astype(pts_dtype, copy=False)
             else:
                 normals = np.cross(p[:, 1, :] - p[:, 0, :], p[:, 2, :] - p[:, 0, :])
             n_norm = np.linalg.norm(normals, axis=1, keepdims=True)
@@ -286,7 +290,7 @@ def extrude_shells_to_3d(
 
             if tri_extrude_cells.size:
                 n_hat = normals / n_norm  # (nt, 3)
-                half_t = 0.5 * t_thick
+                half_t = half_val * t_thick
                 p_bot = p + (t_off - half_t)[:, :, np.newaxis] * n_hat[:, np.newaxis, :]
                 p_top = p + (t_off + half_t)[:, :, np.newaxis] * n_hat[:, np.newaxis, :]
 
@@ -348,13 +352,9 @@ def extrude_shells_to_3d(
             )
 
     out_points = vtkPoints()
-    out_points.SetData(numpy_to_vtk(all_xyz, deep=1))
+    out_points.SetData(numpy_to_vtk(np.ascontiguousarray(all_xyz), deep=1))
 
-    out_cells = vtkCellArray()
-    out_cells.SetData(
-        numpy_to_vtk_idtype(offsets_out),
-        numpy_to_vtk_idtype(conn_out),
-    )
+    out_cells = create_vtk_cell_array(offsets_out, conn_out)
 
     out = vtkUnstructuredGrid()
     out.SetPoints(out_points)

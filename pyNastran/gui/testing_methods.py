@@ -3,15 +3,12 @@ import numpy as np
 from cpylog import get_logger
 
 from pyNastran.gui.qt_version import qt_version
-from vtk import (
-    vtkTextActor, vtkLODActor, vtkActor,
-    #GeometryProperty,
-    #GridMapper,
-    #Grid,
-    vtkArrowSource,
-    vtkGlyph3D,
-    vtkPolyDataMapper,
+from vtkmodules.vtkRenderingCore import (
+    vtkTextActor, vtkActor, vtkPolyDataMapper,
 )
+from vtkmodules.vtkRenderingLOD import vtkLODActor
+from vtkmodules.vtkFiltersSources import vtkArrowSource
+from vtkmodules.vtkFiltersCore import vtkGlyph3D
 
 from pyNastran.gui.gui_objects.settings import Settings
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
@@ -210,6 +207,10 @@ class FakeGUIMethods(GuiVTKCommon):
     @property
     def grid_selected(self):
         return self.grid
+
+    @grid_selected.setter
+    def grid_selected(self, grid):
+        pass
 
     #def hide_legend(self):
         #pass

@@ -207,11 +207,19 @@ IS_TESTING = 'test' in sys.argv[0]
 
 class NastranIO_(NastranGuiResults, NastranGeometryHelper):
     """helper class that doesn't have any pyqt requirements"""
-    def __init__(self):
-        super().__init__()
+    def __init__(self, gui=None):
+        super().__init__(gui=gui)
         # the non-modal 'Create Coordinate System' dialog (None -> closed)
         self._create_coord_dialog: Optional[CreateCoordDialog] = None
-        self.clear_nastran()
+        self.eid_to_nid_map = {}
+        self.nid_release_map = {}
+        # geometry for the result 'Transform' pulldown; set when loading results
+        self.result_geometry: Optional[ResultGeometry] = None
+        self.dependents_nodes: set[int] = set([])
+        self.has_caero = False
+        self.icd_transform = {}
+        if gui is None:
+            self.clear_nastran()
         self.create_secondary_actors = True
         self.stop_on_failure = False
 
@@ -553,7 +561,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             if cid in [0, -1]:
                 continue
             cid_type = cid_types[coord.Type]
-            gui._create_coord(dim_max, cid, coord, cid_type)
+            self._create_coord(dim_max, cid, coord, cid_type)
 
     def _remove_old_nastran_geometry(self, bdf_filename: str) -> bool:
         """cleans up the nastran model"""
@@ -619,7 +627,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         all_nids = nid_cp_cd_out[:, 0]
         unids = np.unique(all_nids)
 
-        log = self.log
+        log = self.gui.log
         if not len(all_nids) == len(unids):
             if model.sebulk and check_mirror:
                 _prepare_superelement_model(model, log)
@@ -867,7 +875,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             plot=plot, xref_loads=xref_loads)
 
         if xyz_cid0 is not None:
-            create_monpnt(self, model, xyz_cid0, nid_cp_cd)
+            create_monpnt(gui, model, xyz_cid0, nid_cp_cd)
         self._create_aero(model, box_id_to_caero_element_map, cs_box_ids,
                           caero_points, has_control_surface)
 
@@ -883,7 +891,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 geometry_names = self.set_spc_mpc_suport_grid(
                     model, nid_to_pid_map, idtype)
             if make_acoustic:
-                set_acoustic_grid(gui, model, xyz_cid0, nid_cp_cd, nid_map)
+                set_acoustic_grid(self, model, xyz_cid0, nid_cp_cd, nid_map)
 
             if xref_nodes and nastran_settings.is_bar_axes:
                 icase = self._fill_bar_yz(dim_max, model, icase, cases, form)
@@ -1035,7 +1043,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         self.has_caero = out_dict['has_caero']
         self._create_aero(model, box_id_to_caero_element_map, cs_box_ids,
                           caero_points, has_control_surface)
-        self.Render()
+        self.gui.Render()
 
     def _create_aero(self, model: BDF,
                      box_id_to_caero_element_map: dict[int, Any],
@@ -1181,7 +1189,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             return
 
         gui: MainWindow = self.gui
-        log = self.log
+        log = gui.log
         # 0 - caero / caero_boxes
         # 1 - control surface
         # 3/5/7/... - spline points
@@ -2166,7 +2174,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         nspoints = len(spoint_ids)
         name = 'SPoints'
         if nspoints == 0:
-            self.log.warning(f'0 spoints added for {name!r}')
+            self.gui.log.warning(f'0 spoints added for {name!r}')
             return
         gui: MainWindow = self.gui
         gui.create_alternate_vtk_grid(
@@ -2183,11 +2191,11 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             try:
                 unused_i = nid_map[spointi]
             except KeyError:
-                self.log.warning('spointi=%s does not exist' % spointi)
+                gui.log.warning('spointi=%s does not exist' % spointi)
                 continue
 
             if spointi not in spoints:
-                self.log.warning('spointi=%s doesnt exist' % spointi)
+                gui.log.warning('spointi=%s doesnt exist' % spointi)
                 continue
             # point = self.grid.GetPoint(i)
             # points.InsertPoint(j, *point)
@@ -2376,7 +2384,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 icase = _build_optimization(model, pids, upids, nelements,
                                             cases, form0, icase)
             except Exception:
-                if IS_TESTING or self.is_testing_flag:
+                if IS_TESTING or self.gui.is_testing_flag:
                     raise
                 s = StringIO()
                 traceback.print_exc(file=s)
@@ -2522,7 +2530,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         No element quality
         """
-        print('_map_elements1_no_quality')
+        self.gui.log.debug('_map_elements1_no_quality')
         assert nid_map is not None
 
         area = None
@@ -3139,8 +3147,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         """
         gui: MainWindow = self.gui
         model_name = 'main'
-        self.scalar_bar_actor.VisibilityOn()
-        self.scalar_bar_actor.Modified()
+        gui.scalar_bar_actor.VisibilityOn()
+        gui.scalar_bar_actor.Modified()
 
         log = gui.log
         if isinstance(results_filename, (str, PurePath)):
@@ -3261,7 +3269,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             )
             model.read_op2(op2_filename, combine=False)
 
-            if not IS_TESTING or self.is_testing_flag:
+            if not IS_TESTING or gui.is_testing_flag:
                 log.info(model.get_op2_stats())
             # print(model.get_op2_stats())
         elif ext == '.neu':
@@ -3338,28 +3346,34 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
 class NastranIO(NastranIO_, NastranGeometryGroups):
     """Defines the GUI class for Nastran."""
-    def __init__(self):
-        super().__init__()
+    def __init__(self, gui=None):
+        super().__init__(gui=gui)
 
-    #def __init__(self, gui):
-        #super(NastranIO, self).__init__()
-        #self.gui = gui  # make sure to comment out the property on line 124
-        #self.nid_release_map = {}
-        #self.stress = {}
-        #self.strain = {}
+    def write_h5(self, h5_group) -> None:
+        """Writes the underlying BDF model to an HDF5 group."""
+        if self.model is not None:
+            self.model.write_h5(h5_group)
+
+    def load_h5(self, h5_group) -> None:
+        """Loads the underlying BDF model from an HDF5 group."""
+        model = BDF(debug=False, log=self.gui.log)
+        model.load_h5(h5_group)
+        self.model = model
 
     def _cleanup_nastran_tools_and_menu_items(self) -> None:
         """
         hides the Nastran toolbar when loading another format
         """
-        if hasattr(self, 'nastran_tools_menu'):
-            self.nastran_tools_menu.setVisible(False)
+        gui: MainWindow = self.gui
+        if hasattr(gui, 'nastran_tools_menu'):
+            gui.nastran_tools_menu.setVisible(False)
 
         #self.menu_help.menuAction().setVisible(True)
         #self.menu_help2.menuAction().setVisible(False)
-        if hasattr(self, 'nastran_toolbar'):
-            self.nastran_toolbar.setVisible(False)
-        self.actions['nastran'].setVisible(False)
+        if hasattr(gui, 'nastran_toolbar'):
+            gui.nastran_toolbar.setVisible(False)
+        if 'nastran' in gui.actions:
+            gui.actions['nastran'].setVisible(False)
 
     def _create_nastran_tools_and_menu_items(self) -> tuple:
         """
@@ -3375,7 +3389,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         #self.gui.menu_help.menuAction().setVisible(False)
         gui: MainWindow = self.gui
         gui_actions: dict[str, QAction] = gui.actions
-        if hasattr(self, 'nastran_toolbar'):
+        if hasattr(gui, 'nastran_toolbar'):
             if hasattr(gui, 'nastran_tools_menu'):
                 gui.nastran_tools_menu.setVisible(True)
             gui.nastran_toolbar.setVisible(True)
@@ -3411,12 +3425,12 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         #     return
         is_visible = True
         tools = []
-        if hasattr(self, 'shear_moment_torque_obj'):
+        if hasattr(gui, 'shear_moment_torque_obj'):
             # grid point forces come from nastran/nastranv models
             tools.append(
                 # ('script', 'Run Python Script...', 'python48.png', None, 'Runs pyNastranGUI in batch mode', self.on_run_script),
                 ('shear_moment_torque', 'Shear, Moment, Torque...', 'python48.png', 'Ctrl+T',
-                 'Creates a Shear, Moment, Torque Plot', self.shear_moment_torque_obj.set_shear_moment_torque_menu, is_visible))
+                 'Creates a Shear, Moment, Torque Plot', gui.shear_moment_torque_obj.set_shear_moment_torque_menu, is_visible))
             #('cutting_plane', 'Cutting Plane...', 'python48.png', None,
             #('Creates a Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible),
         tools.append(
@@ -4211,12 +4225,13 @@ def _create_caero_actors(gui: MainWindow, ncaeros: int,
         gui.alt_grids['caero_control_surfaces'].Allocate(ncaeros_cs, 1000)
 
 
-def set_acoustic_grid(gui: MainWindow,
+def set_acoustic_grid(self: NastranIO,
                       model: BDF,
                       xyz_cid0: np.ndarray, nid_cp_cd: np.ndarray,
                       nid_map: dict[int, int]) -> None:
     if len(model.amlreg) == 0:
         return
+    gui: MainWindow = self.gui
     points = gui.grid.GetPoints()
 
     for mic in model.micpnt.values():
@@ -4226,7 +4241,7 @@ def set_acoustic_grid(gui: MainWindow,
         gui.create_alternate_vtk_grid(
             grid_name, color=RED_FLOAT, opacity=1.0, point_size=4,
             representation='point', is_visible=False)
-        gui._add_nastran_nodes_to_grid(grid_name, nids, model, msg)
+        self._add_nastran_nodes_to_grid(grid_name, nids, model, msg)
 
     for am in model.amlreg.values():
         name = am.name

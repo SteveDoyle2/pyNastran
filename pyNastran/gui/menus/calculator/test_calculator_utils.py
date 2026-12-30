@@ -51,6 +51,17 @@ class TestCalculatorUtils(unittest.TestCase):
             with self.assertRaises(ValueError, msg=expression):
                 parse_expression(expression)
 
+        with self.assertRaisesRegex(ValueError, r'use & for element-wise and'):
+            parse_expression('(r1 > 0) && (r2 > 0)')
+        with self.assertRaisesRegex(ValueError, r'use \| for element-wise or'):
+            parse_expression('(r1 > 0) || (r2 > 0)')
+        with self.assertRaisesRegex(ValueError, r'use != for not equal'):
+            parse_expression('r1 ~= 0')
+        with self.assertRaisesRegex(ValueError, r'use & / \| with parentheses'):
+            parse_expression('(r1 > 0) and (r2 > 0)')
+        with self.assertRaisesRegex(ValueError, r'use ~ for element-wise not'):
+            parse_expression('not (r1 > 0)')
+
     def test_names_locations(self):
         """
         Tests check_variable_name, combine_locations and finalize_result:
@@ -167,6 +178,16 @@ class TestCalculatorUtils(unittest.TestCase):
         resolver = VariableResolver(_base_variables, {})
         with self.assertRaises(ValueError):
             resolver.evaluate('hypot(r1)')
+
+        # operator hints on evaluation errors (^ -> bitwise xor, ** -> exponent, etc.)
+        with self.assertRaisesRegex(ValueError, r'\^ = bitwise xor.*\*\* = exponent'):
+            resolver.evaluate('sqrt(r1^2 + log10(r2))')
+        with self.assertRaisesRegex(ValueError, r'& = bitwise/boolean and.*parenthesize'):
+            resolver.evaluate('r1 > 0 & r2 < 5')
+        with self.assertRaisesRegex(ValueError, r'chained comparisons'):
+            resolver.evaluate('0 < r1 < 5')
+        with self.assertRaisesRegex(ValueError, r'~ = bitwise/boolean not'):
+            resolver.evaluate('~r1')
 
 
 if __name__ == '__main__':  # pragma: no cover

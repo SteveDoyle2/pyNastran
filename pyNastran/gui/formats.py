@@ -23,9 +23,9 @@ from pyNastran import DEV
 DEV_FORMATS = ('avus', 'degen_geom', 'obj', 'vrml')
 
 # fmt -> [(module, class_name), ...]; the first candidate that imports wins
-# an empty list is a format that's handled by the gui itself (nastran_aero)
 FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
-    'nastran_aero': [],
+    'nastran': [('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO')],
+    'nastran_aero': [('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO')],
     'nastranv': [('pyNastran.bdfv.nastran_io3', 'NastranV')],
     'abaqus': [('pyNastran.converters.abaqus.abaqus_io', 'AbaqusIO')],
     'avl': [('pyNastran.converters.avl.avl_io', 'AVL_IO')],
@@ -58,7 +58,7 @@ if DEV:
     FORMAT_MODULES['h5nastran'] = [('pyNastran.dev.h5.h5_nastran_io', 'H5NastranIO')]
     FORMAT_MODULES['adb'] = [('pyNastran.converters.dev.openvsp.adb_io', 'ADB_IO')]
 
-# fmt -> class (None for nastran_aero); shared by every FormatClassMap
+# fmt -> class; shared by every FormatClassMap
 _CLASS_CACHE: dict[str, Optional[type]] = {}
 # formats with a missing dependency (ModuleNotFoundError)
 _MISSING_FORMATS: set[str] = set()

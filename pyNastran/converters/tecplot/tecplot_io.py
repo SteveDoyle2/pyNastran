@@ -8,7 +8,8 @@ from pyNastran.gui.vtk_interface import vtkTriangle, vtkQuad, vtkTetra, vtkHexah
 from pyNastran.converters.tecplot.tecplot import read_tecplot, Tecplot
 #from pyNastran.converters.tecplot.utils import merge_tecplot_files
 from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
+from pyNastran.gui.utils.vtk.vtk_utils import (
+    numpy_to_vtk_points, create_vtk_cells_of_constant_element_types)
 from vtkmodules.vtkCommonDataModel import vtkUnstructuredGrid
 from pyNastran.gui.utils.vtk.vectorized_geometry import (
     build_vtk_geometry, create_offset_arrays)
@@ -248,36 +249,15 @@ class TecplotIO:
 def _create_tecplot_shells(ugrid: vtkUnstructuredGrid,
                            nquad: int, quads: np.ndarray,
                            ntri: int, tris: np.ndarray):
-    null_grid_id = np.array([])
-    cell_offset0 = 0
-    cell_offset_list = []
-    cell_type_list = []
-    n_nodes_list = []
+    elements_list: list[np.ndarray] = []
+    etypes_list: list[int] = []
     if nquad:
-        #elem.GetCellType() = 9  # vtkQuad
-        cell_type = 9
-        dnode = 4
-        cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
-            null_grid_id, quads, nquad, cell_type, cell_offset0, dnode)
-        n_nodes_list.append(n_nodesi)
-        cell_type_list.append(cell_typei)
-        cell_offset_list.append(cell_offseti)
-
+        elements_list.append(quads)
+        etypes_list.append(9)  # vtkQuad
     if ntri:
-        #elem.GetCellType() = 5  # vtkTriangle
-        cell_type = 5
-        dnode = 3
-        cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
-            null_grid_id, tris, ntri, cell_type, cell_offset0, dnode)
-        n_nodes_list.append(n_nodesi)
-        cell_type_list.append(cell_typei)
-        cell_offset_list.append(cell_offseti)
-
-    n_nodes = np.hstack(n_nodes_list)
-    cell_type = np.hstack(cell_type_list)
-    cell_offset = np.hstack(cell_offset_list)
-    nelement_total = nquad + ntri
-    build_vtk_geometry(nelement_total, ugrid, n_nodes, cell_type, cell_offset)
+        elements_list.append(tris)
+        etypes_list.append(5)  # vtkTriangle
+    create_vtk_cells_of_constant_element_types(ugrid, elements_list, etypes_list)
 
 def _create_tecplot_solids(ugrid: vtkUnstructuredGrid,
                            model: Tecplot,
@@ -293,58 +273,25 @@ def _create_tecplot_solids(ugrid: vtkUnstructuredGrid,
         True : skin the model (good for large models, but doesn't load everything)
         False : load the model normally
     """
-    nelement_total = ntet + nhexa
-    null_grid_id = np.array([])
-    cell_offset0 = 0
-    cell_offset_list = []
-    cell_type_list = []
-    n_nodes_list = []
+    elements_list: list[np.ndarray] = []
+    etypes_list: list[int] = []
     if is_surface:
         nfaces = 0
         if nhexa:
-            free_faces = np.array(model.get_free_faces(), dtype='int32')# + 1
+            free_faces = np.array(model.get_free_faces(), dtype='int32')
             nfaces += len(free_faces)
-
-            # elem.GetCellType() = 9  # vtkQuad
-            cell_type = 9
-            dnode = 4
-            nquad = len(free_faces)
-            quads = free_faces
-            cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
-                null_grid_id, quads, nquad, cell_type, cell_offset0, dnode)
-            n_nodes_list.append(n_nodesi)
-            cell_type_list.append(cell_typei)
-            cell_offset_list.append(cell_offseti)
+            elements_list.append(free_faces)
+            etypes_list.append(9)  # vtkQuad
         nelement_total = nfaces
     else:
-        # is_volume
-
-        # vtkTetra = 10
         nelement_total = ntet + nhexa
         if ntet:
-            # elem.GetCellType() = 10 # vtkTetra
-            cell_type = 10
-            dnode = 4
-            cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
-                null_grid_id, tets, ntet, cell_type, cell_offset0, dnode)
-            n_nodes_list.append(n_nodesi)
-            cell_type_list.append(cell_typei)
-            cell_offset_list.append(cell_offseti)
-
+            elements_list.append(tets)
+            etypes_list.append(10)  # vtkTetra
         if nhexa:
-            # elem.GetCellType() = 12 # vtkHexahedron
-            cell_type = 12
-            dnode = 8
-            cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
-                null_grid_id, hexas, nhexa, cell_type, cell_offset0, dnode)
-            n_nodes_list.append(n_nodesi)
-            cell_type_list.append(cell_typei)
-            cell_offset_list.append(cell_offseti)
+            elements_list.append(hexas)
+            etypes_list.append(12)  # vtkHexahedron
     assert nelement_total > 0, nelement_total
 
-    n_nodes = np.hstack(n_nodes_list)
-    cell_type = np.hstack(cell_type_list)
-    cell_offset = np.hstack(cell_offset_list)
-    build_vtk_geometry(nelement_total, ugrid,
-                       n_nodes, cell_type, cell_offset)
+    create_vtk_cells_of_constant_element_types(ugrid, elements_list, etypes_list)
     return nelement_total

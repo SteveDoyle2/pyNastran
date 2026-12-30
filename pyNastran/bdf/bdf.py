@@ -1130,6 +1130,51 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         from pyNastran.bdf.bdf_interface.hdf5_exporter import export_bdf_to_hdf5_file
         export_bdf_to_hdf5_file(hdf5_file, self)
 
+    def write_h5_filename(self, out_filename: PathLike, root: str='/',
+                          write_ifile: bool=False,
+                          write_comments: bool=False) -> None:
+        """
+        Writes this BDF model to a PyTables HDF5 file via vectorized BDFv.
+        """
+        bdfv_model = self.to_bdfv(run_geom_check=False)
+        bdfv_model.write_h5_filename(
+            out_filename, root=root,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
+
+    def write_h5(self, h5_group, root: Any='/',
+                 write_ifile: bool=False,
+                 write_comments: bool=False) -> None:
+        """
+        Writes this BDF model to an HDF5 file/group via vectorized BDFv.
+        """
+        bdfv_model = self.to_bdfv(run_geom_check=False)
+        bdfv_model.write_h5(
+            h5_group, root=root,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
+
+    def load_h5_filename(self, h5_filename: PathLike, root: str='/') -> BDF:
+        """
+        Loads this BDF model from a PyTables HDF5 file via vectorized BDFv.
+        """
+        import tables
+        with tables.open_file(str(h5_filename), mode='r') as h5_file:
+            return self.load_h5(h5_file, root=root)
+
+    def load_h5(self, h5_group, root: Any='/') -> BDF:
+        """
+        Loads this BDF model from an HDF5 file/group via vectorized BDFv.
+        """
+        from pyNastran.bdfv.bdf import BDF as BDFv
+        log = self.log
+        bdfv_model = BDFv(debug=False, log=log)
+        bdfv_model.load_h5(h5_group, root=root)
+        bdf_loaded = bdfv_model.to_bdf()
+        self.__dict__.update(bdf_loaded.__dict__)
+        self.log = log
+        return self
+
     def load_hdf5_filename(self, hdf5_filename: PathLike) -> None:
         """
         Loads a BDF object from an hdf5 filename

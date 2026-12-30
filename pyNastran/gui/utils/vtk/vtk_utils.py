@@ -36,9 +36,8 @@ from pyNastran.gui.vtk_util import numpy_to_vtk, vtk_to_numpy
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkSelectionNode
 from pyNastran.gui.utils.vtk.base_utils import (
     numpy_to_vtk, numpy_to_vtkIdTypeArray,
-    get_numpy_idtype_for_vtk, VTK_VERSION_SPLIT)
-
-_USE_LEGACY_SET_CELLS = (VTK_VERSION_SPLIT[0] == 9 and VTK_VERSION_SPLIT[1] < 6)
+    get_numpy_idtype_for_vtk, create_vtk_cell_array,
+    VTK_VERSION_SPLIT, _INT32_MAX)
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     #from vtkmodules.vtkFiltersGeneral import vtkAxes
@@ -246,30 +245,14 @@ def create_vtk_cells_of_constant_element_type(grid: vtkUnstructuredGrid,
     nelements, nnodes_per_element = elements.shape
     etype_int = _check_shape(etype, elements, nnodes_per_element)
 
-    # We were careful about how we defined the arrays, so the data
-    # is contiguous when we ravel it.  Otherwise, you need to
-    # deepcopy the arrays (deep=1).  However, numpy_to_vtk isn't so
-    # good, so we could use np.copy, which is better, but it's
-    # ultimately unnecessary.
-
-    #nodes = numpy_to_vtk(elements, deep=0, array_type=vtk.VTK_ID_TYPE)
-    # (nnodes_per_element + 1)  # TODO: was 4; for a tri...didn't seem to crash???
-    # int8:  [-128 to 127]
-    # int32: [-2_147_483_648 to 2_147_483_647]  # 2.1 billion
-    # int64: [-9223372036854775808 to 9223372036854775807]
-    cell_offsets = np.arange(0, nelements, dtype='int32') * (nnodes_per_element + 1)
-    assert len(cell_offsets) == nelements
-
-    # Create the array of cells
-    vtk_cells = vtkCellArray()
-
-    dtype = get_numpy_idtype_for_vtk()
-
-    elements_vtk = np.zeros((nelements, nnodes_per_element + 1), dtype=dtype)
-    elements_vtk[:, 0] = nnodes_per_element # 3 nodes/tri element
-    elements_vtk[:, 1:] = elements
-
-    cells_id_type = numpy_to_vtkIdTypeArray(elements_vtk.ravel(), deep=1)
+    # Modern VTK 9+ separated (offsets, connectivity) representation:
+    # avoids the legacy interleaved [nnodes, n0, n1, ...] count column and
+    # uses 32-bit vtkCellArray storage when indices fit in int32.
+    total_conn = nelements * nnodes_per_element
+    offset_dtype = np.int32 if total_conn <= _INT32_MAX else np.int64
+    offsets = np.arange(0, total_conn + 1, nnodes_per_element, dtype=offset_dtype)
+    connectivity = np.ascontiguousarray(elements).ravel()
+    vtk_cells = create_vtk_cell_array(offsets, connectivity)
 
     # Cell types
     # 5 = vtkTriangle().GetCellType()
@@ -278,14 +261,7 @@ def create_vtk_cells_of_constant_element_type(grid: vtkUnstructuredGrid,
         cell_types, deep=1,
         array_type=vtkUnsignedCharArray().GetDataType())
 
-    if _USE_LEGACY_SET_CELLS:
-        vtk_cells.SetCells(nelements, cells_id_type)
-        vtk_cell_offsets = numpy_to_vtk(cell_offsets, deep=1,
-                                        array_type=VTK_ID_TYPE)
-        grid.SetCells(vtk_cell_types, vtk_cell_offsets, vtk_cells)
-    else:
-        vtk_cells.ImportLegacyFormat(cells_id_type)
-        grid.SetCells(vtk_cell_types, vtk_cells)
+    grid.SetCells(vtk_cell_types, vtk_cells)
 
 def create_vtk_cells_of_constant_element_types(grid: vtkUnstructuredGrid,
                                                elements_list: list[np.ndarray],
@@ -310,56 +286,37 @@ def create_vtk_cells_of_constant_element_types(grid: vtkUnstructuredGrid,
         create_vtk_cells_of_constant_element_type(grid, elements_list[0], etypes_list[0])
         return
 
-    dtype = get_numpy_idtype_for_vtk()
+    total_conn = sum(elem.shape[0] * elem.shape[1] for elem in elements_list)
+    offset_dtype = np.int32 if total_conn <= _INT32_MAX else np.int64
 
-    cell_offsets_list2 = []
-    cell_types_list2 = []
-    elements_list2 = []
-    nelements = 0
-    noffsets = 0
+    offsets_list: list[np.ndarray] = []
+    cell_types_list: list[np.ndarray] = []
+    conn_list: list[np.ndarray] = []
+    offset0 = 0
     for element, etype_int_str in zip(elements_list, etypes_list):
         nelement, nnodes_per_element = element.shape
         etype_int = _check_shape(etype_int_str, element, nnodes_per_element)
 
-        nnodesp1 = nnodes_per_element + 1  # 4 for a tri
-        cell_offset = np.arange(0, nelement, dtype='int32') * nnodesp1 + noffsets
-        noffset = nelement * nnodesp1
+        offsets_list.append(
+            np.arange(0, nelement, dtype=offset_dtype) * nnodes_per_element + offset0)
+        offset0 += nelement * nnodes_per_element
+        cell_types_list.append(np.full(nelement, etype_int, dtype='uint8'))
+        conn_list.append(np.ascontiguousarray(element).ravel())
 
-        cell_type = np.ones(nelement, dtype='int32') * etype_int
-        assert len(cell_offset) == nelement
+    offsets_list.append(np.array([offset0], dtype=offset_dtype))
+    offsets_array = np.hstack(offsets_list)
+    connectivity_array = np.hstack(conn_list) if conn_list else np.empty(0, dtype=offset_dtype)
+    cell_types_array = np.hstack(cell_types_list) if cell_types_list else np.empty(0, dtype='uint8')
 
-        nnodesp1 = nnodes_per_element + 1
-        element_vtk = np.zeros((nelement, nnodesp1), dtype=dtype)
-        element_vtk[:, 0] = nnodes_per_element # 3 nodes/tri
-        element_vtk[:, 1:] = element
-
-        cell_offsets_list2.append(cell_offset)
-        cell_types_list2.append(cell_type)
-        elements_list2.append(element_vtk.ravel())
-        nelements += nelement
-        noffsets += noffset
-
-    cell_types_array = np.hstack(cell_types_list2)
-    cell_offsets_array = np.hstack(cell_offsets_list2)
-    elements_array = np.hstack(elements_list2)
-
-    # Create the array of cells
-    cells_id_type = numpy_to_vtkIdTypeArray(elements_array.ravel(), deep=1)
-    vtk_cells = vtkCellArray()
+    # Create the array of cells using modern VTK 9+ SetData(offsets, connectivity)
+    vtk_cells = create_vtk_cell_array(offsets_array, connectivity_array)
 
     # Cell types
     vtk_cell_types = numpy_to_vtk(
         cell_types_array, deep=1,
         array_type=vtkUnsignedCharArray().GetDataType())
 
-    if _USE_LEGACY_SET_CELLS:
-        vtk_cells.SetCells(nelements, cells_id_type)
-        vtk_cell_offsets = numpy_to_vtk(cell_offsets_array, deep=1,
-                                        array_type=VTK_ID_TYPE)
-        grid.SetCells(vtk_cell_types, vtk_cell_offsets, vtk_cells)
-    else:
-        vtk_cells.ImportLegacyFormat(cells_id_type)
-        grid.SetCells(vtk_cell_types, vtk_cells)
+    grid.SetCells(vtk_cell_types, vtk_cells)
 
 def create_unstructured_point_grid(points: vtkPoints,
                                    npoints: int) -> vtkUnstructuredGrid:

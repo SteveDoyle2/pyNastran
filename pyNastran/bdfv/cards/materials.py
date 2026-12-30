@@ -260,11 +260,14 @@ class MAT1(Material):
         assert len(self.ifile) == len(self.material_id)
         self.n = len(material_id)
 
-    def write_h5(self, h5file, material_group):
+    def write_h5(self, h5file, material_group,
+                 write_ifile: bool=False, write_comments: bool=False):
         nmat = len(self.material_id)
         if nmat == 0:
             return
         from tables import Int64Col, Float64Col
+        from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
+            add_optional_h5_columns, fill_optional_h5_columns)
         h5_dict = {
             # dtype([('MID', '<i8'), ('E', '<f8'), ('G', '<f8'), ('NU', '<f8'),
             # ('RHO', '<f8'), ('A', '<f8'), ('TREF', '<f8'), ('GE', '<f8'),
@@ -284,6 +287,10 @@ class MAT1(Material):
             'MCSID': Int64Col(pos=11),
             'DOMAIN_ID': Int64Col(pos=12),
         }
+        ifile_arr, comments_bytes = add_optional_h5_columns(
+            h5_dict, self, self.material_id,
+            write_ifile=write_ifile, write_comments=write_comments,
+        )
         table = h5file.create_table(material_group, self.type, h5_dict)
         arr = np.empty(nmat, dtype=table.dtype)
         arr["MID"] = self.material_id
@@ -298,6 +305,7 @@ class MAT1(Material):
         arr["SS"] = self.Ss
         arr["MCSID"] = self.mcsid
         arr["DOMAIN_ID"] = np.ones(nmat, dtype='int64')
+        fill_optional_h5_columns(arr, ifile_arr, comments_bytes)
         table.append(arr)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:

@@ -1139,6 +1139,30 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         from pyNastran.bdfv.to_bdf import bdfv_to_bdf
         return bdfv_to_bdf(self, clean_parent=clean_parent, include_grid=include_grid)
 
+    def load_h5_filename(self, h5_filename: PathLike, root: str='/') -> BDF:
+        """
+        Loads geometry into this vectorized BDFv model from a PyTables HDF5 file.
+        """
+        with tables.open_file(str(h5_filename), mode='r') as h5_file:
+            return self.load_h5(h5_file, root=root)
+
+    def load_h5(self, h5_file_or_group, root: Any='/') -> BDF:
+        """
+        Loads geometry into this vectorized BDFv model from a PyTables ``File``
+        or ``h5_tables.Group``/``File`` at ``root``.
+        """
+        from pyNastran.bdfv.bdf_interface.h5_pytables.h5_geometry import read_geometry_from_h5
+        if hasattr(h5_file_or_group, '_node') and hasattr(h5_file_or_group, 'file'):
+            tables_file = h5_file_or_group.file._tables_file
+            root_path = h5_file_or_group._node._v_pathname
+        else:
+            tables_file = h5_file_or_group
+            root_path = root if isinstance(root, str) else root._v_pathname
+        input_path = root_path.rstrip('/') + '/NASTRAN/INPUT'
+        read_geometry_from_h5(self, tables_file, input_path)
+        self.setup(run_geom_check=False)
+        return self
+
     def load(self, obj_filename: PathLike='model.obj') -> None:
         """Loads a pickleable object"""
         self.log.info(f'loading BDF obj {obj_filename}')

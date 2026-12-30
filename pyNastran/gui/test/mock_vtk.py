@@ -1,5 +1,5 @@
 #import sys
-from vtk import vtkCamera
+from vtkmodules.vtkRenderingCore import vtkCamera
 #import vtk.util
 
 #VTK_FLOAT = 1
@@ -168,14 +168,17 @@ class GeometryProperty:
 class GridMapper:
     def __init__(self):
         self.lookup_table = None
+        self._input = None
     def SetLookupTable(self, lookup_table):
         self.lookup_table = lookup_table
     def GetLookupTable(self):
         return self.lookup_table
     def UseLookupTableScalarRangeOn(self):
         pass
+    def SetInputData(self, grid):
+        self._input = grid
     def GetInput(self):
-        return None
+        return self._input
     def InterpolateScalarsBeforeMappingOff(self):
         pass
     def InterpolateScalarsBeforeMappingOn(self):

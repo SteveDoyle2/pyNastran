@@ -265,8 +265,10 @@ class CuttingPlaneObject(BaseGui):
             return
 
         try:
-            if hasattr(obj, 'titles'):
+            if getattr(obj, 'titles', None):
                 title = obj.titles[0]
+            elif hasattr(obj, 'get_legend_title'):
+                title = obj.get_legend_title(i, name)
             elif hasattr(obj, 'title'):
                 title = obj.title
             else:  # pragma: no cover
@@ -296,7 +298,7 @@ class CuttingPlaneObject(BaseGui):
             invert_yaxis = True
 
         class_name = model.__class__.__name__
-        if class_name == {'BDF', 'OP2Geom'}:
+        if class_name in {'BDF', 'OP2Geom'}:
             cut_and_plot_model(title, p1, p2, zaxis,
                                model, coord, nodal_result,
                                log, ytol,

@@ -52,7 +52,6 @@ from pyNastran.gui.user_formats import (
 from pyNastran.gui.user_tools import (
     USER_TOOLS_FILENAME, read_user_tools, write_user_tools, load_user_tool_classes)
 from pyNastran.gui.gui_common import GuiCommon
-from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.gui.menus.download import DownloadWindow
 from pyNastran.gui.menus.about.about import AboutWindow
 from pyNastran.gui.menus.user_formats.user_formats import UserFormatsWindow
@@ -224,11 +223,11 @@ def write_disabled_plugins(filename: str, disabled_plugins: set[str]) -> None:
         json_file.write('\n')
 
 
-class MainWindow(GuiCommon, NastranIO):
+class MainWindow(GuiCommon):
     """
-    The MainWindow class combines the base GuiCommon class with all the functionality
-    with the remaining format holdout (Nastran).  It also defines which formats
-    will be supported in the exe.
+    The MainWindow class combines the base GuiCommon class with format
+    and plugin management.  It also defines which formats will be
+    supported in the exe.
 
     MainWindow -> GuiCommon -> GuiQtCommon
     gui.py     -> gui_common -> gui_qt_common
@@ -304,9 +303,7 @@ class MainWindow(GuiCommon, NastranIO):
         #fmt_order=fmt_order, inputs=inputs,
         #html_logging=html_logging,
 
-        if qt_version in {'pyqt5', 'pyqt6', 'pyside2', 'pyside6'}:
-            NastranIO.__init__(self)
-        else:  # pragma: no cover
+        if qt_version not in {'pyqt5', 'pyqt6', 'pyside2', 'pyside6'}:  # pragma: no cover
             raise NotImplementedError('qt_version=%r is not supported' % qt_version)
 
         # the built-in formats; user formats are added on top of these
@@ -648,11 +645,36 @@ class MainWindow(GuiCommon, NastranIO):
         ]
         manage_tools = [tool for tool in manage_tools if tool[0] not in self.actions]
         self._prepare_actions_helper('', manage_tools, self.actions)
-        if hasattr(self, 'create_nastran_tools_menu'):
-            self.create_nastran_tools_menu(self)
+        self._create_nastran_tools_menu()
         for module_name in self.modules:
             self._add_plugin_actions(module_name)
         self.update_tools_menu()
+
+    def _create_nastran_tools_menu(self) -> None:
+        """adds Nastran-specific Tools menu entries (shown when a Nastran model is active)"""
+        is_visible = True
+        tools = []
+        if hasattr(self, 'shear_moment_torque_obj'):
+            # grid point forces come from nastran/nastranv models
+            tools.append(
+                ('shear_moment_torque', 'Shear, Moment, Torque...', 'python48.png', 'Ctrl+T',
+                 'Creates a Shear, Moment, Torque Plot',
+                 self.shear_moment_torque_obj.set_shear_moment_torque_menu, is_visible))
+        tools.append(
+            ('create_coord', 'Create Coordinate System...', '', '',
+             'Creates a coordinate system for the result Transform pulldown',
+             self._on_create_coord, is_visible))
+        self.add_tools_menu_group('nastran', tools,
+                                  formats={'create_coord': ('nastran',)},
+                                  default_formats=('nastran', 'nastranv'))
+
+    def _on_create_coord(self) -> None:
+        """dispatches 'Create Coordinate System...' to the active NastranIO object"""
+        model_obj = getattr(getattr(self, 'load_actions', None), 'model_objs', {}).get('main')
+        if model_obj is not None and hasattr(model_obj, 'on_create_coord'):
+            model_obj.on_create_coord()
+        else:
+            self.log_error('Load a Nastran model before creating a coordinate system.')
 
     def _add_plugin_actions(self, module_name: str) -> list[str]:
         """adds a plugin's tools to the Tools menu or their own menus (group=module_name)"""
@@ -971,7 +993,7 @@ class MainWindow(GuiCommon, NastranIO):
         """
         Is the format enabled (Preferences "Formats" tab)?
 
-        nastran is always enabled (MainWindow is a NastranIO).
+        nastran is always enabled.
         DEV formats default to the DEV flag; others default to enabled.
         """
         if fmt == 'nastran':

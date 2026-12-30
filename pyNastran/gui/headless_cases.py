@@ -1456,3 +1456,347 @@ def shell_normal_check(gui: MainWindow,
         'patches': sorted(patch_rows, key=lambda row: -row['nshells']),
     })
     return out
+
+
+HOTSPOT_MODES = ('abs', 'max', 'min')
+HOTSPOT_CLUSTER_MODES = ('radius', 'property', 'connected')
+
+
+def _candidate_connected_components(gui: MainWindow, location: str,
+                                    cand_idx: np.ndarray) -> list[np.ndarray]:
+    """
+    Groups candidate node or cell indices into mesh-connected components
+    (two cells are connected if they share a node; two nodes are connected
+    if they belong to a common cell).
+    """
+    if len(cand_idx) == 0:
+        return []
+    cand_set = {int(idx): pos for pos, idx in enumerate(cand_idx.tolist())}
+    ncand = len(cand_idx)
+    adj: list[list[int]] = [[] for _ in range(ncand)]
+
+    grid = gui.grid
+    if location == 'centroid':
+        node_to_cands: dict[int, list[int]] = {}
+        for pos, icell in enumerate(cand_idx.tolist()):
+            cell = grid.GetCell(icell)
+            for j in range(cell.GetNumberOfPoints()):
+                pid = int(cell.GetPointId(j))
+                node_to_cands.setdefault(pid, []).append(pos)
+        for positions in node_to_cands.values():
+            if len(positions) > 1:
+                first = positions[0]
+                for other in positions[1:]:
+                    adj[first].append(other)
+                    adj[other].append(first)
+    else:
+        ncells = grid.GetNumberOfCells()
+        for icell in range(ncells):
+            cell = grid.GetCell(icell)
+            hit = []
+            for j in range(cell.GetNumberOfPoints()):
+                pos = cand_set.get(int(cell.GetPointId(j)))
+                if pos is not None:
+                    hit.append(pos)
+            if len(hit) > 1:
+                first = hit[0]
+                for other in hit[1:]:
+                    adj[first].append(other)
+                    adj[other].append(first)
+
+    visited = np.zeros(ncand, dtype='bool')
+    components: list[np.ndarray] = []
+    for start in range(ncand):
+        if visited[start]:
+            continue
+        stack = [start]
+        visited[start] = True
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for nxt in adj[cur]:
+                if not visited[nxt]:
+                    visited[nxt] = True
+                    stack.append(nxt)
+        components.append(np.asarray(comp, dtype='int64'))
+    return components
+
+
+def find_hotspots(
+    gui: MainWindow,
+    icase: int | str,
+    n_hotspots: int=5,
+    *,
+    mode: str='abs',
+    cluster_by: str='radius',
+    radius: Optional[float]=None,
+    radius_fraction: float=0.05,
+    threshold: Optional[float]=None,
+    threshold_fraction: Optional[float]=None,
+    element_ids: Optional[np.ndarray]=None,
+    property_ids: Optional[list[int]]=None,
+    clips: Optional[list[str]]=None,
+    max_member_ids: int=20,
+) -> dict[str, Any]:
+    """
+    Finds the top-N spatially or topologically distinct hotspots of a fringe
+    result (avoiding piling every label onto a single stress concentration).
+
+    Parameters
+    ----------
+    gui : MainWindow
+        the headless GUI with a model and results loaded
+    icase : int or str
+        result case id or search text (see ``find_case``)
+    n_hotspots : int; default=5
+        maximum number of distinct hotspots to return
+    mode : str; default='abs'
+        ranking direction:
+        - ``'abs'`` : largest ``|value|`` (stresses, displacements)
+        - ``'max'`` : largest signed value
+        - ``'min'`` : smallest / most negative value (e.g., Margin of Safety)
+    cluster_by : str; default='radius'
+        - ``'radius'`` : greedy 3D non-maximum suppression within ``radius``
+          (defaults to ``radius_fraction`` of the model/region diagonal)
+        - ``'property'`` : peak per distinct Property ID (centroidal cases)
+        - ``'connected'`` : mesh-connected components above threshold
+          (defaults to ``threshold_fraction=0.7`` when no threshold is given)
+    radius : float; default=None
+        suppression radius in model units (for ``cluster_by='radius'``;
+        optional secondary suppression for ``cluster_by='property'``)
+    radius_fraction : float; default=0.05
+        auto-radius fraction of the candidate bounding-box diagonal when
+        ``radius is None`` and ``cluster_by='radius'``
+    threshold : float; default=None
+        keep only values meeting the threshold (``|v| >= t`` for ``'abs'``,
+        ``v >= t`` for ``'max'``, ``v <= t`` for ``'min'``)
+    threshold_fraction : float; default=None
+        keep only scores in the top fraction of the candidate score range
+        (in ``(0, 1]``); ignored if ``threshold`` is given
+    element_ids / property_ids / clips : optional filters
+        restrict the search to these elements, properties, or clipped region
+    max_member_ids : int; default=20
+        maximum number of ranked member IDs stored per hotspot
+
+    Returns
+    -------
+    result : dict[str, Any]
+        ``icase``, ``title``, ``location``, ``mode``, ``cluster_by``,
+        ``radius``, ``n_candidates``, and ``hotspots`` (list of ranked dicts
+        with ``rank``, ``id``, ``value``, ``xyz``, ``pid``, ``n_members``,
+        ``mean_value``, ``cluster_bounds``, ``member_ids``)
+    """
+    if mode not in HOTSPOT_MODES:
+        raise ValueError(f'mode={mode!r}; use one of {HOTSPOT_MODES}')
+    if cluster_by not in HOTSPOT_CLUSTER_MODES:
+        raise ValueError(f'cluster_by={cluster_by!r}; use one of {HOTSPOT_CLUSTER_MODES}')
+    if n_hotspots < 1:
+        raise ValueError(f'n_hotspots={n_hotspots} must be >= 1')
+    if radius is not None and (not np.isfinite(radius) or radius < 0.):
+        raise ValueError(f'radius={radius!r} must be >= 0')
+    if threshold_fraction is not None and not (0. < threshold_fraction <= 1.):
+        raise ValueError(f'threshold_fraction={threshold_fraction!r} must be in (0, 1]')
+
+    icase_id = find_case(gui, icase)
+    obj, (i, resname) = gui.result_cases[icase_id]
+    location = obj.get_location(i, resname)
+    fringe = obj.get_fringe_result(i, resname)
+    if fringe is None:
+        raise ValueError(f'icase={icase_id} does not have a fringe result')
+    fringe = np.asarray(fringe, dtype='float64')
+
+    grid = gui.grid
+    xyz_nodes = vtk_to_numpy(grid.GetPoints().GetData()).astype('float64', copy=False)
+    icells_filter: Optional[np.ndarray] = None
+    if element_ids is not None or property_ids is not None:
+        eids = np.asarray(gui.element_ids)
+        mask_e = np.ones(len(eids), dtype='bool')
+        if element_ids is not None:
+            mask_e &= np.isin(eids, np.asarray(element_ids))
+        if property_ids is not None:
+            prop_eids = get_property_element_ids(gui, property_ids)
+            mask_e &= np.isin(eids, prop_eids)
+        icells_filter = np.where(mask_e)[0]
+
+    if location == 'node':
+        ids = np.asarray(gui.node_ids)
+        xyz_all = xyz_nodes
+        ivalid = (np.arange(len(fringe)) if icells_filter is None
+                  else get_cell_point_ids(grid, icells_filter))
+    elif location == 'centroid':
+        ids = np.asarray(gui.element_ids)
+        xyz_all = get_element_centroids(gui)
+        ivalid = (np.arange(len(fringe)) if icells_filter is None
+                  else icells_filter)
+    else:  # pragma: no cover
+        raise NotImplementedError(f'location={location!r}')
+
+    if clips and len(ivalid):
+        ivalid = ivalid[keep_mask(xyz_all[ivalid], clips)]
+
+    # drop NaN / Inf
+    if len(ivalid):
+        vals = fringe[ivalid]
+        finite = np.isfinite(vals)
+        ivalid = ivalid[finite]
+
+    title = obj.get_legend_title(i, resname)
+    if len(ivalid) == 0:
+        return {
+            'icase': int(icase_id),
+            'title': str(title),
+            'location': location,
+            'mode': mode,
+            'cluster_by': cluster_by,
+            'radius': float(radius) if radius is not None else None,
+            'n_candidates': 0,
+            'hotspots': [],
+        }
+
+    vals = fringe[ivalid]
+    xyz_cand = xyz_all[ivalid]
+    if mode == 'abs':
+        scores = np.abs(vals)
+    elif mode == 'max':
+        scores = vals.copy()
+    else:
+        scores = -vals
+
+    eff_threshold_fraction = threshold_fraction
+    if cluster_by == 'connected' and threshold is None and eff_threshold_fraction is None:
+        eff_threshold_fraction = 0.7
+
+    if threshold is not None:
+        if mode == 'abs':
+            tmask = np.abs(vals) >= threshold
+        elif mode == 'max':
+            tmask = vals >= threshold
+        else:
+            tmask = vals <= threshold
+        ivalid = ivalid[tmask]
+        vals = vals[tmask]
+        xyz_cand = xyz_cand[tmask]
+        scores = scores[tmask]
+    elif eff_threshold_fraction is not None:
+        smin = float(scores.min())
+        smax = float(scores.max())
+        cutoff = smin + eff_threshold_fraction * (smax - smin)
+        tmask = scores >= cutoff
+        ivalid = ivalid[tmask]
+        vals = vals[tmask]
+        xyz_cand = xyz_cand[tmask]
+        scores = scores[tmask]
+
+    if len(ivalid) == 0:
+        return {
+            'icase': int(icase_id),
+            'title': str(title),
+            'location': location,
+            'mode': mode,
+            'cluster_by': cluster_by,
+            'radius': float(radius) if radius is not None else None,
+            'n_candidates': 0,
+            'hotspots': [],
+        }
+
+    # optional PropertyID lookup (centroidal results)
+    pids_all: Optional[np.ndarray] = None
+    if location == 'centroid':
+        try:
+            pid_arr = np.asarray(gui.find_result_by_name('PropertyID', restype='fringe'))
+            if pid_arr.ndim == 1 and len(pid_arr) == len(ids):
+                pids_all = pid_arr
+        except RuntimeError:
+            pids_all = None
+
+    def _make_hotspot(rank: int, member_positions: np.ndarray) -> dict[str, Any]:
+        # order members by descending score
+        order_local = member_positions[np.argsort(-scores[member_positions])]
+        peak_pos = int(order_local[0])
+        peak_idx = int(ivalid[peak_pos])
+        member_xyz = xyz_cand[order_local]
+        bmin = member_xyz.min(axis=0)
+        bmax = member_xyz.max(axis=0)
+        pid_val: Optional[int] = None
+        if pids_all is not None and np.isfinite(pids_all[peak_idx]) and int(pids_all[peak_idx]) > 0:
+            pid_val = int(pids_all[peak_idx])
+        return {
+            'rank': rank,
+            'id': int(ids[peak_idx]),
+            'value': float(vals[peak_pos]),
+            'xyz': [float(v) for v in xyz_cand[peak_pos]],
+            'pid': pid_val,
+            'n_members': int(len(order_local)),
+            'mean_value': float(np.mean(vals[order_local])),
+            'cluster_bounds': [
+                float(bmin[0]), float(bmax[0]),
+                float(bmin[1]), float(bmax[1]),
+                float(bmin[2]), float(bmax[2]),
+            ],
+            'member_ids': [int(ids[ivalid[pos]]) for pos in order_local[:max_member_ids]],
+        }
+
+    eff_radius = radius
+    clusters: list[np.ndarray] = []
+
+    if cluster_by == 'radius':
+        if eff_radius is None:
+            diag = float(np.linalg.norm(xyz_cand.max(axis=0) - xyz_cand.min(axis=0)))
+            eff_radius = max(radius_fraction * diag, 1e-12)
+        r2 = eff_radius * eff_radius
+        order = np.argsort(-scores)
+        suppressed = np.zeros(len(ivalid), dtype='bool')
+        for pos in order.tolist():
+            if suppressed[pos]:
+                continue
+            diff = xyz_cand - xyz_cand[pos]
+            dist2 = np.einsum('ij,ij->i', diff, diff)
+            members = np.where((~suppressed) & (dist2 <= r2))[0]
+            suppressed[members] = True
+            clusters.append(members)
+            if len(clusters) >= n_hotspots:
+                break
+
+    elif cluster_by == 'property':
+        if location != 'centroid' or pids_all is None:
+            raise ValueError("cluster_by='property' requires a centroidal case with PropertyID")
+        cand_pids = pids_all[ivalid]
+        pid_groups: list[tuple[float, np.ndarray]] = []
+        for pid in np.unique(cand_pids):
+            if not np.isfinite(pid) or int(pid) <= 0:
+                continue
+            members = np.where(cand_pids == pid)[0]
+            pid_groups.append((float(scores[members].max()), members))
+        pid_groups.sort(key=lambda item: -item[0])
+        if eff_radius is not None:
+            r2 = eff_radius * eff_radius
+            kept_peaks: list[np.ndarray] = []
+            for unused_score, members in pid_groups:
+                peak_pos = members[int(np.argmax(scores[members]))]
+                peak_xyz = xyz_cand[peak_pos]
+                if any(float(np.sum((peak_xyz - kp) ** 2)) <= r2 for kp in kept_peaks):
+                    continue
+                kept_peaks.append(peak_xyz)
+                clusters.append(members)
+                if len(clusters) >= n_hotspots:
+                    break
+        else:
+            clusters = [members for unused_score, members in pid_groups[:n_hotspots]]
+
+    else:  # cluster_by == 'connected'
+        comps = _candidate_connected_components(gui, location, ivalid)
+        comps.sort(key=lambda comp: -float(scores[comp].max()))
+        clusters = comps[:n_hotspots]
+
+    hotspots = [_make_hotspot(rank, members) for rank, members in enumerate(clusters, start=1)]
+    return {
+        'icase': int(icase_id),
+        'title': str(title),
+        'location': location,
+        'mode': mode,
+        'cluster_by': cluster_by,
+        'radius': float(eff_radius) if eff_radius is not None else None,
+        'n_candidates': int(len(ivalid)),
+        'hotspots': hotspots,
+    }

@@ -29,7 +29,7 @@ from pyNastran.bdfv.bdf_interface.h5_pytables.h5_elements import load_h5_element
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_dynamic import load_h5_dynamic
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_design import load_h5_design
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_loads import load_h5_load
-from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, load_h5_files
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
 
@@ -37,8 +37,9 @@ if TYPE_CHECKING:  # pragma: no cover
 def read_h5_geometry(model: BDF, h5_filename: str,
                      root_path: str='/'):
     assert os.path.exists(h5_filename), h5_filename
+    input_path = root_path.rstrip('/') + '/NASTRAN/INPUT'
     with open_file(h5_filename, mode="r", title="", root_uep="/", filters=None) as h5_file:
-        read_geometry_from_h5(model, h5_file, '/NASTRAN/INPUT/')
+        read_geometry_from_h5(model, h5_file, input_path)
 
 
 def read_geometry_from_h5(model: BDF, h5_file: File, input_path: str):
@@ -97,9 +98,12 @@ def read_geometry_from_h5(model: BDF, h5_file: File, input_path: str):
             log.warning(f'skipping h5group name={name!r}')
             continue
         elif isinstance(h5_node_, Node):
+            name = h5_node_.name
+            if name == 'FILES':
+                load_h5_files(model, h5_node_)
+                continue
             h5_node = h5_node_.read()
             assert isinstance(h5_node, np.ndarray), h5_node
-            name = h5_node_.name
             if name == 'DOMAINS':
                 continue
         else:

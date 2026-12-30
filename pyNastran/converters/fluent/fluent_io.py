@@ -15,7 +15,7 @@ from pyNastran.gui.utils.vtk.vectorized_geometry import (
     create_offset_arrays, build_vtk_geometry)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
-    from vtk import vtkUnstructuredGrid
+    from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
     from pyNastran.gui.gui_objects.settings import (
         OtherSettings)
 
@@ -23,8 +23,19 @@ if TYPE_CHECKING:  # pragma: no cover
 class FluentIO:
     def __init__(self, gui: MainWindow):
         self.gui = gui
+        self.model: Fluent | None = None
         # (cf_total, cm_total, region_dict) from the last Cp integration
         self.force_moment_coefficients = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Fluent model to an HDF5 group."""
+        if self.model is not None:
+            self.model.write_h5(h5_group)
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a Fluent model from an HDF5 group."""
+        self.model = Fluent(auto_read_write_h5=False, log=self.gui.log, debug=False)
+        self.model.load_h5(h5_group)
 
     def get_fluent_wildcard_geometry_results_functions(self):
         data = ('Fluent',
@@ -53,6 +64,7 @@ class FluentIO:
                 fld_filename,  # auto_read_write_h5=False,
                 log=log, debug=False)
         model = cast(Fluent, model)
+        self.model = model
         assert len(model.result_element_id) > 0, str(model)
         #self.model_type = model.model_type
 

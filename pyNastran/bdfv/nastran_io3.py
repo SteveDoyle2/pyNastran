@@ -97,6 +97,15 @@ class NastranV:
         # dictionary of filename to boolean (???)
         self.card_index = {}
 
+    def write_h5(self, h5_group) -> None:
+        """Writes the underlying vectorized BDF model to an HDF5 group."""
+        self.model.write_h5(h5_group, write_ifile=True, write_comments=True)
+
+    def load_h5(self, h5_group) -> None:
+        """Loads the underlying vectorized BDF model from an HDF5 group."""
+        self.model = BDF(debug=False, log=self.gui.log)
+        self.model.load_h5(h5_group)
+
     def get_nastranv_wildcard_geometry_results_functions(self) -> tuple:
         """
         gets the Nastran wildcard loader used in the file load menu
