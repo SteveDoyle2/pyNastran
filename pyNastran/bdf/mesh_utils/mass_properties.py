@@ -34,6 +34,9 @@ if TYPE_CHECKING:  # pragma: no cover
         # CQUAD4, CBAR, CROD, CONROD, CTRIA3,
     )
 
+# number of corner nodes
+_SOLID_NCORNER = {"CTETRA": 4, "CPYRAM": 5, "CPENTA": 6, "CHEXA": 8}
+
 NO_MASS = {
     # has mass
     "CCONEAX",
@@ -3748,8 +3751,9 @@ def mass_properties_breakdown(
             x_dict[etype].append(nan if elem.g0 is not None else elem.x)
             offt_dict[etype].append(elem.offt)
 
-        elif etype in ["CTETRA", "CPENTA", "CHEXA", "CPYRAM"]:
-            nids_dict[etype].append(elem.nodes)
+        elif etype in _SOLID_NCORNER:
+            # only the corner nodes are used; the number of midside nodes may vary
+            nids_dict[etype].append(elem.nodes[:_SOLID_NCORNER[etype]])
             pids_dict[etype].append(elem.pid)
         elif etype in ["CROD", "CTUBE"]:
             nids_dict[etype].append(elem.nodes)

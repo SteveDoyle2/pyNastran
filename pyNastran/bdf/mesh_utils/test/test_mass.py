@@ -4,7 +4,8 @@ import os
 import numpy as np
 import pyNastran
 from pyNastran.bdf.bdf import BDF
-from pyNastran.bdf.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
+from pyNastran.bdf.mesh_utils.mass_properties import (
+    mass_properties, mass_properties_nsm, mass_properties_breakdown)
 
 PKG_PATH = pyNastran.__path__[0]
 mesh_utils_path = os.path.join(PKG_PATH, 'bdf', 'mesh_utils', 'test')
@@ -413,6 +414,19 @@ class TestMass(unittest.TestCase):
                 np.testing.assert_allclose(cg, cg_expected, rtol=1e-12, atol=1e-9, err_msg=msg)
                 np.testing.assert_allclose(inertia, inertia_expected,
                                            rtol=1e-12, atol=1e-9, err_msg=msg)
+
+    def test_mass_breakdown_mixed_order_solids(self):
+        """
+        mass_properties_breakdown supports solids of the same type with and
+        without midside nodes.  The model is a 500 x 100 x 100 block with
+        4/10 node CTETRAs, 5/13 node CPYRAMs, and 8/20 node CHEXAs.
+        """
+        bdf_filename = os.path.join(
+            PKG_PATH, '..', 'models', 'contact', 'model1_sim1-solution_1.bdf')
+        model = BDF(debug=False)
+        model.read_bdf(bdf_filename)
+        mass = mass_properties_breakdown(model)[0]
+        assert np.allclose(mass, 7.829e-6 * 500. * 100. * 100.), f'mass={mass}'
 
 
 if __name__ == '__main__':  # pragma: no cover
