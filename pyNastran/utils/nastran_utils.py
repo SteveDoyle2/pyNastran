@@ -84,7 +84,7 @@ def run_nastran(bdf_filename: PathLike,
         timeout in seconds for blocking ``subprocess.call`` (ignored when ``background=True``)
     console_log: PathLike, optional; default=None
         path to write stdout+stderr to (automatically sets ``stdin=DEVNULL``
-        and ``stderr=STDOUT``, making ``run_nastran`` safe for MCP/stdio tools;
+        and ``stderr=STDOUT``, making ``run_nastran`` safe for stdio tools;
         when ``background=True``, the open handle is attached to
         ``process._console_log_file`` for the caller to close after ``poll()``)
     stdin / stdout / stderr: file-like / int / None
