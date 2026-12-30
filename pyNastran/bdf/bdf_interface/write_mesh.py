@@ -1061,7 +1061,7 @@ class Writer:
         """
         model = self.model
         is_sets = (model.se_sets or model.se_bsets or model.se_csets
-                   or model.se_qsets or model.se_usets)
+                   or model.se_qsets or model.se_usets or model.se_suport)
         if is_sets:
             bdf_file.write('$SUPERELEMENTS\n')
             for set_obj in model.se_bsets:  # list

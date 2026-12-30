@@ -1088,7 +1088,7 @@ class BCTADD(BaseCard):
         csid = integer(card, 1, 'csid')
         contact_sets = []
 
-        i = 1
+        i = 2
         j = 1
         while i < card.nfields:
             contact_set = integer(card, i, 'S%i' % j)
@@ -1113,7 +1113,7 @@ class BCTADD(BaseCard):
         self.contact_sets_ref = contact_sets_ref
 
     def raw_fields(self):
-        fields = ['BCTADD'] + self.contact_sets
+        fields = ['BCTADD', self.csid] + self.contact_sets
         return fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
