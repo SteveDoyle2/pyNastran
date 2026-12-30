@@ -20,7 +20,7 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.utils.mathematics import integrate_positive_unit_line
 from pyNastran.bdf.cards.elements.bars import get_bar_end_points
-from pyNastran.bdf.cards.elements.solid import hexa_volume
+from pyNastran.bdf.cards.elements.solid import hexa_centroid, hexa_volume
 
 CHECK_MASS = False  # should additional checks be done
 
@@ -33,6 +33,9 @@ if TYPE_CHECKING:  # pragma: no cover
         CORD2R,
         # CQUAD4, CBAR, CROD, CONROD, CTRIA3,
     )
+
+# number of corner nodes
+_SOLID_NCORNER = {"CTETRA": 4, "CPYRAM": 5, "CPENTA": 6, "CHEXA": 8}
 
 NO_MASS = {
     # has mass
@@ -1828,12 +1831,9 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5 = elem.node_ids[:5]
-            centroid1 = (xyz[n1] + xyz[n2] + xyz[n3] + xyz[n4]) / 4.0
-            centroid5 = xyz[n5]
-            centroid = (centroid1 + centroid5) / 2.0
-            volume = hexa_volume(
-                xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n5], xyz[n5], xyz[n5]
-            )
+            nodes = (xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n5], xyz[n5], xyz[n5])
+            centroid = hexa_centroid(*nodes)
+            volume = hexa_volume(*nodes)
             massi = elem.Rho() * volume
             if CHECK_MASS and (
                 massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid())
@@ -1865,12 +1865,9 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5, n6 = elem.node_ids[:6]
-            centroid1 = (xyz[n1] + xyz[n2] + xyz[n3]) / 3.0
-            centroid2 = (xyz[n4] + xyz[n5] + xyz[n6]) / 3.0
-            centroid = (centroid1 + centroid2) / 2.0
-            volume = hexa_volume(
-                xyz[n1], xyz[n2], xyz[n3], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n6]
-            )
+            nodes = (xyz[n1], xyz[n2], xyz[n3], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n6])
+            centroid = hexa_centroid(*nodes)
+            volume = hexa_volume(*nodes)
             massi = elem.Rho() * volume
             # if massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid()):  # pragma: no cover
             #     msg = 'mass_new=%s mass_old=%s\n' % (massi, elem.Mass())
@@ -1897,19 +1894,15 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.elements[eid]
             n1, n2, n3, n4, n5, n6, n7, n8 = elem.node_ids[:8]
-            centroid1 = (xyz[n1] + xyz[n2] + xyz[n3] + xyz[n4]) / 4.0
-            centroid2 = (xyz[n5] + xyz[n6] + xyz[n7] + xyz[n8]) / 4.0
-            volume = hexa_volume(
-                xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n7], xyz[n8]
-            )
+            nodes = (xyz[n1], xyz[n2], xyz[n3], xyz[n4], xyz[n5], xyz[n6], xyz[n7], xyz[n8])
+            centroid = hexa_centroid(*nodes)
+            volume = hexa_volume(*nodes)
             massi = elem.Rho() * volume
-            centroid = (centroid1 + centroid2) / 2.0
             # if massi != elem.Mass() or not np.array_equal(centroid, elem.Centroid()):  # pragma: no cover
             #     msg = 'mass_new=%s mass_old=%s\n' % (massi, elem.Mass())
             #     msg = 'centroid_new=%s centroid_old=%s\n%s' % (
             #         str(centroid), str(elem.Centroid()), str(elem))
             #     raise RuntimeError(msg)
-            # print('*centroid1=%s centroid2=%s' % (str(centroid1), str(centroid2)))
             # print('*eid=%s type=%s mass=%s rho=%s V=%s' % (
             #     elem.eid, 'CHEXA', massi, elem.Rho(), volume))
             if eid in element_ids_set:
@@ -3762,8 +3755,9 @@ def mass_properties_breakdown(
             x_dict[etype].append(nan if elem.g0 is not None else elem.x)
             offt_dict[etype].append(elem.offt)
 
-        elif etype in ["CTETRA", "CPENTA", "CHEXA", "CPYRAM"]:
-            nids_dict[etype].append(elem.nodes)
+        elif etype in _SOLID_NCORNER:
+            # only the corner nodes are used; the number of midside nodes may vary
+            nids_dict[etype].append(elem.nodes[:_SOLID_NCORNER[etype]])
             pids_dict[etype].append(elem.pid)
         elif etype in ["CROD", "CTUBE"]:
             nids_dict[etype].append(elem.nodes)
@@ -4719,9 +4713,7 @@ def _breakdown_chexa(
     p7 = xyz_cid0[inids[:, 6], :]
     p8 = xyz_cid0[inids[:, 7], :]
 
-    c1 = (p1 + p2 + p3 + p4) / 4.0
-    c2 = (p5 + p6 + p7 + p8) / 4.0
-    centroid = (c1 + c2) / 2.0
+    centroid = hexa_centroid(p1, p2, p3, p4, p5, p6, p7, p8)
     volume = hexa_volume(p1, p2, p3, p4, p5, p6, p7, p8)
     assert len(volume) == nelementsi, len(volume)
 
@@ -4754,10 +4746,7 @@ def _breakdown_cpenta(
     p5 = xyz_cid0[inids[:, 4], :]
     p6 = xyz_cid0[inids[:, 5], :]
 
-    c1 = (p1 + p2 + p3) / 3.0
-    c2 = (p4 + p5 + p6) / 3.0
-    centroid = (c1 + c2) / 2.0
-
+    centroid = hexa_centroid(p1, p2, p3, p3, p4, p5, p6, p6)
     volume = hexa_volume(p1, p2, p3, p3, p4, p5, p6, p6)
 
     mass = rho * volume
@@ -4788,8 +4777,7 @@ def _breakdown_cpyram(
     p4 = xyz_cid0[inids[:, 3], :]
     p5 = xyz_cid0[inids[:, 4], :]
 
-    c1 = (p1 + p2 + p3 + p4) / 4.0
-    centroid = (c1 + p5) / 2.0
+    centroid = hexa_centroid(p1, p2, p3, p4, p5, p5, p5, p5)
     volume = hexa_volume(p1, p2, p3, p4, p5, p5, p5, p5)
     mass = rho * volume
     nsm = np.zeros(nelementsi, dtype="float64")

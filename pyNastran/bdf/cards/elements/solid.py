@@ -69,6 +69,23 @@ _chexa_faces = (
     (2, 6, 7, 3),
 )
 
+# the linear shape functions of the hexa at the 2x2x2 Gauss points; the points
+# are in the same order as the nodes
+_HEXA_SIGNS = np.array([
+    [-1., -1., -1.], [1., -1., -1.], [1., 1., -1.], [-1., 1., -1.],
+    [-1., -1., 1.], [1., -1., 1.], [1., 1., 1.], [-1., 1., 1.],
+])
+# (npoint, nnode, 3)
+_HEXA_TERMS = 1. + _HEXA_SIGNS[:, np.newaxis, :] * _HEXA_SIGNS / 3. ** 0.5
+# (npoint, nnode)
+_HEXA_SHAPE = _HEXA_TERMS.prod(axis=2) / 8.
+# (npoint, 3, nnode)
+_HEXA_DSHAPE = np.stack([
+    _HEXA_SIGNS[:, 0] * _HEXA_TERMS[:, :, 1] * _HEXA_TERMS[:, :, 2],
+    _HEXA_SIGNS[:, 1] * _HEXA_TERMS[:, :, 0] * _HEXA_TERMS[:, :, 2],
+    _HEXA_SIGNS[:, 2] * _HEXA_TERMS[:, :, 0] * _HEXA_TERMS[:, :, 1],
+], axis=1) / 8.
+
 def volume4(n1: Any, n2: Any, n3: Any, n4: Any) -> float:
     r"""
     Gets the volume, :math:`V`, of the tetrahedron.
@@ -114,6 +131,46 @@ def hexa_volume(n1: np.ndarray, n2: np.ndarray, n3: np.ndarray, n4: np.ndarray,
         n72 * np.cross(n61, n75 + n31)
     ).sum(axis=-1) / 12.
     return np.abs(volume)
+
+def hexa_centroid(n1: np.ndarray, n2: np.ndarray, n3: np.ndarray, n4: np.ndarray,
+                  n5: np.ndarray, n6: np.ndarray, n7: np.ndarray, n8: np.ndarray) -> np.ndarray:
+    """
+    Gets the center of gravity of a (possibly skewed, tapered or warped)
+    hexahedron.  This is not the average of the nodes if the element is tapered.
+
+    Collapsed elements are found by repeating nodes; see ``hexa_volume``.
+
+    Parameters
+    ----------
+    n1 ... n8 : (3,) or (nelement, 3) float array
+        the corner nodes in CHEXA order
+
+    Returns
+    -------
+    centroid : (3,) or (nelement, 3) float array
+        the center of gravity; without volume (e.g., a CPENTCZ with no
+        thickness), the centroid of the area or the average of the nodes
+
+    Notes
+    -----
+    The integrand (position * det(J)) is at most cubic in each direction, so
+    2x2x2 Gauss integration of the linear shape functions is exact.
+    """
+    xyz = np.stack([n1, n2, n3, n4, n5, n6, n7, n8], axis=-2)
+    jacobian = _HEXA_DSHAPE @ xyz[..., np.newaxis, :, :]
+    # the volume at the 8 integration points; (..., 8)
+    weight = np.abs(np.linalg.det(jacobian))
+
+    length = np.ptp(xyz, axis=-2).max(axis=-1, keepdims=True)
+    is_flat = weight.sum(axis=-1, keepdims=True) <= 1.e-12 * length ** 3
+    if is_flat.any():
+        area = np.linalg.norm(np.cross(jacobian[..., 0, :], jacobian[..., 1, :]), axis=-1)
+        has_area = area.sum(axis=-1, keepdims=True) > 1.e-12 * length ** 2
+        weight = np.where(is_flat, np.where(has_area, area, 1.), weight)
+
+    weight /= weight.sum(axis=-1, keepdims=True)
+    centroid = (weight[..., np.newaxis] * (_HEXA_SHAPE @ xyz)).sum(axis=-2)
+    return centroid
 
 def area_centroid(n1: Any, n2: Any, n3: Any, n4: Any) -> tuple[float, float]:
     """
@@ -459,14 +516,8 @@ class CHEXA8(SolidElement):
         _verify_solid_elem_linear(self, xref)
 
     def Centroid(self):
-        """
-        Averages the centroids at the two faces
-        """
-        (n1, n2, n3, n4, n5, n6, n7, n8) = self.get_node_positions()
-        c1 = area_centroid(n1, n2, n3, n4)[1]
-        c2 = area_centroid(n5, n6, n7, n8)[1]
-        centroid = (c1 + c2) / 2.
-        return centroid
+        """Calculate the center of gravity of the hex"""
+        return hexa_centroid(*self.get_node_positions())
 
     def Volume(self):
         """Calculate the volume of the hex"""
@@ -476,9 +527,7 @@ class CHEXA8(SolidElement):
         """Returns (centroid, mass) with a single get_node_positions() call."""
         rho = self.Rho()
         (n1, n2, n3, n4, n5, n6, n7, n8) = self.get_node_positions()
-        c1 = area_centroid(n1, n2, n3, n4)[1]
-        c2 = area_centroid(n5, n6, n7, n8)[1]
-        centroid = (c1 + c2) / 2.
+        centroid = hexa_centroid(n1, n2, n3, n4, n5, n6, n7, n8)
         volume = hexa_volume(n1, n2, n3, n4, n5, n6, n7, n8)
         return centroid, rho * volume
 
@@ -754,12 +803,7 @@ class CHEXA20(SolidElement):
         """
         .. seealso:: CHEXA8.Centroid
         """
-        (n1, n2, n3, n4, n5,
-         n6, n7, n8) = self.get_node_positions()[:8]
-        c1 = area_centroid(n1, n2, n3, n4)[1]
-        c2 = area_centroid(n5, n6, n7, n8)[1]
-        centroid = (c1 + c2) / 2.
-        return centroid
+        return hexa_centroid(*self.get_node_positions()[:8])
 
     def Volume(self):
         """
@@ -947,7 +991,7 @@ class CPENTA6(SolidElement):
             x6 = xyz[:, 5]
 
         #CORDM=-2
-        centroid = self.Centroid()
+        centroid = (x1 + x2 + x3 + x4 + x5 + x6) / 6.
         origin = (x1 + x4) / 2.
         xe = (x2 + x3 + x5 + x6) - origin
         xe /= np.linalg.norm(xe)
@@ -1078,10 +1122,7 @@ class CPENTA6(SolidElement):
 
     def Centroid(self):
         (n1, n2, n3, n4, n5, n6) = self.get_node_positions()
-        c1 = (n1 + n2 + n3) / 3.
-        c2 = (n4 + n5 + n6) / 3.
-        centroid = (c1 + c2) / 2.
-        return centroid
+        return hexa_centroid(n1, n2, n3, n3, n4, n5, n6, n6)
 
     def Volume(self):
         """Calculate the volume of the penta"""
@@ -1092,9 +1133,7 @@ class CPENTA6(SolidElement):
         """Returns (centroid, mass) with a single get_node_positions() call."""
         rho = self.Rho()
         (n1, n2, n3, n4, n5, n6) = self.get_node_positions()
-        c1 = (n1 + n2 + n3) / 3.
-        c2 = (n4 + n5 + n6) / 3.
-        centroid = (c1 + c2) / 2.
+        centroid = hexa_centroid(n1, n2, n3, n3, n4, n5, n6, n6)
         volume = hexa_volume(n1, n2, n3, n3, n4, n5, n6, n6)
         return centroid, rho * volume
 
@@ -1406,10 +1445,7 @@ class CPENTA15(SolidElement):
         .. seealso:: CPENTA6.Centroid
         """
         (n1, n2, n3, n4, n5, n6) = self.get_node_positions()[:6]
-        c1 = (n1 + n2 + n3) / 3.
-        c2 = (n4 + n5 + n6) / 3.
-        centroid = (c1 + c2) / 2.
-        return centroid
+        return hexa_centroid(n1, n2, n3, n3, n4, n5, n6, n6)
 
     def Volume(self):
         """
@@ -1619,9 +1655,7 @@ class CPYRAM5(SolidElement):
         .. seealso:: CPYRAM5.Centroid
         """
         (n1, n2, n3, n4, n5) = self.get_node_positions()
-        c1 = area_centroid(n1, n2, n3, n4)[1]
-        centroid = (c1 + n5) / 2.
-        return centroid
+        return hexa_centroid(n1, n2, n3, n4, n5, n5, n5, n5)
 
     def Volume(self):
         """
@@ -1801,12 +1835,8 @@ class CPYRAM13(SolidElement):
         """
         .. seealso:: CPYRAM5.Centroid
         """
-        (n1, n2, n3, n4, n5,
-         n6, n7, n8, n9, n10,
-         n11, n12, n13) = self.get_node_positions()
-        c1 = area_centroid(n1, n2, n3, n4)[1]
-        centroid = (c1 + n5) / 2.
-        return centroid
+        (n1, n2, n3, n4, n5) = self.get_node_positions()[:5]
+        return hexa_centroid(n1, n2, n3, n4, n5, n5, n5, n5)
 
     def Volume(self) -> float:
         """

@@ -575,7 +575,7 @@ class OP4:
             data_bytes = op4.read(4)
             self.n += 4
 
-        IS, = unpack(self._endian + 'i', data_bytes)
+        IS, = unpack(self._endian + 'I', data_bytes)
         L = IS // 65536 - 1
         irow = IS - 65536 * (L + 1)
         if self.debug:
@@ -2742,7 +2742,7 @@ def read_op4_fast(op4_filename: PathLike | None,
                     while pos < col_end:
                         if pos + 4 > col_end:
                             break
-                        IS = from_bytes(mv[pos:pos+4], byteorder, signed=True)
+                        IS = from_bytes(mv[pos:pos+4], byteorder, signed=False)
                         pos += 4
                         L = IS // 65536 - 1
                         irow = IS - 65536 * (L + 1)

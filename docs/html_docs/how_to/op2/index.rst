@@ -6,6 +6,7 @@ How To: OP2
    code_organization
    read_write
    op2v
+   fast_op2
 
 ..
    table_of_contents

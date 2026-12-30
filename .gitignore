@@ -106,6 +106,9 @@ plane_face*.bdf
 *.asg
 *.debug.f06
 
+# Never ignore documentation source files
+!docs/**/*.rst
+
 # Generated test artifacts & outputs
 *_NEW.bdf
 *_NEW.inc

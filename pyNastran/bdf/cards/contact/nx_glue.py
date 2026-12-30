@@ -67,7 +67,7 @@ class BGADD(BaseCard):
         glue_id = integer(card, 1, 'glue_id')
         contact_sets = []
 
-        i = 1
+        i = 2
         j = 1
         while i < card.nfields:
             contact_set = integer(card, i, 'S%i' % j)
@@ -89,7 +89,7 @@ class BGADD(BaseCard):
         self.contact_sets_ref = contact_sets_ref
 
     def raw_fields(self):
-        fields = ['BGADD'] + self.contact_sets
+        fields = ['BGADD', self.glue_id] + self.contact_sets
         return fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:

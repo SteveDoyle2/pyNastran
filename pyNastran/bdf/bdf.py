@@ -5500,9 +5500,12 @@ def save_traceback_file(model: BDF, card_obj: BDFCard, card: list[str],
     var_list = traceback.format_exception_only(type(exception), exception)
     model.log.error(card_obj)
     # a StringIO deck has no active_filenames entry
-    if ifile is not None and ifile < len(model.active_filenames):
+    if ifile is not None:
         assert isinstance(ifile, (int, np.integer)), f'ifile={ifile} type={type(ifile)}'
-        filename = model.active_filenames[ifile]
+        if 0 <= ifile < len(model.active_filenames):
+            filename = model.active_filenames[ifile]
+        else:
+            filename = '<StringIO>'
         model.log.error(f' - {filename}')
         # print(f'var_listA: {var_list}')
         # print('len(varlist) = ', len(var_list))

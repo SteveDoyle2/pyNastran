@@ -5,8 +5,9 @@ import unittest
 
 import numpy as np
 
+import pyNastran
 from pyNastran.bdf.bdf import BDFCard # BDF,
-from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.bdf import BDF, read_bdf
 
 from pyNastran.bdf.cards.elements.solid import (
     #CTETRA4, CHEXA8, CPENTA6,
@@ -17,6 +18,8 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.bdf.mesh_utils.mass_properties import (
     #mass_properties, mass_properties_nsm)  #mass_properties_breakdown
 #from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
+
+MODEL_PATH = Path(pyNastran.__path__[0]) / '..' / 'models'
 
 
 class TestVectorSolids(unittest.TestCase):
@@ -1086,6 +1089,69 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
         assert vols.shape == (5,)
         assert np.allclose(vols, 1.0, atol=1e-10)
 
+    def test_volume_blank_midside_nodes(self):
+        """A blank midside node makes its edge linear.
+
+        Moving the midside node of edge G1-G2 out of the flat base by d adds
+        d*A/3, where A is the area of the base (the integral of the shape
+        function over a quad8 or tri6 face is A/3).
+        """
+        base = np.array([[0., 0., 0.], [2., 0., 0.], [2., 3., 0.], [0., 3., 0.]])
+        top = base + [0., 0., 4.]
+        d = 0.3
+        cases = [
+            # etype, corners, volume, area of the base, edges with a midside node
+            ('ctetra', [*base[:3], top[0]], 4., 3.,
+             [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)]),
+            ('cpyram', [*base, top[0]], 8., 6.,
+             [(0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 4), (2, 4), (3, 4)]),
+            ('cpenta', [*base[:3], *top[:3]], 12., 3.,
+             [(0, 1), (1, 2), (0, 2), (0, 3), (1, 4), (2, 5), (3, 4), (4, 5), (3, 5)]),
+            ('chexa', [*base, *top], 24., 6.,
+             [(0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 5), (2, 6), (3, 7),
+              (4, 5), (5, 6), (6, 7), (7, 4)]),
+        ]
+        for etype, corners, volume, area, edges in cases:
+            corners = np.array(corners)
+            mids = np.array([(corners[i] + corners[j]) / 2. for i, j in edges])
+            moved = mids[0] - [0., 0., d]
+            model = BDF(debug=False)
+            for nid, xyz in enumerate([*corners, *mids, moved], start=1):
+                model.add_grid(nid, xyz)
+            ncorner = len(corners)
+            nmid = len(edges)
+            corner_nids = list(range(1, ncorner + 1))
+            mid_nids = list(range(ncorner + 1, ncorner + nmid + 1))
+            moved_nid = ncorner + nmid + 1
+
+            add_elem = getattr(model, f'add_{etype}')
+            add_elem(1, 1, corner_nids)
+            add_elem(2, 1, corner_nids + mid_nids)
+            add_elem(3, 1, corner_nids + [moved_nid] + mid_nids[1:])
+            add_elem(4, 1, corner_nids + [moved_nid] + [None] * (nmid - 1))
+            # each blank midside node
+            for i in range(nmid):
+                add_elem(5 + i, 1, corner_nids + mid_nids[:i] + [None] + mid_nids[i+1:])
+            model.add_psolid(1, 1)
+            model.add_mat1(1, 3e7, None, 0.3, rho=1.0)
+            model.setup()
+
+            expected = np.full(4 + nmid, volume)
+            expected[[2, 3]] += d * area / 3.
+            elem = getattr(model, etype)
+            # tol=1e-6: CPYRAM13 uses finite difference derivatives
+            assert np.allclose(elem.volume(), expected, atol=1e-6), (etype, elem.volume())
+            assert np.allclose(elem.mass(), expected, atol=1e-6), (etype, elem.mass())
+
+    def test_mass_mixed_order_model(self):
+        """A 500 x 100 x 100 block with 4/10 node CTETRAs, 5/13 node CPYRAMs, and
+        8/20 node CHEXAs
+        """
+        bdf_filename = MODEL_PATH / 'contact' / 'model1_sim1-solution_1.bdf'
+        model = read_bdf(bdf_filename, debug=False)
+        mass = sum(elem.mass().sum() for elem in (model.ctetra, model.cpyram, model.chexa))
+        assert np.allclose(mass, 7.829e-6 * 500. * 100. * 100.), f'mass={mass}'
+
     def test_volume_ctetra10_via_model(self):
         """CTETRA10 volume() method dispatches to quadrature when midside nodes present."""
         model = BDF(debug=False)
@@ -1135,6 +1201,32 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
         elem = model.chexa
         vol = elem.volume()[0]
         assert np.isclose(vol, 1.0, atol=1e-10), f'expected 1.0, got {vol}'
+
+    def test_center_of_mass_tapered(self):
+        """The center of mass matches the first moment of the consistent mass matrix."""
+        base = np.array([[0., 0., 0.], [3., 0., 0.], [3., 2., 0.], [0., 2., 0.]])
+        tip = np.array([4., 1., 5.])
+        top = base / 2. + tip
+
+        for etype, xyz in [
+                ('cpyram', [*base, tip]),
+                ('cpenta', [*base[:3], *top[:3]]),
+                ('chexa', [*base, *top])]:
+            model = BDF(debug=False)
+            for nid, xyzi in enumerate(xyz, start=1):
+                model.add_grid(nid, xyzi)
+            getattr(model, f'add_{etype}')(1, 1, list(range(1, len(xyz) + 1)))
+            model.add_psolid(1, 1)
+            model.add_mat1(1, 3e7, None, 0.3, rho=1.0)
+            model.setup()
+
+            elem = getattr(model, etype)
+            nodal_mass = elem.consistent_mass_matrix()[0, ::3, ::3].sum(axis=0)
+            cg_expected = nodal_mass @ np.array(xyz) / nodal_mass.sum()
+            assert np.allclose(elem.center_of_mass(), [cg_expected]), etype
+            if etype == 'cpyram':
+                # a quarter of the way up
+                assert np.allclose(cg_expected, base.mean(axis=0) * 0.75 + tip * 0.25)
 
 
 class TestConsistentMassMatrix(unittest.TestCase):

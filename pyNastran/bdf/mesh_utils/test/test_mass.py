@@ -4,7 +4,8 @@ import os
 import numpy as np
 import pyNastran
 from pyNastran.bdf.bdf import BDF
-from pyNastran.bdf.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
+from pyNastran.bdf.mesh_utils.mass_properties import (
+    mass_properties, mass_properties_nsm, mass_properties_breakdown)
 
 PKG_PATH = pyNastran.__path__[0]
 mesh_utils_path = os.path.join(PKG_PATH, 'bdf', 'mesh_utils', 'test')
@@ -38,7 +39,7 @@ class TestMass(unittest.TestCase):
     def verify_psolid_element(self, element, mass, volume, centroid, rho, E=None, G=None, nu=None):
         #print(object_methods(element, 'all'))
         self.assertAlmostEqual(element.Volume(), volume, msg='volume=%s expected=%s' % (element.Volume(), volume))
-        self.assertTrue(all(element.Centroid() == centroid), msg='centroid=%s expected=%s' % (element.Centroid(), centroid))
+        self.assertTrue(np.allclose(element.Centroid(), centroid), msg='centroid=%s expected=%s' % (element.Centroid(), centroid))
         if rho:
             self.assertAlmostEqual(element.Rho(), rho, msg='rho=%s expected=%s' % (element.Rho(), rho))
             self.assertAlmostEqual(element.pid_ref.Rho(), rho, msg='rho=%s expected=%s' % (element.pid_ref.Rho(), rho))
@@ -161,6 +162,20 @@ class TestMass(unittest.TestCase):
             sym_axis=None, scale=None)
         assert np.allclose(mass, 0.005311658333), 'mass=%s' % mass
         assert np.allclose(mass2, 2.050833333), 'mass2=%s' % mass2
+
+    def test_mass_solid_cpyram(self):
+        """
+        The contact model is a solid 500 x 100 x 100 block with a mesh of
+        CTETRAs, CPYRAMs and CHEXAs, so the cg is in the middle.
+        """
+        bdf_filename = os.path.join(
+            PKG_PATH, '..', 'models', 'contact', 'model1_sim1-solution_1.bdf')
+        model = BDF(debug=False, log=None)
+        model.read_bdf(bdf_filename)
+        for func in (mass_properties, mass_properties_nsm):
+            mass, cg = func(model)[:2]
+            assert np.allclose(mass, 7.829e-6 * 500. * 100. * 100.), f'mass={mass}'
+            assert np.allclose(cg, [250., 50., 50.]), f'cg={cg}'
 
     def test_mass_properties_element_ids_mass_ids(self):
         """Tests None='all' vs []='none' semantics for element_ids/mass_ids.
@@ -399,6 +414,19 @@ class TestMass(unittest.TestCase):
                 np.testing.assert_allclose(cg, cg_expected, rtol=1e-12, atol=1e-9, err_msg=msg)
                 np.testing.assert_allclose(inertia, inertia_expected,
                                            rtol=1e-12, atol=1e-9, err_msg=msg)
+
+    def test_mass_breakdown_mixed_order_solids(self):
+        """
+        mass_properties_breakdown supports solids of the same type with and
+        without midside nodes.  The model is a 500 x 100 x 100 block with
+        4/10 node CTETRAs, 5/13 node CPYRAMs, and 8/20 node CHEXAs.
+        """
+        bdf_filename = os.path.join(
+            PKG_PATH, '..', 'models', 'contact', 'model1_sim1-solution_1.bdf')
+        model = BDF(debug=False)
+        model.read_bdf(bdf_filename)
+        mass = mass_properties_breakdown(model)[0]
+        assert np.allclose(mass, 7.829e-6 * 500. * 100. * 100.), f'mass={mass}'
 
 
 if __name__ == '__main__':  # pragma: no cover
