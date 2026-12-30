@@ -14,6 +14,7 @@ class TestMenuLayout(unittest.TestCase):
          - check_layout: dicts of lists of str/submenus pass; others raise TypeError
         """
         self.assertEqual(get_menu_key('&View'), 'view')
+        self.assertEqual(get_menu_key('&Model'), 'model')
         self.assertEqual(get_menu_key('TOOLBAR'), 'toolbar')
         self.assertEqual(get_menu_key('main'), 'window')
         self.assertEqual(get_menu_key('My Tools'), 'My Tools')

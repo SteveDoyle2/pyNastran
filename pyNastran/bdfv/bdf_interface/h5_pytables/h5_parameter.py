@@ -48,6 +48,16 @@ def _load_h5_parameter_pvt(model: BDF, group: Group, encoding: str):
                 value = data['VALUE']
                 for key, valuei in zip(name, value):
                     model.add_param(key, [valuei])
+            elif datatype == 'COMPLEX':
+                value = data['VALUE']
+                for key, valuei in zip(name, value):
+                    model.add_param(key, [float(valuei[0]), float(valuei[1])])
+            elif datatype == 'JSON':
+                import json
+                value_bytes = data['VALUE']
+                value = cast_encoding_strip(value_bytes, encoding)
+                for key, valuei in zip(name, value):
+                    model.add_param(key, json.loads(valuei))
             else: # pragma: no cover
                 raise NotImplementedError(datatype)
         else: # pragma: no cover

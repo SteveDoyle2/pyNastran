@@ -24,38 +24,55 @@ def write_h5_parameters(params: dict[str, Any],
                         h5file: File, input_group):
     if len(params) == 0:
         return
+    import json
     parameter_group = h5file.create_group(input_group, 'PARAMETER')
     pvt_group = h5file.create_group(parameter_group, 'PVT')
 
     ints = []
     floats = []
     strings = []
+    complexes = []
+    mixed = []
     domain_id = 1
     for key, param in params.items():
-        if len(param.values) == 1:
-            value = param.values[0]
+        values = param.values
+        if len(values) == 1:
+            value = values[0]
             if isinstance(value, str):
                 strings.append([key, value, domain_id])
             elif isinstance(value, integer_types):
                 ints.append([key, value, domain_id])
             elif isinstance(value, float_types):
                 floats.append([key, value, domain_id])
-            else:  # pragma: no cover
-                raise NotImplementedError(param)
-        else:  # pragma: no cover
-            raise NotImplementedError(param)
+            else:
+                mixed.append([key, json.dumps(values), domain_id])
+        elif len(values) == 2 and all(isinstance(v, (integer_types, float_types)) for v in values):
+            complexes.append([key, [float(values[0]), float(values[1])], domain_id])
+        else:
+            json_vals = [
+                int(v) if isinstance(v, integer_types) else
+                float(v) if isinstance(v, float_types) else
+                str(v) if v is not None else None
+                for v in values
+            ]
+            mixed.append([key, json.dumps(json_vals), domain_id])
 
+    str_len = max([8] + [len(item[1].encode('utf-8')) for item in strings]) if strings else 8
+    mixed_len = max([8] + [len(item[1].encode('utf-8')) for item in mixed]) if mixed else 8
     data_types = [
-        ('CHAR', strings, StringCol(8, pos=1)),
+        ('CHAR', strings, StringCol(str_len, pos=1)),
         ('INT', ints, Int64Col(pos=1)),
         ('DOUBLE', floats, Float64Col(pos=1)), # TODO: verify name
+        ('COMPLEX', complexes, Float64Col(shape=(2,), pos=1)),
+        ('JSON', mixed, StringCol(mixed_len, pos=1)),
     ]
     for name, data, h5_type in data_types:
         if len(data) == 0:
             continue
         nparam = len(data)
+        name_len = max(8, max(len(str(item[0]).encode('utf-8')) for item in data))
         h5_dict = {
-            'NAME': StringCol(8, pos=0),
+            'NAME': StringCol(name_len, pos=0),
             'VALUE': h5_type,
             'DOMAIN_ID': Int64Col(pos=2),
         }

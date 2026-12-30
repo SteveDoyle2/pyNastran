@@ -426,7 +426,7 @@ def __mirror_elements(model: BDF, mirror_model: BDF,
         'CQUADX4', 'CQUADX8',
         'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8', }
     generic_types_none = {
-        'CHBDYP', 'CRAC2D', 'CRAC3D',
+        'CHBDYG', 'CHBDYP', 'CRAC2D', 'CRAC3D',
         'CQUADX',
         'CTRIAX',
         # acoustic
@@ -447,8 +447,6 @@ def __mirror_elements(model: BDF, mirror_model: BDF,
     skip_invert_eids = []
     for eid, element in sorted(model.elements.items()):
         etype = element.type
-        if etype in ['CHBDYG', 'CHBDYE']:
-            continue
 
         nodes1 = element.node_ids
         # try:
@@ -627,6 +625,8 @@ def __mirror_elements(model: BDF, mirror_model: BDF,
 
         elif etype == 'CCONEAX':
             pass
+        elif etype == 'CHBDYE':
+            element2.eid2 = element.eid2 + eid_offset
         elif etype in spring_dampers:
             nodes2 = [node_id + nid_offset if node_id is not None else None for node_id in nodes1]
             _set_nodes(element2, nodes2)

@@ -1087,7 +1087,14 @@ class COORD(VectorizedBaseCard):
             'C1': Float64Col(pos=8),
             'C2': Float64Col(pos=9),
             'C3': Float64Col(pos=10),
-            'DOMAIN_ID': Int64Col(pos=6),
+            'DOMAIN_ID': Int64Col(pos=11),
+        }
+        h5_cord1_dict = {
+            'CID': Int64Col(pos=0),
+            'G1': Int64Col(pos=1),
+            'G2': Int64Col(pos=2),
+            'G3': Int64Col(pos=3),
+            'DOMAIN_ID': Int64Col(pos=4),
         }
         coords_by_type = defaultdict(list)
         rdata_list = []
@@ -1124,8 +1131,18 @@ class COORD(VectorizedBaseCard):
         table_identity.append(arr_identity)
 
         for coord_type, icoords in coords_by_type.items():
-            table = h5file.create_table(coord_group, coord_type, h5_dict)
             ncoord = len(icoords)
+            if coord_type.startswith('CORD1'):
+                table = h5file.create_table(coord_group, coord_type, h5_cord1_dict)
+                arr = np.empty(ncoord, dtype=table.dtype)
+                arr["CID"] = self.coord_id[icoords]
+                arr["G1"] = self.nodes[icoords, 0]
+                arr["G2"] = self.nodes[icoords, 1]
+                arr["G3"] = self.nodes[icoords, 2]
+                arr["DOMAIN_ID"] = np.ones(ncoord)
+                table.append(arr)
+                continue
+            table = h5file.create_table(coord_group, coord_type, h5_dict)
             arr = np.empty(ncoord, dtype=table.dtype)
             arr["CID"] = self.coord_id[icoords]
             arr["RID"] = self.ref_coord_id[icoords]

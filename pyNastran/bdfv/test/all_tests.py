@@ -18,6 +18,7 @@ if USE_VTK and IS_SCIPY:
     from pyNastran.bdfv.test.test_vector_gui_models import *
 
 from pyNastran.bdfv.test.test_vector_bdf_unit_tests import *
+from pyNastran.bdfv.test.test_bdfv_h5_roundtrip import *
 from pyNastran.bdfv.test.test_to_bdf import *
 from pyNastran.bdfv.test.test_vector_numpy_utils import *
 from pyNastran.bdfv.test.test_vector_nodal_averaging import *

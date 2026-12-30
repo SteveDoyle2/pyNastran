@@ -4,6 +4,7 @@ import os.path
 import sys
 import contextlib
 import copy
+import importlib.util
 from math import ceil
 from functools import partial
 from collections import defaultdict
@@ -74,6 +75,7 @@ from pyNastran.utils.numpy_utils import integer_types
 
 Tool = tuple[str, str, str, str, str, Callable[..., Any], bool]
 BANNED_SHORTCUTS: set[str] = set([])
+IS_TABLES = importlib.util.find_spec('tables') is not None
 
 from pyNastran.gui.gui_objects.settings import Settings, NFILES_TO_SAVE
 from pyNastran.gui.gui_objects.gui_result import GuiResult # , NormalResult
@@ -386,17 +388,17 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('reload',               'Reload Model...',           'treload.png',       'Remove the model and reload the same geometry file', self.on_reload, is_visible),
                 ('load_geometry',        'Load &Geometry...',         'load_geometry.png', 'Loads a geometry input file', self.on_load_geometry, is_visible),
                 ('load_results',         'Load &Results...',          'load_results.png',  'Loads a results file', self.on_load_results, is_visible),
-                ('load_pynas',           'Open Session...',           '',                  'Opens a saved pyNastranGUI session (.pynas)', self.on_load_pynas, is_visible),
-                ('save_pynas',           '&Save',                     '',                  'Saves the current GUI session (.pynas)', self.on_save_pynas, is_visible),
-                ('save_pynas_as',        'Save &As...',               '',                  'Saves the current GUI session to a new .pynas file', self.on_save_pynas_as, is_visible),
+                ('load_pynas',           'Open Session...',           '',                  'Opens a saved pyNastranGUI session (.pynas)', self.on_load_pynas, IS_TABLES),
+                ('save_pynas',           '&Save',                     '',                  'Saves the current GUI session (.pynas)', self.on_save_pynas, IS_TABLES),
+                ('save_pynas_as',        'Save &As...',               '',                  'Saves the current GUI session to a new .pynas file', self.on_save_pynas_as, IS_TABLES),
                 ('load_csv_user_geom',   'Load CSV User Geometry...', '',                  'Loads custom geometry file', self.on_load_user_geom, is_visible),
                 ('load_csv_user_points', 'Load CSV User Points...',   'user_points.png',   'Loads CSV points', self.on_load_csv_points, is_visible),
                 ('load_custom_result',   'Load Custom Results...',    '',                  'Loads a custom results file', self.on_load_custom_results, is_visible),
 
-                ('save_vtk',      'Export VTK...',             '',             'Export a VTK file', self.on_save_vtk, is_visible),
-                ('export_3d',     'Export 3D...',              '',             'Export interactive 3D HTML, glTF/GLB, or VTK', self.on_export_3d, is_visible),
-                ('export_recipe', 'Export Headless Recipe...', '',             'Export the current view as a headless JSON recipe', self.on_export_recipe, is_visible),
-                ('script',        'Run Python Script...',      'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
+                ('save_vtk',      'VTK...',             '',             'Export a VTK file', self.on_save_vtk, is_visible),
+                ('export_3d',     '3D...',              '',             'Export interactive 3D HTML, glTF/GLB, or VTK', self.on_export_3d, is_visible),
+                ('export_recipe', 'Headless Recipe...', '',             'Export the current view as a headless JSON recipe', self.on_export_recipe, is_visible),
+                ('script',        'Run Script...',             'python48.png', 'Runs a Python script (.py) or headless recipe (.json)', self.on_run_script, is_visible),
             ] + recent_file_tools
             # User Formats... lives on the Preferences "Formats" tab
 
@@ -587,7 +589,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
     def _create_menu_bar(self, menu_bar_order: Optional[list[str]]=None) -> None:
         self.menu_bar_order = menu_bar_order
         if menu_bar_order is None:
-            menu_bar_order = ['menu_file', 'menu_view', 'menu_tools', 'menu_window', 'menu_help']
+            menu_bar_order = ['menu_file', 'menu_view', 'menu_model', 'menu_tools', 'menu_window', 'menu_help']
 
         menubar: QMenuBar = self.menubar
         for key in menu_bar_order:
@@ -595,6 +597,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 self.menu_file: QMenu = menubar.addMenu('&File')
             elif key == 'menu_view':
                 self.menu_view: QMenu = menubar.addMenu('&View')
+            elif key == 'menu_model':
+                self.menu_model: QMenu = menubar.addMenu('&Model')
             elif key == 'menu_tools':
                 self.menu_tools: QMenu = menubar.addMenu('Tools')
                 self.menu_tools.setEnabled(False)
@@ -649,14 +653,15 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
             'legend', 'show_ruler', 'animation', 'geo_properties',
-            '', 'model_browser', 'goto_id', 'show_all_elements', '',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
         ]
+
+        menu_model = ['model_browser', 'goto_id', 'show_all_elements']
         if self.is_groups:
-            menu_view += ['modify_groups', 'create_groups_by_property_id',
-                          'create_groups_by_visible_result',
-                          'create_groups_by_model_group',]
+            menu_model += ['', 'modify_groups', 'create_groups_by_property_id',
+                           'create_groups_by_visible_result',
+                           'create_groups_by_model_group']
 
         path_probe = ['path_probe'] if hasattr(self, 'path_probe_obj') else []
         menu_view += [
@@ -675,7 +680,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         menu_file = [
             'load_geometry', 'load_results', '',
             'load_pynas', 'save_pynas', 'save_pynas_as', '',
-            'load_custom_result', 'save_vtk', 'export_3d', 'export_recipe', '',
+            'load_custom_result',
+            ['Export', 'save_vtk', 'export_3d', 'export_recipe'],
+            '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
         if NFILES_TO_SAVE:
@@ -709,6 +716,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if create_menu_bar:
             menu_items['file'] = (self.menu_file, menu_file)
             menu_items['view'] = (self.menu_view, menu_view)
+            menu_items['model'] = (self.menu_model, menu_model)
             menu_items['main'] = (self.menu_window, menu_window)
             menu_items['help'] = (self.menu_help, ('website', 'docs', 'report_issue', 'discussion_forum', 'about',))
             menu_items['scripts'] = (self.menu_scripts, scripts)
@@ -741,7 +749,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         menu_items = self._create_menu_items(actions)
         self._populate_menu(menu_items)
         # the layout that update_menus starts from (plugins add to/edit it)
-        # (in menu bar order: Tools goes after View)
+        # (in menu bar order: Tools goes after Model)
         self.base_menu_items = {}
         for key, (menu, items) in menu_items.items():
             if menu is None:
@@ -749,8 +757,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             key = MENU_KEY_ALIASES.get(key, key)
             self.base_menu_items[key] = (menu, list(items))
             self.applied_menu_layout[key] = clean_separators(list(items))
-            if key == 'view' and hasattr(self, 'menu_tools'):
-                # built-in tools (not view related); plugins' tools go after
+            if key == 'model' and hasattr(self, 'menu_tools'):
+                # built-in tools (not view/model related); plugins' tools go after
                 self.base_menu_items['tools'] = (self.menu_tools, ['calculator', 'model_check'])
 
         settings: Settings = self.settings
@@ -837,7 +845,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         icon_path : str; default=''
             the directory of the icons ('' -> the icon is a full path)
         menus : dict[str, str]; default=None -> all in the Tools menu
-            action name -> the menu it goes in: 'file', 'view', 'tools',
+            action name -> the menu it goes in: 'file', 'view', 'model', 'tools',
             'window', 'help', 'toolbar', or the text of a new top-level
             menu (see ``pyNastran.gui.menus.menu_layout``)
 

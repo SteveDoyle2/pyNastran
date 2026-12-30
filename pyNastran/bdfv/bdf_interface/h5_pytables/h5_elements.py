@@ -108,6 +108,9 @@ def load_h5_element(model: BDF, input_group: Group):
             # CQUAD4 -> self.cquad4
             elem = getattr(model, element_name.lower())
             _load_h5_shell(elem, element_id, data)
+        elif element_name == 'CQUAD':
+            elem = model.cquad
+            _load_h5_cquad(elem, element_id, data)
         elif element_name == 'CONM2':
             elem = _load_h5_conm2(model, data, element_id)
             #elem._save()
@@ -337,10 +340,10 @@ def _load_h5_cbeam(elem: CBEAM, data, element_id):
     offt = np.full(len(element_id), '', dtype='|U3')
     for uflag in np.unique(flag):
         iflag = (uflag == flag)
-        if flag == 1:
+        if uflag == 1:
             offt[iflag] = 'GGG'
         else:  # pragma: no cover
-            raise NotImplementedError(flag)
+            raise NotImplementedError(uflag)
 
     bit = np.full(len(element_id), -1, dtype='int32')
     elem._save(element_id, property_id, nodes,
@@ -355,6 +358,18 @@ def _load_h5_cbeam(elem: CBEAM, data, element_id):
         #data['I2'].reshape(nelements, 2),
         #data['I3'].reshape(nelements, 3),
     #])
+    return elem
+
+def _load_h5_cquad(elem: CQUAD, element_id, data):
+    from pyNastran.bdfv.bdf_interface.h5_pytables.utils import apply_optional_h5_columns
+    property_id = data['PID']
+    nodes = data['G']
+    theta = data['THETA']
+    mcid = data['MCID']
+    elem._save(element_id, property_id, nodes, theta, mcid)
+    apply_optional_h5_columns(elem, element_id, data)
+    elem.n = len(element_id)
+    elem.domain_id = data['DOMAIN_ID']
     return elem
 
 def _load_h5_shell(elem: CQUAD4, element_id, data):

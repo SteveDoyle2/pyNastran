@@ -16,6 +16,8 @@ def load_h5_node(model: BDF, input_group: Group):
         if name == 'GRID':
             grid = model.grid
             data = h5_element.read()
+            if len(data) == 0:
+                continue
             #dtype=[('ID', '<i8'), ('CP', '<i8'), ('X', '<f8', (3,)), ('CD', '<i8'),
             # ('PS', '<i8'), ('SEID', '<i8'), ('DOMAIN_ID', '<i8')])
             node_id = data['ID']

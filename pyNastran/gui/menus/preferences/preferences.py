@@ -693,7 +693,7 @@ class PreferencesWindow(PyDialog):
         self.max_visible_checkbox.setToolTip('Shows the max value annotation on the model')
 
         #-----------------------------------------------------------------------
-        # edges
+        # edges (hidden; handled on the View menu)
         self.edges_visible_label = QLabel('Show Edges:')
         self.edges_visible_checkbox = QCheckBox()
         self.edges_visible_checkbox.setChecked(self._is_edges_visible)
@@ -915,9 +915,7 @@ class PreferencesWindow(PyDialog):
     def create_layout(self):
         grid_general = self._get_general_layout()
         grid_legend = self._get_legend_layout()
-
-        out = self._get_nastran_vboxes()
-        vbox_nastran, vbox_nastran_results, vbox_nastran_actors = out
+        grid_nastran = self._get_nastran_layout()
 
         #self.create_legend_widgets()
         #grid2 = self.create_legend_layout()
@@ -936,12 +934,6 @@ class PreferencesWindow(PyDialog):
             legend_tab_widget = QWidget(self)
             legend_tab_widget.setLayout(grid_legend)
 
-            vbox_nastran_tab = QVBoxLayout()
-            vbox_nastran_tab.addLayout(vbox_nastran)
-            vbox_nastran_tab.addLayout(vbox_nastran_results)
-            vbox_nastran_tab.addLayout(vbox_nastran_actors)
-            vbox_nastran_tab.addStretch()
-
             vbox_other = self._get_grid_other()
             vbox_fluent_cart3d = QVBoxLayout()
             vbox_fluent_cart3d.addLayout(vbox_other)
@@ -953,7 +945,7 @@ class PreferencesWindow(PyDialog):
             vbox_other_tab.addStretch()
 
             nastran_tab_widget = QWidget(self)
-            nastran_tab_widget.setLayout(vbox_nastran_tab)
+            nastran_tab_widget.setLayout(grid_nastran)
 
             other_tab_widget = QWidget(self)
             other_tab_widget.setLayout(vbox_other_tab)
@@ -972,9 +964,7 @@ class PreferencesWindow(PyDialog):
             vbox = QVBoxLayout()
             vbox.addLayout(grid_general)
             vbox.addLayout(grid_legend)
-            vbox.addLayout(vbox_nastran)
-            vbox.addLayout(vbox_nastran_results)
-            vbox.addLayout(vbox_nastran_actors)
+            vbox.addLayout(grid_nastran)
         #vbox.addStretch()
         #vbox.addLayout(grid2)
         vbox.addStretch()
@@ -990,7 +980,7 @@ class PreferencesWindow(PyDialog):
         Window           Coordinate Systems
         Background       Ruler
         Camera           Highlight
-        Edges            Text
+                         Text
         """
         window = _make_group_box('Window', [
             (self.font_size_label, self.font_size_edit),
@@ -1006,10 +996,6 @@ class PreferencesWindow(PyDialog):
             (self.trackball_camera_label, self.trackball_camera_checkbox),
             (self.lighting_label, self.lighting_pulldown),
             (self.picker_size_label, self.picker_size_edit),
-        ])
-        edges = _make_group_box('Edges', [
-            (self.edges_visible_label, self.edges_visible_checkbox),
-            (self.edges_black_label, self.edges_black_checkbox),
         ])
         coords = _make_group_box('Coordinate Systems', [
             (self.corner_coord_label, self.corner_coord_checkbox),
@@ -1044,10 +1030,10 @@ class PreferencesWindow(PyDialog):
             (self.annotation_size_label, self.annotation_size_edit,
              self.annotation_size_button),
         ])
-        # clipping min/max widgets exist, but aren't shown
+        # clipping min/max and edges widgets exist, but aren't shown
 
         self._general_group_columns = [
-            [window, background, camera, edges],
+            [window, background, camera],
             [coords, ruler, highlight, text],
         ]
         left, right = [_stack_group_boxes(groups)
@@ -1279,79 +1265,78 @@ class PreferencesWindow(PyDialog):
         vbox_other.addWidget(self.acceleration_pulldown, irow, 1)
         return vbox_other
 
-    def _get_nastran_vboxes(self) -> tuple[QVBoxLayout, QVBoxLayout, QVBoxLayout]:
-        grid_nastran = self._get_grid_nastran_layout()
-        grid_nastran_results = self._get_grid_nastran_results_layout()
+    def _get_nastran_layout(self) -> QHBoxLayout:
+        """
+        Nastran tab: titled groups in two columns
 
-        #bold_font = make_font(self.font_size, is_bold=True)
-        vbox_nastran = QVBoxLayout()
-        self.nastran_label = QLabel('Nastran Geometry:')
-        vbox_nastran.addWidget(self.nastran_label)
-        vbox_nastran.addLayout(grid_nastran)
+        Geometry         Results
+        Modes
+        Actor Colors
+        """
+        geometry = QGroupBox('Geometry')
+        geometry.setLayout(self._get_grid_nastran_layout())
 
-        vbox_nastran_results = QVBoxLayout()
-        self.nastran_results_label = QLabel('Nastran Results:')
-        vbox_nastran_results.addWidget(self.nastran_results_label)
-        vbox_nastran_results.addLayout(grid_nastran_results)
+        modes = _make_group_box('Modes', [
+            (self.nastran_real_modes_to_include_label, self.nastran_real_modes_to_include_edit),
+            (self.nastran_complex_modes_to_include_label, self.nastran_complex_modes_to_include_edit),
+        ])
+        actor_colors = _make_group_box('Actor Colors', [
+            (self.caero_color_label, self.caero_color_edit),
+            (self.rbe_line_color_label, self.rbe_line_color_edit),
+            (self.plotel_color_label, self.plotel_color_edit),
+        ])
 
-        grid_nastran_lower = QGridLayout()
-        irow_lower = 0
-        grid_nastran_lower.addWidget(self.nastran_real_modes_to_include_label, irow_lower, 0)
-        grid_nastran_lower.addWidget(self.nastran_real_modes_to_include_edit, irow_lower, 1)
-        irow_lower += 1
-        grid_nastran_lower.addWidget(self.nastran_complex_modes_to_include_label, irow_lower, 0)
-        grid_nastran_lower.addWidget(self.nastran_complex_modes_to_include_edit, irow_lower, 1)
-        irow_lower += 1
+        results = QGroupBox('Results')
+        results.setLayout(self._get_grid_nastran_results_layout())
 
-        vbox_nastran_results.addLayout(grid_nastran_lower)
+        self._nastran_group_columns = [
+            [geometry, modes, actor_colors],
+            [results],
+        ]
+        self._nastran_aligned_groups = [modes, actor_colors]
+        _align_group_boxes(self._nastran_aligned_groups)
 
+        left = QVBoxLayout()
+        for group in self._nastran_group_columns[0]:
+            left.addWidget(group)
+        left.addStretch()
 
-        grid_nastran_actors = QGridLayout()
-        irow = 1
-        grid_nastran_actors.addWidget(self.caero_color_label, irow, 0)
-        grid_nastran_actors.addWidget(self.caero_color_edit, irow, 1)
-        irow += 1
-        grid_nastran_actors.addWidget(self.rbe_line_color_label, irow, 0)
-        grid_nastran_actors.addWidget(self.rbe_line_color_edit, irow, 1)
-        irow += 1
-        grid_nastran_actors.addWidget(self.plotel_color_label, irow, 0)
-        grid_nastran_actors.addWidget(self.plotel_color_edit, irow, 1)
+        right = QVBoxLayout()
+        for group in self._nastran_group_columns[1]:
+            right.addWidget(group)
+        right.addStretch()
 
-        vbox_nastran_actors = QVBoxLayout()
-        self.nastran_actors_label = QLabel('Nastran Actors:')
-        vbox_nastran_actors.addWidget(self.nastran_actors_label)
-        vbox_nastran_actors.addLayout(grid_nastran_actors)
-        return vbox_nastran, vbox_nastran_results, vbox_nastran_actors
+        hbox = QHBoxLayout()
+        hbox.addLayout(left)
+        hbox.addLayout(right)
+        return hbox
 
     def _get_grid_nastran_layout(self) -> QGridLayout:
         grid_nastran = QGridLayout()
         irow = 0
 
         grid_nastran.addWidget(self.nastran_version_label, irow, 0)
-        grid_nastran.addWidget(self.nastran_version_pulldown, irow, 1)
+        grid_nastran.addWidget(self.nastran_version_pulldown, irow, 1, 1, 2)
         irow += 1
 
         grid_nastran.addWidget(self.nastran_create_coords_checkbox, irow, 0)
-        irow += 1
-
-        grid_nastran.addWidget(self.nastran_is_element_quality_checkbox, irow, 0)
-        grid_nastran.addWidget(self.nastran_is_properties_checkbox, irow, 1)
+        grid_nastran.addWidget(self.nastran_is_element_quality_checkbox, irow, 1)
+        grid_nastran.addWidget(self.nastran_is_properties_checkbox, irow, 2)
         irow += 1
 
         grid_nastran.addWidget(self.nastran_is_constraints_checkbox, irow, 0)
         grid_nastran.addWidget(self.nastran_is_rbe_checkbox, irow, 1)
+        grid_nastran.addWidget(self.nastran_is_plotel_checkbox, irow, 2)
         irow += 1
 
         grid_nastran.addWidget(self.nastran_is_shell_mcids_checkbox, irow, 0)
         grid_nastran.addWidget(self.nastran_is_aero_checkbox, irow, 1)
+        grid_nastran.addWidget(self.nastran_is_mass_update_checkbox, irow, 2)
         irow += 1
 
         grid_nastran.addWidget(self.nastran_is_bar_axes_checkbox, irow, 0)
         grid_nastran.addWidget(self.nastran_is_3d_bars_checkbox, irow, 1)
         grid_nastran.addWidget(self.nastran_is_3d_bars_update_checkbox, irow, 2)
-        irow += 1
-        grid_nastran.addWidget(self.nastran_is_mass_update_checkbox, irow, 0)
-        grid_nastran.addWidget(self.nastran_is_plotel_checkbox, irow, 1)
         return grid_nastran
 
     def _get_grid_nastran_results_layout(self) -> QGridLayout:
@@ -1365,6 +1350,7 @@ class PreferencesWindow(PyDialog):
 
         grid_nastran.addWidget(self.nastran_eigenvector_checkbox, irow, 0)
         grid_nastran.addWidget(self.nastran_eigenvector_complex_checkbox, irow, 1)
+        grid_nastran.addWidget(self.nastran_grid_point_force_checkbox, irow, 2)
         irow += 1
 
         # ------------------------
@@ -1375,10 +1361,7 @@ class PreferencesWindow(PyDialog):
 
         grid_nastran.addWidget(self.nastran_temperature_checkbox, irow, 0)
         grid_nastran.addWidget(self.nastran_heat_flux_checkbox, irow, 1)
-        irow += 1
-
-        grid_nastran.addWidget(self.nastran_strain_energy_checkbox, irow, 0)
-        grid_nastran.addWidget(self.nastran_grid_point_force_checkbox, irow, 1)
+        grid_nastran.addWidget(self.nastran_strain_energy_checkbox, irow, 2)
         irow += 1
 
         # ------------------------
@@ -1766,15 +1749,14 @@ class PreferencesWindow(PyDialog):
         bold_font = make_font(value, is_bold=True)
 
         bold_labels = [
-            self.nastran_label, self.nastran_results_label,
-            self.nastran_actors_label,
             self.cart3d_fluent_label, self.units_label,
         ]
         if IS_SMT:
             bold_labels.append(self.shear_moment_torque_label)
         for label in bold_labels:
             label.setFont(bold_font)
-        for groups in self._general_group_columns + self._legend_group_columns:
+        for groups in (self._general_group_columns + self._legend_group_columns
+                       + [self._nastran_aligned_groups]):
             _align_group_boxes(groups)
 
     def on_annotation_size(self, value=None) -> None:

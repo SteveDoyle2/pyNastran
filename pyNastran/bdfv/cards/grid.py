@@ -311,6 +311,9 @@ class GRID(VectorizedBaseCard):
 
     def write_h5(self, h5file, node_group,
                  write_ifile: bool=False, write_comments: bool=False):
+        ngrid = len(self)
+        if ngrid == 0:
+            return
         from tables import Int64Col, Float64Col
         from pyNastran.bdfv.bdf_interface.h5_pytables.utils import (
             add_optional_h5_columns, fill_optional_h5_columns)
@@ -328,7 +331,6 @@ class GRID(VectorizedBaseCard):
             write_ifile=write_ifile, write_comments=write_comments,
         )
         table = h5file.create_table(node_group, 'GRID', h5_dict)
-        ngrid = len(self)
         arr = np.empty(ngrid, dtype=table.dtype)
         arr["ID"] = self.node_id
         arr["CP"] = self.cp

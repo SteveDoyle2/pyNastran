@@ -1140,12 +1140,12 @@ class LoadActions(BaseGui):
     # --------------------------------------------------------------------------
 
     def on_run_script(self, python_file=False) -> bool:
-        """pulldown for running a python script"""
+        """pulldown for running a python script (.py) or headless recipe (.json)"""
         is_passed = False
         gui: MainWindow = self.gui
         if python_file in [None, False]:
-            title = 'Choose a Python Script to Run'
-            wildcard = 'Python (*.py)'
+            title = 'Choose a Script to Run'
+            wildcard = 'Script (*.py *.json);;Python (*.py);;Headless Recipe (*.json)'
             infile_name = self.create_load_file_dialog(
                 wildcard, title, gui._default_python_file)[1]
             if not infile_name:
@@ -1160,11 +1160,36 @@ class LoadActions(BaseGui):
             gui.log_error(msg)
             return is_passed
 
-        with open(python_file, 'r') as python_file_obj:
-            txt = python_file_obj.read()
-        is_passed = gui._execute_python_code(txt, show_msg=False)
-        if not is_passed:
-            return is_passed
+        if os.path.splitext(python_file)[1].lower() == '.json':
+            from pyNastran.gui.headless_recipe import read_recipe, run_recipe
+            old_size = None
+            if getattr(gui, 'run_vtk', False) and gui.vtk_interactor is not None:
+                old_size = gui.render_window.GetSize()
+            try:
+                recipe_dict, unused_dirname = read_recipe(python_file)
+                if recipe_dict.get('input') is None and gui.infile_name is not None:
+                    filenames = run_recipe(
+                        python_file, input_filename=gui.infile_name,
+                        gui=gui, load=False)
+                else:
+                    filenames = run_recipe(python_file, gui=gui)
+            except Exception as error:
+                gui.log_error(f'failed to run headless recipe {python_file!r}: {error}')
+                return False
+            finally:
+                if old_size is not None and old_size[0] > 0 and old_size[1] > 0:
+                    gui.render_window.SetSize(*old_size)
+                    gui.Render()
+            gui.log_info(f'ran headless recipe {python_file!r} ({len(filenames)} output(s))')
+            for filename in filenames:
+                gui.log_info(f'  wrote {filename}')
+            is_passed = True
+        else:
+            with open(python_file, 'r') as python_file_obj:
+                txt = python_file_obj.read()
+            is_passed = gui._execute_python_code(txt, show_msg=False)
+            if not is_passed:
+                return is_passed
         gui._default_python_file = python_file
         gui.log_command(f'self.on_run_script({python_file!r})')
         print(f'self.on_run_script({python_file!r})')

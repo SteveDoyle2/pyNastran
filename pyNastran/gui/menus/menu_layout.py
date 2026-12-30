@@ -4,7 +4,7 @@ The menu layout that plugins can add to and edit
 A layout is ``{menu key: items}``:
 
 - the keys are the built-in menus (``BASE_MENU_KEYS``: 'file', 'view',
-  'tools', 'window', 'help', 'toolbar', 'hidden') plus one key per
+  'model', 'tools', 'window', 'help', 'toolbar', 'hidden') plus one key per
   plugin-made top-level menu (the key is its text, e.g., 'My Tools')
 - the items are action names (``gui.actions``), '' for a separator, or a
   submenu ``[submenu text, action name, ...]``
@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 #: the built-in menus; a plugin can add entries to these with ``@tool(menu=...)``
-BASE_MENU_KEYS = ('file', 'view', 'tools', 'window', 'help', 'toolbar', 'hidden')
+BASE_MENU_KEYS = ('file', 'view', 'model', 'tools', 'window', 'help', 'toolbar', 'hidden')
 #: _create_menu_items names -> layout keys
 MENU_KEY_ALIASES = {'main': 'window'}
 #: not in the menu bar

@@ -249,13 +249,18 @@ def _load_h5_psolid(prop: PSOLID, property_id, data, domain_id) -> None:
 
     nproperties = len(property_id)
     mapper = {
+        b'': '',
         b'SMEC': 'SMECH',
+        b'PFLU': 'PFLUID',
+        b'FFLU': 'FFLUID',
+        b'PZER': 'PZERO',
     }
-    fctn = map_table_string_by_bytes_map(
-        data['FCTN'],
-        nproperties,
-        mapper,
-    )
+    fctn = np.zeros(nproperties, dtype='|U8')
+    for soi in np.unique(data['FCTN']):
+        so_key = bytes(soi).strip()
+        so_stri = mapper.get(so_key, so_key.decode('latin1'))
+        iso = np.where(data['FCTN'] == soi)[0]
+        fctn[iso] = so_stri
     prop._save(property_id, material_id, coord_id, integ, stress, isop, fctn)
     prop.domain_id = domain_id
     #return prop
@@ -694,6 +699,13 @@ def _load_h5_pcomp(model: BDF, group: Group):
     ## TODO: better cast int to string
     int_to_str_map_ft = {
         0: '',
+        1: 'HILL',
+        2: 'HOFF',
+        3: 'TSAI',
+        4: 'STRN',
+        5: 'HFAI',
+        6: 'HTAP',
+        7: 'HFAP',
     }
     failure_theory = np.array([int_to_str_map_ft[souti] for souti in identity['FT']], dtype='|U8')
 

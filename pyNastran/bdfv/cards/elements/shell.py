@@ -3736,6 +3736,8 @@ class CQUAD(ShellElement):
 
     def _save(self, element_id, property_id, nodes, theta, mcid,
               ifile=None, comment=None):
+        if ifile is None:
+            ifile = np.zeros(len(element_id), dtype='int32')
         check_partial_midside_nodes(
             self.type, element_id, nodes, 4,
             self.model.log, is_version_dependent=True)
@@ -3763,7 +3765,6 @@ class CQUAD(ShellElement):
     def write_h5(self, h5file, element_group,
                  write_ifile: bool=False, write_comments: bool=False):
         neid, nnode = self.nodes.shape
-        nnode_midside = self.base_nodes.shape[1]
         if neid == 0:
             return
         from tables import Int64Col, Float64Col
@@ -3772,30 +3773,21 @@ class CQUAD(ShellElement):
         h5_dict = {
             'EID': Int64Col(pos=0),  # Signed 64-bit integer
             'PID': Int64Col(pos=1),  # Signed 64-bit integer
-            'G': Int64Col(shape=(nnode,), pos=2),  # double (double-precision)
+            'G': Int64Col(shape=(nnode,), pos=2),  # 9-node quad connectivity
             'THETA': Float64Col(pos=3),
-            'ZOFFS': Float64Col(pos=4),
-            'TFLAG': Int64Col(pos=5),
-            'T': Float64Col(shape=(nnode_midside,), pos=6),
-            'MCID': Int64Col(pos=7),
-            'DOMAIN_ID': Int64Col(pos=8),
+            'MCID': Int64Col(pos=4),
+            'DOMAIN_ID': Int64Col(pos=5),
         }
         ifile_arr, comments_bytes = add_optional_h5_columns(
             h5_dict, self, self.element_id,
             write_ifile=write_ifile, write_comments=write_comments,
         )
         table = h5file.create_table(element_group, self.type, h5_dict)
-        T = self.T.copy()
-        inan = np.isnan(T)
-        T[inan] = -1.0
         arr = np.empty(neid, dtype=table.dtype)
         arr["EID"] = self.element_id
         arr["PID"] = self.property_id
         arr["G"] = self.nodes
         arr["THETA"] = self.theta
-        arr["ZOFFS"] = self.zoffset
-        arr["TFLAG"] = self.tflag
-        arr["T"] = T
         arr["MCID"] = self.mcid
         arr["DOMAIN_ID"] = np.ones(neid, dtype='int64')
         fill_optional_h5_columns(arr, ifile_arr, comments_bytes)

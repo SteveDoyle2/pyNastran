@@ -1432,25 +1432,53 @@ class PSOLID(Property):
 
     @property
     def integ_int(self) -> np.ndarray:
-        mapper = {'': 0}
-        return np.array([mapper[integi] for integi in self.integ])
+        mapper = {
+            '': 0,
+            '0': 0,
+            'BUBBLE': 0,
+            'REDUCED': 0,
+            '1': 1,
+            'GAUSS': 1,
+            'FULL': 1,
+            '2': 2,
+            'TWO': 2,
+            '3': 3,
+            'THREE': 3,
+        }
+        return np.array([mapper.get(str(integi).strip(), 0) for integi in self.integ], dtype='int64')
 
     @property
     def isop_int(self) -> np.ndarray:
-        mapper = {'': 0}
-        return np.array([mapper[isopi] for isopi in self.isop])
+        mapper = {
+            '': 0,
+            '0': 0,
+            'REDUCED': 0,
+            '1': 1,
+            'FULL': 1,
+            '2': 2,
+            'TWO': 2,
+            '3': 3,
+            'THREE': 3,
+        }
+        return np.array([mapper.get(str(isopi).strip(), 0) for isopi in self.isop], dtype='int64')
 
     @property
     def stress_int(self) -> np.ndarray:
-        mapper = {'': 0}
-        return np.array([mapper[stressi] for stressi in self.stress])
+        mapper = {
+            '': 0,
+            '0': 0,
+            'GRID': 0,
+            '1': 1,
+            'GAUSS': 1,
+        }
+        return np.array([mapper.get(str(stressi).strip(), 0) for stressi in self.stress], dtype='int64')
 
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.material_id.max(), self.coord_id.max())
 
     def write_h5(self, h5file, property_group):
-        nprop = self.property_id.shape
+        nprop = len(self.property_id)
         if nprop == 0:
             return
         from tables import Int64Col, StringCol

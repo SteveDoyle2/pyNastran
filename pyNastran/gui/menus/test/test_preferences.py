@@ -288,8 +288,9 @@ class TestPreferences(UsesQApplication):
 
     def test_general_tab_display_settings(self) -> None:
         """
-        Tests the edges, min/max label, legend, animation and coordinate system
+        Tests the min/max label, legend, animation and coordinate system
         line width controls (exact checks):
+         - element edge checkboxes are not shown in Preferences (handled on View menu)
          - each control sets its settings value live
          - the coordinate system axis shafts get the new line width
          - Reset Defaults puts them all back
@@ -298,6 +299,9 @@ class TestPreferences(UsesQApplication):
         settings = gui.settings
         window = _make_window(gui)
 
+        # edges checkboxes exist as hidden parameters, not shown in the layout
+        self.assertIsNone(window.edges_visible_checkbox.parent())
+        self.assertIsNone(window.edges_black_checkbox.parent())
         window.edges_visible_checkbox.click()
         window.edges_black_checkbox.click()
         window.min_visible_checkbox.click()
@@ -497,7 +501,7 @@ class TestPreferences(UsesQApplication):
         general_titles = [[group.title() for group in col]
                           for col in window._general_group_columns]
         self.assertEqual(general_titles, [
-            ['Window', 'Background', 'Camera', 'Edges'],
+            ['Window', 'Background', 'Camera'],
             ['Coordinate Systems', 'Ruler', 'Highlight', 'Text'],
         ])
         legend_titles = [[group.title() for group in col]
@@ -505,6 +509,12 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(legend_titles, [
             ['Legend', 'Animation'],
             ['Fringe', 'Min / Max Labels'],
+        ])
+        nastran_titles = [[group.title() for group in col]
+                          for col in window._nastran_group_columns]
+        self.assertEqual(nastran_titles, [
+            ['Geometry', 'Modes', 'Actor Colors'],
+            ['Results'],
         ])
 
     def test_range_swatch_geometry_and_lighting_modes(self) -> None:

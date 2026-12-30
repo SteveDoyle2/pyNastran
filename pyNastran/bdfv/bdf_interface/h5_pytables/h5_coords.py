@@ -47,7 +47,22 @@ def load_h5_coord(model: BDF, group: Group):
         coord_int.append(np.full(ncoordsi, coord_inti, dtype='int32'))
         coord_str.append(np.full(ncoordsi, coord_stri, dtype='|U1'))
         if coord_inti == 1:
-            cord1
+            # dtype([('CID', '<i8'), ('G1', '<i8'), ('G2', '<i8'), ('G3', '<i8'), ('DOMAIN_ID', '<i8')])
+            coord_ids.append(cid)
+            reference_ids.append(np.full(ncoordsi, -1, dtype=cid.dtype))
+            nodesi = np.column_stack([data['G1'], data['G2'], data['G3']])
+            nodes.append(nodesi)
+            nans = np.full(ncoordsi, np.nan, dtype='float64')
+            a1.append(nans)
+            a2.append(nans)
+            a3.append(nans)
+            b1.append(nans)
+            b2.append(nans)
+            b3.append(nans)
+            c1.append(nans)
+            c2.append(nans)
+            c3.append(nans)
+            domain_id.append(data['DOMAIN_ID'])
         elif coord_inti == 2:
             #dtype([('CID', '<i8'), ('RID', '<i8'), ('A1', '<f8'), ('A2', '<f8'), ('A3', '<f8'),
             #       ('B1', '<f8'), ('B2', '<f8'), ('B3', '<f8'), ('C1', '<f8'), ('C2', '<f8'), ('C3', '<f8'),
@@ -126,9 +141,9 @@ def load_h5_coord(model: BDF, group: Group):
         #e2 = np.column_stack([b1, b2, b3])
         #e3 = np.column_stack([c1, c2, c3])
 
-        assert np.array_equal(e1, e1b)
-        assert np.array_equal(e2, e2b)
-        assert np.array_equal(e3, e3b)
+        assert np.array_equal(e1, e1b, equal_nan=True)
+        assert np.array_equal(e2, e2b, equal_nan=True)
+        assert np.array_equal(e3, e3b, equal_nan=True)
         coord_save(coord, coord_id, coord_type, icoord, ref_coord_id, nodes, e1, e2, e3)
         coord.write()
     else:  # pragma: no cover
@@ -162,7 +177,8 @@ def coord_save(self: COORD, coord_id, coord_type, icoord,
     self.n = ncoord
     self.is_resolved = (coord_id == 0)
     self.sort()
-    self.model.setup(run_geom_check=False)
+    if self.model.grid.n > 0 or not np.any(icoord == 1):
+        self.model.setup(run_geom_check=False)
     self.write(size=8)
     #self._save(coord_id, ref_coord_id, e1, e2, e3)
     #self.model.log.warning('adding nan coords')
