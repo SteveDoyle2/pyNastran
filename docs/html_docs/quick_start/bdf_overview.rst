@@ -5,16 +5,8 @@ BDF Overview
 ------------
 Introduction
 ------------
-This is meant as a tutorial on how to use the pyNastran ``pyNastran.bdf.bdf.BDF`` class
-
-
-The **head**/**tail**/**file_slice** methods can be found at:
-
-    https://github.com/SteveDoyle2/pyNastran/blob/v0.7/docs_sphinx/manual/py_docs/bdf_doc.py
-
-These examples can be found at:
-
-    https://github.com/SteveDoyle2/pyNastran/blob/v0.7/docs_sphinx/manual/py_docs/bdf_doc.py
+This is meant as a tutorial on how to use the pyNastran ``pyNastran.bdf.bdf.BDF`` class.
+For runnable, CI-tested BDF examples (including vectorized ``bdfv``), see :doc:`../how_to/bdf/index`.
 
 ---------------------
 Example 1: Read/Write

@@ -5,6 +5,7 @@
 # standard library
 import sys
 import os.path
+import getpass
 from copy import deepcopy
 import json
 import importlib
@@ -85,6 +86,63 @@ def get_stylesheet():
         #}
         #stylesheet = mapper[qt_version]()
     return stylesheet
+
+
+def _plugin_source_package(module: Any) -> str:
+    """
+    Dynamically resolves the top-level source package name of a plugin
+    instance (e.g. ``'dynanduril'`` or ``'pyNastran'``).
+
+    Handles both normal dotted imports (``dynanduril.pynastran_tools...``)
+    and plugins loaded directly by file path (``spec_from_file_location``),
+    walking up ``__init__.py`` directories to find the enclosing package.
+    """
+    mod_name = getattr(type(module), '__module__', '') or ''
+    if '.' in mod_name:
+        return mod_name.split('.')[0]
+    mod_obj = sys.modules.get(mod_name)
+    mod_file = getattr(mod_obj, '__file__', None)
+    if mod_file:
+        cur = os.path.dirname(os.path.abspath(mod_file))
+        top_pkg = ''
+        while os.path.isfile(os.path.join(cur, '__init__.py')):
+            top_pkg = os.path.basename(cur)
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+        if top_pkg:
+            return top_pkg
+    return mod_name
+
+
+def _annotate_plugin_tool_text(tools: list[tuple], module: Any) -> list[tuple]:
+    """
+    When running as ``sdoyle``, appends the plugin's top-level source package
+    (e.g., ``MyTool (dynanduril)`` or ``MyTool (pyNastran)``) to each GUI menu
+    label so it's obvious which repo/package a tool came from.
+    """
+    try:
+        user = getpass.getuser().lower()
+    except Exception:
+        return tools
+    if user != 'sdoyle':
+        return tools
+    pkg = _plugin_source_package(module)
+    if not pkg:
+        return tools
+    tag = f'({pkg})'
+    annotated = []
+    for entry in tools:
+        if len(entry) >= 2 and isinstance(entry[1], str) and tag not in entry[1]:
+            text = entry[1]
+            if text.endswith('...'):
+                text = f'{text[:-3]} {tag}...'
+            else:
+                text = f'{text} {tag}'
+            entry = (entry[0], text, *entry[2:])
+        annotated.append(entry)
+    return annotated
 
 
 def get_plugin_states_filename(settings_filename: Optional[str]) -> str:
@@ -609,6 +667,7 @@ class MainWindow(GuiCommon, NastranIO):
             # a broken plugin shouldn't take down the gui
             self.log_error(f'plugin {module_name!r}: get_tools_checkables() failed; {error}')
             return []
+        tools = _annotate_plugin_tool_text(tools, module)
         default_formats = tuple(getattr(module, 'formats', ()))
         return self.add_tools_menu_group(
             module_name, tools, formats=formats, default_formats=default_formats,

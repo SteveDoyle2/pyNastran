@@ -4,7 +4,7 @@ Features
 
 Overview
 ========
- - Python 3.9-3.12
+ - Python 3.11-3.15
  - importable from within Matlab
  - limited package requirements for BDF, OP2, and F06
  - additional features available with more packages
@@ -22,7 +22,7 @@ Overview
      - matplotlib support for plotting
    - GUI: range of choices
 
-     - PyQt5/PySide2
+     - PyQt5/PyQt6/PySide6
      - VTK 9
    - logging using ``cpylog``
 
@@ -45,15 +45,17 @@ BDF Reader/Writer
    - pickling
    - HDF5 reading/writing
    - comments are stored
-   - simplified card adding
-     ```python
-     >>> model.add_grid(nid, xyz=[4.,5.,6.], comment='nid, cp, x, y, z')
-     ```
-     ```
-     $GRID comment
-     $grid,nid,cp,x,y,z
-     GRID,10,,4.0,5.0,6.0
-     ```
+   - simplified card adding:
+
+     .. code-block:: python
+
+        >>> model.add_grid(nid, xyz=[4., 5., 6.], comment='nid, cp, x, y, z')
+
+     .. code-block:: text
+
+        $GRID comment
+        $grid,nid,cp,x,y,z
+        GRID,10,,4.0,5.0,6.0
 
  - methods:
 

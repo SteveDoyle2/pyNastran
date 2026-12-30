@@ -183,6 +183,7 @@ class ResultsSidebar(QWidget):
         self._update_case = True
         self.case_keys = []
         self.icase = 0  # default
+        self._smt_icase = -1
 
         choices = ['keys2', 'purse2', 'cellphone2', 'credit_card2', 'money2']
         if data is None:
@@ -225,6 +226,20 @@ class ResultsSidebar(QWidget):
 
         self.apply_button = QPushButton('Apply', self)
         self.apply_button.clicked.connect(self.on_apply)
+
+        self.smt_label = QLabel('SMT:')
+        self.smt_pulldown = QComboBox(self)
+        self.smt_pulldown.addItems([
+            'Sweep X', 'Sweep Y', 'Sweep Z', 'From Clip Plane', 'Custom...',
+        ])
+        self.smt_pulldown.setToolTip(
+            'Quick Shear, Moment, Torque sweep for the selected Grid Point Forces case')
+        self.smt_button = QPushButton('SMT', self)
+        self.smt_button.setToolTip(
+            'Run Shear, Moment, Torque (or open the full SMT dialog for Custom...)')
+        self.smt_label.setVisible(False)
+        self.smt_pulldown.setVisible(False)
+        self.smt_button.setVisible(False)
 
         assert name is not None, name
         self.name = str(name)
@@ -304,6 +319,7 @@ class ResultsSidebar(QWidget):
         This is a multi-selection window with (typically) the first entry
         being the default
         """
+        self.update_smt_visibility()
         if self._use_new_sidebar:
             # avoid enabling/hiding if we can
             is_enabled = self.result_method_window.isEnabled()
@@ -373,11 +389,42 @@ class ResultsSidebar(QWidget):
             update_combo_box(self.domain_pulldown,
                              domains, is_visible)
 
+    def set_smt_visible(self, is_visible: bool, icase: int=-1) -> None:
+        """Shows or hides the context-sensitive Shear, Moment, Torque controls."""
+        self._smt_icase = icase if is_visible else -1
+        self.smt_label.setVisible(is_visible)
+        self.smt_pulldown.setVisible(is_visible)
+        self.smt_button.setVisible(is_visible)
+
+    def update_smt_visibility(self, icase: int | None=None) -> bool:
+        """Shows SMT controls only when ``icase`` is a GridPointForceResult."""
+        if icase is None:
+            icase = getattr(self.parent, 'icase', self.icase)
+        is_gpforce = False
+        if self.has_cases and icase in self.parent.result_cases:
+            (obj, _res) = self.parent.result_cases[icase]
+            is_gpforce = hasattr(obj, 'gpforce_array')
+        self.set_smt_visible(is_gpforce, icase=icase if is_gpforce else -1)
+        return is_gpforce
+
+    def on_smt(self) -> None:
+        """Runs the selected quick SMT mode or opens the full SMT dialog."""
+        smt_obj = getattr(self.parent, 'shear_moment_torque_obj', None)
+        if smt_obj is None:
+            return
+        mode = self.smt_pulldown.currentText()
+        icase = self._smt_icase if self._smt_icase >= 0 else getattr(self.parent, 'icase', self.icase)
+        if mode == 'Custom...':
+            smt_obj.set_shear_moment_torque_menu(icase=icase)
+        else:
+            smt_obj.run_quick_smt(icase=icase, mode=mode)
+
     def set_output_checkbox(self,
                             is_enabled_fringe: bool, is_checked_fringe: bool,
                             is_enabled_disp: bool, is_checked_disp: bool,
                             is_enabled_vector: bool, is_checked_vector: bool) -> None:
         """You can do displacement only (with no fringe) or vice-versa."""
+        self.update_smt_visibility()
         is_disp_vector = is_enabled_disp or is_enabled_vector
         is_fringe_only = not is_disp_vector
 
@@ -417,6 +464,7 @@ class ResultsSidebar(QWidget):
         """creates the actions for the menu"""
         self.name_pulldown.currentIndexChanged.connect(self.on_update_name)
         self.case_spinner.valueChanged.connect(self._on_case)
+        self.smt_button.clicked.connect(self.on_smt)
         #self.deflection_edit.valueChanged.connect(self.on_deflection_scale)
         #self.vector_scale.valueChanged.connect(self.on_vector_scale)
 
@@ -469,6 +517,7 @@ class ResultsSidebar(QWidget):
         if self.has_cases:
             result_name = None
             self.parent._set_case(result_name, icase, explicit=True)
+            self.update_smt_visibility(icase)
             (obj, (i, name)) = self.parent.result_cases[icase]
 
             deflection_is_visible = False
@@ -592,6 +641,11 @@ class ResultsSidebar(QWidget):
             vbox.addLayout(hbox_checks)
         self._add_grid_to_vbox(vbox)
 
+        hbox_smt = create_hbox_with_widgets([
+            self.smt_label, self.smt_pulldown, self.smt_button,
+        ])
+        vbox.addLayout(hbox_smt)
+
         vbox.addWidget(self.apply_button)
         self.setLayout(vbox)
 
@@ -618,6 +672,7 @@ class ResultsSidebar(QWidget):
 
     def update_method(self, method: list[str]) -> None:
         """called by cycle_results_explicit -> _set_case"""
+        self.update_smt_visibility()
         if isinstance(method, str):
             method = [method]
         assert isinstance(method, list), method
@@ -713,6 +768,7 @@ class ResultsSidebar(QWidget):
         self.result_case_window.clear_data()
         if self._use_new_sidebar:
             self.result_method_window.clear_data()
+        self.set_smt_visible(False)
         self.apply_button.setEnabled(False)
 
     def on_pulldown(self):  # pragma: no cover
@@ -847,6 +903,7 @@ class ResultsSidebar(QWidget):
             sidebar_kwargs=sidebar_kwargs,
             skip_click_check=True,
             explicit=True)
+        self.update_smt_visibility(icase)
         return
 
     @property
@@ -854,6 +911,7 @@ class ResultsSidebar(QWidget):
         return hasattr(self.parent, 'result_cases')
 
     def on_clear_results(self) -> None:
+        self.set_smt_visible(False)
         if hasattr(self.parent, 'on_clear_results'):
             self.parent.on_clear_results()
 

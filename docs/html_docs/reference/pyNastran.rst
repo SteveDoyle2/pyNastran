@@ -1,15 +1,18 @@
-pyNastran Package
-=================
+=============
+API Reference
+=============
 
-This is the pyNastran.rst file for Main.
+This section documents the main user-facing Python API for pyNastran.
+For full internal source code, see the `GitHub repository <https://github.com/SteveDoyle2/pyNastran>`_.
 
 .. toctree::
+   :maxdepth: 2
 
-   bdf/pyNastran.bdf
-   op2/pyNastran.op2
-   op4/pyNastran.op4
-   f06/pyNastran.f06
-   utils/pyNastran.utils
-   converters/pyNastran.converters
-   reference.rst
-   pyNastran.__init__.py
+   bdf
+   bdfv
+   op2
+   op4
+   f06
+   mesh_utils
+   pressure_map
+   reference

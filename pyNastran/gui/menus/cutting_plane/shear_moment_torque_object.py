@@ -12,6 +12,7 @@ from pyNastran.bdf.mesh_utils.cut.cut_model_by_plane import (
     get_element_centroids)
 
 from pyNastran.gui.menus.groups_modify.groups import Group
+from pyNastran.gui.menus.clipping.clip_utils import parse_clip
 from pyNastran.gui.menus.cutting_plane.shear_moment_torque import ShearMomentTorqueWindow, ResultsDialog
 from pyNastran.gui.qt_files.base_gui import BaseGui
 
@@ -48,6 +49,8 @@ class ShearMomentTorqueObject(BaseGui):
 
         self.model_name = ''
         self.model_data = {}
+        self._arrow_actors: list[Any] = []
+        self._last_results: dict[str, Any] = {}
 
     def set_font_size(self, font_size: int) -> None:
         """sets the font size for the preferences window"""
@@ -69,7 +72,22 @@ class ShearMomentTorqueObject(BaseGui):
         gpforce: RealGridPointForcesArray = obj.gpforce_array
         return is_failed, gpforce
 
-    def set_shear_moment_torque_menu(self):
+    def get_gpforce_cases(self) -> list[tuple[int, str]]:
+        """Returns ``[(icase, label), ...]`` for all GridPointForceResult cases."""
+        gui = self.gui
+        cases: list[tuple[int, str]] = []
+        for icase_i, (obj, (i, name)) in sorted(gui.result_cases.items()):
+            if hasattr(obj, 'gpforce_array'):
+                subcase_id = getattr(obj, 'subcase_id', 0)
+                try:
+                    title = obj.get_legend_title(i, name)
+                except Exception:
+                    title = str(name)
+                label = f'Case {icase_i}: Subcase {subcase_id} - {title}'
+                cases.append((icase_i, label))
+        return cases
+
+    def set_shear_moment_torque_menu(self, icase: Optional[int]=None):
         """
         Opens a dialog box to set:
 
@@ -97,16 +115,19 @@ class ShearMomentTorqueObject(BaseGui):
         else:
             cids = [0]
 
-        icase = self.gui.icase
+        if icase is None:
+            icase = self.gui.icase
         is_failed, gpforce = self.get_gpforce_from_icase(icase)
         if is_failed:
             return
 
         group: Group = self.gui.groups[gui.group_active]
         elements_pound = group.elements_pound
+        gpforce_cases = self.get_gpforce_cases()
         data = {
             'font_size': settings.font_size,
             'icase': icase,
+            'gpforce_cases': gpforce_cases,
             'cids': cids,
             'elements_pound': elements_pound,
             'plane_color': settings.shear_moment_torque_color,
@@ -140,10 +161,10 @@ class ShearMomentTorqueObject(BaseGui):
         model = self.gui.models[model_name]
         return model
 
-    def setup_model_data(self, model_name: str) -> None:
+    def setup_model_data(self, model_name: str) -> BDF:
         model = self.get_model(model_name)
 
-        if model_name != self.model_name:
+        if model_name != self.model_name or not self.model_data:
             nids, nid_cd, icd_transform, xyz_cid0 = get_nid_cd_xyz_cid0(model)
             eids, element_centroids_cid0 = get_element_centroids(model)
             self.model_data = {
@@ -155,6 +176,211 @@ class ShearMomentTorqueObject(BaseGui):
                 'element_centroids_cid0': element_centroids_cid0,
             }
             self.model_name = model_name
+        return model
+
+    def _get_xyz_bounds(self, element_ids: Optional[np.ndarray]=None) -> tuple[np.ndarray, np.ndarray]:
+        """Returns ``(xyz_min, xyz_max)`` for ``element_ids`` or the active/full model."""
+        gui = self.gui
+        model_name = self.model_name or gui.name
+        model = self.setup_model_data(model_name)
+        nids = self.model_data['nids']
+        xyz_cid0 = self.model_data['xyz_cid0']
+
+        if element_ids is not None and len(element_ids) > 0:
+            elem_nids: list[int] = []
+            elements = getattr(model, 'elements', {})
+            for eid in element_ids:
+                elem = elements.get(int(eid))
+                if elem is not None and hasattr(elem, 'node_ids'):
+                    elem_nids.extend(nid for nid in elem.node_ids if nid is not None)
+            if elem_nids:
+                unique_nids = np.unique(np.asarray(elem_nids, dtype=nids.dtype))
+                inids = np.searchsorted(nids, unique_nids)
+                valid = (inids < len(nids)) & (nids[np.minimum(inids, len(nids) - 1)] == unique_nids)
+                if np.any(valid):
+                    pts = xyz_cid0[inids[valid], :]
+                    return pts.min(axis=0), pts.max(axis=0)
+            eids = self.model_data['eids']
+            centroids = self.model_data['element_centroids_cid0']
+            ieids = np.searchsorted(eids, np.unique(element_ids))
+            valid_e = (ieids < len(eids)) & (eids[np.minimum(ieids, len(eids) - 1)] == np.unique(element_ids))
+            if np.any(valid_e):
+                pts = centroids[ieids[valid_e], :]
+                return pts.min(axis=0), pts.max(axis=0)
+
+        return xyz_cid0.min(axis=0), xyz_cid0.max(axis=0)
+
+    def compute_preset_plane(self,
+                             mode: str,
+                             element_ids: Optional[np.ndarray]=None) -> Optional[dict[str, Any]]:
+        """
+        Computes preset SMT plane parameters for:
+        - ``'Sweep X'`` / ``'x'``
+        - ``'Sweep Y'`` / ``'y'``
+        - ``'Sweep Z'`` / ``'z'``
+        - ``'From Clip Plane'``
+
+        Returns a dict with keys ``p1``, ``p2``, ``p3``, ``zaxis``,
+        ``method``, ``station_location``, or ``None`` if unavailable.
+        """
+        gui = self.gui
+        model_name = gui.name
+        if gui.models.get(model_name) is None:
+            gui.log_error('Shear, Moment, Torque: no model is loaded')
+            return None
+        self.setup_model_data(model_name)
+        xyz_min, xyz_max = self._get_xyz_bounds(element_ids=element_ids)
+        center = 0.5 * (xyz_min + xyz_max)
+
+        mode_key = mode.strip().lower()
+        if mode_key in ('sweep x', 'x'):
+            x0, x1 = float(xyz_min[0]), float(xyz_max[0])
+            if abs(x1 - x0) < 1e-12:
+                x0, x1 = x0 - 0.5, x1 + 0.5
+            return {
+                'p1': np.array([x0, center[1], center[2]], dtype='float64'),
+                'p2': np.array([1.0, 0.0, 0.0], dtype='float64'),
+                'p3': np.array([x1, center[1], center[2]], dtype='float64'),
+                'zaxis': np.array([0.0, 0.0, 1.0], dtype='float64'),
+                'method': 'Vector',
+                'station_location': 'X',
+            }
+        if mode_key in ('sweep y', 'y'):
+            y0, y1 = float(xyz_min[1]), float(xyz_max[1])
+            if abs(y1 - y0) < 1e-12:
+                y0, y1 = y0 - 0.5, y1 + 0.5
+            return {
+                'p1': np.array([center[0], y0, center[2]], dtype='float64'),
+                'p2': np.array([0.0, 1.0, 0.0], dtype='float64'),
+                'p3': np.array([center[0], y1, center[2]], dtype='float64'),
+                'zaxis': np.array([0.0, 0.0, 1.0], dtype='float64'),
+                'method': 'Vector',
+                'station_location': 'Y',
+            }
+        if mode_key in ('sweep z', 'z'):
+            z0, z1 = float(xyz_min[2]), float(xyz_max[2])
+            if abs(z1 - z0) < 1e-12:
+                z0, z1 = z0 - 0.5, z1 + 0.5
+            return {
+                'p1': np.array([center[0], center[1], z0], dtype='float64'),
+                'p2': np.array([0.0, 0.0, 1.0], dtype='float64'),
+                'p3': np.array([center[0], center[1], z1], dtype='float64'),
+                'zaxis': np.array([1.0, 0.0, 0.0], dtype='float64'),
+                'method': 'Vector',
+                'station_location': 'Z',
+            }
+        if mode_key in ('from clip plane', 'clip', 'clip plane'):
+            clipping_obj = getattr(gui, 'clipping_obj', None)
+            active_clips = clipping_obj.active_clips if clipping_obj is not None else []
+            if not active_clips:
+                gui.log_warning('Shear, Moment, Torque: no active clip plane found')
+                return None
+            origin, normal = parse_clip(active_clips[0])
+            normal = normal / np.linalg.norm(normal)
+
+            # Pick a clean orthogonal z-axis
+            ref = np.array([0.0, 0.0, 1.0]) if abs(normal[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+            zaxis = ref - np.dot(ref, normal) * normal
+            zaxis = zaxis / np.linalg.norm(zaxis)
+
+            # Place p1 on the clip plane centered transversely on the model
+            xyz_cid0 = self.model_data['xyz_cid0']
+            p1 = center - float(np.dot(center - origin, normal)) * normal
+            proj = (xyz_cid0 - p1) @ normal
+            max_proj = float(proj.max())
+            min_proj = float(proj.min())
+            if max_proj > 1e-6:
+                span = max_proj
+            elif abs(min_proj) > 1e-6:
+                span = min_proj
+            else:
+                span = 1.0
+            p3 = p1 + span * normal
+
+            # Match station_location to axis if normal is axis-aligned
+            station_location = 'End-Origin'
+            for iaxis, axis_label in enumerate(('X', 'Y', 'Z')):
+                if abs(abs(normal[iaxis]) - 1.0) < 1e-6:
+                    station_location = axis_label
+                    break
+
+            return {
+                'p1': p1,
+                'p2': normal,
+                'p3': p3,
+                'zaxis': zaxis,
+                'method': 'Vector',
+                'station_location': station_location,
+            }
+
+        gui.log_error(f'Shear, Moment, Torque: unknown preset mode={mode!r}')
+        return None
+
+    def run_quick_smt(self,
+                      icase: Optional[int]=None,
+                      mode: str='Custom...',
+                      nplanes: int=20,
+                      element_ids: Optional[np.ndarray]=None,
+                      show_plots: bool=True,
+                      show_arrows: bool=False) -> Optional[dict[str, Any]]:
+        """
+        Runs a quick SMT preset or opens the full SMT dialog for ``'Custom...'``.
+
+        Parameters
+        ----------
+        icase : int or None; default=None
+            GPFORCE result case id (defaults to ``gui.icase``).
+        mode : str; default='Custom...'
+            One of ``'Sweep X'``, ``'Sweep Y'``, ``'Sweep Z'``,
+            ``'From Clip Plane'``, or ``'Custom...'``.
+        nplanes : int; default=20
+            Number of cutting planes along the sweep.
+        element_ids : (n,) int ndarray or None; default=None
+            Optional subset of element IDs.
+        show_plots : bool; default=True
+            If True, shows the 3 matplotlib SMT popup figures.
+        show_arrows : bool; default=False
+            If True, also draws 3D resultant force/moment arrows at stations.
+
+        Returns
+        -------
+        result : dict or None
+            Dict with ``icase``, ``mode``, ``stations``, ``forces``,
+            ``moments``, and ``preset`` (or ``None`` for ``'Custom...'``
+            or on failure).
+        """
+        if mode == 'Custom...':
+            self.set_shear_moment_torque_menu(icase=icase)
+            return None
+
+        if icase is None:
+            icase = self.gui.icase
+        is_failed, _gpforce = self.get_gpforce_from_icase(icase)
+        if is_failed:
+            return None
+
+        preset = self.compute_preset_plane(mode, element_ids=element_ids)
+        if preset is None:
+            return None
+
+        force_sum, moment_sum = self.plot_shear_moment_torque(
+            icase,
+            preset['p1'], preset['p2'], preset['p3'], preset['zaxis'],
+            method=preset['method'],
+            station_location=preset['station_location'],
+            nplanes=nplanes,
+            element_ids=element_ids,
+            show=show_plots,
+            show_arrows=show_arrows,
+        )
+        return {
+            'icase': icase,
+            'mode': mode,
+            'stations': self._last_results.get('stations', np.array([])),
+            'forces': force_sum,
+            'moments': moment_sum,
+            'preset': preset,
+        }
 
     def set_plane_properties(self) -> None:
         gui: MainWindow = self.gui
@@ -201,6 +427,12 @@ class ShearMomentTorqueObject(BaseGui):
             actor = gui.axes[cid]
             gui.rend.RemoveActor(actor)
             del gui.axes[cid]
+
+        # clear optional 3D resultant load arrow actors
+        if self._arrow_actors:
+            for actor in self._arrow_actors:
+                gui.rend.RemoveActor(actor)
+            self._arrow_actors = []
         #gui.geometry_properties[label] = CoordProperties(
             #label, coord_type, is_visible, coord_scale)
         #gui.geometry_actors[label] = axes
@@ -260,6 +492,7 @@ class ShearMomentTorqueObject(BaseGui):
         csv_filename = None
         if 'csv_filename' in data:
             csv_filename = data['csv_filename']
+        show_arrows = bool(data.get('show_arrows', False))
         self.plot_shear_moment_torque(
             icase,
             p1, p2, p3, zaxis,
@@ -272,7 +505,8 @@ class ShearMomentTorqueObject(BaseGui):
             length_scale=length_scale, length_unit=length_unit,
             force_scale=force_scale, force_unit=force_unit,
             moment_scale=moment_scale, moment_unit=moment_unit,
-            show=show)
+            show=show,
+            show_arrows=show_arrows)
         return
 
     def plot_cutting_plane(self,
@@ -324,6 +558,7 @@ class ShearMomentTorqueObject(BaseGui):
                                  moment_scale: float=1.0, moment_unit: str='',
                                  show: bool=True,
                                  stop_on_failure: bool=False,
+                                 show_arrows: bool=False,
                                  ) -> tuple[np.ndarray, np.ndarray]:
         """
         Creates a shear moment torque plot for the active plot result
@@ -438,6 +673,47 @@ class ShearMomentTorqueObject(BaseGui):
             f'Mx{moment_unit2}', f'My{moment_unit2}', f'Mz{moment_unit2}'
         ]
         data = np.column_stack([xyz_stations, origins, force_sum, moment_sum])
+        self._last_results = {
+            'data': data,
+            'labels': labels,
+            'stations': xyz_stations,
+            'origins': origins,
+            'forces': force_sum,
+            'moments': moment_sum,
+        }
+
+        if show_arrows:
+            try:
+                from pyNastran.gui.headless_section_cut import draw_section_cut
+                loads_dict = {
+                    'origins': [row.tolist() for row in origins / (length_scale if length_scale else 1.0)],
+                    'forces': [row.tolist() for row in force_sum],
+                    'moments': [row.tolist() for row in moment_sum],
+                    'coord_axes': {
+                        'i': coord.i.tolist(),
+                        'j': coord.j.tolist(),
+                        'k': coord.k.tolist(),
+                    },
+                    'units': {
+                        'length': length_unit,
+                        'force': force_unit,
+                        'moment': moment_unit,
+                    },
+                }
+                self._arrow_actors = draw_section_cut(
+                    gui,
+                    p1, p2, zaxis=zaxis, p3=p3,
+                    method=method,
+                    cid_p1=cid_p1, cid_p2=cid_p2, cid_p3=cid_p3, cid_zaxis=cid_zaxis,
+                    nplanes=nplanes,
+                    show_plane=False,
+                    show_stations=False,
+                    show_axes=False,
+                    loads=loads_dict,
+                )
+                self.render()
+            except Exception as exc:
+                log.warning(f'Could not draw 3D resultant arrows: {exc}')
 
         if self._smt_window is not None:
             # automatically detroy when the window is closed by referencing

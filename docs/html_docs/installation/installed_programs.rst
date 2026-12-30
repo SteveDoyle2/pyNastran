@@ -24,24 +24,22 @@ The Graphical User Interface (GUI) looks like:
 
 .. image:: ../../../pyNastran/gui/images/qt.png
 
-.. code-block:: console
-
-See :doc:`gui` for more details.
+See :doc:`../quick_start/gui` for more details.
 
 --------
 test_bdf
 --------
 Runs through various checks on a BDF that Nastran doesn't do.  Verifies your model is referenced properly.  Creates a summary table.
 
-See :doc:`test_bdf` for more details.
+See :doc:`../quick_start/test_bdf` for more details.
 
-.. code-block:: conosle
+.. code-block:: console
 
   >>> test_bdf fem.bdf > test.out
 
 The file test.out will be created...
 
-.. code-block:: conosle
+.. code-block:: console
 
   INFO:    fname=bdf.pyc                lineNo=371    ---starting BDF.read of fem.bdf---
   INFO:    fname=bdf.pyc                lineNo=589    reject_card_name = |TEMPD|
@@ -76,7 +74,7 @@ test_op2
 --------
 Runs through various checks on an OP2 file.  Creates a summary table.
 
-See :doc:`test_op2` for more details.
+See :doc:`../quick_start/test_op2` for more details.
 
 .. code-block:: console
 

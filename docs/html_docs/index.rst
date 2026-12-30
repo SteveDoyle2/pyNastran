@@ -1,45 +1,30 @@
-.. pyNastran documentation file, created by
-   sphinx-quickstart2 on Tue Aug 14 13:26:34 2012.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+Welcome to pyNastran's Documentation
+====================================
 
-Welcome to pyNastran's documentation for Main!
-==============================================
-The pyNastran software interfaces to Nastran's complicated input and output
-files and provides a simplified interface to read/edit/write the various files.
-The software is compatible currently being used on Windows, Linux, and Mac.
+**pyNastran** is a Python interface to Nastran's input and output file formats,
+running on Windows, Linux, and macOS.
 
-The **BDF reader/writer** supports 406 cards including coordinate
-systems. Card objects have methods to access data such as Mass, Area, etc.
-The BDF writer writes a small field formatted file, but makes full use of
-the 8-character Nastran field. The OpenMDAO BDF parametrization syntax
-is also supported.
-
-The **OP2 reader/writer** supports static/transient results, which unless you
-analyzing frequency response data should be good enough. It also supports
-**OP2/F06 Writing** for most of the objects. Results include: displacement,
-velocity, acceleration, temperature, eigenvectors, eigenvalues, SPC forces,
-MPC forces, grid point forces, load vectors, applied loads, strain energy,
-as well as stress and strain.
-
-The **Python OP4** reader/writer supports reading ASCII/binary sparse and dense
-matrices, and writing ASCII matrices.
-
-A simple GUI has been developed that can view BDF models and display static/dynamic
-displacement/eignevectors (real/complex) and stress/strain (real) results from the OP2.
-Additionally, AVUS, Cart3d, Usm3d, Tetgen, STL, and Panair are somewhat supported and
-included for use.
-
+- **BDF / Vectorized BDF (``bdf`` / ``bdfv``)**: Read, inspect, edit, and write
+  Nastran bulk data decks (small-field, large-field, and double-precision),
+  compute mass properties, equivalence/renumber/merge meshes, and manipulate
+  large models with NumPy arrays via :mod:`pyNastran.bdfv`.
+- **OP2 (``op2``)**: Read and write binary Nastran OP2 results (static, modal,
+  transient, frequency response, random, buckling, nonlinear) as NumPy arrays
+  or pandas DataFrames, and optionally read embedded OP2 geometry.
+- **OP4 (``op4``)**: Read and write ASCII and binary Nastran OP4 dense and
+  sparse matrices.
+- **F06 (``f06``)**: Parse selected F06 outputs such as SOL 145 flutter tables
+  and real eigenvalues.
+- **GUI (``pyNastranGUI``)**: Interactive 3D viewer for Nastran BDF/OP2 models
+  as well as Cart3D, STL, Tecplot, UGRID, and other formats.
 
 .. toctree::
+   :maxdepth: 2
 
-   features
    installation/index
    quick_start/index
    how_to/index
    reference/pyNastran
-..   manual/index
-
 
 Indices and tables
 ==================
@@ -47,4 +32,3 @@ Indices and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
-

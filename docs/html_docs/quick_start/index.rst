@@ -18,11 +18,10 @@ BDF
 
 OP2
 ---
+
 .. toctree::
    op2_overview
    op2_demo
-   op2_demo_numpy1
-   op2_demo_numpy2
    test_op2
    pandas
    op2_pandas_DataFrames
@@ -31,17 +30,20 @@ OP2
 
 OP4
 ---
+
 .. toctree::
    op4_demo
 
 GUI
 ---
+
 .. toctree::
    gui
    gui_headless
 
 Other
 -----
+
 .. toctree::
    matlab
    nastran_differences

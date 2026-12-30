@@ -440,7 +440,8 @@ def _arrow_actor(gui: MainWindow, polys: list[vtkPolyData],
 
 def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
                      length: Optional[float]=None,
-                     name: Optional[str]=None) -> list[vtkProp]:
+                     name: Optional[str]=None,
+                     declutter: bool=True) -> list[vtkProp]:
     """
     Draws force (single-headed) and moment (double-headed, right-hand rule)
     arrows, e.g. the resultant at a section cut (a free-body diagram).
@@ -484,6 +485,7 @@ def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
         scale[kind] = max(scale.get(kind, 0.), float(np.linalg.norm(vector)))
 
     actors: list[vtkProp] = []
+    has_label = False
     for arrow in arrows:
         kind = arrow.get('kind', 'force')
         color = tuple(arrow.get('color', FORCE_COLOR if kind == 'force' else MOMENT_COLOR))
@@ -502,8 +504,9 @@ def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
             tip = start + vector / norm * lengthi
         label = arrow.get('label')
         if label:
+            has_label = True
             actors.append(_create_label(gui, str(label), tip, color))
-    if declutter and label:
+    if declutter and has_label:
         declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
@@ -511,7 +514,8 @@ def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
 
 def draw_patches(gui: MainWindow, patches: list[dict[str, Any]],
                  name: Optional[str]=None,
-                 edge_color: Optional[tuple[float, float, float]]=(0., 0., 0.)
+                 edge_color: Optional[tuple[float, float, float]]=(0., 0., 0.),
+                 declutter: bool=True
                  ) -> list[vtkProp]:
     """
     Draws flat colored polygons (e.g., aero boxes colored by spline).
@@ -584,14 +588,15 @@ def draw_patches(gui: MainWindow, patches: list[dict[str, Any]],
     for text, xyz, color in labels:
         # a darker label than the patch, so it reads on top of it
         actors.append(_create_label(gui, text, xyz, tuple(0.5 * value for value in color)))
-    if declutter and label:
+    if declutter and labels:
         declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 
 
 def draw_spheres(gui: MainWindow, spheres: list[dict[str, Any]],
-                 name: Optional[str]=None, resolution: int=16) -> list[vtkProp]:
+                 name: Optional[str]=None, resolution: int=16,
+                 declutter: bool=True) -> list[vtkProp]:
     """
     Draws spheres at points (e.g., CONM2s sized by mass).
 
@@ -658,14 +663,15 @@ def draw_spheres(gui: MainWindow, spheres: list[dict[str, Any]],
         actors.append(actor)
     for text, xyz, color in labels:
         actors.append(_create_label(gui, text, xyz, tuple(0.6 * value for value in color)))
-    if declutter and label:
+    if declutter and labels:
         declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors
 
 
 def draw_labels(gui: MainWindow, labels: list[dict[str, Any]],
-                name: Optional[str]=None) -> list[vtkProp]:
+                name: Optional[str]=None,
+                declutter: bool=True) -> list[vtkProp]:
     """
     Draws 3d text labels (white box, offset above the point).
 
@@ -689,7 +695,7 @@ def draw_labels(gui: MainWindow, labels: list[dict[str, Any]],
             raise ValueError(f'label xyz must be 3 floats: {label}')
         color = tuple(float(value) for value in label.get('color', (0., 0., 0.)))
         actors.append(_create_label(gui, str(label['text']), xyz, color))
-    if declutter and label:
+    if declutter and labels:
         declutter_labels(gui, actors)
     gui.mark_actions.add_highlight(name, actors)
     return actors

@@ -7,7 +7,7 @@ Graphical User Interface (GUI)
 Download the entire package from Github or just the `GUI
 <https://sourceforge.net/projects/pynastran/files/?source=navbar/>`_ executable.
 
-If you download the source, make sure you follow the :doc:`installation`.
+If you download the source, make sure you follow the :doc:`../installation/installation`.
 
 Versioning Note
 ---------------

@@ -2,100 +2,81 @@
 Installation
 ============
 
--------------------------
-Installation From Release
--------------------------
+Installing From PyPI
+--------------------
 
-pyNastran is an easy package to install once you have the required Python modules.  It's a pure Python package so you shouldn't have too many problems.  On the command line:
+pyNastran is a pure-Python package supporting **Python 3.11–3.15**.
 
-``pip install pyNastran -U``
+For the core library (BDF, OP2, OP4, F06, no GUI):
 
-That will install the minimum set of what you need to run pyNastran (so no GUI).  If you want the GUI, choose one Qt binding.  On the command line, type:
+.. code-block:: console
 
-    * ``pip install pyNastran[gui_pyside6] -U``
-    * ``pip install pyNastran[gui_pyqt6]   -U``
-    * ``pip install pyNastran[gui_pyqt5]   -U``
+   pip install -U pyNastran
 
-Python
-------
-The current development version supports Python 3.11 - 3.15.
+For pandas and HDF5 support without the GUI:
 
-Packages
---------
-pyNastran is tested against a range of package versions (lowest to highest based on availbility), so it should work.  The recommended set of packages are:
+.. code-block:: console
 
- * **Required**:
+   pip install -U "pyNastran[nogui]"
 
-   * numpy > 1.25, < 3
-   * scipy >= 1.12, < 3
-   * matplotlib > 3.6, < 4
-   * cpylog >= 1.6.0
-   * colorama             **(colored logging)**
-   * qtpy
+For the interactive 3D GUI, pick one Qt binding:
 
- * **Optional**:
+.. code-block:: console
 
-   * pandas >= 1.4, < 3
-   * h5py                 **(HDF5 support; installed on Python < 3.15)**
-   * tables (PyTables)    **(included in the dev extra on Python < 3.15)**
+   pip install -U "pyNastran[gui_pyside6]"
+   pip install -U "pyNastran[gui_pyqt6]"
+   pip install -U "pyNastran[gui_pyqt5]"
 
- * **GUI**:
+Dependencies
+------------
 
-   * vtk >= 9.4, < 9.8
-   * Qt **(pick one)**
+- **Required**:
 
-      * PyQt5
-      * PyQt6
-      * PySide6
+  - ``numpy > 1.25, < 3``
+  - ``scipy >= 1.12, < 3``
+  - ``matplotlib > 3.6, < 4``
+  - ``cpylog >= 1.6.0``
+  - ``colorama`` (colored console logging)
+  - ``qtpy``
 
-   * QScintilla >= 2.13.0 **(optional for fancy scripting; PyQt5/6 only)**
-   * pygments >= 2.2.0 **(optional for fancy scripting; PyQt5/6 only)**
-   * imageio < 3          **(animation support)**
-   * pillow >= 10.1.0
-   * natsort
-   * python-docx
-   * openpyxl
+- **Optional (``nogui`` extra)**:
 
-*****************************************************
-Install Procedure - From Source
-*****************************************************
-Base functionality:
+  - ``pandas >= 1.5, < 4`` (OP2 DataFrame export)
+  - ``tables`` / PyTables (HDF5 support on Python < 3.15)
 
- * `64-bit Python <https://www.python.org/downloads/>`_
+- **GUI (``gui_pyside6`` / ``gui_pyqt6`` / ``gui_pyqt5`` extras)**:
 
-On the command line, navigate to the directory with ``models``.  Then type:
+  - ``vtk >= 9.4, < 9.8``
+  - ``PySide6``, ``PyQt6``, or ``PyQt5``
+  - ``imageio < 3``, ``pillow >= 9.2``, ``natsort``, ``python-docx``, ``openpyxl``
 
- * ``pip install .``
+Installing From Source
+----------------------
 
-If you would like to be able to modify the checked out source and have it have an effect, add ``-e`` before the ``.``:
+Clone the repository and install with ``pip``:
 
- * ``pip install -e .``
+.. code-block:: console
 
-If you would like pandas and hdf5 support to the BDF/OP2, but no gui options.
+   git clone https://github.com/SteveDoyle2/pyNastran.git
+   cd pyNastran
+   pip install -e .
 
- * On the command line:
+To include optional extras in an editable install:
 
-    * ``pip install .[nogui]``
+.. code-block:: console
 
-For **optional** GUI support, choose one Qt binding:
+   pip install -e ".[nogui]"
+   pip install -e ".[gui_pyside6]"
 
- * On the command line:
+To install without pulling dependencies (e.g. air-gapped or pre-configured
+environments):
 
-    * ``pip install .[gui_pyside6]``
-    * ``pip install .[gui_pyqt6]``
-    * ``pip install .[gui_pyqt5]``
+.. code-block:: console
 
-If you want to just install the dependencies yourself:
-
- * On the command line:
-
-    * ``pip install . --no-dependencies``
+   pip install . --no-deps
 
 Documentation
-=============
-If you don't want to use build the docs, just use the docs on the web.
+-------------
 
-See `docs <https://pynastran-git.readthedocs.io/en/latest/>`_
-
-If you want to build the docs yourslf:
- - https://pynastran-git.readthedocs.io/en/latest/installation/building_docs.html
+The hosted manual is available on `Read the Docs <https://pynastran-git.readthedocs.io/en/latest/>`_.
+To build the HTML docs locally, see :doc:`building_docs`.

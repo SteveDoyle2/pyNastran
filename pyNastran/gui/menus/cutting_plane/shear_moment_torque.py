@@ -11,7 +11,7 @@ The preferences menu handles:
 """
 from __future__ import annotations
 import os
-from typing import Callable, TYPE_CHECKING
+from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
 
@@ -21,7 +21,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QLabel, QPushButton, QGridLayout, QApplication, QHBoxLayout, QVBoxLayout,
     QColorDialog, QLineEdit, QCheckBox, QComboBox, QSpinBox,
-    QFrame, QWidget)
+    QFrame, QWidget, QTabWidget, QScrollArea)
 
 from qtpy.QtGui import QColor  # QHeaderView
 
@@ -87,6 +87,12 @@ class ShearMomentTorqueWindow(PyDialog):
         self.cids = data['cids']
         self.elements_pound = data['elements_pound']
         self.gpforce = None
+        self._gpforce_cases: list[tuple[int, str]] = list(data.get('gpforce_cases', []))
+        if not self._gpforce_cases and win_parent is not None:
+            smt_obj = getattr(win_parent, 'shear_moment_torque_obj', None)
+            if smt_obj is not None and hasattr(smt_obj, 'get_gpforce_cases'):
+                self._gpforce_cases = smt_obj.get_gpforce_cases()
+        self._syncing_icase = False
         #self.gpforce = data['gpforce']
         #self._origin = data['origin']
         #self._p1 = data['origin']
@@ -186,6 +192,48 @@ class ShearMomentTorqueWindow(PyDialog):
         desc.setFrameStyle(QFrame.NoFrame)
 
         self.description = desc
+        self.summary_label = QLabel(
+            'Compute shear force, bending moment, and torque diagrams along section cuts.')
+        self.summary_label.setWordWrap(True)
+
+        # Quick Presets (Basic Tab)
+        self.presets_label = QLabel('Quick Presets:')
+        self.sweep_x_button = QPushButton('Sweep X')
+        self.sweep_y_button = QPushButton('Sweep Y')
+        self.sweep_z_button = QPushButton('Sweep Z')
+        self.clip_plane_button = QPushButton('From Clip Plane')
+        self.sweep_x_button.setToolTip('Sweep along global X across the selected group/model bounds')
+        self.sweep_y_button.setToolTip('Sweep along global Y across the selected group/model bounds')
+        self.sweep_z_button.setToolTip('Sweep along global Z across the selected group/model bounds')
+        self.clip_plane_button.setToolTip('Populate plane from the first active clipping plane')
+
+        self.gpforce_case_label = QLabel('GPFORCE Case:')
+        self.gpforce_case_pulldown = QComboBox()
+        self.gpforce_case_pulldown.setToolTip('Select the Grid Point Forces subcase to analyze')
+        if self._gpforce_cases:
+            selected_idx = 0
+            for idx, (icase_i, label_i) in enumerate(self._gpforce_cases):
+                self.gpforce_case_pulldown.addItem(label_i, icase_i)
+                if icase_i == self.icase:
+                    selected_idx = idx
+            self.gpforce_case_pulldown.setCurrentIndex(selected_idx)
+        else:
+            self.gpforce_case_pulldown.addItem(f'Case {self.icase}', self.icase)
+
+        self.group_label = QLabel('Element Group:')
+        self.group_pulldown = QComboBox()
+        self.group_pulldown.setToolTip('Limit section cut summation to a group of elements')
+        self.group_pulldown.addItem('All Elements')
+        self.group_pulldown.addItem('Visible Elements')
+        if self.win_parent is not None and hasattr(self.win_parent, 'groups'):
+            for group_name in self.win_parent.groups:
+                if group_name != 'main':
+                    self.group_pulldown.addItem(group_name)
+
+        self.show_arrows_checkbox = QCheckBox('Show 3D Resultant Arrows')
+        self.show_arrows_checkbox.setToolTip(
+            'Draw 3D resultant force (red) and moment (blue) arrows at each station')
+        self.show_arrows_checkbox.setChecked(False)
 
         # Z-Axis Projection
         self.p1_label = QLabel('Origin:')
@@ -441,10 +489,11 @@ class ShearMomentTorqueWindow(PyDialog):
         self.moment_scale_edit.setToolTip('Scale the output moment by this')
         #-----------------------------------------------------------------------
         # closing
-        self.plot_plane_button = QPushButton('Plot Plane')
-        self.clear_plane_button = QPushButton('Clear Plane')
-        self.apply_button = QPushButton('Apply')
-        self.cancel_button = QPushButton('Cancel')
+        self.plot_plane_button = QPushButton('Preview Plane')
+        self.clear_plane_button = QPushButton('Clear')
+        self.apply_button = QPushButton('Plot')
+        self.table_button = QPushButton('Table')
+        self.cancel_button = QPushButton('Close')
         self.set_bold_font(self._default_font_size)
 
         if IS_DEMO:  # pragma: no cover
@@ -513,72 +562,87 @@ class ShearMomentTorqueWindow(PyDialog):
         return self.win_parent.parent.gui
 
     def create_layout(self) -> None:
-        """sets up the window"""
-        grid = self._make_grid_layout()
+        """sets up the window with Basic and Advanced tabs"""
+        self.tab_widget = QTabWidget(self)
+        self.basic_tab = QWidget(self)
+        self.advanced_tab = QWidget(self)
 
-        #hbox_csv = QHBoxLayout()
-        grid2 = QGridLayout()
-        #irow = 0
+        # ---- Basic Tab ----
+        basic_vbox = QVBoxLayout()
+        basic_vbox.addWidget(self.summary_label)
 
-        #grid2.addWidget(self.node_label, irow, 0)
-        #grid2.addWidget(self.node_edit, irow, 1)
-        #grid2.addWidget(self.add_button, irow, 2)
-        #grid2.addWidget(self.remove_button, irow, 3)
-        #irow += 1
+        presets_hbox = QHBoxLayout()
+        presets_hbox.addWidget(self.presets_label)
+        presets_hbox.addWidget(self.sweep_x_button)
+        presets_hbox.addWidget(self.sweep_y_button)
+        presets_hbox.addWidget(self.sweep_z_button)
+        presets_hbox.addWidget(self.clip_plane_button)
+        basic_vbox.addLayout(presets_hbox)
 
-        #grid2.addWidget(self.element_label, irow, 0)
-        #grid2.addWidget(self.element_edit, irow, 1)
-        #grid2.addWidget(self.add2_button, irow, 2)
-        #grid2.addWidget(self.remove2_button, irow, 3)
-        #irow += 1
+        basic_grid = QGridLayout()
+        basic_rows = [
+            [self.gpforce_case_label, self.gpforce_case_pulldown],
+            [self.group_label, self.group_pulldown],
+            [self.nplanes_label, self.nplanes_spinner],
+            [self.station_location_label, self.station_location_pulldown],
+        ]
+        fill_grid_layout_by_list(basic_grid, basic_rows, irow=0)
+        basic_vbox.addLayout(basic_grid)
 
-        #grid2.addWidget(self.node_element_label, irow, 0)
-        #grid2.addWidget(self.node_element_edit, irow, 1)
-        #irow += 1
+        basic_vbox.addWidget(self.show_arrows_checkbox)
 
         hbox_csv = QHBoxLayout()
         hbox_csv.addWidget(self.export_checkbox)
         hbox_csv.addWidget(self.csv_label)
         hbox_csv.addWidget(self.csv_edit)
         hbox_csv.addWidget(self.csv_button)
-        #----------------------------------------------
+        basic_vbox.addLayout(hbox_csv)
+        basic_vbox.addStretch()
+        self.basic_tab.setLayout(basic_vbox)
 
-        ok_cancel_box = QHBoxLayout()
-        ok_cancel_box.addWidget(self.plot_plane_button)
-        ok_cancel_box.addWidget(self.clear_plane_button)
-        ok_cancel_box.addWidget(self.apply_button)
-        ok_cancel_box.addWidget(self.cancel_button)
-
-        vbox = QVBoxLayout()
-
-        vbox.addWidget(self.description)
-        vbox.addLayout(grid)
-        vbox.addLayout(grid2)
-        #vbox.addStretch()
+        # ---- Advanced Tab ----
+        grid = self._make_grid_layout()
 
         grid_node_element = QGridLayout()
-        #grid_node_element.addWidget(self.node_label, 0, 0)
-        #grid_node_element.addWidget(self.node_edit, 0, 1)
         grid_node_element.addWidget(self.element_label, 1, 0)
         grid_node_element.addWidget(self.element_edit, 1, 1)
 
         element_node_box = QVBoxLayout()
         element_node_box.addWidget(self.element_node_checkbox)
         element_node_box.addLayout(grid_node_element)
-        vbox.addLayout(element_node_box)
 
-        vbox.addLayout(hbox_csv)
+        adv_inner = QWidget(self)
+        adv_inner_vbox = QVBoxLayout()
+        adv_inner_vbox.addWidget(self.description)
+        adv_inner_vbox.addLayout(grid)
+        adv_inner_vbox.addLayout(element_node_box)
+        adv_inner_vbox.addStretch()
+        adv_inner.setLayout(adv_inner_vbox)
 
-        #self.element_node_checkbox = QCheckBox('Limit Nodes/ELements:')
-        #self.element_label = QLabel('Elements:')
-        #self.node_label = QLabel('Nodes:')
+        adv_scroll = QScrollArea(self)
+        adv_scroll.setWidgetResizable(True)
+        adv_scroll.setFrameShape(QFrame.NoFrame)
+        adv_scroll.setWidget(adv_inner)
 
-        vbox.addStretch()
+        adv_vbox = QVBoxLayout()
+        adv_vbox.addWidget(adv_scroll)
+        self.advanced_tab.setLayout(adv_vbox)
 
-        #-----------------------
-        #vbox.addLayout(add_remove_box)
+        self.tab_widget.addTab(self.basic_tab, 'Basic')
+        self.tab_widget.addTab(self.advanced_tab, 'Advanced')
+
+        # ---- Bottom Action Bar ----
+        ok_cancel_box = QHBoxLayout()
+        ok_cancel_box.addWidget(self.plot_plane_button)
+        ok_cancel_box.addWidget(self.apply_button)
+        ok_cancel_box.addWidget(self.table_button)
+        ok_cancel_box.addWidget(self.clear_plane_button)
+        ok_cancel_box.addWidget(self.cancel_button)
+
+        vbox = QVBoxLayout()
+        vbox.addWidget(self.tab_widget)
         vbox.addLayout(ok_cancel_box)
-        self.on_method(0)  # self._icord2r
+        self.on_method(0)  # Vector
         self.on_zaxis_method(self._imanual)
         self.setLayout(vbox)
 
@@ -627,7 +691,6 @@ class ShearMomentTorqueWindow(PyDialog):
             irow = fill_grid_layout_by_list(grid, data_list2, irow=irow)
 
         data_list3 = [
-            [self.nplanes_label, self.nplanes_spinner],
             [self.additional_params_label],
             [self.plane_color_label, self.plane_color_edit],
             [self.plane_opacity_label, self.plane_opacity_edit],
@@ -635,9 +698,8 @@ class ShearMomentTorqueWindow(PyDialog):
             [self.line_width_label, self.line_width_edit],
             [self.plot_info, self.unit_label, self.scale_label],
             [self.length_label, self.length_unit_edit, self.length_scale_edit],
-            [self.force_label, self.moment_unit_edit, self.force_scale_edit],
-            [self.moment_label, self.force_unit_edit, self.moment_scale_edit],
-            [self.station_location_label, self.station_location_pulldown],
+            [self.force_label, self.force_unit_edit, self.force_scale_edit],
+            [self.moment_label, self.moment_unit_edit, self.moment_scale_edit],
         ]
         irow = fill_grid_layout_by_list(grid, data_list3, irow=irow)
         return grid
@@ -656,9 +718,19 @@ class ShearMomentTorqueWindow(PyDialog):
         self.csv_button.clicked.connect(self.on_browse_csv)
         #self.csv_label.clicked.connect(self.on_export_checkbox)
 
+        self.sweep_x_button.clicked.connect(lambda: self.on_preset_sweep('x'))
+        self.sweep_y_button.clicked.connect(lambda: self.on_preset_sweep('y'))
+        self.sweep_z_button.clicked.connect(lambda: self.on_preset_sweep('z'))
+        self.clip_plane_button.clicked.connect(self.on_preset_clip_plane)
+
+        self.gpforce_case_pulldown.currentIndexChanged.connect(self.on_gpforce_case_changed)
+        self.icase_edit.valueChanged.connect(self.on_icase_edit_changed)
+        self.group_pulldown.currentIndexChanged.connect(self.on_group_changed)
+
         self.plot_plane_button.clicked.connect(self.on_plot_plane)
         self.clear_plane_button.clicked.connect(self.on_clear_plane)
         self.apply_button.clicked.connect(self.on_apply)
+        self.table_button.clicked.connect(self.on_table)
         self.cancel_button.clicked.connect(self.on_cancel)
 
     def on_method(self, method_int=None) -> None:
@@ -760,10 +832,134 @@ class ShearMomentTorqueWindow(PyDialog):
             #'}')
         return True, color_int, color_float
 
+    def on_gpforce_case_changed(self, index: Optional[int]=None) -> None:
+        """Syncs the Basic-tab GPFORCE dropdown to ``self.icase`` / ``icase_edit``."""
+        if self._syncing_icase:
+            return
+        icase_val = self.gpforce_case_pulldown.currentData()
+        if icase_val is None:
+            return
+        self._syncing_icase = True
+        try:
+            self.icase = int(icase_val)
+            self.icase_edit.setValue(self.icase)
+        finally:
+            self._syncing_icase = False
+
+    def on_icase_edit_changed(self, value: int) -> None:
+        """Syncs the Advanced-tab ``icase_edit`` spinner to the Basic-tab dropdown."""
+        if self._syncing_icase:
+            return
+        self._syncing_icase = True
+        try:
+            self.icase = int(value)
+            for idx in range(self.gpforce_case_pulldown.count()):
+                if self.gpforce_case_pulldown.itemData(idx) == self.icase:
+                    self.gpforce_case_pulldown.setCurrentIndex(idx)
+                    break
+        finally:
+            self._syncing_icase = False
+
+    def on_group_changed(self, index: Optional[int]=None) -> None:
+        """Populates element IDs from the selected group in ``group_pulldown``."""
+        choice = self.group_pulldown.currentText()
+        if choice == 'All Elements':
+            self.element_node_checkbox.setChecked(False)
+            self.element_edit.setText('')
+            self.on_element_node_checkbox()
+            return
+
+        if self.win_parent is None or not hasattr(self.win_parent, 'groups'):
+            return
+
+        if choice == 'Visible Elements':
+            active_name = getattr(self.win_parent, 'group_active', 'main')
+            if active_name == 'main':
+                self.element_node_checkbox.setChecked(False)
+                self.element_edit.setText('')
+                self.on_element_node_checkbox()
+                return
+            group = self.win_parent.groups.get(active_name)
+        else:
+            group = self.win_parent.groups.get(choice)
+
+        if group is None:
+            return
+
+        elem_str = getattr(group, 'element_str', '')
+        if not elem_str and hasattr(group, 'element_ids'):
+            elem_str = ' '.join(str(int(eid)) for eid in group.element_ids)
+        self.element_node_checkbox.setChecked(True)
+        self.on_element_node_checkbox()
+        self.element_edit.setText(elem_str)
+
+    def _apply_preset_dict(self, preset: dict[str, Any]) -> None:
+        """Populates plane fields from a preset dict returned by ``compute_preset_plane``."""
+        method = preset.get('method', 'Vector')
+        if method in self.methods:
+            self.method_pulldown.setCurrentIndex(self.methods.index(method))
+            self.on_method()
+
+        for cid_pulldown in (self.p1_cid_pulldown, self.p2_cid_pulldown,
+                             self.p3_cid_pulldown, self.zaxis_cid_pulldown):
+            cid_pulldown.setCurrentIndex(0)
+
+        p1 = preset['p1']
+        p2 = preset['p2']
+        p3 = preset['p3']
+        zaxis = preset['zaxis']
+        self.p1_x_edit.setText(f'{float(p1[0]):.6g}')
+        self.p1_y_edit.setText(f'{float(p1[1]):.6g}')
+        self.p1_z_edit.setText(f'{float(p1[2]):.6g}')
+
+        self.p2_x_edit.setText(f'{float(p2[0]):.6g}')
+        self.p2_y_edit.setText(f'{float(p2[1]):.6g}')
+        self.p2_z_edit.setText(f'{float(p2[2]):.6g}')
+
+        self.p3_x_edit.setText(f'{float(p3[0]):.6g}')
+        self.p3_y_edit.setText(f'{float(p3[1]):.6g}')
+        self.p3_z_edit.setText(f'{float(p3[2]):.6g}')
+
+        self.zaxis_x_edit.setText(f'{float(zaxis[0]):.6g}')
+        self.zaxis_y_edit.setText(f'{float(zaxis[1]):.6g}')
+        self.zaxis_z_edit.setText(f'{float(zaxis[2]):.6g}')
+
+        station_loc = preset.get('station_location', 'End-Origin')
+        idx = self.station_location_pulldown.findText(station_loc)
+        if idx >= 0:
+            self.station_location_pulldown.setCurrentIndex(idx)
+
+    def on_preset_sweep(self, axis: str) -> bool:
+        """Populates p1/p2/p3/zaxis for an axis sweep ('x', 'y', or 'z')."""
+        if self.win_parent is None:
+            return False
+        smt_obj: ShearMomentTorqueObject = self.win_parent.shear_moment_torque_obj
+        element_ids = None
+        if self.element_node_checkbox.isChecked() and self.element_edit.text().strip():
+            parsed_eids, flag = check_patran_syntax(self.element_edit, self.elements_pound)
+            if flag:
+                element_ids = parsed_eids
+        preset = smt_obj.compute_preset_plane(f'Sweep {axis.upper()}', element_ids=element_ids)
+        if preset is None:
+            return False
+        self._apply_preset_dict(preset)
+        return True
+
+    def on_preset_clip_plane(self) -> bool:
+        """Populates p1/p2/p3/zaxis from the first active clipping plane."""
+        if self.win_parent is None:
+            return False
+        smt_obj: ShearMomentTorqueObject = self.win_parent.shear_moment_torque_obj
+        preset = smt_obj.compute_preset_plane('From Clip Plane')
+        if preset is None:
+            return False
+        self._apply_preset_dict(preset)
+        return True
+
     #---------------------------------------------------------------------------
 
     def on_validate(self) -> bool:
-        is_valid, out_data = on_validate_plane()
+        is_valid, out_data = on_validate_plane(self)
         length_scale, length_flag = check_float(self.length_scale_edit)
         force_scale, force_flag = check_float(self.force_scale_edit)
         moment_scale, moment_flag = check_float(self.moment_scale_edit)
@@ -776,6 +972,8 @@ class ShearMomentTorqueWindow(PyDialog):
 
         if all(flags):
             self.out_data.update(out_data)
+            self.out_data['icase'] = self.icase_edit.value()
+            self.out_data['show_arrows'] = self.show_arrows_checkbox.isChecked()
             self.out_data['length'] = [length_scale, length_unit]
             self.out_data['force'] = [force_scale, force_unit]
             self.out_data['moment'] = [moment_scale, moment_unit]
@@ -803,6 +1001,14 @@ class ShearMomentTorqueWindow(PyDialog):
             obj: ShearMomentTorqueObject = self.win_parent.shear_moment_torque_obj
             obj.make_smt_from_data(self.out_data, show=True)
             #self.win_parent.make_smt_from_data(self.out_data)
+        return passed
+
+    def on_table(self) -> bool:
+        """Computes SMT (if valid) and displays the results table without blocking plots."""
+        passed = self.on_validate()
+        if passed and self.win_parent is not None:
+            obj: ShearMomentTorqueObject = self.win_parent.shear_moment_torque_obj
+            obj.make_smt_from_data(self.out_data, show=False)
         return passed
 
     def on_cancel(self) -> None:

@@ -11,14 +11,7 @@ This page runs through examples relating to the OP2.  The OP2 is preferred as it
 
 Note that a static model is a SOL 101 or SOL 144.  A dynamic/"transient" solution is any transient/modal/load step/frequency based solution (e.g. 103, 109, 145).
 
-
-The **head**/**tail**/**file_slice** methods can be found at:
-
-    https://github.com/SteveDoyle2/pyNastran/blob/v0.7/docs_sphinx/manual/py_docs/bdf_doc.py
-
-These examples can be found at:
-
-    https://github.com/SteveDoyle2/pyNastran/blob/v0.7/docs_sphinx/manual/py_docs/op2_doc.py
+For runnable, CI-tested OP2 examples and result-table layout details, see :doc:`../how_to/op2/index`.
 
 ---------------------
 Example 1: Read Write
