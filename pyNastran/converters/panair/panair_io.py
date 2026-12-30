@@ -12,6 +12,7 @@ from pyNastran.converters.panair.agps import AGPS
 from pyNastran.converters.panair.panair_out import read_panair_out
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
@@ -20,8 +21,19 @@ class PanairIO:
     """Defines the GUI class for Panair."""
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
         self.colormap = 'viridis'
         self.elements = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Panair model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model', 'colormap', 'elements'))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a Panair model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model', 'colormap', 'elements'))
+        if self.gui is not None and self.model is not None:
+            self.gui.geom_model = self.model
 
     def get_panair_wildcard_geometry_results_functions(self):
         data = ('Panair',
@@ -44,6 +56,7 @@ class PanairIO:
         model = PanairGrid(log=self.gui.log, debug=self.gui.debug)
         self.gui.model_type = model.model_type
         model.read_panair(panair_filename)
+        self.model = model
         self.gui.geom_model = model
         # get_wakes=True shows explicit wakes
         #

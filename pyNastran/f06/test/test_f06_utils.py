@@ -4,6 +4,7 @@ tests:
 """
 import os
 import re
+import tempfile
 import warnings
 from pathlib import Path
 import unittest
@@ -243,25 +244,31 @@ class TestF06Flutter(unittest.TestCase):
             '--eas', '--tas', '--rho', '--alt',
             '--mach', '--q', '--index',
         ]
-        for plot_method in plot_methods:
-            argv = ['f06', 'plot_145', str(f06_filename),
-                    plot_method]
-            cmd_line_plot_flutter(argv=argv, plot=False,
-                                  show=False, log=log)
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            try:
+                os.chdir(tmpdir)
+                for plot_method in plot_methods:
+                    argv = ['f06', 'plot_145', str(f06_filename),
+                            plot_method]
+                    cmd_line_plot_flutter(argv=argv, plot=False,
+                                          show=False, log=log)
 
-        argv = [
-            'f06', 'plot_145', str(f06_filename),
-            '--tas',
-            '--in_units', 'si',
-            '--out_units', 'english_in',
-            '--freq_tol', '0.02',
-            '--freq_tol_remove', '0.01',
-            '--vd_limit', '100.',
-            '--ylimfreq', '0:',
-            '--damping_limit', '0.001',
-        ]
-        cmd_line_plot_flutter(argv=argv, plot=IS_MATPLOTLIB,
-                              show=False, log=log)
+                argv = [
+                    'f06', 'plot_145', str(f06_filename),
+                    '--tas',
+                    '--in_units', 'si',
+                    '--out_units', 'english_in',
+                    '--freq_tol', '0.02',
+                    '--freq_tol_remove', '0.01',
+                    '--vd_limit', '100.',
+                    '--ylimfreq', '0:',
+                    '--damping_limit', '0.001',
+                ]
+                cmd_line_plot_flutter(argv=argv, plot=IS_MATPLOTLIB,
+                                      show=False, log=log)
+            finally:
+                os.chdir(orig_cwd)
 
     def test_plot_flutter_bah(self):
         """tests plot_flutter_f06"""
@@ -814,8 +821,14 @@ class TestF06Flutter(unittest.TestCase):
             '--modes', '1:', '--ylimdamp', '-.3:', '--export_csv',
             '--ncol', '2',
         ]
-        cmd_line_plot_flutter(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
-        cmd_line_f06(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            try:
+                os.chdir(tmpdir)
+                cmd_line_plot_flutter(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
+                cmd_line_f06(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
+            finally:
+                os.chdir(orig_cwd)
 
     def test_cmd_line_plot_flutter_no_input_0012(self):
         """no input???"""
@@ -823,8 +836,14 @@ class TestF06Flutter(unittest.TestCase):
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'
         argv = ['f06', 'plot_145', str(f06_filename), '--eas',
                 '--out_units', 'english_in']
-        flutters = cmd_line_plot_flutter(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
-        cmd_line_f06(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            try:
+                os.chdir(tmpdir)
+                flutters = cmd_line_plot_flutter(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
+                cmd_line_f06(argv=argv, plot=IS_MATPLOTLIB, show=False, log=log)
+            finally:
+                os.chdir(orig_cwd)
 
     @unittest.skipIf(not IS_MATPLOTLIB, 'no matplotlib')
     def test_plot_func_0012(self):

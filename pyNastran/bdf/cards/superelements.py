@@ -154,8 +154,9 @@ class RELEASE(BaseCard):
         i = 3
         nfields = len(card)
         for ifield in range(3, nfields):
-            idi = integer_or_string(card, ifield, 'ID%i' % i)
-            nids.append(idi)
+            idi = integer_string_or_blank(card, ifield, 'ID%i' % i)
+            if idi is not None:
+                nids.append(idi)
             i += 1
         assert len(card) >= 3, f'len(RELEASE card) = {len(card):d}\ncard={card}'
         return RELEASE(seid, comp, nids, comment=comment)
@@ -216,7 +217,7 @@ class SEELT(BaseCard):
             if eid:
                 i += 1
                 eids.append(eid)
-        assert len(card) <= 9, f'len(SEELT card) = {len(card):d}\ncard={card}'
+        assert len(eids) >= 1, f'len(SEELT card) = {len(card):d}\ncard={card}'
         return SEELT(seid, eids, comment=comment)
 
     def cross_reference(self, model: BDF) -> None:
@@ -289,7 +290,7 @@ class SELOAD(BaseCard):
     | SELOAD | 10010 | 100  |  10   |
     +--------+-------+------+-------+
     """
-    type = 'SELOC'
+    type = 'SELOAD'
 
     @classmethod
     def _init_from_empty(cls):
@@ -565,7 +566,7 @@ class SELABEL(BaseCard):
         pass
 
     def raw_fields(self):
-        return [self.write_card()]
+        return ['SELABEL', self.seid, self.label]
 
     def repr_fields(self):
         return self.raw_fields()
@@ -594,7 +595,7 @@ class SELOC(BaseCard):
     +-------+------+-----+-----+-----+------+-----+-----+
 
     """
-    type = 'SELOC'
+    type = 'SELOAD'
     _properties = ['nodes_0_ids', 'nodes_seid_ids']
 
     @classmethod
@@ -805,17 +806,19 @@ class SETREE(BaseCard):
 
         """
         super_ids = list(model.superelement_models.keys())
-        msg = f', which is required by SETREE seid={self.seid}; allowed={super_ids}'
+        se_set_ids = list(model.se_sets.keys())
+        msg = f', which is required by SETREE seid={self.seid}; allowed={super_ids}, se_sets={se_set_ids}'
         missing_superelements = []
         superelements_ref = []
         for super_id in self.superelements:
-            super_key = ('SUPER', super_id, '')
-            if super_key in super_ids:
-                superelement = model.superelement_models[super_key]
+            superelement = model._get_superelement_model(super_id)
+            if superelement is not None:
+                superelements_ref.append(superelement)
+            elif super_id in model.se_sets:
+                superelements_ref.append(model.se_sets[super_id])
             else:
                 missing_superelements.append(super_id)
                 continue
-            superelements_ref.append(superelement)
         if missing_superelements:
             raise KeyError('cannot find superelements=%s%s' % (missing_superelements, msg))
         self.superelements_ref = superelements_ref
@@ -1108,7 +1111,11 @@ class SEBULK(BaseCard):
                       loc=loc, unitno=unitno, comment=comment)
 
     def validate(self):
-        assert self.superelement_type in ['PRIMARY', 'REPEAT', 'MIRROR', 'COLLCTR', 'EXTERNAL', 'EXTOP2', 'EXTOP4', 'FRFOP2', 'EXTSAM', 'MANUAL'], f'superelement_type={self.superelement_type}\n{self}'
+        assert self.superelement_type in [
+            'PRIMARY', 'REPEAT', 'MIRROR', 'COLLCTR', 'EXTERNAL',
+            'EXTOP2', 'EXTOP4', 'EXTPCH', 'EXTDMIG', 'EXTOP2H5',
+            'FRFOP2', 'EXTSAM', 'MANUAL',
+        ], f'superelement_type={self.superelement_type}\n{self}'
         assert self.loc in ['YES', 'NO'], self.loc
         assert self.method in ['AUTO', 'MANUAL'], self.method
 

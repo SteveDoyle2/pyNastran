@@ -77,6 +77,17 @@ class MeshOptimizationError(RuntimeError):
     pass
 
 
+def _remove_file(filename: PathLike, log: Optional[SimpleLogger]=None) -> None:
+    """Removes a file if it exists, ignoring deletion errors."""
+    if not filename or not os.path.exists(filename):
+        return
+    try:
+        os.remove(filename)
+    except OSError:  # pragma: no cover
+        if log is not None:
+            log.warning(f'cannot remove {filename} due to a permissions error')
+
+
 def run_lots_of_files(filenames: list[str], folder: str='',
                       debug: bool=False,
                       xref: bool=True,
@@ -99,7 +110,8 @@ def run_lots_of_files(filenames: list[str], folder: str='',
                       allow_tabs: bool=True,
                       dev: bool=True,
                       crash_cards: Optional[list[str]]=None,
-                      run_pickle: bool=True, quiet: bool=False) -> list[str]:
+                      run_pickle: bool=True, quiet: bool=False,
+                      cleanup: bool=True) -> list[str]:
     """
     Runs multiple BDFs
 
@@ -240,7 +252,8 @@ def run_lots_of_files(filenames: list[str], folder: str='',
                         crash_cards=crash_cards,
                         limit_mesh_opt=True,
                         run_pickle=run_pickle,
-                        write_hdf5=hdf5, quiet=quiet, log=log)
+                        write_hdf5=hdf5, quiet=quiet, log=log,
+                        cleanup=cleanup)
                     del fem1
                     del fem2
                     if diff_cards2:
@@ -342,7 +355,8 @@ def run_bdf(folder: str, bdf_filename: PathLike,
             validate_case_control: bool=True,
             stop_on_failure: bool=True,
             log: Optional[SimpleLogger]=None,
-            name: str='') -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
+            name: str='',
+            cleanup: bool=True) -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
     """
     Runs a single BDF
 
@@ -442,6 +456,9 @@ def run_bdf(folder: str, bdf_filename: PathLike,
         don't read specific cards
     stop_on_failure : bool; default=True
         stops if an error is encountered (True=single test, False=many tests)
+    cleanup : bool; default=True
+        removes temporary output files created during the run (True for
+        programmatic/test calls; False by default when invoked via CLI)
 
     """
     if not quiet:
@@ -497,6 +514,7 @@ def run_bdf(folder: str, bdf_filename: PathLike,
         stop_on_failure=stop_on_failure,
         log=log,
         name=name,
+        cleanup=cleanup,
     )
     return fem1, fem2, diff_cards
 
@@ -552,7 +570,8 @@ def run_and_compare_fems(
         validate_case_control: bool=True,
         stop_on_failure: bool=True,
         log: Optional[SimpleLogger]=None,
-        name: str='') -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
+        name: str='',
+        cleanup: bool=True) -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
     """runs two fem models and compares them"""
     assert os.path.exists(bdf_model), f'{bdf_model!r} doesnt exist\n%s' % print_bad_path(bdf_model)
     fem1 = BDF(debug=debug, log=log)
@@ -637,7 +656,8 @@ def run_and_compare_fems(
             is_csv=is_csv,
             sort_cards=sort_cards,
             limit_mesh_opt=limit_mesh_opt,
-            run_pickle=run_pickle, stop=stop, name=name)
+            run_pickle=run_pickle, stop=stop, name=name,
+            cleanup=cleanup)
 
         if stop:
             if not quiet:
@@ -741,6 +761,13 @@ def run_and_compare_fems(
         #print msg
         print("-" * 80)
         raise
+    finally:
+        if cleanup:
+            _remove_file(out_model, log)
+            if dumplines:
+                _remove_file('pyNastran_dump.bdf', log)
+            if dictsort:
+                _remove_file('pyNastran_dict.bdf', log)
 
     if not quiet:
         print("-" * 80)
@@ -907,7 +934,7 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
              is_csv: bool=False,
              sort_cards: bool=True,
              safe_xref: bool=True, run_pickle: bool=False, stop: bool=False,
-             name: str='') -> BDF:
+             name: str='', cleanup: bool=True) -> BDF:
     """
     Reads/writes the BDF
 
@@ -983,6 +1010,7 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
     dirname = os.path.dirname(out_model)
     base, ext = os.path.splitext(out_model)
     include_error_filename = os.path.join(dirname, 'pyNastran_include_error.bdf')
+    temp_files: list[str] = []
     try:
         if '.pch' in bdf_filename:
             fem1.read_bdf(bdf_filename, xref=False, punch=True, encoding=encoding,
@@ -1000,6 +1028,7 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
 
             if write_obj:
                 obj_filename = base + f'{name}.obj'
+                temp_files.append(obj_filename)
                 fem1.save(obj_filename)
 
             for card in crash_cards:
@@ -1009,6 +1038,7 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
 
             if not stop and run_export_caero and len(fem1.caeros):
                 caero_bdf_filename = base + f'{name}.caero.bdf'
+                temp_files.append(caero_bdf_filename)
                 export_caero_mesh(fem1, caero_bdf_filename,
                                   is_aerobox_model=True,
                                   pid_method='caero', write_panel_xyz=True,
@@ -1016,11 +1046,13 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
 
             if not stop and not xref and run_skin_solids:
                 log.info('fem1-write_skin_solid_faces')
-                skin_filename = 'skin_file.bdf'
-                write_skin_solid_faces(fem1, skin_filename, size=16, is_double=False)
-                if os.path.exists(skin_filename):
-                    read_bdf(skin_filename, log=fem1.log)
-                    os.remove(skin_filename)
+                skin_filename = f'{base}{name}.skin_file.bdf' if cleanup else 'skin_file.bdf'
+                try:
+                    write_skin_solid_faces(fem1, skin_filename, size=16, is_double=False)
+                    if os.path.exists(skin_filename):
+                        read_bdf(skin_filename, log=fem1.log)
+                finally:
+                    _remove_file(skin_filename, log)
 
             if limit_mesh_opt:
                 limit_mesh_optimization(fem1)
@@ -1069,11 +1101,17 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
 
                 if not stop and run_mass_breakdown:
                     log.info('fem1-run_mass_breakdown')
-                    mass_filename = 'mass_breakdown.csv'
+                    mass_filename = f'{base}{name}.mass_breakdown.csv' if cleanup else 'mass_breakdown.csv'
+                    temp_files.append(mass_filename)
                     write_mass_breakdown(fem1, mass_filename)
     except Exception:
         print(f'failed reading {bdf_filename!r}')
         raise
+    finally:
+        if cleanup:
+            for fname in temp_files:
+                _remove_file(fname, log)
+            _remove_file(include_error_filename, log)
 
     #out_model = bdf_filename + '_out'
     #if cid is not None and xref:
@@ -1081,7 +1119,11 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
 
     if write_hdf5:
         hdf5_filename = f'{out_model}{name}.h5'
-        _test_hdf5(fem1, hdf5_filename)
+        try:
+            _test_hdf5(fem1, hdf5_filename)
+        finally:
+            if cleanup:
+                _remove_file(hdf5_filename, log)
 
     args = {
         'size': size,
@@ -1569,17 +1611,19 @@ def remake_model(bdf_model: str, fem1: BDF, run_pickle: bool) -> BDF:
     #out_model_8 = '%s.test_bdf.bdf' % (model_name)
     #out_model_16 = '%s.test_bdf.bdf' % (model_name)
 
-    fem1.save(obj_model)
-    fem1.save(obj_model, unxref=False)
-    #fem1.write_bdf(out_model_8)
-    fem1.get_bdf_stats()
+    try:
+        fem1.save(obj_model)
+        fem1.save(obj_model, unxref=False)
+        #fem1.write_bdf(out_model_8)
+        fem1.get_bdf_stats()
 
-    fem1 = BDF(debug=fem1.debug, log=fem1.log)
-    # fem1.allow_tabs = allow_tabs
-    fem1.load(obj_model)
-    #fem1.write_bdf(out_model_8)
-    #fem1.log = log
-    os.remove(obj_model)
+        fem1 = BDF(debug=fem1.debug, log=fem1.log)
+        # fem1.allow_tabs = allow_tabs
+        fem1.load(obj_model)
+        #fem1.write_bdf(out_model_8)
+        #fem1.log = log
+    finally:
+        _remove_file(obj_model, fem1.log)
     fem1.get_bdf_stats()
 
     fem1.cross_reference()
@@ -3239,7 +3283,7 @@ def _check_argparse_options(usage: str, options: str, dev_options: str) -> None:
     #     log.warning('No missing flags')
 
 
-def main(argv: Optional[list[str]]=None) -> None:
+def main(argv: Optional[list[str]]=None, cleanup: bool=False) -> None:
     """The main function for the command line ``test_bdf`` script."""
     if argv is None:  # pragma: no cover
         argv = sys.argv
@@ -3329,6 +3373,7 @@ def main(argv: Optional[list[str]]=None) -> None:
         'version': data['version'],
         'print_stats': True,
         'stop_on_failure': False,
+        'cleanup': cleanup,
     }
     bdf_filename = data['BDF_FILENAME']
     if data['profile']:

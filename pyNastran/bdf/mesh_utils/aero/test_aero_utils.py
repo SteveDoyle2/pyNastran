@@ -161,8 +161,15 @@ class TestMeshUtilsAero(unittest.TestCase):
             'DMIJ', name, real_array, form,
             validate=True)
         model.dmij[name] = dmij
-        with self.assertRaises(IndexError):
-            export_caero_mesh(model, is_aerobox_model=True)
+        try:
+            with self.assertRaises(IndexError):
+                export_caero_mesh(model, is_aerobox_model=True)
+        finally:
+            try:
+                if os.path.exists('caero.bdf'):
+                    os.remove('caero.bdf')
+            except OSError:
+                pass
         model.log.error('IndexError :(')
         # save_load_deck(model, run_remove_unused=False,
         #                run_mirror=False)
@@ -198,7 +205,14 @@ class TestMeshUtilsAero(unittest.TestCase):
         Real = [1., 2., 3., 4., 5., 6., 7., 8.]
         real_array = np.ones((len(Real), 1))
         model.add_dense_dmi(name, real_array, form, validate=True)
-        export_caero_mesh(model, is_aerobox_model=True, )
+        try:
+            export_caero_mesh(model, is_aerobox_model=True, )
+        finally:
+            try:
+                if os.path.exists('caero.bdf'):
+                    os.remove('caero.bdf')
+            except OSError:
+                pass
         save_load_deck(model, run_remove_unused=False,
                        run_mirror=False)
 
@@ -308,19 +322,26 @@ class TestMeshUtilsAero(unittest.TestCase):
                 '--length', '0.5', '--time', '1.', '--mass', str(0.5**3.)]
         cmd_line(argv=argv, quiet=True)
 
-        os.remove('caero.bdf')
-        os.remove('caero2.bdf')
-        os.remove('caero3.bdf')
-        os.remove('caero3_merged.bdf')
-        os.remove('caero4.bdf')
-        os.remove('caero5.bdf')
-        os.remove('caero6.bdf')
-        #os.remove('caero5.scaled.bdf')
-        os.remove('caero6.scaled.bdf')
-        os.remove('caero_aesurf.bdf')
-        os.remove('caero_caero.bdf')
-        os.remove('caero_paero.bdf')
-        os.remove('caero_no_sub.bdf')
+        for fname in (
+            'caero.bdf',
+            'caero2.bdf',
+            'caero3.bdf',
+            'caero3_merged.bdf',
+            'caero4.bdf',
+            'caero5.bdf',
+            'caero6.bdf',
+            'caero6.scaled.bdf',
+            'caero_aesurf.bdf',
+            'caero_caero.bdf',
+            'caero_paero.bdf',
+            'caero_no_sub.bdf',
+            'merged_collapsed.bdf',
+        ):
+            try:
+                if os.path.exists(fname):
+                    os.remove(fname)
+            except OSError:
+                pass
 
 
 class TestRodriguezRotate(unittest.TestCase):

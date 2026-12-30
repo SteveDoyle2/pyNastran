@@ -10,6 +10,7 @@ from pyNastran.gui.vtk_interface import vtkVertex
 
 from pyNastran.converters.aflr.aflr2.aflr2 import read_bedge
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 from pyNastran.gui.qt_files.colors import BLACK_FLOAT
@@ -19,6 +20,15 @@ class BEdge_IO:
     """creates BEdge_IO"""
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded BEdge model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a BEdge model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_bedge_wildcard_geometry_results_functions(self):
         data = (
@@ -36,6 +46,7 @@ class BEdge_IO:
         self.gui.modelType = 'bedge'
 
         model = read_bedge(bedge_filename)
+        self.model = model
         self.gui.log.info('bedge_filename = %s' % bedge_filename)
         nnodes = model.nodes.shape[0]
         nbars = model.bars.shape[0]

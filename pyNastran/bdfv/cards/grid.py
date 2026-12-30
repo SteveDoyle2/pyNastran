@@ -834,37 +834,61 @@ class GRID(VectorizedBaseCard):
         nonzero = self.cp != 0
         if np.any(nonzero):
             cp_nz = self.cp[nonzero]
+            xyz_nz = xyz[nonzero].copy()
             coord = self.model.coord
             coord_ids = coord.coord_id
             ncoord = len(coord_ids)
-            if ncoord == 0:
-                raise AssertionError(f'Coord={cp_nz[0]} not found; referenced by CP field of GRID')
+            parent = getattr(self.model, '_parent_model', None)
 
-            icid = np.searchsorted(coord_ids, cp_nz)
-            invalid = (icid >= ncoord) | (coord_ids[np.minimum(icid, ncoord - 1)] != cp_nz)
-            if np.any(invalid):
-                bad_cp = cp_nz[invalid][0]
-                raise AssertionError(f'Coord={bad_cp} not found; referenced by CP field of GRID')
+            if ncoord > 0:
+                icid = np.searchsorted(coord_ids, cp_nz)
+                invalid = (icid >= ncoord) | (coord_ids[np.minimum(icid, ncoord - 1)] != cp_nz)
+            else:
+                icid = np.zeros(len(cp_nz), dtype='int32')
+                invalid = np.ones(len(cp_nz), dtype=bool)
 
-            types_nz = coord.coord_type[icid]
-            xyz_nz = xyz[nonzero]
-            is_r = types_nz == 'R'
-            if not np.all(is_r):
-                is_c = types_nz == 'C'
-                if np.any(is_c):
-                    xyz_nz[is_c] = cylindrical_to_rectangular(xyz_nz[is_c])
-                is_s = types_nz == 'S'
-                if np.any(is_s):
-                    xyz_nz[is_s] = spherical_to_rectangular(xyz_nz[is_s])
-                valid_type = is_r | is_c | is_s
-                if not np.all(valid_type):
-                    bad_type = types_nz[~valid_type][0]
-                    raise AssertionError(bad_type)
-
-            # coord.T[icid] has rows [i, j, k] for each node's CP coord
-            xyz_cid0[nonzero] = np.einsum('ni,nij->nj', xyz_nz, coord.T[icid]) + coord.origin[icid]
+            if np.any(invalid) and parent is not None and len(parent.coord.coord_id) > 0:
+                pcoord = parent.coord
+                pcoord_ids = pcoord.coord_id
+                npcoord = len(pcoord_ids)
+                cp_inv = cp_nz[invalid]
+                picid = np.searchsorted(pcoord_ids, cp_inv)
+                pinvalid = (picid >= npcoord) | (pcoord_ids[np.minimum(picid, npcoord - 1)] != cp_inv)
+                if np.any(pinvalid):
+                    bad_cp = cp_inv[pinvalid][0]
+                    raise AssertionError(f'Coord={bad_cp} not found; referenced by CP field of GRID')
+                xyz_out = np.empty_like(xyz_nz)
+                local_mask = ~invalid
+                if np.any(local_mask):
+                    xyz_out[local_mask] = _transform_xyz_by_coord(xyz_nz[local_mask], coord, icid[local_mask])
+                xyz_out[invalid] = _transform_xyz_by_coord(xyz_nz[invalid], pcoord, picid)
+                xyz_cid0[nonzero] = xyz_out
+            else:
+                if ncoord == 0 or np.any(invalid):
+                    bad_cp = cp_nz[invalid][0] if np.any(invalid) else cp_nz[0]
+                    raise AssertionError(f'Coord={bad_cp} not found; referenced by CP field of GRID')
+                xyz_cid0[nonzero] = _transform_xyz_by_coord(xyz_nz, coord, icid)
         assert not np.any(np.isnan(xyz_cid0))
         return xyz_cid0
+
+
+def _transform_xyz_by_coord(xyz_nz: np.ndarray, coord, icid: np.ndarray) -> np.ndarray:
+    """Transforms local coordinates to CID=0 using vectorized COORD arrays."""
+    types_nz = coord.coord_type[icid]
+    xyz_work = xyz_nz.copy()
+    is_r = types_nz == 'R'
+    if not np.all(is_r):
+        is_c = types_nz == 'C'
+        if np.any(is_c):
+            xyz_work[is_c] = cylindrical_to_rectangular(xyz_work[is_c])
+        is_s = types_nz == 'S'
+        if np.any(is_s):
+            xyz_work[is_s] = spherical_to_rectangular(xyz_work[is_s])
+        valid_type = is_r | is_c | is_s
+        if not np.all(valid_type):
+            bad_type = types_nz[~valid_type][0]
+            raise AssertionError(bad_type)
+    return np.einsum('ni,nij->nj', xyz_work, coord.T[icid]) + coord.origin[icid]
 
 
 class POINT(VectorizedBaseCard):

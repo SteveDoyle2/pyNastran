@@ -230,7 +230,7 @@ class ABCOQSET(VectorizedBaseCard):
         set_card.component = self.component[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = stack_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)
@@ -495,7 +495,7 @@ class SuperBCQSET(VectorizedBaseCard):
         set_card.nnode = self.nnode[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = stack_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)
@@ -744,7 +744,7 @@ class RELEASE(VectorizedBaseCard):
         set_card.nnode = self.nnode[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = stack_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)
@@ -1078,7 +1078,7 @@ class SUPORT(VectorizedBaseCard):
         suport.component = self.component[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = stack_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)
@@ -1401,7 +1401,7 @@ class USET(VectorizedBaseCard):
         name.component = self.component[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = stack_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)
@@ -1543,7 +1543,7 @@ class SEUSET(VectorizedBaseCard):
         nnodes = len(nodes)
         components = [component] * nnodes
         assert len(nodes) == len(components)
-        self.cards.append((seid, name, nodes, components, ifile, comment))
+        self.cards.append((seid, name, nodes, components, comment))
         #if comment:
             #self.comment[nid] = comment
         self.n += len(nodes)
@@ -1727,7 +1727,7 @@ class SEUSET(VectorizedBaseCard):
         name.component = self.component[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = stack_node_ids(self.model)
         geom_check(self,
                    missing,
                    node=(nid, self.node_id),)

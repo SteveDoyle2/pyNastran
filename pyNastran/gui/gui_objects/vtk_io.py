@@ -20,6 +20,7 @@ from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array
 from pyNastran.gui.gui_objects.types import Cases, Form, Formi
 from pyNastran.gui.gui_objects.gui_result import GuiResult, INT_TYPES as INT_DTYPES, REAL_TYPES as REAL_DTYPES
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.gui_objects.displacements import (
     DisplacementResults, ForceTableResults,
     #ElementalTableResults,
@@ -67,6 +68,15 @@ Results = GuiResult | DisplacementResults | ForceTableResults
 class VtkIO:
     def __init__(self, gui: MainWindow):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes VtkIO state to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads VtkIO state from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_vtk_wildcard_geometry_results_functions(self):
         data = (

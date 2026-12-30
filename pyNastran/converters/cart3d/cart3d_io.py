@@ -8,6 +8,7 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.gui.qt_files.colors import (
     RED_FLOAT, BLUE_FLOAT, GREEN_FLOAT, PINK_FLOAT, YELLOW_FLOAT)
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 from pyNastran.converters.cart3d.cart3d import (
@@ -24,9 +25,17 @@ class Cart3dIO:
     def __init__(self, gui):
         self.gui = gui
         self.data_map = None
-        self.mdoel = Cart3D()
+        self.model = Cart3D()
         # (cf_total, cm_total, region_dict) from the last Cp integration
         self.force_moment_coefficients = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Cart3D model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model', 'data_map', 'force_moment_coefficients'))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a Cart3D model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model', 'data_map', 'force_moment_coefficients'))
 
     def get_cart3d_wildcard_geometry_results_functions(self):
         """

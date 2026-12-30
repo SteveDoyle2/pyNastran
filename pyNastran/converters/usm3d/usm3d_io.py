@@ -10,6 +10,7 @@ from pyNastran.converters.usm3d.usm3d_reader import Usm3d
 from pyNastran.converters.usm3d.time_accurate_results import get_n_list
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
@@ -20,7 +21,16 @@ class Usm3dIO:
 
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
         assert gui is not None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded USM3D model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a USM3D model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_usm3d_wildcard_geometry_results_functions(self):
         data = ('Usm3D',
@@ -130,6 +140,7 @@ class Usm3dIO:
         self.gui.eid_maps[name] = {}
         self.gui.nid_maps[name] = {}
         model = Usm3d(log=self.gui.log, debug=False)
+        self.model = model
 
         base_filename, ext = os.path.splitext(cogsg_filename)
         #node_filename = base_filename + '.node'

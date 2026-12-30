@@ -1,5 +1,6 @@
 from pyNastran.dev.h5.h5_nastran2 import get_gui_nastran_ugrid
 #from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.qt_files.colors import (
     #RED_FLOAT, BLUE_FLOAT, GREEN_FLOAT, LIGHT_GREEN_FLOAT, PINK_FLOAT, PURPLE_FLOAT,
     #YELLOW_FLOAT,
@@ -8,6 +9,16 @@ from pyNastran.gui.qt_files.colors import (
 class H5NastranIO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+        self.node_ids = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes H5NastranIO state to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model', 'node_ids'))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads H5NastranIO state from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model', 'node_ids'))
 
     def get_h5nastran_wildcard_geometry_results_functions(self):
         data = ('Nastran',
@@ -27,6 +38,7 @@ class H5NastranIO:
             results=None, # default=None -> all,
         )
         model, ugrid, root, alt_grids, node_ids, element_ids, form, cases = out
+        self.model = model
         self.node_ids = node_ids
 
         ugrid = alt_grids['main']

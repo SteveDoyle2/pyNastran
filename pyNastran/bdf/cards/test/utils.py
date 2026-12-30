@@ -177,7 +177,8 @@ def _save_load_deck(model: BDF, dirname: Path,
                  punch=punch,
                  quiet=True, log=log_error, is_lax_parser=True,
                  run_mass=run_mass_properties)
-        os.remove(dirname / 'model2.test_bdf.bdf')
+        if os.path.exists(dirname / 'model2.test_bdf.bdf'):
+            os.remove(dirname / 'model2.test_bdf.bdf')
 
     nelements = len(model2.elements) + len(model2.masses)
     nnodes = len(model2.nodes) + len(model2.spoints) + len(model2.epoints)

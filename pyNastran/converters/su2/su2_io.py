@@ -5,6 +5,7 @@ from pyNastran.gui.vtk_interface import vtkTriangle, vtkQuad
 
 from pyNastran.converters.su2.su2_reader import SU2Reader as SU2
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 
 
@@ -12,6 +13,15 @@ class SU2_IO:
     """supports 2d single zone SU2 models"""
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded SU2 model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an SU2 model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_su2_wildcard_geometry_results_functions(self):
         data = ('SU2',
@@ -26,6 +36,7 @@ class SU2_IO:
             return
 
         model = SU2(log=self.gui.log, debug=False)
+        self.model = model
         #self.model_type = model.model_type
         ndim, zones = model.read_su2(su2_filename)
 

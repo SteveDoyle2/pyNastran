@@ -11,6 +11,7 @@ from pyNastran.converters.aflr.ugrid.ugrid_reader import UGRID
 from pyNastran.converters.aflr.ugrid.ugrid2d_reader import UGRID2D_Reader
 from pyNastran.utils import is_binary_file
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_types, numpy_to_vtk_points)
 from pyNastran.gui.qt_files.colors import RED_FLOAT
@@ -18,6 +19,17 @@ from pyNastran.gui.qt_files.colors import RED_FLOAT
 class UGRID_IO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded UGRID model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a UGRID model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
+        if self.gui is not None and self.model is not None:
+            self.gui.model = self.model
 
     def get_ugrid_wildcard_geometry_results_functions(self):
         data = (
@@ -72,6 +84,7 @@ class UGRID_IO:
             model.read_ugrid, ugrid_filename,
             message=f'Loading {os.path.basename(str(ugrid_filename))}...',
         )
+        self.model = model
         self.gui.model = model
 
         nnodes = model.nodes.shape[0]

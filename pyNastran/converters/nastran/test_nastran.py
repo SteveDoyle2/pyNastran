@@ -1,5 +1,6 @@
 """tests the Nastran converters"""
 import os
+import tempfile
 import unittest
 import numpy as np
 from pathlib import Path
@@ -841,9 +842,10 @@ class TestNastran(unittest.TestCase):
 
         times = np.arange(2)
         case = FakeCase(times)
-        tecplot_filename_base = 'cat%d'
-        nastran_tables_to_tecplot_filenames(tecplot_filename_base, bdf_model, case,
-                                            variables=None, ivars=None)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            tecplot_filename_base = os.path.join(tmpdir, 'cat%d')
+            nastran_tables_to_tecplot_filenames(tecplot_filename_base, bdf_model, case,
+                                                variables=None, ivars=None)
 
     def test_format_converter(self):
         """tests nastran_to_stl"""

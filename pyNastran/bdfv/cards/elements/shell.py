@@ -15,7 +15,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_node_ids
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, Element, slice_element_by_property_id,
     parse_check, save_ifile_comment,
@@ -259,6 +259,13 @@ class ShellElement(Element):
             model.pcompg, model.plplane,
             model.pmic,  # massless microphone
             ]  # shells
+        parent = getattr(model, '_parent_model', None)
+        if parent is not None:
+            all_props.extend([
+                parent.pshell, parent.pcomp,
+                parent.pcompg, parent.plplane,
+                parent.pmic,
+            ])
         return all_props
 
     @property
@@ -695,8 +702,12 @@ class ShellElement(Element):
         self.check_types()
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        nid = self.model.grid.node_id
-        pids = hstack_msg([prop.property_id for prop in self.allowed_properties],
+        nid = stack_node_ids(self.model)
+        props = list(self.allowed_properties)
+        parent = getattr(self.model, '_parent_model', None)
+        if parent is not None:
+            props.extend(parent.shell_property_cards)
+        pids = hstack_msg([prop.property_id for prop in props],
                           msg=f'no shell properties for {self.type}')
         #for prop in self.allowed_properties:
             #print(prop.write(size=8))

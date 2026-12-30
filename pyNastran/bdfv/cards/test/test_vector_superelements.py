@@ -1,7 +1,11 @@
+import io
 import os
 import unittest
 import numpy as np
+from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.to_bdf import bdf_to_bdfv, bdfv_to_bdf
+from pyNastran.bdfv.mesh_utils.bdf_renumber import superelement_renumber
 from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.bdf.cards.test.utils import save_load_deck, _run_mass_properties, _run_loads, _run_hdf5
 
@@ -289,6 +293,244 @@ class TestVectorSuperelements(unittest.TestCase):
 
         # Round-trip save and reload through BDF text
         save_load_deck(model, run_save_load_hdf5=False, run_renumber=False, run_mass_properties=False, run_loads=False)
+
+    def test_superelement_add_methods(self):
+        """Tests all model.add_* superelement methods and SEEXCLUD alias in bdfv."""
+        model = BDF(debug=False)
+        for nid in [1, 2, 3, 4, 5, 6, 10, 20, 30]:
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_conrod(100, 1, [1, 2], A=1.0)
+        model.add_mat1(1, 3.0e7, None, 0.3, rho=0.1)
+
+        model.add_setree(0, [10, 20], comment='setree')
+        model.add_senqset(10, 5, comment='senqset')
+        model.add_sebulk(10, 'PRIMARY', 0, comment='sebulk')
+        model.add_sebulk(20, 'MIRROR', 10, method='AUTO', tol=1e-4, loc='YES', unitno=None)
+        model.add_sebndry(10, 20, [1, 2], comment='sebndry')
+        model.add_seconct(10, 20, tol=1e-4, loc='YES', nodes_a=[1, 2], nodes_b=[3, 4], comment='seconct')
+        model.add_seelt(10, [100], comment='seelt')
+        model.add_seloc(20, [10, 20, 30], [1, 2, 3], comment='seloc')
+        model.add_sempln(20, 1, 2, 3, comment='sempln')
+        model.add_selabel(10, 'WING', comment='selabel')
+        model.add_seexcld(10, 20, [5, 6], comment='seexcld')
+        model.add_card(['SEEXCLUD', '10', '20', '3', '4'], 'SEEXCLUD')
+        model.add_csuper(10, 0, [1, 2], comment='csuper')
+        model.add_csupext(10, [3, 4], comment='csupext')
+        model.add_seload(100, 10, 10, comment='seload')
+
+        model.setup()
+        self.assertEqual(model.setree.n, 1)
+        self.assertEqual(model.senqset.n, 1)
+        self.assertEqual(model.sebulk.n, 2)
+        self.assertEqual(model.sebndry.n, 1)
+        self.assertEqual(model.seconct.n, 1)
+        self.assertEqual(model.seelt.n, 1)
+        self.assertEqual(model.seloc.n, 1)
+        self.assertEqual(model.sempln.n, 1)
+        self.assertEqual(model.selabel.n, 1)
+        self.assertEqual(model.seexcld.n, 2)
+        self.assertEqual(model.csuper.n, 1)
+        self.assertEqual(model.csupext.n, 1)
+        self.assertEqual(model.seload.n, 1)
+        save_load_deck(model, run_save_load_hdf5=False, run_renumber=False,
+                       run_mass_properties=False, run_loads=False)
+
+    def test_superelement_parent_defined_entities(self):
+        """Superelement in bdfv referencing GRID, CORD2R, PSHELL, and MAT1 defined in parent."""
+        cord_str = print_card_8(['CORD2R', 10, 0, 0., 0., 0., 0., 0., 1., 1., 0., 0.])
+        deck = f'''SOL 101
+CEND
+SUPER = ALL
+BEGIN BULK
+GRID, 1, 0, 0., 0., 0.
+GRID, 2, 0, 1., 0., 0.
+{cord_str}PSHELL, 1, 1, 0.1
+MAT1, 1, 3.e7, , 0.3, 0.2
+BEGIN SUPER=10
+GRID, 3, 10, 1., 1., 0.
+GRID, 4, 10, 0., 1., 0.
+CQUAD4, 100, 1, 1, 2, 3, 4
+ENDDATA
+'''
+        model = BDF(debug=False)
+        model.read_bdf(io.StringIO(deck), xref=True)
+        se = model.superelement_models[('SUPER', 10, '')]
+        # setup() must have parsed the superelement sub-model automatically
+        np.testing.assert_array_equal(se.grid.node_id, [3, 4])
+        np.testing.assert_array_equal(se.cquad4.element_id, [100])
+
+        # geom_check on CQUAD4 must find parent GRIDs 1, 2 and parent PSHELL 1
+        missing = {}
+        se.cquad4.geom_check(missing)
+        self.assertEqual(missing, {})
+
+        # Round-trip preserves parent vs child separation
+        buf = io.StringIO()
+        model.write_bdf(buf, close=False)
+        buf.seek(0)
+        model2 = BDF(debug=False)
+        model2.read_bdf(buf, xref=True)
+        se2 = model2.superelement_models[('SUPER', 10, '')]
+        np.testing.assert_array_equal(se2.grid.node_id, [3, 4])
+        self.assertEqual(se2.pshell.n, 0)
+
+    def test_superelement_part_plate_assembly_and_conversion(self):
+        """Code-generated multi-PART 2D plate assembly, write sizes, renumber, and bdf<->bdfv conversion."""
+        model = BDF(debug=False)
+        model.sol = 101
+        model.punch = False
+
+        # Residual (SE 0): 2x1 plate at x in [0, 2], y in [0, 1]
+        _populate_plate_mesh_vec(model, nx=2, ny=1, x0=0.0, y0=0.0,
+                                 nid_offset=0, eid_offset=0, pid=1, mid=1,
+                                 thickness=0.1, rho=0.1)
+
+        # PART SE 10 (labeled): 2x1 plate at x in [2, 4], y in [0, 1] with overlapping local IDs
+        se10 = BDF(debug=False)
+        _populate_plate_mesh_vec(se10, nx=2, ny=1, x0=2.0, y0=0.0,
+                                 nid_offset=0, eid_offset=0, pid=10, mid=10,
+                                 thickness=0.2, rho=0.1)
+        model.superelement_models[('SUPER', 10, 'WING_IN')] = se10
+
+        # PART SE 20 (labeled): 2x2 plate at x in [4, 6], y in [0, 2]
+        se20 = BDF(debug=False)
+        _populate_plate_mesh_vec(se20, nx=2, ny=2, x0=4.0, y0=0.0,
+                                 nid_offset=100, eid_offset=100, pid=20, mid=20,
+                                 thickness=0.1, rho=0.1)
+        model.superelement_models[('SUPER', 20, 'WING_OUT')] = se20
+
+        model.add_seconct(0, 10, tol=1e-4, loc='YES', nodes_a=[3, 6], nodes_b=[1, 4])
+        model.add_seconct(10, 20, tol=1e-4, loc='YES', nodes_a=[3, 6], nodes_b=[101, 104])
+        model.add_sebndry(10, 20, [3, 6])
+        model.add_seexcld(10, 20, [1, 4])
+        model.add_setree(0, [10])
+        model.add_setree(10, [20])
+        model.add_sebulk(10, 'PRIMARY', 0)
+        model.add_sebulk(20, 'PRIMARY', 0)
+        model.add_sebulk(30, 'EXTOP2', 0, unitno=21)
+        model.add_sebulk(40, 'EXTOP4', 0, unitno=31)
+        model.add_sebulk(50, 'EXTPCH', 0, unitno=41)
+        model.add_sebulk(60, 'EXTDMIG', 0)
+        model.add_selabel(10, 'WING_IN')
+        model.add_selabel(20, 'WING_OUT')
+        model.add_seload(100, 10, 10)
+        model.add_seelt(20, [101, 102, 103, 104])
+
+        model.setup()
+
+        # Verify zero missing nodes/elements in superelement geom_check
+        for card in (model.seconct, model.sebndry, model.seexcld, model.seelt):
+            missing = {}
+            card.geom_check(missing)
+            self.assertEqual(missing, {}, f'{card.type} reported missing={missing}')
+
+        # Verify analytical mass on residual and each self-contained PART
+        self.assertAlmostEqual(float(model.mass_sum()), 2.0 * 0.1 * 0.1, places=6)
+        self.assertAlmostEqual(float(se10.mass_sum()), 2.0 * 0.2 * 0.1, places=6)
+        self.assertAlmostEqual(float(se20.mass_sum()), 4.0 * 0.1 * 0.1, places=6)
+
+        # Round-trip across size=8, size=16, and is_double=True
+        for size, is_double in [(8, False), (16, False), (16, True)]:
+            buf = io.StringIO()
+            model.write_bdf(buf, size=size, is_double=is_double, close=False)
+            buf.seek(0)
+            model2 = BDF(debug=False)
+            model2.read_bdf(buf, xref=True)
+            self.assertEqual(len(model2.superelement_models), 2)
+            self.assertIn(('SUPER', 10, 'WING_IN'), model2.superelement_models)
+            self.assertIn(('SUPER', 20, 'WING_OUT'), model2.superelement_models)
+            self.assertEqual(len(model2.superelement_models[('SUPER', 10, 'WING_IN')].grid.node_id), 6)
+            self.assertEqual(len(model2.superelement_models[('SUPER', 20, 'WING_OUT')].grid.node_id), 9)
+
+        # bdfv -> bdf -> bdfv conversion round-trip with superelement_models
+        bdf_old = bdfv_to_bdf(model)
+        self.assertIn(('SUPER', 10, 'WING_IN'), bdf_old.superelement_models)
+        self.assertIn(('SUPER', 20, 'WING_OUT'), bdf_old.superelement_models)
+        bdf_back = bdf_to_bdfv(bdf_old)
+        self.assertIn(('SUPER', 10, 'WING_IN'), bdf_back.superelement_models)
+        self.assertIn(('SUPER', 20, 'WING_OUT'), bdf_back.superelement_models)
+        self.assertEqual(len(bdf_back.superelement_models[('SUPER', 10, 'WING_IN')].grid.node_id), 6)
+
+        # superelement_renumber on the assembled model
+        superelement_renumber(model, None)
+        self.assertEqual(len(model.superelement_models), 2)
+
+    def test_superelement_main_bulk_seset_and_cms(self):
+        """Code-generated cantilever mesh with SESET, SETREE, SEUSET1, SEQSET1, SPOINT, and EXTSEOUT."""
+        lines = [
+            'SOL 103\n',
+            'CEND\n',
+            'EXTSEOUT(STIFF,MASS,ASMBULK,EXTID=10,DMIGOP2=21)\n',
+            'SUBCASE 1\n',
+            '  SUPER = 10, 1\n',
+            '  METHOD = 100\n',
+            'SUBCASE 2\n',
+            '  SUPER = 0\n',
+            '  METHOD = 200\n',
+            'BEGIN BULK\n',
+        ]
+        for i in range(1, 6):
+            lines.append(print_card_8(['GRID', i, 0, float(i - 1), 0.0, 0.0]))
+        for i in range(1, 5):
+            lines.append(print_card_8(['CBAR', i, 1, i, i + 1, 0.0, 0.0, 1.0]))
+        lines.append(print_card_8(['PBARL', 1, 1, None, 'ROD', None, None, None, None, 0.5]))
+        lines.append(print_card_8(['MAT1', 1, 3.0e7, None, 0.3, 0.1]))
+        lines.append('SPOINT, 1001, THRU, 1005\n')
+        lines.append('SESET, 10, 1, 2\n')
+        lines.append('SESET, 20, 3\n')
+        lines.append('SETREE, 0, 10\n')
+        lines.append('SETREE, 10, 20\n')
+        lines.append('SENQSET, 10, 5\n')
+        lines.append('SEQSET1, 10, 0, 1001, THRU, 1005\n')
+        lines.append('SEBSET1, 10, 123456, 3\n')
+        lines.append('SECSET1, 10, 123, 4\n')
+        lines.append('SEUSET1, 10, U1, 123, 4, 5\n')
+        lines.append('RELEASE, 10, 456, 3\n')
+        lines.append('EIGRL, 100, , , 5\n')
+        lines.append('EIGRL, 200, , , 5\n')
+        lines.append('ENDDATA\n')
+
+        model = BDF(debug=False)
+        model.read_bdf(io.StringIO(''.join(lines)), xref=True)
+        self.assertEqual(model.seset.n, 2)
+        self.assertEqual(model.seuset.n, 2)
+        self.assertEqual(len(model.seqset.node_id), 5)
+
+        # SEQSET1 referencing SPOINTs must have zero missing nodes
+        missing = {}
+        model.seqset.geom_check(missing)
+        self.assertEqual(missing, {})
+
+        buf = io.StringIO()
+        model.write_bdf(buf, close=False)
+        buf.seek(0)
+        model2 = BDF(debug=False)
+        model2.read_bdf(buf, xref=True)
+        self.assertEqual(model2.seset.n, 2)
+        self.assertEqual(model2.seuset.n, 2)
+
+
+def _populate_plate_mesh_vec(model: BDF, nx: int, ny: int,
+                             x0: float=0.0, y0: float=0.0,
+                             nid_offset: int=0, eid_offset: int=0,
+                             pid: int=1, mid: int=1,
+                             thickness: float=0.1, rho: float=0.1) -> None:
+    """Code-generates an nx-by-ny unit-spacing CQUAD4 plate mesh on a bdfv model."""
+    for iy in range(ny + 1):
+        for ix in range(nx + 1):
+            nid = nid_offset + iy * (nx + 1) + ix + 1
+            model.add_grid(nid, [x0 + float(ix), y0 + float(iy), 0.0])
+    eid = eid_offset
+    for iy in range(ny):
+        for ix in range(nx):
+            eid += 1
+            n1 = nid_offset + iy * (nx + 1) + ix + 1
+            n2 = n1 + 1
+            n3 = n2 + (nx + 1)
+            n4 = n1 + (nx + 1)
+            model.add_cquad4(eid, pid, [n1, n2, n3, n4])
+    model.add_pshell(pid, mid1=mid, t=thickness)
+    model.add_mat1(mid, 3.0e7, None, 0.3, rho=rho)
 
 def create_superelement(debug=False) -> BDF:
     """creates a simple bar model"""

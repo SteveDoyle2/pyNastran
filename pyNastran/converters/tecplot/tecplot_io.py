@@ -9,6 +9,7 @@ from pyNastran.gui.vtk_interface import vtkTriangle, vtkQuad, vtkTetra, vtkHexah
 from pyNastran.converters.tecplot.tecplot import read_tecplot, Tecplot
 #from pyNastran.converters.tecplot.utils import merge_tecplot_files
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     numpy_to_vtk_points, create_vtk_cells_of_constant_element_types)
 from vtkmodules.vtkCommonDataModel import vtkUnstructuredGrid
@@ -21,6 +22,15 @@ if TYPE_CHECKING:  # pragma: no cover
 class TecplotIO:
     def __init__(self, gui: MainWindow):
         self.gui = gui
+        self.model: Tecplot | None = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Tecplot model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a Tecplot model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def _remove_old_tecplot_geometry(self, tecplot_filename: str) -> None:
         pass
@@ -57,6 +67,7 @@ class TecplotIO:
             zones_to_include=zones_to_include,
             message=f'Loading {os.path.basename(str(tecplot_filename))}...',
         )
+        self.model = model
 
         self.gui.model_type = 'tecplot'
         self.gui.nnodes = sum([zone.nnodes for zone in model.zones])

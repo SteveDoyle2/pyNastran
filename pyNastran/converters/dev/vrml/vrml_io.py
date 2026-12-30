@@ -2,6 +2,7 @@ import numpy as np
 import vtkmodules
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_types, numpy_to_vtk_points)
 from pyNastran.converters.dev.vrml.vrml import read_vrml
@@ -10,6 +11,17 @@ from pyNastran.converters.dev.vrml.vrml import read_vrml
 class Vrml_io:
     def __init__(self, gui):
         self.gui = gui
+        self.nodes = None
+        self.quads = None
+        self.tris = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded VRML geometry arrays to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('nodes', 'quads', 'tris'))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads VRML geometry arrays from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('nodes', 'quads', 'tris'))
 
     def get_vrml_wildcard_geometry_results_functions(self):
         """gets the loader methods"""
@@ -31,6 +43,9 @@ class Vrml_io:
             return
 
         nodes, quads, tris = read_vrml(vrml_filename)
+        self.nodes = nodes
+        self.quads = quads
+        self.tris = tris
         points = numpy_to_vtk_points(nodes)
 
         nnodes = nodes.shape[0]

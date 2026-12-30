@@ -3,6 +3,7 @@ import numpy as np
 
 from pyNastran.gui.vtk_interface import vtkTriangle, vtkQuad
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 from pyNastran.converters.dev.obj.obj import read_obj
 
@@ -11,6 +12,15 @@ class ObjIO:
     """Defines the GUI class for OBJ."""
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded OBJ model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model', 'model_type'))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an OBJ model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model', 'model_type'))
 
     def get_obj_wildcard_geometry_results_functions(self):
         """gets the OBJ wildcard loader used in the file load menu"""
@@ -70,6 +80,7 @@ class ObjIO:
         self.gui.eid_maps[name] = {}
         self.gui.nid_maps[name] = {}
         model = read_obj(obj_filename, log=log, debug=False)
+        self.model = model
         self.model_type = 'obj'
         nodes = model.nodes
         nelements = model.nelements

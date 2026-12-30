@@ -7,6 +7,7 @@ from typing import Any
 from copy import deepcopy
 import numpy as np
 from pyNastran.gui.gui_objects.gui_result import GuiResultCommon
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_object_h5, load_object_h5
 
 
 class Cart3dGeometry(GuiResultCommon):
@@ -51,6 +52,15 @@ class Cart3dGeometry(GuiResultCommon):
         self.labelsize = [None] * ntitles
         self.ncolors = [None] * ntitles
         self.colormap = [self.colormap_default] * ntitles
+
+    def write_h5(self, h5_group) -> None:
+        """Writes this Cart3dGeometry result object to an HDF5 group."""
+        write_object_h5(h5_group, self)
+
+    @classmethod
+    def load_h5(cls, h5_group) -> 'Cart3dGeometry':
+        """Loads a Cart3dGeometry result object from an HDF5 group."""
+        return load_object_h5(h5_group)
 
     def get_annotation(self, i, name):
         """

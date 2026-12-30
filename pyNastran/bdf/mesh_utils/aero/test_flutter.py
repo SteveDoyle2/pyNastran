@@ -8,6 +8,14 @@ TEST_DIR = os.path.dirname(__file__)
 
 class TestBDFFlutter(unittest.TestCase):
     """test for bdf flutter"""
+    def tearDown(self):
+        for fname in ('flutter_cards.inc', os.path.join(TEST_DIR, 'test_flutter.bdf')):
+            try:
+                if os.path.exists(fname):
+                    os.remove(fname)
+            except OSError:
+                pass
+
     def test_bdf_flutter(self):
         """tests a flutter sweep"""
         #UNITS eas EAS1 EAS2 SWEEP_UNIT N CONST_TYPE CONST_VAL

@@ -743,7 +743,14 @@ class TestMeshUtils(unittest.TestCase):
         bdf_filenames2 = [bdf_filename1, bdf_filename2, bdf_filename3, bdf_filename4]
 
         args = ['bdf', 'merge', '--debug'] + [str(pathi) for pathi in bdf_filenames1]
-        cmd_line_merge(args, quiet=True)
+        try:
+            cmd_line_merge(args, quiet=True)
+        finally:
+            try:
+                if os.path.exists('merged.bdf'):
+                    os.remove('merged.bdf')
+            except OSError:
+                pass
         bdf_merge(bdf_filenames1, bdf_filename_out=bdf_filename_out1,
                   renumber=True, encoding=None, size=8, is_double=False,
                   cards_to_skip=None, log=log)

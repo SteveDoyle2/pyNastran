@@ -252,6 +252,7 @@ class XrefMesh(BDFAttributes):
         self.pop_xref_errors()
 
         for super_key, superelement in sorted(self.superelement_models.items()):
+            superelement._parent_model = self
             word = ''
             if isinstance(super_key, int):
                 word = f' (Superelement {super_key})'
@@ -280,12 +281,30 @@ class XrefMesh(BDFAttributes):
                 func = getattr(xref_obj, func_name)
                 func()
 
+    def _get_superelement_model(self, seid: int) -> Any:
+        """Looks up a superelement BDF by integer SEID (handling int, empty-label, and labeled keys)."""
+        if seid == 0:
+            return self
+        key = ('SUPER', seid, '')
+        if key in self.superelement_models:
+            return self.superelement_models[key]
+        if seid in self.superelement_models:
+            return self.superelement_models[seid]
+        for super_key, superelement in self.superelement_models.items():
+            if (isinstance(super_key, tuple) and len(super_key) >= 2 and
+                    super_key[0] == 'SUPER' and super_key[1] == seid):
+                return superelement
+        return None
+
     def _create_superelement_from_sebulk(self, sebulk,
                                          seid: int, rseid: int) -> None:
         """helper for sebulk"""
         #C:\MSC.Software\MSC.Nastran\msc20051\nast\tpl\see103q4.dat
         model = self
-        ref_model = model.superelement_models[('SUPER', rseid, '')]
+        ref_model = model._get_superelement_model(rseid)
+        if ref_model is None:
+            keys = list(model.superelement_models.keys())
+            raise KeyError(f'cant find reference superelement={rseid}; seids={keys}')
         if sebulk.superelement_type == 'MIRROR':
             from pyNastran.bdf.mesh_utils.mirror_mesh import bdf_mirror_plane
             #print('creating superelement %s from %s' % (seid, rseid))
@@ -310,7 +329,12 @@ class XrefMesh(BDFAttributes):
             mirror_model.properties = ref_model.properties
             mirror_model.materials = ref_model.materials
             new_model = mirror_model
-        elif sebulk.Type in ['MANUAL', 'PRIMARY', 'COLLCTR', 'EXTERNAL']:
+        elif sebulk.superelement_type == 'REPEAT':
+            import copy
+            new_model = copy.deepcopy(ref_model)
+        elif sebulk.superelement_type in ['MANUAL', 'PRIMARY', 'COLLCTR', 'EXTERNAL',
+                                          'EXTOP2', 'EXTOP4', 'EXTPCH', 'EXTDMIG',
+                                          'EXTOP2H5', 'FRFOP2', 'EXTSAM']:
             self.log.info('skipping:\n%s' % sebulk)
             new_model = None
         else:  # pragma: no cover
@@ -367,9 +391,12 @@ class XrefMesh(BDFAttributes):
     def superelement_nodes(self, seid: int, nodes: list[Any], msg: str='') -> None:
         if seid == 0:
             return self.Nodes(nodes, msg=msg)
-        try:
-            superelement = self.superelement_models[('SUPER', seid, '')]
-        except KeyError:
+        superelement = self._get_superelement_model(seid)
+        if superelement is None and seid in self.sebulk:
+            sebulk = self.sebulk[seid]
+            if sebulk.superelement_type in ('REPEAT', 'MIRROR') and sebulk.rseid:
+                superelement = self._get_superelement_model(sebulk.rseid)
+        if superelement is None:
             keys = list(self.superelement_models.keys())
             raise KeyError('cant find superelement=%i%s; seids=%s' % (seid, msg, keys))
         return superelement.Nodes(nodes, msg=msg)

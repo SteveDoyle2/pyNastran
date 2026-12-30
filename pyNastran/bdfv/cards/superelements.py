@@ -27,6 +27,36 @@ if TYPE_CHECKING:
     from pyNastran.bdfv.types import TextIOLike
 
 
+def _all_superelement_node_ids(model: BDF) -> np.ndarray:
+    """Gets sorted, unique node IDs from model and all its superelement sub-models."""
+    nids = stack_node_ids(model)
+    if not model.superelement_models:
+        return nids
+    parts = [nids] if len(nids) else []
+    for se in model.superelement_models.values():
+        se_nids = stack_node_ids(se)
+        if len(se_nids):
+            parts.append(se_nids)
+    if not parts:
+        return np.array([], dtype='int32')
+    return np.unique(np.hstack(parts))
+
+
+def _all_superelement_element_ids(model: BDF) -> np.ndarray:
+    """Gets sorted, unique element IDs from model and all its superelement sub-models."""
+    eids = stack_ids(model.element_cards, 'element_id')
+    if not model.superelement_models:
+        return eids
+    parts = [eids] if len(eids) else []
+    for se in model.superelement_models.values():
+        se_eids = stack_ids(se.element_cards, 'element_id')
+        if len(se_eids):
+            parts.append(se_eids)
+    if not parts:
+        return np.array([], dtype='int32')
+    return np.unique(np.hstack(parts))
+
+
 class SETREE(VectorizedBaseCard):
     """
     Superelement Tree Definition
@@ -408,7 +438,7 @@ class SEBNDRY(VectorizedBaseCard):
         used_dict['node_id'].append(self.nids)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _all_superelement_node_ids(self.model)
         geom_check(self, missing, node=(nid, self.nids))
 
     @property
@@ -547,7 +577,7 @@ class SECONCT(VectorizedBaseCard):
         used_dict['node_id'].append(self.nodes_b)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _all_superelement_node_ids(self.model)
         all_nodes = np.hstack([self.nodes_a, self.nodes_b])
         geom_check(self, missing, node=(nid, all_nodes))
 
@@ -654,7 +684,7 @@ class SEELT(VectorizedBaseCard):
         used_dict['element_id'].append(self.element_ids)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        all_eids = stack_ids(self.model.element_cards, 'element_id')
+        all_eids = _all_superelement_element_ids(self.model)
         geom_check(self,
                    missing,
                    element_id=(all_eids, self.element_ids))
@@ -747,7 +777,7 @@ class SELOC(VectorizedBaseCard):
         used_dict['node_id'].append(self.nodes_0.ravel())
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _all_superelement_node_ids(self.model)
         all_nodes = np.hstack([self.nodes_seid.ravel(), self.nodes_0.ravel()])
         geom_check(self, missing, node=(nid, all_nodes))
 
@@ -1021,7 +1051,7 @@ class SEEXCLD(VectorizedBaseCard):
         used_dict['node_id'].append(self.nodes)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _all_superelement_node_ids(self.model)
         geom_check(self, missing, node=(nid, self.nodes))
 
     @property
@@ -1132,7 +1162,7 @@ class CSUPER(VectorizedBaseCard):
         used_dict['node_id'].append(self.nodes)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _all_superelement_node_ids(self.model)
         geom_check(self, missing, node=(nid, self.nodes))
 
     @property
@@ -1233,7 +1263,7 @@ class CSUPEXT(VectorizedBaseCard):
         used_dict['node_id'].append(self.nodes)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
-        nid = self.model.grid.node_id
+        nid = _all_superelement_node_ids(self.model)
         geom_check(self, missing, node=(nid, self.nodes))
 
     @property

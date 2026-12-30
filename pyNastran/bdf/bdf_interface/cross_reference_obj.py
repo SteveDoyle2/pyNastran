@@ -658,9 +658,8 @@ class CrossReference:
         xref_errors = defaultdict(list)
         seloc_missing = []
         for seid, seloc in model.seloc.items():
-            super_key = ('SUPER', seid, '')
-            if super_key in model.superelement_models:
-                superelement = model.superelement_models[super_key]
+            superelement = model._get_superelement_model(seid)
+            if superelement is not None:
                 seloc.safe_cross_reference(model, xref_errors)
                 #seloc.transform(self)
             else:

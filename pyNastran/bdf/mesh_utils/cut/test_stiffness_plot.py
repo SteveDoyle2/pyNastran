@@ -1336,7 +1336,9 @@ class TestStiffnessPlot(unittest.TestCase):
                 os.remove(plane_bdf_filename)
 
             if IS_MATPLOTLIB:
-                plot_inertia(log, y, A, I, J, ExI, EyI, GJ, avg_centroid, show=show)
+                with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+                    plot_inertia(log, y, A, I, J, ExI, EyI, GJ, avg_centroid,
+                                 dirname=Path(tmpdir), show=show)
 
         if run_x_cuts:
             # xmax = 1001.
@@ -1491,13 +1493,21 @@ class TestStiffnessPlot(unittest.TestCase):
         print(f'dt = {time.time() - t0}')
 
 
+def _safe_remove(path: Path) -> None:
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def _cleanup_moi_files(dirname: Path, tag: str) -> None:
     if IS_MATPLOTLIB:
-        os.remove(dirname / f'{tag}normalized_inertia_vs_span.png')
+        _safe_remove(dirname / f'{tag}normalized_inertia_vs_span.png')
         # os.remove(dirname / f'{tag}area_vs_span.png')
-        os.remove(dirname / f'{tag}amoi_vs_span.png')
-        os.remove(dirname / f'{tag}e_amoi_vs_span.png')
-        os.remove(dirname / f'{tag}centroid_vs_span.png')
+        _safe_remove(dirname / f'{tag}amoi_vs_span.png')
+        _safe_remove(dirname / f'{tag}e_amoi_vs_span.png')
+        _safe_remove(dirname / f'{tag}centroid_vs_span.png')
         # os.remove(dirname / f'{tag}thetas.csv')
         # 'y_amoi_vs_span.png', 'y_bwb_saero.bdf',
         #
@@ -1508,10 +1518,10 @@ def _cleanup_moi_files(dirname: Path, tag: str) -> None:
     # bdf_merge(plane_bdf_filenames, bdf_filename_out='merge.bdf', renumber=True,
     #           encoding=None, size=8, is_double=False, cards_to_skip=None,
     #           log=None, skip_case_control_deck=False)
-    os.remove(dirname / f'{tag}equivalent_beam_model.bdf')
-    os.remove(dirname / f'{tag}thetas.csv')
+    _safe_remove(dirname / f'{tag}equivalent_beam_model.bdf')
+    _safe_remove(dirname / f'{tag}thetas.csv')
     # os.remove(dirname / 'equivalent_beam_model.bdf')
-    os.remove(dirname / f'{tag}cut_data_vs_span.csv')
+    _safe_remove(dirname / f'{tag}cut_data_vs_span.csv')
     # os.remove('cut_face.csv')
     # if IS_MATPLOTLIB:
     #     os.remove('area_vs_span.png')

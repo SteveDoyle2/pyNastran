@@ -10,11 +10,21 @@ from pyNastran.gui.vtk_interface import vtkQuad
 from pyNastran.converters.shabp.shabp import read_shabp
 from pyNastran.converters.shabp.shabp_results import ShabpOut
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 
 
 class ShabpIO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded S/HABP model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an S/HABP model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_shabp_wildcard_geometry_results_functions(self):
         data = ('S/HABP',

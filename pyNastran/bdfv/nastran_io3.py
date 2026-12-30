@@ -487,11 +487,18 @@ class NastranV:
         gui.result_cases = {}
         gui.ncases = 0
 
-        self.xyz_cid0 = model.grid.xyz_cid0() # .astype('float32')
-        self.node_id = model.grid.node_id
-
-        xyz_cid0 = self.xyz_cid0
-        node_id = self.node_id
+        if model.superelement_models:
+            node_id, xyz_cid0, node_cp, node_cd, se_entries = _collect_superelement_nodes(model)
+            self.xyz_cid0 = xyz_cid0
+            self.node_id = node_id
+        else:
+            self.xyz_cid0 = model.grid.xyz_cid0() # .astype('float32')
+            self.node_id = model.grid.node_id
+            xyz_cid0 = self.xyz_cid0
+            node_id = self.node_id
+            node_cp = None
+            node_cd = None
+            se_entries = None
 
         aero_xyz = create_alt_zaero(gui, model)
         if len(xyz_cid0):
@@ -526,12 +533,21 @@ class NastranV:
         # add alternate actors
         gui._add_alt_actors(gui.alt_grids)
 
-        out = load_elements(
-            self.etypes_filter, self.ifile_filter,
-            self.properties_filter, self.materials_filter,
-            ugrid, model, node_id,
-            self.include_mass_in_geometry)
-        etypes, element_id, property_id, element_cards, gui_elements, card_index = out
+        if se_entries is not None:
+            out_se = _load_elements_with_superelements(
+                self.etypes_filter, self.ifile_filter,
+                self.properties_filter, self.materials_filter,
+                ugrid, model, node_id,
+                self.include_mass_in_geometry, se_entries)
+            etypes, element_id, property_id, element_cards, gui_elements, card_index, superelement_id = out_se
+        else:
+            out = load_elements(
+                self.etypes_filter, self.ifile_filter,
+                self.properties_filter, self.materials_filter,
+                ugrid, model, node_id,
+                self.include_mass_in_geometry)
+            etypes, element_id, property_id, element_cards, gui_elements, card_index = out
+            superelement_id = None
         self.element_types = etypes
         self.element_id = element_id
         self.element_cards = element_cards
@@ -539,7 +555,9 @@ class NastranV:
         self.card_index = card_index
 
         #print(f'nelements = {len(element_id)}')
-        form, cases, icase = self.save_results(model, node_id, element_id, property_id)
+        form, cases, icase = self.save_results(
+            model, node_id, element_id, property_id,
+            node_cp=node_cp, node_cd=node_cd, superelement_id=superelement_id)
 
         ugrid.SetPoints(points)
         ugrid.Modified()
@@ -552,7 +570,10 @@ class NastranV:
                      model: BDF,
                      node_id: np.ndarray,
                      element_id: np.ndarray,
-                     property_id: np.ndarray) -> tuple[Form, Cases, int]:
+                     property_id: np.ndarray,
+                     node_cp: Optional[np.ndarray]=None,
+                     node_cd: Optional[np.ndarray]=None,
+                     superelement_id: Optional[np.ndarray]=None) -> tuple[Form, Cases, int]:
         log = model.log
         node_index = np.arange(len(node_id))
         element_index = np.arange(len(element_id))
@@ -596,16 +617,20 @@ class NastranV:
         if nelements:
             icase = _add_integer_centroid_gui_result(icase, cases, geometry_form, subcase_id, 'ElementIndex', element_index)
 
-        if len(model.grid):
+        if node_cp is None and len(model.grid):
             node_cp = model.grid.cp
             node_cd = model.grid.cd
+        if node_cp is not None and len(node_cp):
             if (node_cp.min(), node_cp.max()) != (0, 0):
                 icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeCp', node_cp)
-            if (node_cd.min(), node_cd.max()) != (0, 0):
+            if node_cd is not None and (node_cd.min(), node_cd.max()) != (0, 0):
                 icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeCd', node_cd)
 
         if nelements:
             eid_lookup = _presort_ids(element_id)
+            if superelement_id is not None and len(superelement_id) == nelements:
+                icase = _add_integer_centroid_gui_result(
+                    icase, cases, geometry_form, subcase_id, 'SuperelementID', superelement_id)
             icase = _add_integer_centroid_gui_result(
                 icase, cases, geometry_form, subcase_id, 'PropertyID', property_id, mask_value=0)
 
@@ -613,33 +638,36 @@ class NastranV:
             icase = _add_integer_centroid_gui_result(
                 icase, cases, geometry_form, subcase_id, 'PropertyIndex', uproperty_id)
 
-            mean_edge_length, icase, quality_form = _set_quality(
-                icase, cases, nastran_settings,
-                model, subcase_id, self.gui_elements,
-                element_id, nelements, self.gui_elements,
-                eid_lookup=eid_lookup)
-            self.mean_edge_length = mean_edge_length
+            if superelement_id is not None:
+                self.mean_edge_length = 1.0
+            else:
+                mean_edge_length, icase, quality_form = _set_quality(
+                    icase, cases, nastran_settings,
+                    model, subcase_id, self.gui_elements,
+                    element_id, nelements, self.gui_elements,
+                    eid_lookup=eid_lookup)
+                self.mean_edge_length = mean_edge_length
 
-            icase = _add_element_checks(
-                icase, cases, geometry_form, subcase_id, model, element_id,
-                nastran_settings.is_element_quality,
-                eid_lookup=eid_lookup)
-            icase = _add_bar_types(
-                icase, cases, geometry_form, subcase_id, model, element_id,
-                eid_lookup=eid_lookup)
+                icase = _add_element_checks(
+                    icase, cases, geometry_form, subcase_id, model, element_id,
+                    nastran_settings.is_element_quality,
+                    eid_lookup=eid_lookup)
+                icase = _add_bar_types(
+                    icase, cases, geometry_form, subcase_id, model, element_id,
+                    eid_lookup=eid_lookup)
 
-            try:
-                # material_id[***ieid, :ilayer***] = material_id_rect
-                #
-                # ValueError: shape mismatch: value array of shape (636,28) could not be
-                # broadcast to indexing result of shape (636,24)
-                icase = gui_material_ids(
-                    model, icase, cases, geometry_form,
-                    element_id, property_id, self.card_index)
-            except Exception as e:
-                log.error('failed creating material_ids results')
-                if self.stop_on_failure:
-                    raise
+                try:
+                    # material_id[***ieid, :ilayer***] = material_id_rect
+                    #
+                    # ValueError: shape mismatch: value array of shape (636,28) could not be
+                    # broadcast to indexing result of shape (636,24)
+                    icase = gui_material_ids(
+                        model, icase, cases, geometry_form,
+                        element_id, property_id, self.card_index)
+                except Exception as e:
+                    log.error('failed creating material_ids results')
+                    if self.stop_on_failure:
+                        raise
 
         form = [
             ('Geometry', None, geometry_form),
@@ -998,6 +1026,240 @@ def load_elements(etypes_filter: set[str],
             nelement_total, ugrid,
             n_nodes, cell_type, cell_offset)
     return etypes, element_id, property_id, element_cards, gui_elements, card_index
+
+
+def _collect_superelement_nodes(model: BDF) -> tuple[
+        np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+        list[tuple[int, BDF, Optional[np.ndarray], Optional[np.ndarray]]]]:
+    """
+    Collects residual + superelement GRIDs into one sorted, non-overlapping node space
+    so all superelements can be rendered in the same VTK actor.
+    """
+    xyz_parts: list[np.ndarray] = []
+    nid_parts: list[np.ndarray] = []
+    cp_parts: list[np.ndarray] = []
+    cd_parts: list[np.ndarray] = []
+
+    res_nids = model.grid.node_id
+    if len(res_nids):
+        xyz_parts.append(model.grid.xyz_cid0())
+        nid_parts.append(res_nids)
+        cp_parts.append(model.grid.cp)
+        cd_parts.append(model.grid.cd)
+    used_nids = set(res_nids.tolist())
+    max_nid = int(res_nids.max()) if len(res_nids) else 0
+
+    se_entries: list[tuple[int, BDF, Optional[np.ndarray], Optional[np.ndarray]]] = [
+        (0, model, None, None),
+    ]
+    for super_key, se in sorted(model.superelement_models.items()):
+        seid = super_key if isinstance(super_key, int) else super_key[1]
+        se._parent_model = model
+        if not se.grid._is_sorted and se.grid.n:
+            se.grid.sort()
+        se_nids = se.grid.node_id
+        if len(se_nids):
+            se_xyz = se.grid.xyz_cid0()
+            if any(nid in used_nids for nid in se_nids.tolist()):
+                display_nids = se_nids + max_nid
+            else:
+                display_nids = se_nids
+            used_nids.update(display_nids.tolist())
+            max_nid = max(max_nid, int(display_nids.max()))
+            xyz_parts.append(se_xyz)
+            nid_parts.append(display_nids)
+            cp_parts.append(se.grid.cp)
+            cd_parts.append(se.grid.cd)
+            se_entries.append((seid, se, se_nids, display_nids))
+        else:
+            se_entries.append((seid, se, None, None))
+
+    if not nid_parts:
+        empty_i = np.array([], dtype='int32')
+        empty_xyz = np.zeros((0, 3), dtype='float64')
+        return empty_i, empty_xyz, empty_i, empty_i, se_entries
+
+    node_id = np.hstack(nid_parts)
+    xyz_cid0 = np.vstack(xyz_parts)
+    node_cp = np.hstack(cp_parts)
+    node_cd = np.hstack(cd_parts)
+    isort = np.argsort(node_id)
+    return node_id[isort], xyz_cid0[isort, :], node_cp[isort], node_cd[isort], se_entries
+
+
+def _remap_nodes_array(nodes: np.ndarray,
+                       local_nids: Optional[np.ndarray],
+                       local_display_nids: Optional[np.ndarray]) -> np.ndarray:
+    """Maps local superelement node IDs to their display IDs while leaving parent-only IDs intact."""
+    if local_nids is None or local_display_nids is None or len(local_nids) == 0:
+        return nodes
+    if np.array_equal(local_nids, local_display_nids):
+        return nodes
+    out = nodes.copy()
+    valid = out > 0
+    vals = out[valid]
+    idx = np.searchsorted(local_nids, vals)
+    in_local = (idx < len(local_nids)) & (local_nids[np.minimum(idx, len(local_nids) - 1)] == vals)
+    vals[in_local] = local_display_nids[idx[in_local]]
+    out[valid] = vals
+    return out
+
+
+def _load_elements_with_superelements(
+    etypes_filter: set[str],
+    ifile_filter: set[int],
+    properties_filter: set[int],
+    materials_filter: set[int],
+    ugrid: vtkUnstructuredGrid,
+    model: BDF,
+    grid_id: np.ndarray,
+    include_mass_in_geometry: bool,
+    se_entries: list[tuple[int, BDF, Optional[np.ndarray], Optional[np.ndarray]]],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[Any], set[str],
+           dict[str, tuple[int, int]], np.ndarray]:
+    """Loads elements from residual + all superelement sub-models into one VTK actor."""
+    log = model.log
+    property_ids: list[np.ndarray] = []
+    element_ids: list[np.ndarray] = []
+    superelement_ids_: list[np.ndarray] = []
+    n_nodes_ = []
+    cell_type_ = []
+    cell_offset_ = []
+    etypes_ = []
+    all_element_cards: list[Any] = []
+
+    cell_type_line = 3
+    cell_type_tri3 = 5
+    cell_type_tri6 = 22
+    cell_type_quad4 = 9
+    cell_type_quad8 = 23
+
+    cell_offset0 = 0
+    basic_elements = {
+        'CONROD', 'CTUBE', 'CROD',
+        'CBEAM', 'CBAR', 'CBUSH',
+        'CSHEAR',
+        'CTRIA3', 'CQUAD4', 'CTRIAR', 'CQUADR',
+    }
+    midside_elements = {'CTRIA6', 'CQUAD8', 'CTRIAX6'}
+    solid_elements = {'CTETRA', 'CPENTA', 'CHEXA', 'CPYRAM'}
+    gui_elements = basic_elements | solid_elements | midside_elements
+    cards_to_drop_silenced = {
+        'CELAS1', 'CELAS2', 'CELAS3', 'CELAS4',
+        'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CVISC',
+        'CONM2',
+    }
+
+    nelement0 = 0
+    card_index: dict[str, tuple[int, int]] = {}
+    used_eids: set[int] = set()
+    max_eid = 0
+
+    for seid, sub_model, local_nids, local_display_nids in se_entries:
+        sub_cards = [card for card in sub_model.element_cards if card.n]
+        for element in sub_cards:
+            etype = element.type
+            if len(etypes_filter) and etype not in etypes_filter:
+                continue
+            is_removed, element = element.filter_by_ifile_filter(ifile_filter)
+            if is_removed:
+                continue
+            is_removed, element = element.filter_by_property_filter(properties_filter)
+            if is_removed:
+                continue
+            nelement = element.n
+            eids = element.element_id
+            if any(eid in used_eids for eid in eids.tolist()):
+                eids = eids + max_eid
+            used_eids.update(eids.tolist())
+            max_eid = max(max_eid, int(eids.max()))
+
+            if etype in basic_elements:
+                if etype == 'CONROD':
+                    cell_type = cell_type_line
+                    pid = np.full(nelement, -1)
+                elif etype in {'CROD', 'CTUBE', 'CBAR', 'CBEAM', 'CBUSH', 'CGAP'}:
+                    cell_type = cell_type_line
+                    pid = element.property_id
+                elif etype in {'CTRIA3', 'CTRIAR'}:
+                    cell_type = cell_type_tri3
+                    pid = element.property_id
+                elif etype in {'CQUAD4', 'CQUADR', 'CSHEAR'}:
+                    cell_type = cell_type_quad4
+                    pid = element.property_id
+                else:  # pragma: no cover
+                    raise NotImplementedError(element)
+
+                nodesi = _remap_nodes_array(element.nodes, local_nids, local_display_nids)
+                dnode = nodesi.shape[1]
+                cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
+                    grid_id, nodesi, nelement, cell_type, cell_offset0, dnode)
+                n_nodes_.append(n_nodesi.ravel())
+                cell_type_.append(cell_typei)
+                cell_offset_.append(cell_offseti)
+                element_ids.append(eids)
+                property_ids.append(pid)
+                cell_offset0 += nelement * (dnode + 1)
+            elif etype in midside_elements:
+                midside_nodes = element.midside_nodes
+                is_partial = (midside_nodes.min(axis=1) == 0)
+                is_full = ~is_partial
+                pid = np.full(eids.shape, 0, dtype='int32') if etype == 'CTRIAX6' else element.property_id
+                if etype in {'CTRIA6', 'CTRIAX6'}:
+                    ct_full, ct_part = cell_type_tri6, cell_type_tri3
+                else:
+                    ct_full, ct_part = cell_type_quad8, cell_type_quad4
+                if is_full.sum():
+                    nodesi = _remap_nodes_array(element.nodes, local_nids, local_display_nids)
+                    cell_offset0 = _save_element(
+                        is_full, grid_id, ct_full, cell_offset0, eids, pid, nodesi,
+                        element_ids, property_ids, n_nodes_, cell_type_, cell_offset_)
+                if is_partial.sum():
+                    nodesi = _remap_nodes_array(element.base_nodes, local_nids, local_display_nids)
+                    cell_offset0 = _save_element(
+                        is_partial, grid_id, ct_part, cell_offset0, eids, pid, nodesi,
+                        element_ids, property_ids, n_nodes_, cell_type_, cell_offset_)
+            elif etype in solid_elements:
+                orig_nodes = element.nodes
+                remapped = _remap_nodes_array(orig_nodes, local_nids, local_display_nids)
+                if remapped is not orig_nodes:
+                    element.nodes = remapped
+                try:
+                    cell_offset0, n_nodesi, cell_typei, cell_offseti = _create_solid_vtk_arrays(
+                        element, grid_id, cell_offset0)
+                finally:
+                    if remapped is not orig_nodes:
+                        element.nodes = orig_nodes
+                n_nodes_.append(n_nodesi.ravel())
+                element_ids.append(eids)
+                property_ids.append(element.property_id)
+                cell_type_.append(cell_typei)
+                cell_offset_.append(cell_offseti)
+            else:
+                if etype not in cards_to_drop_silenced:
+                    log.warning(f'  dropping {element}')
+                continue
+
+            all_element_cards.append(element)
+            if etype not in card_index:
+                card_index[etype] = (nelement0, nelement0 + nelement)
+            nelement0 += nelement
+            etypes_.append(np.full(nelement, etype))
+            superelement_ids_.append(np.full(nelement, seid, dtype='int32'))
+
+    if len(element_ids) == 0:
+        empty_i = np.array([], dtype='int32')
+        return np.array([], dtype='|U8'), empty_i, empty_i, all_element_cards, gui_elements, card_index, empty_i
+
+    n_nodes = np.hstack(n_nodes_)
+    element_id = np.hstack(element_ids)
+    property_id = np.hstack(property_ids)
+    cell_type = np.hstack(cell_type_)
+    cell_offset = np.hstack(cell_offset_)
+    etypes = np.hstack(etypes_)
+    superelement_id = np.hstack(superelement_ids_)
+    build_vtk_geometry(len(element_id), ugrid, n_nodes, cell_type, cell_offset)
+    return etypes, element_id, property_id, all_element_cards, gui_elements, card_index, superelement_id
 
 def _save_element(i: np.ndarray,
                   grid_id: np.ndarray,

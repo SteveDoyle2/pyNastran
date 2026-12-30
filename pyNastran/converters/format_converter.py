@@ -294,8 +294,15 @@ def process_ugrid(ugrid_filename: str, fmt2: str, fname2: str,
         # ugrid_to_stl(model, fname2)
         from pyNastran.converters.cart3d.cart3d_to_stl import cart3d_to_stl_filename
         cart3d_filename = fname2 + '.tri'
-        model.write_cart3d(cart3d_filename, float_fmt='%.10e', check=True)
-        cart3d_to_stl_filename(cart3d_filename, fname2, log=log, is_binary=data['--binary'])
+        try:
+            model.write_cart3d(cart3d_filename, float_fmt='%.10e', check=True)
+            cart3d_to_stl_filename(cart3d_filename, fname2, log=log, is_binary=data['--binary'])
+        finally:
+            try:
+                if os.path.exists(cart3d_filename):
+                    os.remove(cart3d_filename)
+            except OSError:
+                pass
 
     elif fmt2 == 'tecplot':
         from pyNastran.converters.aflr.ugrid.ugrid3d_to_tecplot import ugrid_to_tecplot

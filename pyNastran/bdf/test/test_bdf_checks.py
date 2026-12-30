@@ -3,6 +3,7 @@ Tests the case control / DOF-set / mass breakdown checks used by ``test_bdf``
 """
 import os
 import csv
+import tempfile
 import unittest
 from io import StringIO
 
@@ -22,7 +23,8 @@ from pyNastran.bdf.bdf import BDF, CaseControlDeck, read_bdf
 from pyNastran.bdf.test.test_bdf import (
     get_dof_map, verify_dof_map, write_mass_breakdown,
     check_case, check_sol, require_cards, require_either_cards,
-    stop_if_max_error, _check_initial_conditions, _get_cards)
+    stop_if_max_error, _check_initial_conditions, _get_cards,
+    run_bdf, main as test_bdf_main)
 
 DIRNAME = os.path.dirname(__file__)
 
@@ -261,6 +263,63 @@ class TestErrorCounting(unittest.TestCase):
             subcase = _get_subcase(model, ['SUBCASE 1', f'  {line}'])
             ierror = _check_initial_conditions(model, subcase, sol, 0, 10)
             assert ierror == expected_ierror, (line, sol, ierror)
+
+
+class TestCleanup(unittest.TestCase):
+    def test_run_bdf_cleanup_default_and_cli(self):
+        """
+        Verifies cleanup defaults:
+         - run_bdf defaults to cleanup=True (removes .test_bdf.bdf, .obj,
+           mass_breakdown.csv, etc. and leaves CWD clean)
+         - run_bdf(..., cleanup=False) keeps outputs
+         - main(argv=...) (CLI) defaults to cleanup=False (keeps outputs),
+           and main(argv=..., cleanup=True) cleans them up
+        """
+        log = SimpleLogger(level='error')
+        model = _build_model(log)
+
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model_dir = os.path.join(tmpdir, 'model')
+            cwd_dir = os.path.join(tmpdir, 'cwd')
+            os.makedirs(model_dir)
+            os.makedirs(cwd_dir)
+            bdf_filename = os.path.join(model_dir, 'plate.bdf')
+            model.write_bdf(bdf_filename)
+
+            try:
+                os.chdir(cwd_dir)
+
+                # 1. Programmatic / test default: cleanup=True
+                run_bdf('', bdf_filename, punch=True, quiet=True,
+                        write_obj=True, run_mass_breakdown=True, log=log)
+                self.assertEqual(os.listdir(model_dir), ['plate.bdf'])
+                self.assertEqual(os.listdir(cwd_dir), [])
+
+                # 2. Explicit cleanup=False keeps files
+                run_bdf('', bdf_filename, punch=True, quiet=True,
+                        write_obj=True, run_mass_breakdown=True,
+                        cleanup=False, log=log)
+                self.assertTrue(os.path.exists(os.path.join(model_dir, 'plate.test_bdf.bdf')))
+                self.assertTrue(os.path.exists(os.path.join(model_dir, 'plate.test_bdf.obj')))
+                self.assertTrue(os.path.exists(os.path.join(cwd_dir, 'mass_breakdown.csv')))
+
+                # Clean manually before testing CLI
+                os.remove(os.path.join(model_dir, 'plate.test_bdf.bdf'))
+                os.remove(os.path.join(model_dir, 'plate.test_bdf.obj'))
+                os.remove(os.path.join(cwd_dir, 'mass_breakdown.csv'))
+
+                # 3. CLI default (main): cleanup=False -> keeps .test_bdf.bdf
+                test_bdf_main(argv=['test_bdf', bdf_filename, '-p', '-q'])
+                self.assertTrue(os.path.exists(os.path.join(model_dir, 'plate.test_bdf.bdf')))
+                os.remove(os.path.join(model_dir, 'plate.test_bdf.bdf'))
+
+                # 4. CLI with cleanup=True -> removes .test_bdf.bdf
+                test_bdf_main(argv=['test_bdf', bdf_filename, '-p', '-q'], cleanup=True)
+                self.assertEqual(os.listdir(model_dir), ['plate.bdf'])
+                self.assertEqual(os.listdir(cwd_dir), [])
+            finally:
+                os.chdir(orig_cwd)
 
 
 if __name__ == '__main__':  # pragma: no cover

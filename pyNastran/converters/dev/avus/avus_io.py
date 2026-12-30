@@ -4,11 +4,21 @@ from pyNastran.gui.vtk_interface import vtkHexahedron, vtkQuad, vtkTriangle, vtk
 
 from pyNastran.converters.dev.avus.avus_grid import AvusGrid
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 
 class AvusIO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Avus model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model', 'model_type', 'nnodes', 'nelements'))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an Avus model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model', 'model_type', 'nnodes', 'nelements'))
 
     def get_avus_wildcard_geometry_results_functions(self):
         data = ('Avus',
@@ -58,6 +68,7 @@ class AvusIO:
 
         model = AvusGrid(log=self.gui.log, debug=False)
         model.read_avus_grid(avus_filename)
+        self.model = model
 
         self.model_type = 'avus'
         #self.model_type = model.model_type

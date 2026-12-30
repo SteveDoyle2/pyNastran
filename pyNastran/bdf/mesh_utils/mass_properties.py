@@ -659,6 +659,10 @@ def _mass_properties(
 
     # pre-compute node positions once
     xyz = {}
+    parent = getattr(model, '_parent_model', None)
+    if parent is not None:
+        for nid, node in parent.nodes.items():
+            xyz[nid] = node.get_position()
     for nid, node in model.nodes.items():
         xyz[nid] = node.get_position()
 

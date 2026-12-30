@@ -1031,7 +1031,7 @@ class TestBDFUnit(Tester):
         bdf_filename = os.path.join(MODEL_PATH, 'aero', '2_mode_flutter', '0012_flutter.bdf')
         #log = SimpleLogger(level='error', encoding='utf-8')
         argv = ['test_bdf', bdf_filename, '-q']
-        test_bdf(argv=argv)
+        test_bdf(argv=argv, cleanup=True)
         #self.run_bdf('', bdf_filename, log=log)
         #fem1, fem2, diff_cards = self.run_bdf('', bdf_filename, xref=True, log=log)
         #diff_cards2 = list(set(diff_cards))

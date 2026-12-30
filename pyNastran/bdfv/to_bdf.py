@@ -1318,9 +1318,16 @@ def _copy_common(model: BDF | BDFv,
     else:
         func_to_model = bdfv_to_bdf
 
+    for key, se_model in model.superelement_models.items():
+        model_out.superelement_models[key] = func_to_model(
+            se_model, clean_parent=clean_parent)
+
     for modeli in model.initial_superelement_models:
-        modelvi = func_to_model(
-            modeli, clean_parent=clean_parent)
+        if isinstance(modeli, (BDF, BDFv)):
+            modelvi = func_to_model(
+                modeli, clean_parent=clean_parent)
+        else:
+            modelvi = modeli
         model_out.initial_superelement_models.append(modelvi)
 
     if clean_parent:

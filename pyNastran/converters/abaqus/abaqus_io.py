@@ -11,6 +11,7 @@ from pyNastran.gui.vtk_interface import (
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 #from pyNastran.gui.qt_files.result import Result
 from pyNastran.converters.abaqus.abaqus import Abaqus, get_nodes_nnodes_nelements
 
@@ -19,6 +20,15 @@ class AbaqusIO:
     """Defines the GUI class for Abaqus."""
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Abaqus model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an Abaqus model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_abaqus_wildcard_geometry_results_functions(self):
         """dynamic named method for loading abaqus input files"""
@@ -40,6 +50,7 @@ class AbaqusIO:
         self.gui.eid_maps[name] = {}
         self.gui.nid_maps[name] = {}
         model = Abaqus(log=self.gui.log, debug=False)
+        self.model = model
         self.gui.model_type = 'abaqus'
         self.gui.run_in_background(
             model.read_abaqus_inp, abaqus_filename,

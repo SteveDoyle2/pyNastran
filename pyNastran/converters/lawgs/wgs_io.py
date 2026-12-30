@@ -5,11 +5,21 @@ from pyNastran.gui.vtk_common_core import vtkPoints
 from pyNastran.gui.vtk_interface import vtkQuad
 from pyNastran.converters.lawgs.wgs_reader import read_lawgs
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 
 
 class LaWGS_IO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded LaWGS model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a LaWGS model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_lawgs_wildcard_geometry_results_functions(self):
         data = ('LaWGS',
@@ -29,6 +39,7 @@ class LaWGS_IO:
             return
 
         model = read_lawgs(lawgs_filename, log=self.gui.log, debug=False)
+        self.model = model
         self.gui.model_type = model.model_type
 
         nodes, elements, regions = model.get_points_elements_regions()

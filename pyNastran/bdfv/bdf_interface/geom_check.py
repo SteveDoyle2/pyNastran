@@ -31,9 +31,10 @@ def stack_ids(cards: list[VectorizedBaseCard], id_name: Optional[str]=None) -> n
 
 
 def stack_node_ids(model) -> np.ndarray:
-    """Gets sorted, unique node IDs across GRID, SPOINT, and EPOINT."""
+    """Gets sorted, unique node IDs across GRID, SPOINT, and EPOINT (including parent if superelement)."""
     grid_nids = model.grid.node_id
-    if model.spoint.n == 0 and model.epoint.n == 0:
+    parent = getattr(model, '_parent_model', None)
+    if model.spoint.n == 0 and model.epoint.n == 0 and parent is None:
         return grid_nids
     parts = []
     if len(grid_nids):
@@ -42,6 +43,10 @@ def stack_node_ids(model) -> np.ndarray:
         parts.append(model.spoint.ids)
     if model.epoint.n > 0:
         parts.append(model.epoint.ids)
+    if parent is not None:
+        parent_nids = stack_node_ids(parent)
+        if len(parent_nids):
+            parts.append(parent_nids)
     if not parts:
         return np.array([], dtype='int32')
     return np.unique(np.hstack(parts))

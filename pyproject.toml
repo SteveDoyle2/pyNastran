@@ -119,7 +119,7 @@ dependencies = [
     'numpy>1.25,<3',
     'scipy>=1.12.0,<3',  # first with diags_array / sparray parity; see constraints_oldest.txt
     'matplotlib>3.6,<4',
-    'cpylog>=1.6.0',
+    'cpylog>=1.6.0,<=1.7.0',
     'colorama',
     'qtpy',
 ]
@@ -187,14 +187,14 @@ bdf = 'pyNastran.bdf.mesh_utils.utils:cmd_line'
 op2 = 'pyNastran.op2.tools.utils:cmd_line'
 f06 = 'pyNastran.f06.utils:cmd_line'
 format_converter = 'pyNastran.converters.format_converter:cmd_line_format_converter'
-abaqus_to_nastran = 'pyNastran.converters.abaqus.abaqus_to_nastran:cmd_abaqus_to_nastran'
+#abaqus_to_nastran = 'pyNastran.converters.abaqus.abaqus_to_nastran:cmd_abaqus_to_nastran'
 test_pynastrangui = 'pyNastran.gui.test.test_gui:main'
 
 # dev scripts
 #run_nastran_double_precision = 'pyNastran.bdf.test.run_nastran_double_precision:cmd_line'
 #test_abaqus = 'pyNastran.converters.abaqus.test_abaqus:main'
 test_bdfv = 'pyNastran.bdfv.test.test_bdf:main'
-#pyNastranv = 'pyNastran.dev.bdf_vectorized.solver.solver:main'
+#pynastranv = 'pyNastran.dev.solverv.solver.solver:main'
 #nastran_to_code_aster = 'pyNastran.converters.dev.code_aster.nastran_to_code_aster:main'
 
 #-------------------------------------------------------------------------------------------

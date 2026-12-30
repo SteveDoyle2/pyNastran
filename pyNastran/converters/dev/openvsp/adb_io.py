@@ -4,12 +4,22 @@ from pyNastran.gui.vtk_common_core import vtkPoints
 from pyNastran.gui.vtk_interface import vtkLine, vtkTriangle
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.converters.dev.openvsp.adb_reader import ADB_Reader
 
 
 class ADB_IO:  # pragma: no cover
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded VSPAero ADB model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a VSPAero ADB model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_openvsp_wildcard_geometry_results_functions(self):  # pragma: no cover
         data = ('VSPAero',
@@ -62,6 +72,7 @@ class ADB_IO:  # pragma: no cover
 
         log = self.gui.log
         model = ADB_Reader(log=log, debug=False)
+        self.model = model
         self.gui.model_type = 'vspaero'
         #self.model_type = model.model_type
         (nodes, elements) = model.read_adb(adb_filename)

@@ -629,7 +629,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         log = self.gui.log
         if not len(all_nids) == len(unids):
-            if model.sebulk and check_mirror:
+            if (model.sebulk or model.superelement_models) and check_mirror:
                 _prepare_superelement_model(model, log)
                 return self.get_xyz_in_coord(model, cid=0, fdtype=fdtype, check_mirror=False)
 
@@ -3972,6 +3972,7 @@ def _prepare_superelement_model(model: BDF, log: SimpleLogger) -> None:
                      save_file_structure=False, encoding=model._encoding)
     model.uncross_reference()
     model.nodes = _model2.nodes
+    model.coords = _model2.coords
     model.elements = _model2.elements
     model.properties = _model2.properties
     model.materials = _model2.materials

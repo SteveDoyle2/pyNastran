@@ -1358,7 +1358,7 @@ def _update_case_control(model: BDF,
                     pass
                 elif key == '':
                     pass
-                elif key.startswith('XYPRINT'):
+                elif key == 'EXTSEOUT' or key.startswith('XYPRINT'):
                     continue
                 else:
                     msg = 'key=%s options=%s param_type=%s value=%s' % (

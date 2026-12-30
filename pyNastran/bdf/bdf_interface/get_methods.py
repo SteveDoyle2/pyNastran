@@ -105,6 +105,12 @@ class GetMethods(BDFAttributes):
         elif nid in self.epoints:
             return self.epoints[nid]
         else:
+            parent = getattr(self, '_parent_model', None)
+            if parent is not None:
+                try:
+                    return parent.EmptyNode(nid, msg=msg)
+                except KeyError:
+                    pass
             assert isinstance(nid, integer_types), 'nid should be an integer; not %s' % type(nid)
             nid_list = _unique_keys(self.nodes)
             msg = 'nid=%s is not a GRID, SPOINT, or EPOINT%s\n' % (nid, msg)
@@ -136,6 +142,12 @@ class GetMethods(BDFAttributes):
         elif nid in self.epoints:
             return self.epoints[nid]
         else:
+            parent = getattr(self, '_parent_model', None)
+            if parent is not None:
+                try:
+                    return parent.Node(nid, msg=msg)
+                except KeyError:
+                    pass
             assert isinstance(nid, integer_types), 'nid should be an integer; not %s' % type(nid)
             nid_list = _unique_keys(self.nodes)
             msg = 'nid=%s is not a GRID, SPOINT, or EPOINT%s\n' % (nid, msg)
@@ -190,8 +202,16 @@ class GetMethods(BDFAttributes):
             elif nid in self.epoints:
                 node = self.epoints[nid]
             else:
-                failed_ids.append(nid)
-                continue
+                parent = getattr(self, '_parent_model', None)
+                if parent is not None:
+                    try:
+                        node = parent.Node(nid, msg=msg)
+                    except KeyError:
+                        failed_ids.append(nid)
+                        continue
+                else:
+                    failed_ids.append(nid)
+                    continue
             nodes.append(node)
 
         if len(failed_ids):
@@ -287,6 +307,12 @@ class GetMethods(BDFAttributes):
         try:
             return self.properties[pid]
         except KeyError:
+            parent = getattr(self, '_parent_model', None)
+            if parent is not None:
+                try:
+                    return parent.Property(pid, msg=msg)
+                except KeyError:
+                    pass
             raise KeyError('pid=%s not found%s.  Allowed Pids=%s'
                            % (pid, msg, self.property_ids))
 
@@ -355,6 +381,12 @@ class GetMethods(BDFAttributes):
         elif mid in self.thermal_materials:
             return self.thermal_materials[mid]
         else:
+            parent = getattr(self, '_parent_model', None)
+            if parent is not None:
+                try:
+                    return parent.Material(mid, msg=msg)
+                except KeyError:
+                    pass
             msg = '\n' + msg
             msg2 = (
                 'Invalid Material ID:  mid=%s%s\nAllowed=%s' % (
@@ -368,6 +400,12 @@ class GetMethods(BDFAttributes):
         try:
             mat = self.materials[mid]
         except KeyError:
+            parent = getattr(self, '_parent_model', None)
+            if parent is not None:
+                try:
+                    return parent.StructuralMaterial(mid, msg=msg)
+                except KeyError:
+                    pass
             msg = '\n' + msg
             raise KeyError('Invalid Structural Material ID:  mid=%s%s' % (mid, msg))
         return mat
@@ -609,6 +647,12 @@ class GetMethods(BDFAttributes):
         try:
             return self.coords[cid]
         except KeyError:
+            parent = getattr(self, '_parent_model', None)
+            if parent is not None:
+                try:
+                    return parent.Coord(cid, msg=msg)
+                except KeyError:
+                    pass
             cids = np.array(list(self.coord_ids))
             raise KeyError(f'cid={cid:d} not found{msg}.  Allowed Cids={cids}')
 

@@ -1,5 +1,6 @@
 import os
 import getpass
+import tempfile
 from pathlib import Path
 from io import StringIO
 import unittest
@@ -31,7 +32,18 @@ try:
 except ModuleNotFoundError:
     IS_MATPLOTLIB = False
 
+def _safe_remove(filename: str) -> None:
+    try:
+        if os.path.exists(filename):
+            os.remove(filename)
+    except OSError:
+        pass
+
+
 class TestGridPointForcesSMT(unittest.TestCase):
+    def tearDown(self):
+        _safe_remove('grid_point_forcesi_itime=0.debug.f06')
+
     def test_p1_p2_zaxis_to_cord2r_zaxis(self):
         p1 = np.array([0., 0., 0.])
         p2 = np.array([1., 0., 0.])
@@ -329,7 +341,10 @@ class TestGridPointForcesSMT(unittest.TestCase):
             stations, model.coords, coord_out,
             iaxis_march=iaxis_march,
             itime=0, debug=True, log=model.log)
-        plot_smt(stations, force_sum, moment_sum, nelems, nnodes, show=False)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+            plot_smt(stations, force_sum, moment_sum, nelems, nnodes,
+                     root_filename=os.path.join(tmpdir, 'shear_moment_torque'),
+                     show=False)
 
     @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_op2_bwb_spanwise(self):  # pragma: no cover
@@ -426,6 +441,9 @@ class TestGridPointForcesSMT(unittest.TestCase):
 
 class TestGridPointForces(unittest.TestCase):
     """various grid point force tests"""
+
+    def tearDown(self):
+        _safe_remove('grid_point_forcesi_itime=0.debug.f06')
 
     def test_gpforce_01(self):
         nids = np.array([1, 2, 3])

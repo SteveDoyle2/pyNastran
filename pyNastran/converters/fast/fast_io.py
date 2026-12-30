@@ -7,11 +7,21 @@ from pyNastran.gui.vtk_interface import vtkTriangle, vtkTetra
 from pyNastran.converters.fast.fgrid_reader import read_fgrid
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 
 
 class FastIO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded FAST model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a FAST model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_fast_wildcard_geometry_results_functions(self):
         data = ('FAST',
@@ -39,6 +49,7 @@ class FastIO:
             dimension_flag,
             log=self.gui.log, debug=False,
         )
+        self.model = model
 
         nodes = model.nodes
 

@@ -3021,6 +3021,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'SEMPLN': partial(self._prepare_card, self.sempln),
             'SELABEL': partial(self._prepare_card, self.selabel),
             'SEEXCLD': partial(self._prepare_card, self.seexcld),
+            'SEEXCLUD': partial(self._prepare_card, self.seexcld),
             'CSUPER': partial(self._prepare_card, self.csuper),
             'CSUPEXT': partial(self._prepare_card, self.csupext),
             'SELOAD': partial(self._prepare_card, self.seload),

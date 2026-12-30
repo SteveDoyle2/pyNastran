@@ -4881,42 +4881,38 @@ class AddSuperelements(BDFAttributes):
         release = self.release.add(seid, comp, nids, comment=comment)
         return release
 
-    def add_sebndry(self, seid_a, seid_b, ids, comment: str='') -> SEBNDRY:
-        sebndry = SEBNDRY(seid_a, seid_b, ids, comment=comment)
-        self._add_methods.add_sebndry_object(sebndry)
-        return sebndry
+    def add_sebndry(self, seid_a: int, seid_b: int | str, ids: list[int],
+                    comment: str='') -> int:
+        return self.sebndry.add(seid_a, seid_b, ids, comment=comment)
 
-    def add_sebulk(self, seid, superelement_type, rseid,
-                   method='AUTO', tol=1e-5, loc='YES', unitno=None, comment: str='') -> SEBULK:
-        sebulk = SEBULK(seid, superelement_type, rseid,
-                        method=method, tol=tol, loc=loc,
-                        unitno=unitno, comment=comment)
-        self._add_methods.add_sebulk_object(sebulk)
-        return sebulk
+    def add_sebulk(self, seid: int, superelement_type: str, rseid: int=0,
+                   method: str='AUTO', tol: float=1e-5, loc: str='YES',
+                   unitno: Optional[int]=None, comment: str='') -> int:
+        unitno_int = 0 if unitno is None else unitno
+        return self.sebulk.add(
+            seid, superelement_type, rseid=rseid,
+            method=method, tol=tol, loc=loc,
+            unitno=unitno_int, comment=comment)
 
-    def add_seconct(self, seid_a: int, seid_b: int, tol: float, loc: str,
-                    nodes_a: list[int], nodes_b: list[int], comment: str='') -> SECONCT:
-        seconct = SECONCT(seid_a, seid_b, tol, loc, nodes_a, nodes_b,
-                          comment=comment)
-        self._add_methods.add_seconct_object(seconct)
-        return seconct
+    def add_seconct(self, seid_a: int, seid_b: int, tol: float=1e-5, loc: str='YES',
+                    nodes_a: Optional[list[int]]=None, nodes_b: Optional[list[int]]=None,
+                    comment: str='') -> int:
+        return self.seconct.add(
+            seid_a, seid_b, tol=tol, loc=loc,
+            nodes_a=nodes_a, nodes_b=nodes_b, comment=comment)
 
-    def add_seelt(self, seid, ids, comment: str='') -> SEELT:
-        seelt = SEELT(seid, ids, comment=comment)
-        self._add_methods.add_seelt_object(seelt)
-        return seelt
+    def add_seelt(self, seid: int, ids: list[int], comment: str='') -> int:
+        return self.seelt.add(seid, ids, comment=comment)
 
-    def add_seexcld(self, seid_a, seid_b, nodes, comment: str='') -> SEEXCLD:
-        seexcld = SEEXCLD(seid_a, seid_b, nodes, comment=comment)
-        self._add_methods.add_seexcld_object(seexcld)
-        return seexcld
+    def add_seexcld(self, seid_a: int, seid_b: int | str, nodes: list[int],
+                    comment: str='') -> int:
+        return self.seexcld.add(seid_a, seid_b, nodes, comment=comment)
 
-    def add_selabel(self, seid, label, comment: str='') -> SELABEL:
-        selabel = SELABEL(seid, label, comment=comment)
-        self._add_methods.add_selabel_object(selabel)
-        return selabel
+    def add_selabel(self, seid: int, label: str, comment: str='') -> int:
+        return self.selabel.add(seid, label, comment=comment)
 
-    def add_seloc(self, seid, nodes_seid, nodes0, comment: str='') -> SELOC:
+    def add_seloc(self, seid: int, nodes_seid: list[int], nodes0: list[int],
+                  comment: str='') -> int:
         """
         Creates an SELOC card, which transforms the superelement SEID
         from PA to PB.  Basically, define two CORD1Rs.
@@ -4933,39 +4929,28 @@ class AddSuperelements(BDFAttributes):
             a comment for the card
 
         """
-        seloc = SELOC(seid, nodes_seid, nodes0, comment=comment)
-        self._add_methods.add_seloc_object(seloc)
-        return seloc
+        return self.seloc.add(seid, nodes_seid, nodes0, comment=comment)
 
-    def add_seload(self, lid_s0, seid, lid_se, comment: str='') -> SELOAD:
-        seload = SELOAD(lid_s0, seid, lid_se, comment=comment)
-        self._add_methods.add_seload_object(seload)
-        return seload
+    def add_seload(self, lid_s0: int, seid: int, lid_se: int,
+                   comment: str='') -> int:
+        return self.seload.add(lid_s0, seid, lid_se, comment=comment)
 
-    def add_sempln(self, seid, p1, p2, p3, comment: str='') -> SEMPLN:
-        sempln = SEMPLN(seid, p1, p2, p3, comment=comment)
-        self._add_methods.add_sempln_object(sempln)
-        return sempln
+    def add_sempln(self, seid: int, p1: int, p2: int, p3: int,
+                   comment: str='') -> int:
+        return self.sempln.add(seid, [p1, p2, p3], comment=comment)
 
-    def add_setree(self, seid, seids, comment: str='') -> SETREE:
-        setree = SETREE(seid, seids, comment=comment)
-        self._add_methods.add_setree_object(setree)
-        return setree
+    def add_setree(self, seid: int, seids: list[int], comment: str='') -> int:
+        return self.setree.add(seid, seids, comment=comment)
 
-    def add_csuper(self, seid, psid, nodes, comment: str='') -> CSUPER:
-        csuper = CSUPER(seid, psid, nodes, comment=comment)
-        self._add_methods.add_csuper_object(csuper)
-        return csuper
+    def add_csuper(self, seid: int, psid: int, nodes: list[int],
+                   comment: str='') -> int:
+        return self.csuper.add(seid, psid, nodes, comment=comment)
 
-    def add_csupext(self, seid, nodes, comment: str='') -> CSUPEXT:
-        csupext = CSUPEXT(seid, nodes, comment=comment)
-        self._add_methods.add_csupext_object(csupext)
-        return csupext
+    def add_csupext(self, seid: int, nodes: list[int], comment: str='') -> int:
+        return self.csupext.add(seid, nodes, comment=comment)
 
-    def add_senqset(self, set_id, n, comment: str='') -> SENQSET:
-        senqset = SENQSET(set_id, n, comment=comment)
-        self._add_methods.add_senqset_object(senqset)
-        return senqset
+    def add_senqset(self, set_id: int, n: int=0, comment: str='') -> int:
+        return self.senqset.add(set_id, n=n, comment=comment)
 
     def add_extrn(self, nids: list[int], comps: list[int | str],
                   ifile: int=0, comment: str='') -> int:
@@ -5816,6 +5801,10 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         #     return
         self.parse_cards()
         self._check_duplicates()
+        for superelement in self.superelement_models.values():
+            superelement._parent_model = self
+            superelement.parse_cards()
+            superelement._check_duplicates()
         if not run_geom_check:
             return
         # missing = {
@@ -5826,6 +5815,8 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         # }
 
         self._geom_check()
+        for superelement in self.superelement_models.values():
+            superelement._geom_check()
 
     def _check_duplicates(self) -> None:
         self.spring_element_ids

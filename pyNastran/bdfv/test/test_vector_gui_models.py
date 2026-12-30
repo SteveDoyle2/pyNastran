@@ -562,3 +562,70 @@ class TestGuiModels(unittest.TestCase):
                 expect = max(abs(upper[icol]), abs(lower[icol]))
                 np.testing.assert_allclose(abs(plate_stress[icol][irow]), expect,
                                            rtol=1e-6, err_msg=f'icol={icol} eid={eid}')
+
+    def test_nastranv_superelements_code_generated(self):
+        """Code-generated bdfv GUI superelement rendering: parent entities, local shadowing, and overlapping PARTs."""
+        import tempfile
+        from pyNastran.bdf.field_writer_8 import print_card_8
+        cord_str = print_card_8(['CORD2R', 10, 0, 0., 0., 0., 0., 0., 1., 1., 0., 0.])
+        deck_parent = f'''SOL 101
+CEND
+SUPER = ALL
+BEGIN BULK
+GRID, 1, 0, 0., 0., 0.
+GRID, 2, 0, 1., 0., 0.
+GRID, 5, 0, 99., 99., 99.
+{cord_str}PSHELL, 1, 1, 0.1
+MAT1, 1, 3.e7, , 0.3, 0.2
+BEGIN SUPER=10
+GRID, 3, 10, 1., 1., 0.
+GRID, 4, 10, 0., 1., 0.
+GRID, 5, 10, 0., 2., 0.
+GRID, 6, 10, 1., 2., 0.
+CQUAD4, 100, 1, 1, 2, 3, 4
+CQUAD4, 101, 1, 4, 3, 6, 5
+ENDDATA
+'''
+        deck_overlap = '''SOL 101
+CEND
+SUPER = ALL
+BEGIN BULK
+GRID, 1, 0, 0., 0., 0.
+GRID, 2, 0, 1., 0., 0.
+GRID, 3, 0, 1., 1., 0.
+GRID, 4, 0, 0., 1., 0.
+CQUAD4, 1, 1, 1, 2, 3, 4
+PSHELL, 1, 1, 0.1
+MAT1, 1, 3.e7, , 0.3, 0.1
+BEGIN SUPER=10 LABEL=WING_IN
+GRID, 1, 0, 1., 0., 0.
+GRID, 2, 0, 2., 0., 0.
+GRID, 3, 0, 2., 1., 0.
+GRID, 4, 0, 1., 1., 0.
+CQUAD4, 1, 10, 1, 2, 3, 4
+PSHELL, 10, 10, 0.2
+MAT1, 10, 3.e7, , 0.3, 0.1
+ENDDATA
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = os.path.join(tmp, 'se_parent.bdf')
+            with open(p1, 'w') as f:
+                f.write(deck_parent)
+            gui1 = NastranGUI(debug=False)
+            gui1.load_nastranv_geometry(p1)
+            self.assertEqual(gui1.nnodes, 7)
+            self.assertEqual(gui1.nelements, 2)
+            # Verify SuperelementID result is present
+            case_names = [name for _res, (_i, name) in gui1.result_cases.values()]
+            self.assertIn('SuperelementID', case_names)
+
+            p2 = os.path.join(tmp, 'se_overlap.bdf')
+            with open(p2, 'w') as f:
+                f.write(deck_overlap)
+            gui2 = NastranGUI(debug=False)
+            gui2.load_nastranv_geometry(p2)
+            self.assertEqual(gui2.nnodes, 8)
+            self.assertEqual(gui2.nelements, 2)
+            # All node IDs and element IDs in the combined actor must be unique
+            self.assertEqual(len(np.unique(gui2.node_ids)), 8)
+            self.assertEqual(len(np.unique(gui2.element_ids)), 2)

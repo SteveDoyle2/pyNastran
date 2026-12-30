@@ -6,6 +6,7 @@ import vtkmodules
 
 from pyNastran.converters.stl.stl import read_stl
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
@@ -13,6 +14,15 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
 class STL_IO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded STL model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an STL model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_stl_wildcard_geometry_results_functions(self):
         data = ('STL',
@@ -31,6 +41,7 @@ class STL_IO:
             log=self.gui.log, debug=False,
             message=f'Loading {os.path.basename(str(stl_filename))}...',
         )
+        self.model = model
         #self.model_type = model.model_type
         nodes = model.nodes
         elements = model.elements

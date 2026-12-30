@@ -3,6 +3,7 @@ from numpy import amax, amin
 
 from pyNastran.converters.dev.openvsp.degen_geom import DegenGeom
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
@@ -10,6 +11,15 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
 class DegenGeomIO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded DegenGeom model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a DegenGeom model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_degen_geom_wildcard_geometry_results_functions(self):# pragma: no cover
         data = ('DegenGeom',
@@ -34,6 +44,7 @@ class DegenGeomIO:
 
         log = self.gui.log
         model = DegenGeom(log=log, debug=False)
+        self.model = model
         self.gui.model_type = 'vspaero'
         #self.model_type = model.model_type
         model.read_degen_geom(csv_filename)

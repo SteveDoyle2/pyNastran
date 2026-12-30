@@ -157,15 +157,21 @@ class TestCuttingPlane(unittest.TestCase):
         unused_local_points_array, unused_global_points_array, result_array = out
         assert len(result_array) == 16, len(result_array)
 
-        found_cut, unused_geometry_array, result_array, unused_rods = cut_face_model_by_coord(
-            model, coord, nodal_result,
-            plane_atol=1e-5,
-            face_data=None,
-        )
-        result_array = np.array(result_array)
-        assert result_array.shape == (1, 8, 7), result_array.shape
-        #os.remove('plane_edge.bdf')
-        os.remove('plane_face1.bdf')
+        try:
+            found_cut, unused_geometry_array, result_array, unused_rods = cut_face_model_by_coord(
+                model, coord, nodal_result,
+                plane_atol=1e-5,
+                face_data=None,
+            )
+            result_array = np.array(result_array)
+            assert result_array.shape == (1, 8, 7), result_array.shape
+        finally:
+            for fname in ('plane_face1.bdf', 'plane_face2.bdf'):
+                try:
+                    if os.path.exists(fname):
+                        os.remove(fname)
+                except OSError:
+                    pass
 
     def test_cut_shell_model_edge_2(self):
         """
@@ -197,23 +203,27 @@ class TestCuttingPlane(unittest.TestCase):
             invert_yaxis=False,
             cut_type='edge', plot=IS_MATPLOTLIB, show=False)
 
-        out = cut_edge_model_by_coord(
-            model, coord, tol, nodal_result,
-            plane_atol=1e-5, csv_filename='cut_edge_2.csv')
-        unused_local_points_array, unused_global_points_array, result_array = out
-        assert len(result_array) == 20, len(result_array)
+        try:
+            out = cut_edge_model_by_coord(
+                model, coord, tol, nodal_result,
+                plane_atol=1e-5, csv_filename='cut_edge_2.csv')
+            unused_local_points_array, unused_global_points_array, result_array = out
+            assert len(result_array) == 20, len(result_array)
 
-        found_cut, unused_geometry_arrays, result_arrays, unused_rods = cut_face_model_by_coord(
-            model, coord, nodal_result,
-            plane_atol=1e-5,
-            csv_filename='cut_face_2.csv',
-            face_data=None)
-        assert len(result_arrays[0]) == 8, len(result_arrays)
-        os.remove('tris.bdf')
-        os.remove('cut_edge_2.csv')
-        os.remove('cut_face_2.csv')
-        #os.remove('plane_edge.bdf')
-        os.remove('plane_face1.bdf')
+            found_cut, unused_geometry_arrays, result_arrays, unused_rods = cut_face_model_by_coord(
+                model, coord, nodal_result,
+                plane_atol=1e-5,
+                csv_filename='cut_face_2.csv',
+                face_data=None)
+            assert len(result_arrays[0]) == 8, len(result_arrays)
+        finally:
+            for fname in ('tris.bdf', 'cut_edge_2.csv', 'cut_face_2.csv',
+                          'plane_face1.bdf', 'plane_face2.bdf'):
+                try:
+                    if os.path.exists(fname):
+                        os.remove(fname)
+                except OSError:
+                    pass
 
     def test_cut_shell_model_face_1(self):
         """
@@ -237,14 +247,21 @@ class TestCuttingPlane(unittest.TestCase):
         p2 = None
         zaxis = None
         #print(nodal_result)
-        with self.assertRaises(TypeError):
-            cut_and_plot_model(title, p1, p2, zaxis,
-                               model, coord, nodal_result, model.log, tol,
-                               plane_atol=1e-5,
-                               csv_filename=None,
-                               invert_yaxis=False,
-                               cut_type='face', plot=IS_MATPLOTLIB, show=False)
-        os.remove('tris.bdf')
+        try:
+            with self.assertRaises(TypeError):
+                cut_and_plot_model(title, p1, p2, zaxis,
+                                   model, coord, nodal_result, model.log, tol,
+                                   plane_atol=1e-5,
+                                   csv_filename=None,
+                                   invert_yaxis=False,
+                                   cut_type='face', plot=IS_MATPLOTLIB, show=False)
+        finally:
+            for fname in ('tris.bdf', 'plane_face1.bdf', 'plane_face2.bdf'):
+                try:
+                    if os.path.exists(fname):
+                        os.remove(fname)
+                except OSError:
+                    pass
 
     def test_connect_face_rows(self):
         """in order"""

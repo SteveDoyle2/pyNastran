@@ -4,12 +4,22 @@ from pyNastran.gui.vtk_common_core import vtkPoints
 from pyNastran.gui.vtk_interface import vtkQuad, vtkLine
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.converters.avl.avl import read_avl
 
 
 class AVL_IO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded AVL model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads an AVL model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_avl_wildcard_geometry_results_functions(self):  # pragma: no cover
         data = ('AVL',
@@ -31,6 +41,7 @@ class AVL_IO:
 
         log = self.gui.log
         model = read_avl(avl_filename, log=log, debug=False)
+        self.model = model
         self.gui.model_type = 'avl'
         nodes, elements, line_elements, surfaces, is_cs = model.get_nodes_elements()
         #self.model_type = model.model_type

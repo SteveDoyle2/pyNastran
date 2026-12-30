@@ -106,26 +106,51 @@ class TestUgrid(unittest.TestCase):
     def test_ugrid3d_convert_cart3d(self):
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')
         argv = ['format_converter', 'ugrid', ugrid_filename, 'cart3d', 'model.tri']
-        cmd_line_format_converter(argv=argv, quiet=True)
-        #os.remove('model.tri')
+        try:
+            cmd_line_format_converter(argv=argv, quiet=True)
+        finally:
+            try:
+                if os.path.exists('model.tri'):
+                    os.remove('model.tri')
+            except OSError:
+                pass
 
     def test_ugrid3d_convert_nastran(self):
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')
         argv = ['format_converter', 'ugrid', ugrid_filename, 'nastran', 'model.bdf']
-        cmd_line_format_converter(argv=argv, quiet=True)
-        os.remove('model.bdf')
+        try:
+            cmd_line_format_converter(argv=argv, quiet=True)
+        finally:
+            try:
+                if os.path.exists('model.bdf'):
+                    os.remove('model.bdf')
+            except OSError:
+                pass
 
     def test_ugrid3d_convert_stl(self):
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')
         argv = ['format_converter', 'ugrid', ugrid_filename, 'stl', 'model.stl']
-        cmd_line_format_converter(argv=argv, quiet=True)
-        os.remove('model.stl')
+        try:
+            cmd_line_format_converter(argv=argv, quiet=True)
+        finally:
+            for fname in ('model.stl', 'model.stl.tri'):
+                try:
+                    if os.path.exists(fname):
+                        os.remove(fname)
+                except OSError:
+                    pass
 
     def test_ugrid3d_convert_tecplot(self):
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')
         argv = ['format_converter', 'ugrid', ugrid_filename, 'tecplot', 'model.plt']
-        cmd_line_format_converter(argv=argv, quiet=True)
-        os.remove('model.plt')
+        try:
+            cmd_line_format_converter(argv=argv, quiet=True)
+        finally:
+            try:
+                if os.path.exists('model.plt'):
+                    os.remove('model.plt')
+            except OSError:
+                pass
 
     def test_ugrid3d_convert_other(self):
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')

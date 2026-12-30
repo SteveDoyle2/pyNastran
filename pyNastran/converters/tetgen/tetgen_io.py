@@ -6,6 +6,7 @@ import numpy as np
 
 from pyNastran.converters.tetgen.tetgen import Tetgen
 from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
@@ -13,6 +14,15 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
 class TetgenIO:
     def __init__(self, gui):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes the loaded Tetgen model to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads a Tetgen model from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_tetgen_wildcard_geometry_results_functions(self):
         data = ('Tetgen',
@@ -27,6 +37,7 @@ class TetgenIO:
             return
 
         model = Tetgen(log=self.gui.log, debug=False)
+        self.model = model
 
         base_filename, ext = os.path.splitext(smesh_filename)
         ext = ext.lower()

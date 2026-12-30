@@ -22,6 +22,7 @@ except ImportError:
 import vtkmodules
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.pynas_model_h5 import write_gui_io_h5, load_gui_io_h5
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_types, numpy_to_vtk_points)
 from pyNastran.gui.utils.vtk.vectorized_geometry import (
@@ -36,6 +37,15 @@ if TYPE_CHECKING:  # pragma: no cover
 class VtkIO:
     def __init__(self, gui: MainWindow):
         self.gui = gui
+        self.model = None
+
+    def write_h5(self, h5_group) -> None:
+        """Writes VtkIO state to an HDF5 group."""
+        write_gui_io_h5(self, h5_group, ('model',))
+
+    def load_h5(self, h5_group) -> None:
+        """Loads VtkIO state from an HDF5 group."""
+        load_gui_io_h5(self, h5_group, ('model',))
 
     def get_vtk_wildcard_geometry_results_functions(self):
         data = ('Vtk CFD',

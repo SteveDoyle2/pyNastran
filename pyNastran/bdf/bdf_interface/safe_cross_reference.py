@@ -74,6 +74,7 @@ class SafeXrefMesh(XrefMesh):
             xref_obj.log_xref_errors()
 
         for superelement_tuple, superelement in sorted(self.superelement_models.items()):
+            superelement._parent_model = self
             if isinstance(superelement_tuple, int):
                 word = f' (Superelement {superelement_tuple:d})'
             else:
