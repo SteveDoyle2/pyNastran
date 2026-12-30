@@ -43,6 +43,7 @@ In-memory models (no file) work too:
 """
 from __future__ import annotations
 import os
+import shutil
 import sys
 import argparse
 import contextlib
@@ -75,16 +76,20 @@ from pyNastran.gui.headless_cases import (
     get_id_groups, get_property_element_ids)
 from pyNastran.gui.headless_cases import result_options as result_options_kwargs
 from pyNastran.gui.headless_view import (
-    RENDER_QUALITIES, VIEWS, _actor_labels, _sanitize, _view_name, get_group_bounds,
-    hide_actors, load_camera, parse_view, read_camera, save_camera, set_opacity,
-    set_render_quality, set_view)
+    RENDER_QUALITIES, VIEWS, _actor_labels, _sanitize, _view_name, get_camera,
+    get_group_bounds, hide_actors, load_camera, parse_view, read_camera,
+    save_camera, set_opacity, set_render_quality, set_view)
 from pyNastran.gui.headless_draw import (
     HIGHLIGHT_NAME, MAX_EXPLODE_GROUPS, AUTO_LABEL_MODES, BOUNDARY_CONDITIONS,
     draw_boundary_conditions, draw_exploded, draw_free_edges, draw_labels,
     draw_load_arrows, draw_patches, draw_spheres, declutter_labels,
     highlight_ids, label_region, mark_min_max,
     show_coords)
-from pyNastran.gui.headless_animation import _animation_ext, _check_animation, _save_animation
+from pyNastran.gui.headless_animation import (
+    ANIMATION_EXTENSIONS, _animation_ext, _check_animation, _save_animation,
+    capture_animation_frames, encode_animation)
+from pyNastran.gui.qt_files.split_view import (
+    SPLIT_LAYOUT_VIEWS, normalize_split_layout)
 from pyNastran.gui.headless_section_cut import (
     draw_section_cut, section_cut_loads, section_cut_result, validate_section_cut_options)
 from pyNastran.gui.utils.path_probe import (
@@ -113,6 +118,19 @@ IMAGE_WRITERS: dict[str, type] = {
     '.png': vtkPNGWriter, '.jpg': vtkJPEGWriter, '.jpeg': vtkJPEGWriter,
     '.bmp': vtkBMPWriter, '.tif': vtkTIFFWriter, '.tiff': vtkTIFFWriter,
 }
+# save_split_view: layout -> (ncols, view_ids in row-major top-left..bottom-right order)
+# Note: SplitViewManager numbers '4' clockwise (1=TL, 2=TR, 3=BR, 4=BL),
+# so row-major order for '4' is (1, 2, 4, 3).
+SPLIT_LAYOUT_ORDER: dict[str, tuple[int, tuple[int, ...]]] = {
+    '1': (1, (1,)),
+    '2v': (2, (1, 2)),
+    '2h': (1, (1, 2)),
+    '4': (2, (1, 2, 4, 3)),
+}
+DISALLOWED_SPLIT_PANE_KEYS: tuple[str, ...] = (
+    'png_filename', 'width', 'height',
+    'groups', 'groups_by_property', 'group_property_ids',
+)
 # save_views(explode=...) options (see draw_exploded)
 #   by : 'property', 'material', or {group name: element ids}
 EXPLODE_DEFAULTS: dict[str, Any] = {
@@ -1895,6 +1913,220 @@ def save_tiles(gui: MainWindow, png_filename: str, tiles: list[dict[str, Any]],
             if os.path.exists(filename):
                 os.remove(filename)
         os.rmdir(dirname)
+    return png_filename
+
+
+def _normalize_split_panes(
+    layout: Any,
+    panes: list[dict[str, Any]] | dict[int | str, dict[str, Any]],
+) -> tuple[str, dict[int, dict[str, Any]]]:
+    """
+    Normalizes ``(layout, panes)`` for :func:`save_split_view`.
+
+    Returns ``(mode, {view_id: pane_dict})`` with an entry for every visible
+    view in ``SPLIT_LAYOUT_VIEWS[mode]``.
+    """
+    mode = normalize_split_layout(layout)
+    visible = SPLIT_LAYOUT_VIEWS[mode]
+    pane_map: dict[int, dict[str, Any]] = {vid: {} for vid in visible}
+    if isinstance(panes, (list, tuple)):
+        if not panes:
+            raise ValueError('panes is empty')
+        if len(panes) > len(visible):
+            raise ValueError(
+                f'layout={mode!r} supports at most {len(visible)} panes; got {len(panes)}')
+        for vid, pane in zip(visible, panes):
+            if not isinstance(pane, dict):
+                raise ValueError(f'pane {vid} must be a dict')
+            pane_map[vid] = dict(pane)
+    elif isinstance(panes, dict):
+        if not panes:
+            raise ValueError('panes is empty')
+        seen: set[int] = set()
+        for raw_key, pane in panes.items():
+            try:
+                vid = int(raw_key)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f'pane key={raw_key!r} must be a view id in {visible}') from None
+            if vid not in visible:
+                raise ValueError(
+                    f'pane key={raw_key!r} is not visible in layout={mode!r}; '
+                    f'available views={visible}')
+            if vid in seen:
+                raise ValueError(f'duplicate pane key for view {vid}')
+            if not isinstance(pane, dict):
+                raise ValueError(f'pane {vid} must be a dict')
+            seen.add(vid)
+            pane_map[vid] = dict(pane)
+    else:
+        raise ValueError(
+            'panes must be a list of dicts (clockwise order) or a dict keyed by view id (1..4)')
+    return mode, pane_map
+
+
+def save_split_view(
+    gui: MainWindow,
+    png_filename: str,
+    panes: list[dict[str, Any]] | dict[int | str, dict[str, Any]],
+    layout: str | int='2v',
+    width: int=800,
+    height: int=500,
+    padding: int=4,
+    background: tuple[float, float, float]=(1., 1., 1.),
+    sync_cameras: bool=False,
+    animation: Optional[dict[str, Any]]=None,
+    **kwargs: Any,
+) -> str:
+    """
+    Renders a multi-pane split view using ``gui.split_view_manager`` (reusing
+    the same loaded model and ``gui.result_cases`` across all panes) and writes
+    a single stitched image or synchronized multi-pane animation.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        a GUI with a model (see ``create_headless_gui`` and ``load_model``)
+    png_filename : str
+        output image (``.png``, ``.jpg``/``.jpeg``, ``.bmp``, ``.tif``) or,
+        when ``animation`` is set, synchronized animation (``.gif``, ``.mp4``,
+        ``.webm``)
+    panes : list[dict] or dict[int | str, dict]
+        one ``save_views`` keyword dict per pane, either as a list in clockwise
+        view order (``1, 2, ...``) or a dict keyed by view id (``1..4``).
+        Omitted panes inherit ``**kwargs``.
+    layout : str or int; default='2v'
+        split-view layout: ``'1'``, ``'2v'`` (side-by-side ``[1 | 2]``),
+        ``'2h'`` (stacked ``[1 / 2]``), or ``'4'`` (2x2 clockwise quad
+        ``[[1 | 2] / [4 | 3]]``)
+    width / height : int; default=800/500
+        size of each pane in pixels (before ``magnify``)
+    padding : int; default=4
+        gap between panes in pixels
+    background : (r, g, b) in [0, 1]; default=white
+        gap color
+    sync_cameras : bool; default=False
+        True : capture View 1's camera and apply it to every other pane that
+        does not specify its own ``camera`` (pixel-exact alignment)
+    animation : dict; default=None
+        synchronized multi-pane animation options (as in ``save_views``); each
+        pane renders its frames in lockstep and frames are stitched per step
+        into one ``.gif``, ``.mp4``, or ``.webm``
+    **kwargs
+        ``save_views`` keywords shared by every pane (a pane overrides them)
+
+    Returns
+    -------
+    png_filename : str
+        the output image or animation filename
+    """
+    mode, pane_map = _normalize_split_panes(layout, panes)
+    if width < 1 or height < 1 or padding < 0:
+        raise ValueError(
+            f'width={width} and height={height} must be >= 1 and padding={padding} >= 0')
+    for key in DISALLOWED_SPLIT_PANE_KEYS:
+        if key in kwargs or any(key in pane for pane in pane_map.values()):
+            raise ValueError(
+                f'{key!r} is not allowed in save_split_view (one view per pane)')
+    is_animated = (
+        animation is not None or
+        any(pane.get('animation') is not None for pane in pane_map.values())
+    )
+    ext = os.path.splitext(png_filename)[1].lower()
+    if is_animated:
+        if ext not in ANIMATION_EXTENSIONS:
+            raise ValueError(
+                f'png_filename={png_filename!r}; animated split view requires '
+                f'{list(ANIMATION_EXTENSIONS)}')
+    elif ext not in IMAGE_WRITERS:
+        raise ValueError(f'png_filename={png_filename!r}; use {list(IMAGE_WRITERS)}')
+    background = tuple(float(value) for value in background)
+
+    mgr = gui.split_view_manager
+    prev_layout = mgr.layout_mode
+    prev_active = mgr.active_view_id
+    prev_sync = mgr.sync_cameras
+
+    dirname = tempfile.mkdtemp()
+    try:
+        gui.set_split_view(mode)
+        gui.on_toggle_sync_cameras(bool(sync_cameras))
+
+        visible = SPLIT_LAYOUT_VIEWS[mode]
+        synced_camera: Optional[dict[str, Any]] = None
+        pane_pngs: dict[int, str] = {}
+        pane_frames: dict[int, list[str]] = {}
+        anim_time: Optional[float] = None
+        anim_nrepeat: int = 0
+        anim_codec: Optional[str] = None
+
+        for vid in visible:
+            gui.set_active_view(vid)
+            options = {**kwargs, **pane_map[vid]}
+            if sync_cameras and vid != 1 and synced_camera is not None:
+                if 'camera' not in pane_map[vid]:
+                    options.pop('views', None)
+                    options['camera'] = synced_camera
+            views = options.get('views')
+            if views is not None and len(views) != 1:
+                raise ValueError(f'pane {vid} has views={views}; a pane is one view')
+
+            if not is_animated:
+                pane_filename = os.path.join(dirname, f'pane_{vid}.png')
+                filenames = save_views(
+                    gui, pane_filename, width=width, height=height, **options)
+                assert len(filenames) == 1, filenames
+                pane_pngs[vid] = filenames[0]
+            else:
+                pane_anim_override = options.pop('animation', None)
+                pane_anim = {**(animation or {}), **(pane_anim_override or {})}
+                if not pane_anim:
+                    raise ValueError(
+                        f'pane {vid} has no animation options in animated save_split_view')
+                pane_frame_dir = os.path.join(dirname, f'pane_{vid}_frames')
+                dummy_anim = os.path.join(dirname, f'pane_{vid}{ext}')
+                with capture_animation_frames(pane_frame_dir) as cap:
+                    save_views(
+                        gui, dummy_anim, width=width, height=height,
+                        animation=pane_anim, **options)
+                pane_frames[vid] = cap['frames']
+                if anim_time is None:
+                    anim_time = cap['time']
+                    anim_nrepeat = cap['nrepeat']
+                    anim_codec = cap['codec']
+
+            if sync_cameras and vid == 1:
+                synced_camera = get_camera(gui)
+
+        ncols, row_major_ids = SPLIT_LAYOUT_ORDER[mode]
+        if not is_animated:
+            ordered = [pane_pngs[vid] for vid in row_major_ids]
+            _join_images(ordered, png_filename, ncols, padding, background)
+        else:
+            counts = {vid: len(pane_frames[vid]) for vid in row_major_ids}
+            nframes = min(counts.values())
+            if len(set(counts.values())) > 1:
+                raise ValueError(
+                    f'split-view panes produced different frame counts {counts}; '
+                    'use matching time/fps/steps across panes')
+            joined_dir = os.path.join(dirname, 'joined_frames')
+            os.makedirs(joined_dir, exist_ok=True)
+            joined_frames: list[str] = []
+            for iframe in range(nframes):
+                frame_out = os.path.join(joined_dir, f'frame_{iframe:05d}.png')
+                ordered = [pane_frames[vid][iframe] for vid in row_major_ids]
+                _join_images(ordered, frame_out, ncols, padding, background)
+                joined_frames.append(frame_out)
+            encode_animation(
+                png_filename, joined_frames,
+                time=anim_time if anim_time is not None else 2.0,
+                nrepeat=anim_nrepeat, codec=anim_codec)
+    finally:
+        gui.on_toggle_sync_cameras(prev_sync)
+        gui.set_split_view(prev_layout)
+        if prev_active in SPLIT_LAYOUT_VIEWS[prev_layout]:
+            gui.set_active_view(prev_active)
+        shutil.rmtree(dirname, ignore_errors=True)
     return png_filename
 
 

@@ -339,10 +339,11 @@ class QVTKRenderWindowInteractor(QVTKRWIBaseClass):
 
     def __getattr__(self, attr):
         """Makes the object behave like a vtkGenericRenderWindowInteractor"""
+        iren = self.__dict__.get('_Iren')
         if attr == '__vtk__':
-            return lambda t=self._Iren: t
-        elif hasattr(self._Iren, attr):
-            return getattr(self._Iren, attr)
+            return lambda t=iren: t
+        elif iren is not None and hasattr(iren, attr):
+            return getattr(iren, attr)
         else:
             raise AttributeError(self.__class__.__name__ +
                   " has no attribute named " + attr)
@@ -351,7 +352,9 @@ class QVTKRenderWindowInteractor(QVTKRWIBaseClass):
         '''
         Call internal cleanup method on VTK objects
         '''
-        self._RenderWindow.Finalize()
+        rw = self.__dict__.get('_RenderWindow')
+        if rw is not None:
+            rw.Finalize()
 
     def CreateTimer(self, obj, evt):
         self._Timer.start(10)

@@ -1727,11 +1727,16 @@ class RealGridPointForcesArray(GridPointForces):
             #print('stress itable = %s' % itable)
             itable -= 1
 
-            nrows = self._ntotals[itime]
-
-            nids = self.node_element[itime, :nrows, 0]
-            eids = self.node_element[itime, :nrows, 1]
-            enames = self.element_names[itime, :nrows]
+            if self.node_element.ndim == 3:
+                nrows = self._ntotals[itime]
+                nids = self.node_element[itime, :nrows, 0]
+                eids = self.node_element[itime, :nrows, 1]
+                enames = self.element_names[itime, :nrows]
+            else:
+                nrows = self.node_element.shape[0]
+                nids = self.node_element[:, 0]
+                eids = self.node_element[:, 1]
+                enames = self.element_names
 
             nids_device = nids.astype(idtype) * 10 + self.device_code
             assert nids.min() > 0, nids.min()
@@ -2427,16 +2432,24 @@ class ComplexGridPointForcesArray(GridPointForces):
             # record 4
             itable -= 1
 
-            nids_all = self.node_element[itime, :, 0]
-            inids = np.where(nids_all > 0)[0]
-            nids = nids_all[inids]
-            eids = self.node_element[itime, inids, 1]
-            enames = self.element_names[itime, inids]
+            if self.node_element.ndim == 3:
+                nids_all = self.node_element[itime, :, 0]
+                inids = np.where(nids_all > 0)[0]
+                nids = nids_all[inids]
+                eids = self.node_element[itime, inids, 1]
+                enames = self.element_names[itime, inids]
+                nrows = self._ntotals[itime]
+            else:
+                nids_all = self.node_element[:, 0]
+                inids = np.where(nids_all > 0)[0]
+                nids = nids_all[inids]
+                eids = self.node_element[inids, 1]
+                enames = self.element_names[inids]
+                nrows = self.node_element.shape[0]
 
             nids_device = nids.astype(idtype) * 10 + self.device_code
             assert nids.min() > 0, nids.min()
             nnodes = len(nids)
-            nrows = self._ntotals[itime]
 
             ntotal = num_wide * nnodes
             header = [4, itable, 4,

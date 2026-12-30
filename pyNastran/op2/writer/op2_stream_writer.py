@@ -84,8 +84,11 @@ def _expected_data_rows(result: Any) -> Optional[int]:
         if ne.ndim == 3 and ne.shape[1] > 0:
             return int(ne.shape[1])
     el = getattr(result, 'element', None)
-    if isinstance(el, np.ndarray) and el.ndim == 1 and el.shape[0] > 0:
-        return int(el.shape[0])
+    if isinstance(el, np.ndarray):
+        if el.ndim == 1 and el.shape[0] > 0:
+            return int(el.shape[0])
+        if el.ndim == 2 and el.shape[1] > 0:
+            return int(el.shape[1])
     ntotal = getattr(result, 'ntotal', None)
     if isinstance(ntotal, integer_types) and ntotal > 0:
         return int(ntotal)
@@ -146,6 +149,24 @@ def _apply_step_params(obj: Any, result: Any, ntimes: int, size: int,
         setattr(obj, key, arr)
 
 
+def _broadcast_step_id_arrays(obj: Any, ntimes: int) -> None:
+    """Broadcasts length-1 per-step ID arrays (e.g. GPF ``node_element`` / ESE ``element``) to ``ntimes``."""
+    if ntimes <= 1:
+        return
+    ne = getattr(obj, 'node_element', None)
+    if isinstance(ne, np.ndarray) and ne.ndim == 3 and ne.shape[0] == 1:
+        obj.node_element = np.broadcast_to(ne, (ntimes, ne.shape[1], ne.shape[2]))
+    enames = getattr(obj, 'element_names', None)
+    if isinstance(enames, np.ndarray) and enames.ndim == 2 and enames.shape[0] == 1:
+        obj.element_names = np.broadcast_to(enames, (ntimes, enames.shape[1]))
+    ntotals = getattr(obj, '_ntotals', None)
+    if isinstance(ntotals, list) and len(ntotals) == 1:
+        obj._ntotals = [ntotals[0]] * ntimes
+    el = getattr(obj, 'element', None)
+    if isinstance(el, np.ndarray) and el.ndim == 2 and el.shape[0] == 1:
+        obj.element = np.broadcast_to(el, (ntimes, el.shape[1]))
+
+
 def _stamp_step_attrs(result: Any, dt_arr: np.ndarray, size: int,
                       data: Optional[np.ndarray]=None,
                       params: Optional[dict[str, Any]]=None) -> Any:
@@ -155,6 +176,7 @@ def _stamp_step_attrs(result: Any, dt_arr: np.ndarray, size: int,
         obj.data = data
     obj._times = dt_arr
     obj.ntimes = int(dt_arr.size)
+    _broadcast_step_id_arrays(obj, obj.ntimes)
     analysis_code = getattr(result, 'analysis_code', None)
     for attr in _ANALYSIS_CODE_FACTOR_ATTRS.get(analysis_code, ()):
         if _is_writable_attr(obj, attr):
@@ -209,6 +231,7 @@ def _prepare_step_result(dt: Any, result: Any, data: np.ndarray, size: int,
         obj = copy.copy(result)
         obj.data = arr
         obj.ntimes = ntimes
+        _broadcast_step_id_arrays(obj, ntimes)
         if params:
             _apply_step_params(obj, result, ntimes, size, params)
         return obj
@@ -524,6 +547,14 @@ class OP2StreamWriter:
     def has_written(self) -> bool:
         """True once the file has been opened and the OP2 header has been written."""
         return self._header_written
+
+    @property
+    def has_results(self) -> bool:
+        """True once any result, step, weight, or matrix has been written (False after params/units/geometry)."""
+        return (
+            self._has_results
+            or (self._active_table is not None and self._active_table.case_count > 0)
+        )
 
     def _ensure_header(self) -> None:
         """Opens the file (if lazy) and writes the OP2 header once."""

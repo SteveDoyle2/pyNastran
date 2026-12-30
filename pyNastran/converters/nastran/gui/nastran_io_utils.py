@@ -251,7 +251,7 @@ def map_elements1_quality_helper(self,
     #print("map_elements...")
     for (eid, element) in sorted(elements.items()):
         eid_map[eid] = i
-        if i % 5000 == 0 and i > 0:
+        if i % 10000 == 0 and i > 0:
             print('  map_elements = %i' % i)
         etype = element.type
         # if element.Pid() >= 82:
@@ -1762,10 +1762,8 @@ def map_elements1_no_quality_helper(self,
             try:
                 mapped_inids = SIDE_MAP[element_solid.type][side]
             except KeyError:  # pragma: no cover
-                log.warning('removing\n%s' % (element))
-                log.warning('removing eid=%s; %s' % (eid, element.type))
+                log.warning(f'removing eid={eid}; {element.type}\n{str(element)}')
                 del self.eid_map[eid]
-                self.gui.log_info("skipping %s" % element.type)
                 continue
             side_inids = [nid - 1 for nid in mapped_inids]
             nodes = element_solid.node_ids
@@ -1875,8 +1873,7 @@ def map_elements1_no_quality_helper(self,
             point_ids.SetId(7, nid_map[node_ids[7]])
             grid.InsertNextCell(elem.GetCellType(), point_ids)
         else:
-            log.warning('removing\n%s' % (element))
-            log.warning('removing eid=%s; %s' % (eid, element.type))
+            log.warning(f'removing eid={eid}; {element.type}\n{str(element)}')
             del self.eid_map[eid]
             self.gui.log_info("skipping %s" % element.type)
             continue
@@ -2381,8 +2378,7 @@ def create_ugrid_from_elements(gui: MainWindow,
         elif etype == 'CAABSF':
             _insert_caabsf_cell(grid, element, nid_map)
         else:
-            log.warning('removing\n%s' % (element))
-            log.warning(f'removing eid={eid}; {element.type}')
+            log.warning(f'removing eid={eid}; {element.type}\n{str(element)}')
             # del self.eid_map[eid]
             gui.log_info(f'skipping {element.type}')
             continue

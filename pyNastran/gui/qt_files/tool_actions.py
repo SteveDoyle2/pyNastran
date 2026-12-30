@@ -391,7 +391,24 @@ class ToolActions:
             writer.SetQuality(jpeg_quality)
         writer.SetInputConnection(render_large.GetOutputPort())
         writer.SetFileName(fname)
-        writer.Write()
+
+        # Save the active camera before vtkRenderLargeImage tiles the viewport
+        # (prevents ViewAngle / WindowCenter / ParallelScale / ClippingRange drift
+        # across magnified screenshots and multi-frame GIFs) and pause split-view
+        # camera sync while tiling.
+        cam = self.rend.GetActiveCamera()
+        camera0 = vtkCamera()
+        camera0.DeepCopy(cam)
+        mgr = getattr(self.gui, 'split_view_manager', None)
+        prev_syncing = getattr(mgr, '_syncing_camera', False) if mgr is not None else False
+        if mgr is not None:
+            mgr._syncing_camera = True
+        try:
+            writer.Write()
+        finally:
+            cam.DeepCopy(camera0)
+            if mgr is not None:
+                mgr._syncing_camera = prev_syncing
 
         #self.log_info("Saved screenshot: " + fname)
         if show_msg:

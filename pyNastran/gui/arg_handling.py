@@ -229,7 +229,7 @@ def determine_format(input_filename: str,
             allowed_formats.extend(['degen_geom', 'obj', 'vrml', 'h5nastran', 'nastran2'])
         allowed_formats.extend(name for name in get_user_format_names(_get_user_formats())
                                if name not in allowed_formats)
-    print(f'allowed_formats = {allowed_formats}')
+    # print(f'allowed_formats = {allowed_formats}')
 
     in_ext = os.path.splitext(input_filename)[1].lower()
     in_extension_to_format = {val: key for key, value in get_input_format_to_extension().items()

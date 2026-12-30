@@ -1055,7 +1055,7 @@ class RealEnergyArray(BaseElement):
             raise NotImplementedError(f'{self.class_name}: element.dtype.kind = {eids_dtype_kind!r}')
 
         for itime in range(self.ntimes):
-            eids = self.element[itime, :]
+            eids = self.element if self.element.ndim == 1 else self.element[itime, :]
             if apply_device_code:
                 # the reader pads time steps with fewer elements with eid=0
                 ivalid = np.where(eids > 0)[0]
@@ -1615,7 +1615,7 @@ class ComplexStrainEnergyArray(BaseElement):
         fdtype = np.dtype(f'{endian_str}f{size}')
         op2_ascii.write(f'  ntimes = {self.ntimes}\n')
         for itime in range(self.ntimes):
-            eids = self.element[itime, :]
+            eids = self.element if self.element.ndim == 1 else self.element[itime, :]
             # the reader pads time steps with fewer elements with eid=0
             ivalid = np.where(eids > 0)[0]
             eids = eids[ivalid]

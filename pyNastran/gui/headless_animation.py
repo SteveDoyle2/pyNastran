@@ -2,15 +2,18 @@
 Animated .gif, .mp4, and .webm options for ``headless.save_views(animation=...)``.
 """
 from __future__ import annotations
+import contextlib
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO, _get_scale_profile_info
+from pyNastran.gui.menus.legend.write_gif import (
+    IS_IMAGEIO, _get_scale_profile_info, write_gif)
 from pyNastran.gui.headless_cases import find_case, get_case_info
 from pyNastran.gui.utils.scene_animations import (
     TurntableAnimator, ClipSweepAnimator, ExplodeSweepAnimator)
@@ -305,11 +308,72 @@ def _write_video(video_filename: str, png_filenames: list[str],
         raise RuntimeError(f'ffmpeg failed writing {video_filename}: {stderr}')
 
 
+_ANIMATION_CAPTURE = threading.local()
+
+
+@contextlib.contextmanager
+def capture_animation_frames(frame_dir: str):
+    """
+    Redirects ``_save_animation`` inside this block to render lossless PNG
+    frames into ``frame_dir`` (instead of encoding a single-pane GIF/video).
+
+    Yields a dict populated with ``'frames'`` (sorted PNG paths), ``'time'``,
+    ``'nrepeat'``, and ``'codec'``.
+    """
+    os.makedirs(frame_dir, exist_ok=True)
+    prev = getattr(_ANIMATION_CAPTURE, 'state', None)
+    state: dict[str, Any] = {'frame_dir': frame_dir, 'frames': []}
+    _ANIMATION_CAPTURE.state = state
+    try:
+        yield state
+    finally:
+        _ANIMATION_CAPTURE.state = prev
+
+
+def encode_animation(anim_filename: str, png_filenames: list[str],
+                     time: float, nrepeat: int=0,
+                     codec: Optional[str]=None) -> None:
+    """Encodes PNG frames into a ``.gif``, ``.mp4``, or ``.webm`` animation."""
+    if not png_filenames:
+        raise RuntimeError(f'no animation frames were rendered for {anim_filename}')
+    ext = os.path.splitext(anim_filename)[1].lower()
+    if ext == '.gif':
+        if not IS_IMAGEIO:
+            raise RuntimeError('animation requires imageio (pip install imageio)')
+        ok = write_gif(anim_filename, png_filenames, time=float(time),
+                       onesided=True, nrepeat=int(nrepeat),
+                       delete_images=False, make_gif=True)
+        if not ok or not os.path.exists(anim_filename):
+            raise RuntimeError(f'the animation {anim_filename} was not written')
+        return
+    if ext not in VIDEO_EXTENSIONS:
+        raise ValueError(f'animation extension={ext!r} not in {ANIMATION_EXTENSIONS}')
+    fps = len(png_filenames) / float(time)
+    _write_video(anim_filename, png_filenames, fps=fps, codec=codec)
+
+
 def _save_animation(gui: MainWindow, anim_filename: str, kwargs: dict[str, Any],
                     magnify: int) -> None:
     """writes one .gif, .mp4, or .webm animation (the PNG frames are deleted)"""
     kwargs = dict(kwargs)
     codec = kwargs.pop('codec', None)
+    capture = getattr(_ANIMATION_CAPTURE, 'state', None)
+    if capture is not None:
+        frame_dir = capture['frame_dir']
+        stub = os.path.join(frame_dir, 'frame.gif')
+        gui.make_gif(stub, magnify=magnify,
+                     make_images=True, delete_images=False, make_gif=False,
+                     animate_in_gui=False, stop_animation_after_cycle=True, **kwargs)
+        pngs = [os.path.join(frame_dir, fname) for fname in os.listdir(frame_dir)
+                if fname.startswith('frame_') and fname.endswith('.png')]
+        pngs.sort(key=lambda p: int(os.path.splitext(os.path.basename(p))[0].rsplit('_', 1)[-1]))
+        if not pngs:
+            raise RuntimeError(f'no animation frames were rendered for {anim_filename}')
+        capture['frames'] = pngs
+        capture['time'] = float(kwargs['time'])
+        capture['nrepeat'] = int(kwargs.get('nrepeat', 0))
+        capture['codec'] = codec
+        return
     if os.path.exists(anim_filename):
         os.remove(anim_filename)
     ext = os.path.splitext(anim_filename)[1].lower()

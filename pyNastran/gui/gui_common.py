@@ -32,7 +32,7 @@ from vtkmodules.vtkIOImage import vtkJPEGReader, vtkPNGReader, vtkTIFFReader, vt
 
 from pyNastran.gui.default_controls import BASE_TOOL_SHORTCUTS
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike
-from pyNastran.gui.vtk_rendering_core import vtkRenderer
+from pyNastran.gui.vtk_rendering_core import vtkCamera, vtkRenderer
 import pyNastran
 #print('qt_version = %r' % qt_version)
 
@@ -148,6 +148,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         self.scalar_bar = ScalarBar(self.settings)
         self.split_view_manager = SplitViewManager(self)
+        self._pane_animations: dict[int, AnimationCallback] = {}
+        self._animation_timer: Optional[QtCore.QTimer] = None
 
         # in,lb,s
         self.input_units = ['', '', ''] # '' means not set
@@ -1939,7 +1941,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                  stop_animation: bool=False, animate_in_gui: bool=True,
                  stop_animation_after_cycle: bool=True,
                  animate_trajectory: bool=False,
-                 scene_animator=None) -> bool:
+                 scene_animator=None,
+                 animate_all_views: bool=False) -> bool:
         """
         Makes an animated gif
 
@@ -2046,6 +2049,66 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if stop_animation:
             self.stop_animation()
             return False
+
+        if (animate_all_views and animate_in_gui
+                and self.split_view_manager.nviews > 1):
+            mgr = self.split_view_manager
+            orig_view_id = mgr.active_view_id
+            any_failed = False
+            try:
+                for vid in mgr.visible_view_ids:
+                    self.set_active_view(vid)
+                    if vid == orig_view_id:
+                        v_fringe = icase_fringe
+                        v_disp = icase_disp
+                        v_vec = icase_vector
+                        v_scale = scale
+                    else:
+                        v_fringe = self.icase_fringe
+                        v_disp = self.icase_disp
+                        v_vec = self.icase_vector
+                        if v_disp is None and self.icase in self.result_cases:
+                            obj_i, (ii, rname_i) = self.result_cases[self.icase]
+                            if obj_i.get_scale(ii, rname_i) != 0.0:
+                                v_disp = self.icase
+                        if v_disp is not None and v_disp in self.result_cases:
+                            obj_d, (id_i, rname_d) = self.result_cases[v_disp]
+                            v_scale = obj_d.get_scale(id_i, rname_d) or scale
+                        else:
+                            v_scale = scale
+                    if scene_animator is None and v_disp is None and not animate_time:
+                        continue
+                    failed = self.make_gif(
+                        gif_filename, v_scale, istep=istep,
+                        min_value=min_value, max_value=max_value,
+                        animate_scale=animate_scale, animate_phase=animate_phase,
+                        animate_time=animate_time,
+                        icase_fringe=v_fringe, icase_disp=v_disp, icase_vector=v_vec,
+                        animate_fringe=animate_fringe, animate_disp=animate_disp,
+                        animate_vector=animate_vector,
+                        icase_fringe_start=icase_fringe_start,
+                        icase_fringe_end=icase_fringe_end,
+                        icase_fringe_delta=icase_fringe_delta,
+                        icase_disp_start=icase_disp_start,
+                        icase_disp_end=icase_disp_end,
+                        icase_disp_delta=icase_disp_delta,
+                        icase_vector_start=icase_vector_start,
+                        icase_vector_end=icase_vector_end,
+                        icase_vector_delta=icase_vector_delta,
+                        time=time, fps=fps, animation_profile=animation_profile,
+                        nrepeat=nrepeat, magnify=magnify,
+                        make_images=make_images, delete_images=delete_images,
+                        make_gif=make_gif, stop_animation=False,
+                        animate_in_gui=True,
+                        stop_animation_after_cycle=stop_animation_after_cycle,
+                        animate_trajectory=animate_trajectory,
+                        scene_animator=scene_animator,
+                        animate_all_views=False,
+                    )
+                    any_failed = any_failed or bool(failed)
+            finally:
+                self.set_active_view(orig_view_id)
+            return any_failed
 
         if animate_trajectory:
             return self._make_trajectory_gif(
@@ -2297,42 +2360,47 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                         icases_fringe: int, icases_disp: int, icases_vector: int,
                         animate_fringe: bool, animate_vector: bool,
                         fps: int, animate_trajectory: bool=False,
-                        scene_animator=None):
-        """helper method for ``make_gif``"""
-        if hasattr(self, '_animation_timer_id'):
-            # the trajectory / scene_animator was just set up for this animation
+                        scene_animator=None, view_id: Optional[int]=None):
+        """helper method for ``make_gif`` (supports independent & lockstep multi-pane animation)"""
+        if view_id is None:
+            view_id = self.split_view_manager.active_view_id
+        view_id = int(view_id)
+        if view_id in self._pane_animations:
+            # replace only this pane's animation; other panes keep running in lockstep
             self.stop_animation(show_msg=False,
                                 reset_trajectory=not animate_trajectory,
-                                reset_scene=scene_animator is None)
+                                reset_scene=scene_animator is None,
+                                view_id=view_id)
         callback = AnimationCallback(self, scales, phases,
                                      icases_fringe, icases_disp, icases_vector,
                                      animate_fringe, animate_vector,
                                      min_value, max_value,
                                      animate_trajectory=animate_trajectory,
-                                     scene_animator=scene_animator)
+                                     scene_animator=scene_animator,
+                                     view_id=view_id)
+        self._pane_animations[view_id] = callback
 
-        # Sign up to receive TimerEvent
-        observer_name = self.vtk_interactor.AddObserver('TimerEvent', callback.execute)
-        self.observers['TimerEvent'] = observer_name
-
-        # total_time not needed
-        # fps
-        # -> frames_per_second = 1/fps
         delay = int(1. / fps * 1000)
-
-        # time in milliseconds
         if delay < 100:
             delay = 100
-
         if DEBUG_ANIMATION:
-            print(f'delay = {delay}')
-        self._animation_timer_id = self.vtk_interactor.CreateRepeatingTimer(delay)
-        # animation_timer_id = self.vtk_interactor.CreateRepeatingTimer(delay)
+            print(f'delay = {delay} (view_id={view_id})')
+
+        if self._animation_timer is None:
+            self._animation_timer = QtCore.QTimer(self)
+            self._animation_timer.timeout.connect(self._on_animation_tick)
+        self._animation_timer.start(delay)
+
+    def _on_animation_tick(self) -> None:
+        """Steps every active pane animation in lockstep on one timer tick."""
+        for callback in list(self._pane_animations.values()):
+            callback.execute()
 
     def stop_animation(self, show_msg: bool=True, reset_trajectory: bool=True,
-                       reset_scene: bool=True):
+                       reset_scene: bool=True, view_id: Optional[int]=None):
         """
-        removes the animation timer
+        removes the animation timer for one split-view pane (``view_id``) or
+        all panes (``view_id=None``).
 
         reset_trajectory : bool; default=True
             puts a model that was flown along a trajectory back (and its camera)
@@ -2350,14 +2418,27 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             print('  gui.stop_animation')
             print(self.observers)
 
-        if hasattr(self, '_animation_timer_id'):
-            self.vtk_interactor._Iren.DestroyTimer(self._animation_timer_id)
+        if view_id is None:
+            self._pane_animations.clear()
+        else:
+            self._pane_animations.pop(int(view_id), None)
 
-        if 'TimerEvent' in self.observers:
-            observer_name = self.observers['TimerEvent']
-            self.vtk_interactor.RemoveObserver(observer_name)
-            del self.observers['TimerEvent']
-            self.mouse_actions.setup_mouse_buttons(mode='default', force=True)
+        if not self._pane_animations and self._animation_timer is not None:
+            self._animation_timer.stop()
+
+        if view_id is None:
+            if hasattr(self, '_animation_timer_id'):
+                try:
+                    self.vtk_interactor._Iren.DestroyTimer(self._animation_timer_id)
+                except Exception:
+                    pass
+                delattr(self, '_animation_timer_id')
+
+            if 'TimerEvent' in self.observers:
+                observer_name = self.observers['TimerEvent']
+                self.vtk_interactor.RemoveObserver(observer_name)
+                del self.observers['TimerEvent']
+                self.mouse_actions.setup_mouse_buttons(mode='default', force=True)
         return is_failed
 
     def animation_update(self,
@@ -2594,6 +2675,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         icase_disp0 = -1
         icase_vector0 = -1
         is_failed = True
+        camera0 = vtkCamera()
+        camera0.DeepCopy(self.rend.GetActiveCamera())
         try:
             if make_images:
                 scale_max = max(abs(scales.max()), abs(scales.min()))
@@ -2635,6 +2718,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         finally:
             if own_scene_setup:
                 scene_animator.reset()
+            self.rend.GetActiveCamera().DeepCopy(camera0)
+            self.vtk_interactor.Render()
 
         if gif_filename is not None and png_filenames:
             is_failed = write_gif(

@@ -333,7 +333,7 @@ def create_composite_plates(model, key: NastranKey,
         for case_key, case in res_dict.items():
             if case_key != key:
                 continue
-            print(f'adding key={key} to keys_map')
+            # print(f'adding key={key} to keys_map')
             keys_map[key] = KeyMap(case.subtitle, case.label,
                                    case.superelement_adaptivity_index,
                                    case.pval_step)

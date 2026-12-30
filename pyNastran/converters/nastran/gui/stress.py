@@ -1013,7 +1013,7 @@ def _stack_composite_results(model: OP2, log: SimpleLogger,
                 continue
             if use_old_composite_method and (case_key != key or key in keys_map):
                 continue
-            print(f'key={key} case_key={case_key}')
+            # print(f'key={key} case_key={case_key}')
             keys_map[key] = KeyMap(case.subtitle, case.label,
                                    case.superelement_adaptivity_index,
                                    case.pval_step)

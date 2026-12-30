@@ -385,6 +385,21 @@ class AnimationWindow(PyDialog):
         self.animate_in_gui_checkbox = QCheckBox('Animate in GUI?')
         self.animate_in_gui_checkbox.setChecked(True)
 
+        self.split_view_button = QPushButton('View: 1 / 1')
+        self.split_view_button.setToolTip(
+            'Active split-view pane for this animation (click to cycle clockwise)')
+        self.split_view_button.hide()
+
+        self.animate_all_views_checkbox = QCheckBox('Animate all views')
+        self.animate_all_views_checkbox.setToolTip(
+            'Animate all visible split-view panes simultaneously in lockstep')
+        self.animate_all_views_checkbox.setChecked(False)
+        self.animate_all_views_checkbox.hide()
+
+        if self.is_gui and hasattr(self.gui, 'split_view_manager'):
+            mgr = self.gui.split_view_manager
+            self.update_split_view_button(mgr.active_view_id, mgr.nviews)
+
         # TODO: enable this (uncomment) ------------------------------------------
         #self.min_value_enable.hide()
         #self.min_value.hide()
@@ -972,6 +987,7 @@ class AnimationWindow(PyDialog):
         #self.animate_phase_radio.clicked.connect(self.on_animate_phase)
         #self.animate_time_radio.clicked.connect(self.on_animate_time)
         self.animation_type_edit.currentIndexChanged.connect(self.on_animate)
+        self.split_view_button.clicked.connect(self.on_cycle_split_view)
         #self.animate_freq_sweeep_radio
 
         self.close_button.clicked.connect(self.on_close)
@@ -1452,6 +1468,7 @@ class AnimationWindow(PyDialog):
         type_grid = QGridLayout()
         type_grid.addWidget(self.animation_type, 0, 0)
         type_grid.addWidget(self.animation_type_edit, 0, 1)
+        type_grid.addWidget(self.split_view_button, 0, 2)
         type_grid.addWidget(self.animation_type_description, 1, 0, 1, 3)
         type_grid.setColumnStretch(1, 1)
 
@@ -1666,6 +1683,7 @@ class AnimationWindow(PyDialog):
         irow += 1
         grid2.addWidget(self.repeat_checkbox, irow, 0)
         grid2.addWidget(self.animate_in_gui_checkbox, irow, 1)
+        grid2.addWidget(self.animate_all_views_checkbox, irow, 2)
         self.box_output.setLayout(grid2)
 
         # bottom buttons
@@ -1712,6 +1730,38 @@ class AnimationWindow(PyDialog):
             self.setLayout(hbox_main)
         else:
             self.setLayout(vbox)
+
+    def update_split_view_button(self, active_view_id: int, nviews: int,
+                                 sync_cases: bool=False) -> None:
+        """Updates the split-view click button and optionally syncs icase edits."""
+        if nviews > 1:
+            self.split_view_button.setText(f'View: {active_view_id} / {nviews}')
+            self.split_view_button.show()
+            self.animate_all_views_checkbox.show()
+        else:
+            self.split_view_button.hide()
+            self.animate_all_views_checkbox.setChecked(False)
+            self.animate_all_views_checkbox.hide()
+        if sync_cases and self.is_gui:
+            if self.gui.icase_fringe is not None:
+                self.icase_fringe_edit.setValue(int(self.gui.icase_fringe))
+            elif self.gui.icase in self.gui.result_cases:
+                self.icase_fringe_edit.setValue(int(self.gui.icase))
+            if self.gui.icase_disp is not None:
+                self.icase_disp_edit.setValue(int(self.gui.icase_disp))
+                self.on_default_scale()
+            elif self.gui.icase in self.gui.result_cases:
+                self.icase_disp_edit.setValue(int(self.gui.icase))
+            if self.gui.icase_vector is not None:
+                self.icase_vector_edit.setValue(int(self.gui.icase_vector))
+            self.update_case_options()
+
+    def on_cycle_split_view(self) -> None:
+        """Cycles the active split-view pane clockwise and refreshes icase fields."""
+        if self.is_gui and hasattr(self.gui, 'cycle_active_view'):
+            self.gui.cycle_active_view()
+            mgr = self.gui.split_view_manager
+            self.update_split_view_button(mgr.active_view_id, mgr.nviews, sync_cases=True)
 
     def get_case_options(self, icase: int) -> str:
         """
@@ -1934,6 +1984,10 @@ class AnimationWindow(PyDialog):
         #print(f'icase_disp_start={icase_disp_start} icase_disp_end={icase_disp_end} icase_disp_delta={icase_disp_delta}')
         #print(f'icase_vector_start={icase_vector_start} icase_vector_end={icase_vector_end} icase_vector_delta={icase_vector_delta}')
         stop_animation_after_cycle = not animate_in_gui
+        animate_all_views = (
+            animate_in_gui and not self.animate_all_views_checkbox.isHidden()
+            and self.animate_all_views_checkbox.isChecked()
+        )
         scene_animator = self._build_scene_animator() if is_scene else None
         if self.is_gui:
             self.gui.make_gif(
@@ -1954,6 +2008,7 @@ class AnimationWindow(PyDialog):
                 stop_animation_after_cycle=stop_animation_after_cycle,
                 animate_trajectory=animate_trajectory,
                 scene_animator=scene_animator,
+                animate_all_views=animate_all_views,
             )
         self.out_data['clicked_ok'] = True
         self.out_data['close'] = True

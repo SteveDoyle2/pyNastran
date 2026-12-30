@@ -109,13 +109,13 @@ class MouseActions:
             #print('set mouse mode as default')
 
             # standard rotation
-            # Disable default left mouse click function (Rotate)
+            # Set style first, then replace EndPickEvent so VTK's built-in
+            # vtkInteractorStyle::HighlightProp (red pick bounding box) is removed
+            # while keeping pyNastran's p-key _probe_picker intact.
             self.vtk_interactor.RemoveObservers('LeftButtonPressEvent')
+            self.set_style()
             self.vtk_interactor.RemoveObservers('EndPickEvent')
             self.vtk_interactor.AddObserver('EndPickEvent', self._probe_picker)
-            # there should be a cleaner way to revert the trackball Rotate command
-            # it apparently requires an (obj, event) argument instead of a void...
-            self.set_style()
 
             # the more correct-ish way to reset the 'LeftButtonPressEvent' to Rotate
             # that doesn't work...
@@ -282,12 +282,22 @@ class MouseActions:
         #self._simulate_key_press('t') # change mouse style to trackball
         self.style = TrackballStyleCamera(self.vtk_interactor, self)
         self.vtk_interactor.SetInteractorStyle(self.style)
+        self._disable_vtk_pick_outline()
 
     def set_style_as_joystick(self) -> None:
         """sets the default rotation style"""
         #self._simulate_key_press('t') # change mouse style to trackball
         self.style = JoystickStyleCamera(self.vtk_interactor, self)
         self.vtk_interactor.SetInteractorStyle(self.style)
+        self._disable_vtk_pick_outline()
+
+    def _disable_vtk_pick_outline(self) -> None:
+        """Removes VTK's built-in red pick bounding-box (HighlightProp) observer."""
+        if self.style is not None:
+            self.style.HighlightProp(None)
+        if self._camera_mode == 'default':
+            self.vtk_interactor.RemoveObservers('EndPickEvent')
+            self.vtk_interactor.AddObserver('EndPickEvent', self._probe_picker)
 
     def on_highlight_node(self) -> None:
         """highlights a single node (when it's added)"""

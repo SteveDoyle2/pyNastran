@@ -71,9 +71,11 @@ import numpy as np
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.gui_objects.settings import NAN_COLOR, NAN_OPACITY
 from pyNastran.gui.headless import (
-    IMAGE_WRITERS, UNDEFORMED_ACTOR, case_title, create_headless_gui, load_model,
+    DISALLOWED_SPLIT_PANE_KEYS, IMAGE_WRITERS, UNDEFORMED_ACTOR,
+    _normalize_split_panes, case_title, create_headless_gui, load_model,
     load_results, load_custom_results, save_views, save_cases, save_tiles,
-    validate_save_views_args)
+    save_split_view, validate_save_views_args)
+from pyNastran.gui.headless_animation import ANIMATION_EXTENSIONS
 from pyNastran.gui.headless_cases import (
     CONTROLLING_BY, ENVELOPE_MODES, controlling_labels, find_case, find_cases,
     match_case, envelope_case, calculator_case, difference_case, probe_case,
@@ -98,7 +100,9 @@ RECIPE_KEYS = ('input', 'results', 'results_b', 'format', 'custom_results', 'siz
 SAVE_VIEWS_KEYS = tuple(name for name in inspect.signature(save_views).parameters
                         if name not in {'gui', 'png_filename'})
 # the shot keys that aren't save_views keywords
-SHOT_KEYS = ('output', 'cases', 'tiles', 'ncols', 'tile_size')
+SHOT_KEYS = ('output', 'cases', 'tiles', 'ncols', 'tile_size', 'split_view')
+# keys inside a shot's 'split_view' dict
+SPLIT_VIEW_KEYS = ('layout', 'panes', 'sync_cameras', 'pane_size', 'padding')
 # save_views keywords disallowed in save_tiles
 DISALLOWED_TILE_KEYS = (
     'png_filename', 'width', 'height', 'animation',
@@ -275,8 +279,8 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
         if 'output' not in shot or not isinstance(shot['output'], str) or not shot['output'].strip():
             raise ValueError(f"shot {ishot} needs an 'output' image")
         where = f"shot {ishot} ({shot['output']!r})"
-        if 'cases' in shot and 'tiles' in shot:
-            raise ValueError(f"{where}: use 'cases' or 'tiles', not both")
+        if sum(key in shot for key in ('cases', 'tiles', 'split_view')) > 1:
+            raise ValueError(f"{where}: use at most one of 'cases', 'tiles', or 'split_view'")
         if 'cases' in shot and 'icase' in shot:
             raise ValueError(f"{where}: use 'cases' or 'icase', not both")
         if 'cases' in shot and 'icase' in defaults:
@@ -286,6 +290,8 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
         _check_shot_groups(shot, group_names, where)
         if 'tiles' in shot:
             _check_tiles_shot(shot, defaults, group_names, where)
+        if 'split_view' in shot:
+            _check_split_view_shot(shot, defaults, group_names, where)
 
     _check_queries(queries, recipe_cases, group_names)
     return recipe, dirname
@@ -324,6 +330,62 @@ def _check_tiles_shot(shot: dict[str, Any], defaults: dict[str, Any],
         if views is not None and len(views) != 1:
             raise ValueError(f'{tile_where} has views={views}; a tile is one view')
         _check_shot_groups(tile, group_names, tile_where)
+
+
+def _check_split_view_shot(shot: dict[str, Any], defaults: dict[str, Any],
+                           group_names: set[str], where: str) -> None:
+    """statically checks a 'split_view' shot and its panes"""
+    sv = shot['split_view']
+    if not isinstance(sv, dict):
+        raise ValueError(f"{where}: 'split_view' must be a dict of {SPLIT_VIEW_KEYS}")
+    bad = sorted(set(sv) - set(SPLIT_VIEW_KEYS))
+    if bad:
+        raise ValueError(f"{where}: split_view keys {bad} not in {SPLIT_VIEW_KEYS}")
+    if 'panes' not in sv:
+        raise ValueError(f"{where}: split_view requires 'panes'")
+    layout = sv.get('layout', '2v')
+    _mode, pane_map = _normalize_split_panes(layout, sv['panes'])
+    if 'sync_cameras' in sv and not isinstance(sv['sync_cameras'], bool):
+        raise ValueError(f"{where}: split_view sync_cameras={sv['sync_cameras']!r} must be a bool")
+    if 'pane_size' in sv and sv['pane_size'] is not None:
+        _check_positive_int_pair(sv['pane_size'], f'{where}: split_view.pane_size')
+    if 'padding' in sv and sv['padding'] is not None:
+        pad = sv['padding']
+        if isinstance(pad, bool) or not isinstance(pad, int) or pad < 0:
+            raise ValueError(f'{where}: split_view padding={pad!r} must be an int >= 0')
+
+    shared = {**defaults, **{k: v for k, v in shot.items() if k not in SHOT_KEYS}}
+    for key in DISALLOWED_SPLIT_PANE_KEYS:
+        if key in shared:
+            raise ValueError(
+                f'{where}: {key!r} is not allowed in split_view (one view per pane)')
+    is_animated = (
+        shared.get('animation') is not None or
+        any(pane.get('animation') is not None for pane in pane_map.values())
+    )
+    ext = os.path.splitext(shot['output'])[1].lower()
+    if is_animated:
+        if ext not in ANIMATION_EXTENSIONS:
+            raise ValueError(
+                f"{where}: output={shot['output']!r}; animated split_view requires "
+                f'{list(ANIMATION_EXTENSIONS)}')
+    elif ext not in IMAGE_WRITERS:
+        raise ValueError(f"{where}: output={shot['output']!r}; use {list(IMAGE_WRITERS)}")
+
+    for vid, pane in pane_map.items():
+        pane_where = f'{where} pane {vid}'
+        bad_pane = sorted(set(pane) - set(SAVE_VIEWS_KEYS))
+        if bad_pane:
+            raise ValueError(f'{pane_where} keys {bad_pane} are not save_views keywords')
+        for key in DISALLOWED_SPLIT_PANE_KEYS:
+            if key in pane:
+                raise ValueError(
+                    f'{pane_where}: {key!r} is not allowed in split_view (one view per pane)')
+        merged = {**shared, **pane}
+        views = merged.get('views')
+        if views is not None and len(views) != 1:
+            raise ValueError(f'{pane_where} has views={views}; a pane is one view')
+        _check_shot_groups(pane, group_names, pane_where)
 
 
 def _check_groups(groups: Any) -> None:
@@ -775,6 +837,47 @@ def validate_recipe_execution(
                             width=tile_width, height=tile_height, **tile_opts)
                     except ValueError as exc:
                         raise ValueError(f'{tile_where}: {exc}') from exc
+            elif 'split_view' in options:
+                sv = options.pop('split_view')
+                mode, pane_map = _normalize_split_panes(sv.get('layout', '2v'), sv['panes'])
+                pane_width, pane_height = sv.get('pane_size') or [800, 500]
+                top_anim = options.get('animation')
+                is_animated = (
+                    top_anim is not None or
+                    any(pane.get('animation') is not None for pane in pane_map.values())
+                )
+                ext = os.path.splitext(output)[1].lower()
+                if is_animated:
+                    if ext not in ANIMATION_EXTENSIONS:
+                        raise ValueError(
+                            f'png_filename={output!r}; animated split_view requires '
+                            f'{list(ANIMATION_EXTENSIONS)}')
+                elif ext not in IMAGE_WRITERS:
+                    raise ValueError(f'png_filename={output!r}; use {list(IMAGE_WRITERS)}')
+                for key in DISALLOWED_SPLIT_PANE_KEYS:
+                    if key in options or any(key in pane for pane in pane_map.values()):
+                        raise ValueError(
+                            f'{key!r} is not allowed in save_split_view (one view per pane)')
+                for vid, pane in pane_map.items():
+                    pane_where = f'{where} pane {vid}'
+                    try:
+                        pane_opts = {**options, **pane}
+                        if is_animated:
+                            pane_anim = {**(top_anim or {}), **(pane.get('animation') or {})}
+                            pane_opts['animation'] = pane_anim
+                        for key in CASE_KEYWORDS:
+                            if key in pane_opts:
+                                pane_opts[key] = _case(gui, pane_opts[key], names)
+                        _resolve_shot_groups(pane_opts, groups)
+                        _resolve_animation_cases(gui, pane_opts, names)
+                        views = pane_opts.get('views')
+                        if views is not None and len(views) != 1:
+                            raise ValueError(f'views={views}; a pane is one view')
+                        dummy_out = f'pane_{vid}{ext}' if is_animated else f'pane_{vid}.png'
+                        validate_save_views_args(
+                            gui, dummy_out, width=pane_width, height=pane_height, **pane_opts)
+                    except ValueError as exc:
+                        raise ValueError(f'{pane_where}: {exc}') from exc
             else:
                 validate_save_views_args(gui, output, **options)
         except ValueError as exc:
@@ -990,6 +1093,28 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
             tile_width, tile_height = options.pop('tile_size', [800, 500])
             filenames.append(save_tiles(gui, output, tiles, ncols=options.pop('ncols', 2),
                                         width=tile_width, height=tile_height, **options))
+        elif 'split_view' in options:
+            sv = options.pop('split_view')
+            mode, pane_map = _normalize_split_panes(sv.get('layout', '2v'), sv['panes'])
+            resolved_panes: dict[int, dict[str, Any]] = {}
+            for vid, pane in pane_map.items():
+                pane_copy = {key: (_case(gui, value, names) if key in CASE_KEYWORDS else value)
+                             for key, value in pane.items()}
+                _resolve_shot_groups(pane_copy, groups)
+                _resolve_animation_cases(gui, pane_copy, names)
+                resolved_panes[vid] = pane_copy
+            pane_width, pane_height = sv.get('pane_size') or [800, 500]
+            sv_kwargs: dict[str, Any] = {
+                'layout': mode,
+                'width': pane_width,
+                'height': pane_height,
+                'sync_cameras': bool(sv.get('sync_cameras', False)),
+            }
+            if sv.get('padding') is not None:
+                sv_kwargs['padding'] = sv['padding']
+            if 'animation' in options:
+                sv_kwargs['animation'] = options.pop('animation')
+            filenames.append(save_split_view(gui, output, resolved_panes, **sv_kwargs, **options))
         else:
             filenames.extend(save_views(gui, output, **options))
     for query in recipe.get('queries', []):

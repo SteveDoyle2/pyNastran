@@ -540,7 +540,7 @@ def element_quality(model, nids=None, xyz_cid0=None, nid_map=None):
     #nids_list = []
     ieid = 0
     for unused_eid, elem in sorted(model.elements.items()):
-        if ieid % 5000 == 0 and ieid > 0:
+        if ieid % 10000 == 0 and ieid > 0:
             print('  map_elements = %i' % ieid)
         etype = elem.type
         nids = None
