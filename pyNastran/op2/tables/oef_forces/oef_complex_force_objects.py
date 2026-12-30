@@ -53,6 +53,14 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CBUSH': 102,
     'CFAST': 126,  # MSC
     'CBEAR': 280,
+    'CQUAD4': 33,
+    'CQUAD4-33': 33,
+    'CQUAD4-144': 144,
+    'CQUAD8': 64,
+    'CTRIAR': 70,
+    'CTRIA3': 74,
+    'CTRIA6': 75,
+    'CQUADR': 82,
 }
 
 
@@ -1505,6 +1513,53 @@ class ComplexPlateForceArray(ComplexForceObject):
         #self.ntotal = 0
         self.nelements = 0  # result specific
 
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        num_wide = 17
+        assert isinstance(element_name, str), f'element_name={element_name!r}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        ename = element_name.upper()
+        data_code['element_name'] = ename
+        data_code['element_type'] = ELEMENT_NAME_TO_ELEMENT_TYPE[ename]
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_case, (element, data), freqs)
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_complex_modes_case(cls, table_name: str,
+                               element_name: str,
+                               element: np.ndarray, data: np.ndarray, isubcase: int,
+                               modes: np.ndarray, eigrs: np.ndarray, eigis: np.ndarray,
+                               is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                               random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        num_wide = 17
+        assert isinstance(element_name, str), f'element_name={element_name!r}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        ename = element_name.upper()
+        data_code['element_name'] = ename
+        data_code['element_type'] = ELEMENT_NAME_TO_ELEMENT_TYPE[ename]
+        obj = set_complex_modes_case(cls, is_sort1, isubcase, data_code,
+                                     set_element_case, (element, data),
+                                     modes, eigrs, eigis)
+        obj.is_built = True
+        return obj
+
         #if is_sort1:
             #pass
         #else:
@@ -1946,6 +2001,75 @@ class ComplexPlate2ForceArray(ComplexForceObject):
         #self.ntimes = 0  # or frequency/mode
         #self.ntotal = 0
         self.nelements = 0  # result specific
+
+    @classmethod
+    def _set_bilinear_complex_case(cls, table_name: str, element_name: str,
+                                   is_sort1: bool, is_random: bool, is_msc: bool,
+                                   random_code: int, title: str, subtitle: str, label: str):
+        assert isinstance(element_name, str), f'element_name={element_name!r}'
+        ename = element_name.upper()
+        element_type = ELEMENT_NAME_TO_ELEMENT_TYPE[ename]
+        if element_type in (64, 82, 144):
+            nnodes_per_eid = 5
+        elif element_type in (70, 75):
+            nnodes_per_eid = 4
+        else:
+            raise NotImplementedError(f'element_name={element_name!r} element_type={element_type}')
+        num_wide = 2 + nnodes_per_eid * 17
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        data_code['element_name'] = ename
+        data_code['element_type'] = element_type
+        return data_code, nnodes_per_eid
+
+    @staticmethod
+    def _set_element_node_case(cls, data_code, is_sort1, isubcase, element_node, data, times):
+        dt = times[0]
+        obj = cls(data_code, is_sort1, isubcase, dt)
+        obj.element_node = np.asarray(element_node)
+        obj.data = np.asarray(data)
+        obj.ntimes = obj.data.shape[0]
+        obj.ntotal = obj.element_node.shape[0]
+        obj._times = times
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element_node: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code, nnodes_per_eid = cls._set_bilinear_complex_case(
+            table_name, element_name, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            cls._set_element_node_case, (element_node, data), freqs)
+        obj.element = np.asarray(element_node[::nnodes_per_eid, 0])
+        obj.nelements = len(obj.element)
+        return obj
+
+    @classmethod
+    def add_complex_modes_case(cls, table_name: str,
+                               element_name: str,
+                               element_node: np.ndarray, data: np.ndarray, isubcase: int,
+                               modes: np.ndarray, eigrs: np.ndarray, eigis: np.ndarray,
+                               is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                               random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code, nnodes_per_eid = cls._set_bilinear_complex_case(
+            table_name, element_name, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_complex_modes_case(cls, is_sort1, isubcase, data_code,
+                                     cls._set_element_node_case, (element_node, data),
+                                     modes, eigrs, eigis)
+        obj.element = np.asarray(element_node[::nnodes_per_eid, 0])
+        obj.nelements = len(obj.element)
+        return obj
 
         #if is_sort1:
             #pass

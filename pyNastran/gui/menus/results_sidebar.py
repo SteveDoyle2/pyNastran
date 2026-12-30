@@ -224,6 +224,12 @@ class ResultsSidebar(QWidget):
             self.pulldown.addItems(choices)
             self.pulldown.activated[str].connect(self.on_pulldown)
 
+        self.split_view_button = QPushButton('View: 1', self)
+        self.split_view_button.setToolTip(
+            'Select active split view in clockwise order (1 -> 2 -> 3 -> 4)')
+        self.split_view_button.setVisible(False)
+        self.split_view_button.clicked.connect(self.on_cycle_split_view)
+
         self.apply_button = QPushButton('Apply', self)
         self.apply_button.clicked.connect(self.on_apply)
 
@@ -545,6 +551,16 @@ class ResultsSidebar(QWidget):
     #def on_vector_scale(self):
         #pass
 
+    def on_cycle_split_view(self) -> None:
+        """Cycles the active split view in clockwise order (1 -> 2 -> 3 -> 4)."""
+        if self.parent is not None and hasattr(self.parent, 'cycle_active_view'):
+            self.parent.cycle_active_view()
+
+    def update_split_view_button(self, view_id: int, nviews: int) -> None:
+        """Updates the view selector button text and shows it only when split."""
+        self.split_view_button.setText(f'View: {view_id} / {nviews}')
+        self.split_view_button.setVisible(nviews > 1)
+
     @property
     def result_case_window(self) -> str:
         i = self.names.index(self.name)
@@ -561,6 +577,7 @@ class ResultsSidebar(QWidget):
             #print('width=%s height=%s' % (width, height))
 
         vbox = QVBoxLayout()
+        vbox.addWidget(self.split_view_button)
 
         if SHOW_NAME_MAIN:
             hbox_name = create_hbox_with_widgets([self.name_label, self.name_pulldown])

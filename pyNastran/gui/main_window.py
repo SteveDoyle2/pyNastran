@@ -1311,6 +1311,8 @@ class MainWindow(GuiCommon, NastranIO):
         """
         self._close_plugins()
         self._save_settings()
+        if hasattr(self, 'split_view_manager'):
+            self.split_view_manager.finalize()
         if not self.quit_on_close:
             # embedded in another tool's QApplication; just close this window
             return

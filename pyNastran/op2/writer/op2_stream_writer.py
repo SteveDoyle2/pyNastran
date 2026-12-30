@@ -7,8 +7,8 @@ Example
 >>> with OP2StreamWriter('out.op2', nastran_format='nx', size=8) as writer:
 ...     writer.write_params(model.params)
 ...     writer.write_geometry(model)
-...     writer.write_grid_point_weight(weight)
-...     writer.write_matrix('KGG', kgg, form=6)  # dense or scipy sparse
+...     writer.write(weight)
+...     writer.write(Matrix('KGG', 6, kgg))  # dense or scipy sparse
 ...     for subcase_results in result_generator():  # one subcase at a time
 ...         writer.write_results(subcase_results)
 ...         del subcase_results  # freed before the next subcase is built
@@ -18,7 +18,7 @@ Example
 
 """
 from __future__ import annotations
-import inspect
+import copy
 import os
 from struct import Struct
 from typing import BinaryIO, Optional, Any, TYPE_CHECKING
@@ -41,40 +41,204 @@ from pyNastran.op2.writer.op2_writer import (
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.result_objects.matrix import Matrix
-
-# matrix precision (tout) -> (32-bit value dtype, nterms_per_nvalue)
-TOUT_TO_DTYPE_WORDS = {
-    1: ('float32', 1),
-    2: ('float64', 2),
-    3: ('complex64', 2),
-    4: ('complex128', 4),
-}
-
-# 64-bit OP2 promotes float32 (tout=1/3) to float64 / complex128
-TOUT_TO_DTYPE_WORDS_64 = {
-    1: ('float64', 1),
-    2: ('float64', 2),
-    3: ('complex128', 2),
-    4: ('complex128', 4),
-}
+    from pyNastran.op2.result_objects.op2_objects import ScalarObject
+    from pyNastran.op2.tables.lama_eigenvalues.lama_objects import (
+        RealEigenvalues, ComplexEigenvalues,
+    )
+    OP2Result = ScalarObject | RealEigenvalues | ComplexEigenvalues | Matrix
 
 _TABLE_ORDER_INDEX = {
     name: idx for idx, name in enumerate(PRETABLES + TABLE_ORDER)
 }
+
+# Primary per-step factor attribute(s) by OP2 analysis_code
+_ANALYSIS_CODE_FACTOR_ATTRS: dict[int, tuple[str, ...]] = {
+    1: ('lsdvmns',),
+    2: ('modes',),
+    5: ('freqs',),
+    6: ('dts', 'times'),
+    7: ('lsdvmns',),
+    8: ('lsdvmns',),
+    9: ('modes',),
+    10: ('lftsfqs', 'load_steps'),
+    11: ('lsdvmns',),
+}
+
+# Auxiliary per-step parameters allowed via **params in write_step
+# (primary factor attributes like modes/times/dts/freqs are passed via dt)
+_AUX_STEP_PARAMS: tuple[str, ...] = (
+    'eigns', 'mode_cycles', 'eigrs', 'eigis', 'cycles', 'damping',
+)
+
+
+def _expected_data_rows(result: Any) -> Optional[int]:
+    """Returns the expected row count (axis 1 of ``data``) from ``result``'s ID array."""
+    for attr in ('node_gridtype', 'element_node', 'element_layer'):
+        val = getattr(result, attr, None)
+        if isinstance(val, np.ndarray) and val.ndim == 2 and val.shape[0] > 0:
+            return int(val.shape[0])
+    ne = getattr(result, 'node_element', None)
+    if isinstance(ne, np.ndarray):
+        if ne.ndim == 2 and ne.shape[0] > 0:
+            return int(ne.shape[0])
+        if ne.ndim == 3 and ne.shape[1] > 0:
+            return int(ne.shape[1])
+    el = getattr(result, 'element', None)
+    if isinstance(el, np.ndarray) and el.ndim == 1 and el.shape[0] > 0:
+        return int(el.shape[0])
+    ntotal = getattr(result, 'ntotal', None)
+    if isinstance(ntotal, integer_types) and ntotal > 0:
+        return int(ntotal)
+    return None
+
+
+def _is_writable_attr(obj: Any, attr: str) -> bool:
+    """True if ``obj`` has ``attr`` and it is not a read-only property."""
+    if not hasattr(obj, attr):
+        return False
+    cls_attr = getattr(type(obj), attr, None)
+    if isinstance(cls_attr, property) and cls_attr.fset is None:
+        return False
+    return True
+
+
+def _coerce_dt_array(dt_values: Any, result: Any, size: int) -> np.ndarray:
+    """Converts ``dt_values`` (1D sequence) to an ndarray matching the result's factor dtype."""
+    analysis_code = getattr(result, 'analysis_code', None)
+    existing = getattr(result, '_times', None)
+    existing_dtype = existing.dtype if isinstance(existing, np.ndarray) else None
+
+    if analysis_code in (5, 6, 10):
+        if existing_dtype is not None and existing_dtype.kind == 'f':
+            return np.asarray(dt_values, dtype=existing_dtype)
+        return np.asarray(dt_values, dtype=np.float64 if size == 8 else np.float32)
+
+    if existing_dtype is not None and existing_dtype.kind in ('i', 'u', 'f'):
+        return np.asarray(dt_values, dtype=existing_dtype)
+    return np.asarray(dt_values)
+
+
+def _apply_step_params(obj: Any, result: Any, ntimes: int, size: int,
+                       params: dict[str, Any]) -> None:
+    """Applies auxiliary per-step 1D numpy array overrides (e.g. eigns, mode_cycles, eigrs, eigis)."""
+    if not params:
+        return
+    for key, val in params.items():
+        if key not in _AUX_STEP_PARAMS:
+            raise TypeError(
+                f'unexpected step parameter {key!r}; expected one of '
+                f'{list(_AUX_STEP_PARAMS)}')
+        if not isinstance(val, np.ndarray):
+            raise TypeError(
+                f'param {key!r} must be a 1D numpy.ndarray; got {type(val).__name__}')
+        existing = getattr(result, key, None)
+        existing_dtype = existing.dtype if isinstance(existing, np.ndarray) else None
+        if existing_dtype is not None and existing_dtype.kind == 'f':
+            arr = np.asarray(val, dtype=existing_dtype)
+        else:
+            arr = np.asarray(val, dtype=np.float64 if size == 8 else np.float32)
+        if arr.ndim != 1 or arr.size != ntimes:
+            raise ValueError(
+                f'param {key!r} must be a 1D array with length ntimes={ntimes}; got shape={arr.shape}')
+        if not _is_writable_attr(obj, key):
+            raise AttributeError(
+                f'{result.__class__.__name__} has no writable step attribute {key!r}')
+        setattr(obj, key, arr)
+
+
+def _stamp_step_attrs(result: Any, dt_arr: np.ndarray, size: int,
+                      data: Optional[np.ndarray]=None,
+                      params: Optional[dict[str, Any]]=None) -> Any:
+    """Shallow-clones ``result`` and stamps ``dt_arr`` (plus optional ``data`` and ``params``)."""
+    obj = copy.copy(result)
+    if data is not None:
+        obj.data = data
+    obj._times = dt_arr
+    obj.ntimes = int(dt_arr.size)
+    analysis_code = getattr(result, 'analysis_code', None)
+    for attr in _ANALYSIS_CODE_FACTOR_ATTRS.get(analysis_code, ()):
+        if _is_writable_attr(obj, attr):
+            setattr(obj, attr, dt_arr)
+    if analysis_code != 1:
+        dt_scalar = dt_arr[0].item() if dt_arr.size > 0 else None
+        if hasattr(result, 'data_code') and isinstance(result.data_code, dict):
+            dc = dict(result.data_code)
+            dc['nonlinear_factor'] = dt_scalar
+            obj.data_code = dc
+        if _is_writable_attr(obj, 'nonlinear_factor'):
+            obj.nonlinear_factor = dt_scalar
+    if params:
+        _apply_step_params(obj, result, obj.ntimes, size, params)
+    return obj
+
+
+def _prepare_step_result(dt: Any, result: Any, data: np.ndarray, size: int,
+                         params: Optional[dict[str, Any]]=None) -> Any:
+    """
+    Returns a shallow clone of ``result`` with ``data`` (2D ``(nrow, ncol)`` or
+    3D ``(nsteps, nrow, ncol)``), ``dt``, and optional ``params`` stamped on it
+    without mutating ``result`` in place.
+    """
+    if data is None:
+        raise ValueError('data is required for write_step')
+    raw_arr = np.asarray(data)
+    res_data = getattr(result, 'data', None)
+    is_complex = (
+        bool(getattr(result, 'is_complex', False))
+        or (isinstance(res_data, np.ndarray) and res_data.dtype.kind == 'c')
+        or raw_arr.dtype.kind == 'c'
+    )
+    target_dtype = (
+        (np.complex64 if size == 4 else np.complex128)
+        if is_complex else
+        (np.float32 if size == 4 else np.float64)
+    )
+    arr = np.asarray(raw_arr, dtype=target_dtype)
+    if arr.ndim == 2:
+        arr = arr[np.newaxis, :, :]
+    elif arr.ndim != 3:
+        raise ValueError(
+            f'data must be 2D (nrow, ncol) or 3D (nsteps, nrow, ncol); got shape={arr.shape}')
+    expected_rows = _expected_data_rows(result)
+    if expected_rows is not None and arr.shape[1] != expected_rows:
+        raise ValueError(
+            f'data has {arr.shape[1]} rows, expected {expected_rows} '
+            f'for {result.__class__.__name__}')
+    ntimes = int(arr.shape[0])
+    if dt is None:
+        obj = copy.copy(result)
+        obj.data = arr
+        obj.ntimes = ntimes
+        if params:
+            _apply_step_params(obj, result, ntimes, size, params)
+        return obj
+    is_seq = isinstance(dt, (np.ndarray, list, tuple))
+    if is_seq:
+        dt_arr = _coerce_dt_array(dt, result, size)
+        if dt_arr.ndim != 1 or dt_arr.size != ntimes:
+            raise ValueError(
+                f'dt array must be 1D with length ntimes={ntimes}; got shape={dt_arr.shape}')
+        return _stamp_step_attrs(result, dt_arr, size, data=arr, params=params)
+    if ntimes != 1:
+        raise ValueError(
+            f'scalar dt={dt!r} requires 1 step in data; got shape={arr.shape}')
+    dt_arr = _coerce_dt_array([dt], result, size)
+    return _stamp_step_attrs(result, dt_arr, size, data=arr, params=params)
 
 
 class OP2TableWriter:
     """
     Context manager for writing one OP2 result table incrementally.
 
-    Returned by ``OP2StreamWriter.open_table(table_name)``. Each call to
+    Returned by ``OP2StreamWriter.open_table()``. Each call to
     ``write_result(result)`` writes one result object (e.g., one element type
     or one time/frequency chunk) into the open table and advances ``itable``.
     Exiting the ``with`` block writes the table footer ``[0]``.
     """
-    def __init__(self, writer: OP2StreamWriter, table_name: str) -> None:
+    def __init__(self, writer: OP2StreamWriter,
+                 table_name: Optional[str]=None) -> None:
         self._writer = writer
-        self.table_name = table_name
+        self.table_name: Optional[str] = table_name
         self.itable = -1
         self.case_count = 0
         self._closed = False
@@ -100,25 +264,27 @@ class OP2TableWriter:
             raise RuntimeError('the OP2StreamWriter is closed')
 
         writer = self._writer
+        res_table_name = getattr(result, 'op2_table_name', None)
+        if res_table_name is None and hasattr(result, 'table_name'):
+            res_table_name = _table_name_str(result.table_name)
+        if self.table_name is None:
+            self.table_name = res_table_name
+        elif res_table_name is not None and res_table_name != self.table_name:
+            raise ValueError(
+                f'cannot write {result.__class__.__name__} '
+                f'(table_name={res_table_name!r}) into open table {self.table_name!r}')
+
         element_name = ''
         if hasattr(result, 'element_name'):
             element_name = ' - ' + result.element_name
 
         if hasattr(result, 'write_op2'):
-            if writer.size == 8:
-                sig = inspect.signature(result.write_op2)
-                if 'size' not in sig.parameters:
-                    raise NotImplementedError(
-                        f'64-bit OP2 writing is not supported for '
-                        f'{result.__class__.__name__} (table_name={self.table_name!r}{element_name})')
-
             writer._ensure_header()
             writer.fop2_ascii.write('-' * 60 + '\n')
-            size_kwargs = {} if writer.size == 4 else {'size': writer.size}
             self.itable = result.write_op2(
                 writer.op2_file, writer.fop2_ascii, self.itable, True,
                 writer.date, is_mag_phase=False, endian=writer.endian,
-                **size_kwargs)
+                size=writer.size)
         elif hasattr(result, 'element_name') and result.element_name in ['CBAR', 'CBEND']:
             writer.log.warning('skipping:\n%s' % result)
             return self.itable
@@ -139,7 +305,59 @@ class OP2TableWriter:
             writer.op2_file.write(pack_markers([self.itable, 1, 0], writer.size))
         return self.itable
 
-    def close(self) -> None:
+    def write_step(self, dt: Any, result: Any,
+                   data: np.ndarray,
+                   **params: Any) -> int:
+        """
+        Writes one or more steps for ``dt`` into this open table.
+
+        Parameters
+        ----------
+        dt : float | int | np.ndarray | Sequence | None
+            the step value (e.g., time, frequency, load step, or mode) or 1D
+            sequence of step values for multi-step / chunked streaming
+        result : Any
+            a pyNastran OP2 result template implementing ``write_op2`` (or None,
+            which is a no-op; ``result.data`` may be empty)
+        data : np.ndarray
+            step array (2D ``(nrow, ncol)`` or 3D ``(nsteps, nrow, ncol)``) to
+            write using ``result``'s metadata/IDs without mutating ``result``
+        **params : np.ndarray
+            optional per-step 1D numpy array overrides using the plural
+            attribute names (e.g. ``eigns=np.array([100.0]),
+            mode_cycles=np.array([1.59])`` for modal, or
+            ``eigrs=np.array([-0.5]), eigis=np.array([10.0])`` for complex
+            modes).
+
+        Returns
+        -------
+        itable : int
+            the updated negative OP2 table record marker
+
+        Example
+        -------
+        >>> with writer.open_table() as table:
+        ...     for dt in times:
+        ...         table.write_step(dt, disp_obj, u_k)
+        ...         table.write_step(dt, accel_obj, a_k)
+
+        """
+        if self._closed:
+            raise RuntimeError(f'OP2TableWriter for {self.table_name!r} is closed')
+        if self._writer.is_closed:
+            raise RuntimeError('the OP2StreamWriter is closed')
+        if result is None:
+            return self.itable
+        if getattr(result, 'is_op2_sort2', False):
+            raise NotImplementedError(
+                f'write_step is only supported for SORT1 tables; '
+                f'{result.__class__.__name__} is SORT2 '
+                f'(use write/write_results with all steps)')
+        step_obj = _prepare_step_result(
+            dt, result, data, self._writer.size, params=params or None)
+        return self.write_result(step_obj)
+
+    def _close(self) -> None:
         """Writes the table footer (if any results were written) and closes the table."""
         if self._closed:
             return
@@ -158,7 +376,7 @@ class OP2TableWriter:
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         if exc_type is None:
-            self.close()
+            self._close()
         elif not self._closed:
             self._closed = True
             if self._writer._active_table is self:
@@ -189,9 +407,9 @@ class OP2StreamWriter:
     Notes
     -----
     - Header is written automatically on initialization.
-    - ``write_params``, ``write_units``, and ``write_geometry`` must be called
-      before any results, grid point weight, or matrices.
-    - Matrices (``write_matrix`` / ``write_matpool``) may be written before
+    - ``write_params``, ``write_geometry``, and ``DTI_UNITS`` (via ``write()``)
+      must be written before any results, grid point weight, or matrices.
+    - Matrices (``Matrix`` / ``DMIG``) may be written via ``write()`` before
       results, interleaved between subcases, or after results.
     - Use ``open_table(table_name)`` to stream one element type (or chunk) at
       a time into a single OP2 table.
@@ -276,6 +494,8 @@ class OP2StreamWriter:
         self.is_closed = False
         self._has_results = False
         self._active_table: Optional[OP2TableWriter] = None
+        self._auto_table: Optional[OP2TableWriter] = None
+        self._auto_table_key: Optional[tuple[Any, str]] = None
         self._delete_on_error = delete_on_error
         self._matrix_num = 101  # Nastran numbers OUTPUT2 matrices 101, 102, ...
 
@@ -331,18 +551,20 @@ class OP2StreamWriter:
                      endian=self.endian, size=self.size)
         self.table_names.append('PVT0')
 
-    def write_units(self, dti_units: Any) -> None:
+    def _write_units(self, dti_units: Any) -> int:
         """Writes the ``UNITS`` table (``DTI,UNITS``)."""
         self._check_open()
         if self._has_results:
             raise RuntimeError('units must be written before results/matrices')
         if dti_units is None:
-            return
+            return 0
         self._ensure_header()
         write_units(self.op2_file, self.fop2_ascii, self._header_model, dti_units,
                     endian=self.endian, size=self.size)
         if self.size == 4:
             self.table_names.append('UNITS')
+            return 1
+        return 0
 
     def write_geometry(self, model: BDF | OP2,
                        skips: Optional[set[str]]=None,
@@ -391,41 +613,20 @@ class OP2StreamWriter:
                        endian=self.endian, nastran_format=nastran_format,
                        size=self.size)
 
-    def write_grid_point_weight(self, weight: Any) -> int:
-        """
-        Writes one or more ``OGPWG`` grid point weight tables.
-
-        Parameters
-        ----------
-        weight : GridPointWeight | dict[Any, GridPointWeight]
-            a single ``GridPointWeight`` or ``op2.grid_point_weight`` dict
-
-        Returns
-        -------
-        count : int
-            number of OGPWG tables written
-
-        """
+    def _write_grid_point_weight(self, weight: Any) -> int:
+        """Writes an ``OGPWG`` grid point weight table."""
         self._check_open()
         if weight is None:
             return 0
-        weights = [w for w in (weight.values() if isinstance(weight, dict) else [weight])
-                   if w is not None]
-        if not weights:
-            return 0
         self._ensure_header()
-        count = 0
-        for w in weights:
-            w.write_op2(self.op2_file, self.fop2_ascii, self.date,
-                        endian=self.endian, size=self.size)
-            self.table_names.append('OGPWG')
-            count += 1
-        if count:
-            self._has_results = True
-        return count
+        weight.write_op2(self.op2_file, self.fop2_ascii, self.date,
+                         endian=self.endian, size=self.size)
+        self.table_names.append('OGPWG')
+        self._has_results = True
+        return 1
 
-    def write_trim_tables(self, trim: Any,
-                          skips: Optional[set[str]]=None) -> int:
+    def _write_trim_tables(self, trim: Any,
+                           skips: Optional[set[str]]=None) -> int:
         """Writes SOL 144 aero trim tables (e.g., ``op2.op2_results.trim``)."""
         self._check_open()
         if trim is None:
@@ -448,13 +649,14 @@ class OP2StreamWriter:
             self._has_results = True
         return naero
 
-    def write_flutter(self, vg_vf_response: dict[int, Any]) -> int:
-        """Writes SOL 145 flutter ``OVG`` table (``op2.op2_results.vg_vf_response``)."""
+    def _write_flutter(self, resp: Any) -> int:
+        """Writes a SOL 145 flutter ``OVG`` table for a ``FlutterResponse``."""
         self._check_open()
-        if not vg_vf_response:
+        if resp is None:
             return 0
         self._ensure_header()
-        nflutter = write_ovg(self.op2_file, self.fop2_ascii, vg_vf_response,
+        subcase_id = int(getattr(resp, 'subcase', getattr(resp, 'isubcase', 1)))
+        nflutter = write_ovg(self.op2_file, self.fop2_ascii, {subcase_id: resp},
                              size=self.size)
         if nflutter:
             self.total_case_count += nflutter
@@ -462,41 +664,26 @@ class OP2StreamWriter:
             self._has_results = True
         return nflutter
 
-    def write_trmb(self, trmbu: Any=None, trmbd: Any=None) -> int:
-        """
-        Writes NX SOL 401/402 ``TRMBU`` and/or ``TRMBD`` tables.
-
-        Parameters
-        ----------
-        trmbu : dict[int, TRMBU] | TRMBU | None
-            undeformed material-to-basic transform table(s)
-        trmbd : dict[int, TRMBD] | TRMBD | None
-            deformed material-to-basic transform table(s)
-
-        Returns
-        -------
-        count : int
-            total IDENT/DATA block pairs written
-
-        """
+    def _write_trmb(self, trmbu: Any=None, trmbd: Any=None) -> int:
+        """Writes an NX SOL 401/402 ``TRMBU`` or ``TRMBD`` table."""
         self._check_open()
         if not trmbu and not trmbd:
             return 0
         self._ensure_header()
         total = 0
-        if trmbu:
-            trmbu_dict = trmbu if isinstance(trmbu, dict) else {
-                int(getattr(trmbu, 'isubcase', 1)): trmbu}
-            n_u = write_trmbu(self.op2_file, self.fop2_ascii, trmbu_dict,
-                              size=self.size)
+        if trmbu is not None:
+            n_u = write_trmbu(
+                self.op2_file, self.fop2_ascii,
+                {int(getattr(trmbu, 'isubcase', 1)): trmbu},
+                size=self.size)
             if n_u:
                 total += n_u
                 self.table_names.append('TRMBU')
-        if trmbd:
-            trmbd_dict = trmbd if isinstance(trmbd, dict) else {
-                int(getattr(trmbd, 'isubcase', 1)): trmbd}
-            n_d = write_trmbd(self.op2_file, self.fop2_ascii, trmbd_dict,
-                              size=self.size)
+        if trmbd is not None:
+            n_d = write_trmbd(
+                self.op2_file, self.fop2_ascii,
+                {int(getattr(trmbd, 'isubcase', 1)): trmbd},
+                size=self.size)
             if n_d:
                 total += n_d
                 self.table_names.append('TRMBD')
@@ -505,10 +692,86 @@ class OP2StreamWriter:
             self._has_results = True
         return total
 
-    def open_table(self, table_name: str) -> OP2TableWriter:
+    def _close_auto_table(self) -> None:
+        if self._auto_table is not None:
+            tbl = self._auto_table
+            self._auto_table = None
+            self._auto_table_key = None
+            tbl._close()
+
+    def write(self, result: Any, **kwargs: Any) -> int:
+        """
+        Writes a single OP2 object: result table, ``DTI_UNITS``,
+        ``GridPointWeight``, ``TRMBU``/``TRMBD``, ``Matrix`` (``OUTPUT2``),
+        ``DMIG`` (``MATPOOL``), or SOL 144 ``Trim`` container.
+
+        Consecutive ``write(result)`` calls for standard OP2 result objects
+        with the same ``(isubcase, table_name)`` append into the same open
+        table until the table/subcase changes or the writer is closed.
+
+        Parameters
+        ----------
+        result : ScalarObject | RealEigenvalues | ComplexEigenvalues |
+                 DTI_UNITS | GridPointWeight | TRMBU | TRMBD | Matrix |
+                 DMIG | Trim | None
+            the OP2 object to write
+        **kwargs : Any
+            optional type-specific options (e.g., ``tout`` for ``Matrix`` /
+            ``DMIG``, ``skips`` for ``Trim``)
+
+        Returns
+        -------
+        count : int
+            number of tables/objects written
+
+        """
+        if self.is_closed:
+            raise RuntimeError('the OP2StreamWriter is closed')
+        if result is None:
+            return 0
+        cls_name = result.__class__.__name__
+        if cls_name == 'DTI_UNITS':
+            return self._write_units(result)
+        if cls_name == 'GridPointWeight':
+            return self._write_grid_point_weight(result)
+        if cls_name == 'FlutterResponse':
+            return self._write_flutter(result)
+        if cls_name == 'TRMBU':
+            return self._write_trmb(trmbu=result)
+        if cls_name == 'TRMBD':
+            return self._write_trmb(trmbd=result)
+        if getattr(result, 'type', None) == 'DMIG':
+            self._write_matpool(result, **kwargs)
+            return 1
+        if hasattr(result, 'is_matpool'):
+            self._write_matrix(result, **kwargs)
+            return 1
+        if hasattr(result, 'aero_pressure') and hasattr(result, 'aero_force'):
+            return self._write_trim_tables(result, **kwargs)
+
+        table_name = getattr(result, 'op2_table_name', None)
+        if table_name is None:
+            table_name = _table_name_str(result.table_name)
+        sid = getattr(result, 'isubcase', None)
+        key = (0 if sid is None else int(sid), table_name)
+        if self._auto_table is not None and self._auto_table_key != key:
+            self._close_auto_table()
+        if self._auto_table is None:
+            self._auto_table = self.open_table()
+            self._auto_table_key = key
+        self._auto_table.write_result(result)
+        return 1
+
+    def open_table(self, table_name: Optional[str | bytes]=None) -> OP2TableWriter:
         """
         Opens a result table for incremental writing (one element type or chunk
         at a time).
+
+        Parameters
+        ----------
+        table_name : str | bytes | None; default=None
+            optional OP2 table name (e.g., 'OUGV1', 'OES1X'); if omitted,
+            inferred from the first result written into the table
 
         Example
         -------
@@ -519,88 +782,29 @@ class OP2StreamWriter:
 
         """
         self._check_open()
-        tbl = OP2TableWriter(self, table_name)
+        name = None if table_name is None else _table_name_str(table_name)
+        tbl = OP2TableWriter(self, name)
         self._active_table = tbl
         return tbl
 
-    def write_table(self, table_name: str | Any,
-                    results: Optional[Any]=None) -> int:
-        """
-        Writes one complete table (e.g., OUGV1 for one subcase).
-
-        Accepts either ``write_table(table_name, results)`` (where ``results``
-        is a single result object or a list/tuple of result objects) or
-        ``write_table(result)`` (auto-resolving ``table_name`` from the result).
-
-        Parameters
-        ----------
-        table_name : str | result
-            the OP2 table name (e.g., 'OUGV1', 'OES1X', 'LAMA'), or a single
-            result object when ``results`` is omitted
-        results : list[result] | result | None; default=None
-            result object(s) in this table (e.g., all element types)
-
-        Returns
-        -------
-        case_count : int
-            number of result objects written
-
-        """
-        self._check_open()
-        if results is None:
-            if isinstance(table_name, (str, bytes)):
-                return 0
-            result_obj = table_name
-            if result_obj is None:
-                return 0
-            table_name = getattr(result_obj, 'op2_table_name', None)
-            if table_name is None:
-                table_name = _table_name_str(result_obj.table_name)
-            result_list = [result_obj]
-        elif isinstance(results, (list, tuple)):
-            result_list = [r for r in results if r is not None]
-        else:
-            result_list = [results]
-
-        if len(result_list) == 0:
-            return 0
-        with self.open_table(table_name) as tbl:
-            for result in result_list:
-                tbl.write_result(result)
-        return tbl.case_count
-
-    def write_result(self, result: Any) -> int:
-        """
-        Writes a single result object as one complete OP2 table.
-
-        Parameters
-        ----------
-        result : Any
-            a pyNastran OP2 result object implementing ``write_op2``
-
-        Returns
-        -------
-        case_count : int
-            1 if written, 0 if ``result`` is None or skipped
-
-        """
-        return self.write_table(result)
-
-    def write_results(self, results: list[Any],
+    def write_results(self, *results: OP2Result | list[OP2Result],
                       sort_tables: bool=False) -> int:
         """
-        Groups results by ``(subcase_id, table_name)`` and writes one table per
-        group.
+        Groups results by ``(isubcase, table_name)`` and writes them in
+        ascending ``isubcase`` order.
 
-        Subcases are written in the order they first appear (e.g., SC1 disp,
-        SC1 stress, SC2 disp, SC2 stress). Within each subcase, tables are
-        written in first-seen order by default (``sort_tables=False``), or
-        ordered using ``PRETABLES + TABLE_ORDER`` when ``sort_tables=True``
-        (placing ``LAMA`` before eigenvectors).
+        Accepts either variadic arguments (``write_results(r1, r2, ...)``) or
+        a single list/tuple (``write_results([r1, r2, ...])``). Results without
+        a subcase ID (``isubcase=None``, e.g., eigenvalues) default to subcase
+        ``0`` and are written first. Within each subcase, duplicate
+        ``table_name`` entries are pruned to first-seen order by default
+        (``sort_tables=False``), or ordered using ``PRETABLES + TABLE_ORDER``
+        when ``sort_tables=True``. Tables are never compressed across subcase
+        IDs; call ``write(result)`` separately for fine-grained ordering control.
 
         Parameters
         ----------
-        results : list[result]
+        *results : ScalarObject | RealEigenvalues | ComplexEigenvalues | list
             result objects (e.g., displacement, stress, RealEigenvalues)
         sort_tables : bool; default=False
             sort tables within each subcase by standard OP2 table order
@@ -612,293 +816,177 @@ class OP2StreamWriter:
 
         """
         self._check_open()
-        if not results:
+        if len(results) == 1 and isinstance(results[0], (list, tuple)):
+            result_list = list(results[0])
+        else:
+            result_list = list(results)
+        if not result_list:
             return 0
 
-        # Find default subcase for eigenvalue objects whose isubcase is None
-        default_subcase = 1
-        for result in results:
+        # Group by isubcase (None -> 0, sorted ascending); within each subcase,
+        # preserve first-seen table_name order and coalesce duplicates.
+        subcases: dict[int, dict[str, list[Any]]] = {}
+        for result in result_list:
             sid = getattr(result, 'isubcase', None)
-            if isinstance(sid, integer_types):
-                default_subcase = int(sid)
-                break
-
-        # Preserve subcase encounter order
-        subcases: dict[Any, dict[str, list[Any]]] = {}
-        for result in results:
-            sid = getattr(result, 'isubcase', None)
-            if sid is None:
-                sid = default_subcase
+            sid_key = 0 if sid is None else int(sid)
             # a SORT2 table stored as SORT1 is written as SORT2 (e.g., OUGV2)
             table_name = getattr(result, 'op2_table_name', None)
             if table_name is None:
                 table_name = _table_name_str(result.table_name)
-            subcase_tables = subcases.setdefault(sid, {})
-            subcase_tables.setdefault(table_name, []).append(result)
+            subcases.setdefault(sid_key, {}).setdefault(table_name, []).append(result)
 
         case_count = 0
-        for unused_sid, tables in subcases.items():
-            table_items = list(tables.items())
+        for sid_key in sorted(subcases):
+            table_items = list(subcases[sid_key].items())
             if sort_tables and len(table_items) > 1:
                 n_known = len(_TABLE_ORDER_INDEX)
                 table_items.sort(
                     key=lambda item: _TABLE_ORDER_INDEX.get(item[0], n_known))
-            for table_name, table_results in table_items:
-                case_count += self.write_table(table_name, table_results)
+            for _table_name, table_results in table_items:
+                with self.open_table() as tbl:
+                    for result in table_results:
+                        tbl.write_result(result)
+                case_count += tbl.case_count
         return case_count
 
-    def write_matrix(self, name: str, matrix: np.ndarray | Any | Matrix,
-                     form: Optional[int]=None,
-                     tout: Optional[int]=None) -> None:
-        """
-        Writes a matrix datablock, as from ``OUTPUT2 KGG//0/12``.
-
-        Supports both 32-bit (``size=4``) and 64-bit NX (``size=8``) OP2 files.
-        May be called before results, between subcases, or after results.
-
-        Parameters
-        ----------
-        name : str
-            matrix name (up to 8 characters; e.g., 'KGG')
-        matrix : np.ndarray | scipy sparse | Matrix
-            2D dense array, scipy sparse matrix, or a pyNastran ``Matrix``
-            (e.g., from ``op2.matrices``; its ``form`` is used if form is None)
-        form : int; default=None
-            1=square, 2=rectangular, 6=symmetric
-            None -> 1 if square, else 2 (pass form=6 for a symmetric KGG/MGG)
-        tout : int; default=None -> from the dtype
-            1=real float32, 2=real float64, 3=complex64, 4=complex128;
-            integer/bool data defaults to 2. For ``size=8``, float32/complex64
-            values are promoted to float64/complex128 on disk.
-
-        Notes
-        -----
-        - Each column is written as strings of consecutive nonzero rows,
-          like Nastran; zeros (including explicit sparse zeros) are dropped.
-          A null column is written with no strings, which pyNastran and
-          pyyeti read back as a zero column.
-        - Only one column is converted at a time, so a scipy sparse matrix in
-          CSC form isn't copied. Other sparse formats (CSR, COO, LIL, ...) are
-          converted to CSC once, which doubles peak memory, and a warning is
-          logged; pass CSC for large matrices (for a symmetric CSR matrix,
-          ``kgg_csr.T`` is CSC without a copy).
-        - Word 5 of the trailer (largest number of nonzero words in a column)
-          counts stored values, so it can be high when a sparse matrix holds
-          explicit zeros. Nastran doesn't need it to read the matrix.
-        - Matrix names in ``DENSE_MATRICES`` (e.g., KELM, QHHL) are read back
-          by pyNastran as dense arrays; others come back sparse.
-
-        """
+    def _write_matrix(self, mat_obj: Matrix,
+                      tout: Optional[int]=None) -> None:
+        """Writes a ``Matrix`` datablock, as from ``OUTPUT2 KGG//0/12``."""
         self._check_open()
-        if hasattr(matrix, 'is_matpool'):  # pyNastran Matrix
-            if matrix.is_matpool:
-                raise NotImplementedError(
-                    f'{name}: use write_matpool() for MATPOOL matrices')
-            if form is None and isinstance(matrix.form, int):
-                form = matrix.form
-            matrix = matrix.data
-
-        assert len(name) <= 8, f'matrix name={name!r} is too long'
-        name_bytes = b'%-8s' % name.encode('ascii')
-        is_sparse = hasattr(matrix, 'tocsc')
-        if is_sparse:
-            sparse_format = getattr(matrix, 'format', '')
-            if sparse_format != 'csc':
-                self.log.warning(
-                    f'{name}: converting a {sparse_format.upper()} matrix '
-                    f'(shape={matrix.shape}, nnz={matrix.nnz}) to CSC makes a full '
-                    f'copy; pass a CSC matrix to avoid it')
-            matrix = matrix.tocsc()  # no copy if it's already CSC
-        else:
-            matrix = np.asarray(matrix)
-        if matrix.ndim != 2:
-            raise ValueError(f'{name}: matrix must be 2D; shape={matrix.shape}')
-        mrows, ncols = matrix.shape
-
-        if form is None:
-            form = 1 if mrows == ncols else 2
-        if form not in {1, 2, 6}:
-            raise NotImplementedError(f'{name}: form={form}; supported forms are 1, 2, 6')
-        if form in {1, 6} and mrows != ncols:
-            raise ValueError(f'{name}: form={form} requires a square matrix; shape={matrix.shape}')
-        if tout is None:
-            tout = _get_tout(matrix.dtype)
-
-        size = self.size
-        dtype, words_per_value = (
-            TOUT_TO_DTYPE_WORDS[tout] if size == 4 else TOUT_TO_DTYPE_WORDS_64[tout]
-        )
-
-        if is_sparse:
-            nnz_per_column = np.diff(matrix.indptr)
-        else:
-            nnz_per_column = np.count_nonzero(matrix, axis=0)
-        nnz = int(nnz_per_column.sum())
-        max_words = int(nnz_per_column.max()) * words_per_value if ncols else 0
-        density = int(nnz / (mrows * ncols) * 10000) if mrows * ncols else 0
-
         self._ensure_header()
-        endian = self.endian
-        op2_file = self.op2_file
-        rec_len_struct = Struct(endian + b'i')
-        int_struct = Struct(endian + (b'i' if size == 4 else b'q'))
-
-        if size == 4:
-            op2_file.write(_markers(endian, [2]))
-            op2_file.write(Struct(endian + b'i 8s i').pack(8, name_bytes, 8))
-            op2_file.write(_markers(endian, [-1, 7]))
-            op2_file.write(Struct(endian + b'9i').pack(
-                28, self._matrix_num, ncols, mrows, form, tout, max_words, density, 28))
-            op2_file.write(_markers(endian, [-2, 1, 0, 4]))
-            op2_file.write(Struct(endian + b'i 8s 3i').pack(16, name_bytes, 170, 170, 16))
+        itable = mat_obj.write_op2(
+            self.op2_file, self.fop2_ascii, -1, True, self.date,
+            endian=self.endian, size=self.size, tout=tout,
+            matrix_num=self._matrix_num, log=self.log,
+        )
+        if self.size == 4:
+            self.op2_file.write(_markers(self.endian, [itable, 1, 0]))
         else:
-            op2_file.write(b''.join([
-                pack_markers([2], 8),
-                pack_record(b'8s', [name_bytes], 8),
-                pack_markers([-1, 7], 8),
-                pack_record(b'7i', [self._matrix_num, ncols, mrows, form, tout,
-                                    max_words, density], 8),
-                pack_markers([-2, 1, 0, 4], 8),
-                pack_record(b'8s 2i', [name_bytes, 170, 170], 8),
-            ]))
-
-        value_dtype = np.dtype(dtype).newbyteorder(endian.decode('ascii'))
-        itable = -3
-        for jcol in range(ncols):
-            if is_sparse:
-                i0, i1 = matrix.indptr[jcol], matrix.indptr[jcol + 1]
-                rows = matrix.indices[i0:i1]
-                values = matrix.data[i0:i1]
-                isort = np.argsort(rows)  # CSC indices may be unsorted
-                rows, values = rows[isort], values[isort]
-                inonzero = values != 0
-                rows, values = rows[inonzero], values[inonzero]
-            else:
-                column = matrix[:, jcol]
-                rows = np.flatnonzero(column)
-                values = column[rows]
-
-            if size == 4:
-                op2_file.write(_markers(endian, [itable, 1, 1]))
-            else:
-                op2_file.write(pack_markers([itable, 1, 1], 8))
-            if len(rows):
-                values = values.astype(value_dtype, copy=False)
-                # split into strings of consecutive rows
-                istarts = np.flatnonzero(np.diff(rows) != 1) + 1
-                for row_values, row_start in zip(np.split(values, istarts),
-                                                 rows[np.r_[0, istarts]]):
-                    nwords = len(row_values) * words_per_value
-                    row_bytes = row_values.tobytes()
-                    record_bytes = size + len(row_bytes)
-                    if size == 4:
-                        op2_file.write(_markers(endian, [nwords]))
-                    else:
-                        op2_file.write(pack_markers([nwords], 8))
-                    op2_file.write(rec_len_struct.pack(record_bytes))
-                    op2_file.write(int_struct.pack(int(row_start) + 1))  # 1-based row
-                    op2_file.write(row_bytes)
-                    op2_file.write(rec_len_struct.pack(record_bytes))
-            itable -= 1
-
-        # end of the matrix; the table footer [0] follows
-        if size == 4:
-            op2_file.write(_markers(endian, [itable, 1, 0]))
-        else:
-            op2_file.write(pack_markers([itable, 1, 0], 8))
-        op2_file.write(self.footer_bytes)
+            self.op2_file.write(pack_markers([itable, 1, 0], 8))
+        self.op2_file.write(self.footer_bytes)
         self._matrix_num += 1
-        self.table_names.append(name)
+        self.table_names.append(mat_obj.name)
         self._has_results = True
 
-    def write_matpool(self, name: str,
-                      dmig: Any=None,
-                      *,
-                      form: Optional[int]=None,
-                      ncols: int=0,
-                      gcj: Optional[np.ndarray]=None,
-                      gci: Optional[np.ndarray]=None,
-                      values: Optional[np.ndarray]=None) -> None:
+    def _write_matpool(self, dmig: Any, *, tout: int=0) -> None:
         """
-        Writes a 32-bit or 64-bit ``MATPOOL`` table containing a real float64
+        Writes a 32-bit or 64-bit ``MATPOOL`` table containing a real or complex
         ``DMIG`` record ``(114, 1, 120)``.
-
-        Pass either a ``pyNastran.bdf.cards.dmig.DMIG`` card via ``dmig`` or
-        explicit ``form``, ``ncols``, ``gcj``, ``gci``, ``values`` arrays.
         """
         self._check_open()
         size = self.size
         idtype = np.int32 if size == 4 else np.int64
+        if tout is None:
+            tout = 0
+        if tout not in {0, 1, 2, 3, 4}:
+            raise ValueError(
+                f'MATPOOL tout={tout!r}; expected 0=auto, 1=float32, 2=float64, 3=complex64, 4=complex128')
 
-        if dmig is not None:
-            if form is None:
-                form = int(getattr(dmig, 'matrix_form', getattr(dmig, 'ifo', 1)))
-            if ncols == 0:
-                ncols = int(getattr(dmig, 'ncols', 0) or 0)
-            gcj = np.asarray(dmig.GCj, dtype=idtype)
-            gci = np.asarray(dmig.GCi, dtype=idtype)
-            values = np.asarray(dmig.Real, dtype=np.float64)
-            if not name:
-                name = dmig.name
+        name = dmig.name
+        form = int(getattr(dmig, 'matrix_form', getattr(dmig, 'ifo', 1)))
+        ncols = int(getattr(dmig, 'ncols', 0) or 0)
+        gcj = np.asarray(dmig.GCj, dtype=idtype)
+        gci = np.asarray(dmig.GCi, dtype=idtype)
+        dmig_complex = getattr(dmig, 'Complex', None)
+        has_complex = bool(getattr(dmig, 'is_complex', False)) or (
+            dmig_complex is not None and len(dmig_complex) > 0)
+        if tout == 0:
+            dmig_tout = int(getattr(dmig, 'tout', 0) or 0)
+            if dmig_tout in {1, 2, 3, 4}:
+                tout = dmig_tout
+            elif size == 4:
+                tout = 3 if has_complex else 1
+            else:
+                tout = 4 if has_complex else 2
+        im_arr: Optional[np.ndarray] = None
+        if has_complex:
+            re_raw = np.asarray(dmig.Real, dtype=np.float64)
+            im_raw = np.asarray(dmig_complex, dtype=np.float64)
+            if getattr(dmig, 'polar', 0):
+                rad = np.deg2rad(im_raw)
+                re_arr = re_raw * np.cos(rad)
+                im_arr = re_raw * np.sin(rad)
+            else:
+                re_arr = re_raw
+                im_arr = im_raw
         else:
-            if form is None or gcj is None or gci is None or values is None:
-                raise ValueError('pass either dmig or (form, gcj, gci, values)')
-            gcj = np.asarray(gcj, dtype=idtype)
-            gci = np.asarray(gci, dtype=idtype)
-            values = np.asarray(values, dtype=np.float64)
+            re_arr = np.asarray(dmig.Real)
+            if tout in {3, 4}:
+                im_arr = np.zeros(re_arr.shape, dtype=np.float64)
+
+        is_complex = tout in {3, 4}
+        val_fdtype = np.float32 if (size == 4 and tout in {1, 3}) else np.float64
 
         assert len(name) <= 8, f'MATPOOL matrix name={name!r} is too long'
         name_bytes = b'%-8s' % name.encode('ascii')
         endian = self.endian
-        dbl_struct = Struct(endian + b'd')
         if size == 4:
             name_field = name_bytes
             header_struct = Struct(endian + b'8s 7i')
             col_hdr_struct = Struct(endian + b'2i')
-            entry_struct = Struct(endian + b'2i d')
             code_s = Struct(endian + b'3i')
-            q_struct = None
         else:
             name_field = interlace_bytes(name_bytes)
             header_struct = Struct(endian + b'16s 7q')
             col_hdr_struct = Struct(endian + b'2q')
-            entry_struct = Struct(endian + b'2q d')
             code_s = Struct(endian + b'3q')
-            q_struct = Struct(endian + b'q')
         end_col = col_hdr_struct.pack(-1, -1)
 
         chunks = [
             header_struct.pack(
-                name_field, 0, int(form), 2, 2, 0, 0, int(ncols),
+                name_field, 0, int(form), int(tout), int(tout), 0, 0, int(ncols),
             )
         ]
-        n_entries = len(values)
+        n_entries = len(re_arr)
         if n_entries:
-            vals = np.ascontiguousarray(values, dtype=np.float64).copy()
-            if size == 4:
-                i32 = vals.view(np.int32).reshape(-1, 2)
-                bad = (i32[:, 0] == -1) | (i32[:, 1] == -1)
-            else:
-                bad = vals.view(np.int64) == -1
-            if np.any(bad):
-                vals[bad] = np.nextafter(vals[bad], np.inf)
-
-            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
-            idtype_e = np.dtype(f'{endian_str}i{size}')
-            fdtype_e = np.dtype(f'{endian_str}f8')
-            entry_dtype = np.dtype([('nid', idtype_e), ('dof', idtype_e), ('val', fdtype_e)])
-            entries = np.empty(n_entries, dtype=entry_dtype)
-            entries['nid'] = gci[:, 0]
-            entries['dof'] = gci[:, 1]
-            entries['val'] = vals
-            entries_mv = memoryview(entries.tobytes())
-            entry_nbytes = entry_dtype.itemsize
-
             change = np.empty(n_entries, dtype=bool)
             change[0] = True
             if n_entries > 1:
                 change[1:] = (gcj[1:, 0] != gcj[:-1, 0]) | (gcj[1:, 1] != gcj[:-1, 1])
             starts = np.flatnonzero(change)
+            if starts.size > 1:
+                col_keys = gcj[starts]
+                if len(np.unique(col_keys, axis=0)) < starts.size:
+                    order = np.lexsort((gcj[:, 1], gcj[:, 0]))
+                    gcj = gcj[order]
+                    gci = gci[order]
+                    re_arr = re_arr[order]
+                    if im_arr is not None:
+                        im_arr = im_arr[order]
+                    change[0] = True
+                    change[1:] = (gcj[1:, 0] != gcj[:-1, 0]) | (gcj[1:, 1] != gcj[:-1, 1])
+                    starts = np.flatnonzero(change)
+
+            re_vals = _nudge_matpool_sentinel(
+                np.ascontiguousarray(re_arr, dtype=val_fdtype).copy(), size)
+
+            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+            idtype_e = np.dtype(f'{endian_str}i{size}')
+            fdtype_e = np.dtype(f'{endian_str}f{np.dtype(val_fdtype).itemsize}')
+            if is_complex:
+                assert im_arr is not None
+                im_vals = _nudge_matpool_sentinel(
+                    np.ascontiguousarray(im_arr, dtype=val_fdtype).copy(), size)
+                entry_dtype = np.dtype([
+                    ('nid', idtype_e), ('dof', idtype_e),
+                    ('re', fdtype_e), ('im', fdtype_e),
+                ])
+                entries = np.empty(n_entries, dtype=entry_dtype)
+                entries['nid'] = gci[:, 0]
+                entries['dof'] = gci[:, 1]
+                entries['re'] = re_vals
+                entries['im'] = im_vals
+            else:
+                entry_dtype = np.dtype([
+                    ('nid', idtype_e), ('dof', idtype_e), ('val', fdtype_e),
+                ])
+                entries = np.empty(n_entries, dtype=entry_dtype)
+                entries['nid'] = gci[:, 0]
+                entries['dof'] = gci[:, 1]
+                entries['val'] = re_vals
+            entries_mv = memoryview(entries.tobytes())
+            entry_nbytes = entry_dtype.itemsize
+
             ends = np.empty_like(starts)
             ends[:-1] = starts[1:]
             ends[-1] = n_entries
@@ -918,6 +1006,9 @@ class OP2StreamWriter:
         payload = code_s.pack(114, 1, 120) + block
         nwords = len(payload) // size
         nbytes = len(payload)
+        if nbytes > 2_147_483_647:
+            raise OverflowError(
+                f'MATPOOL {name!r} record is {nbytes} bytes, exceeding the 2 GiB OP2 record limit')
         if size == 4:
             op2_file.write(_markers(endian, [2]))
             op2_file.write(Struct(endian + b'i 8s i').pack(8, b'MATPOOL ', 8))
@@ -954,16 +1045,11 @@ class OP2StreamWriter:
         self.table_names.append('MATPOOL')
         self._has_results = True
 
-    def flush(self) -> None:
-        """Flushes the underlying binary file buffer."""
-        self._check_open()
-        if self.op2_file is not None:
-            self.op2_file.flush()
-
     def close(self) -> None:
         """Writes the end-of-file marker and closes the file (if we opened it)."""
         if self.is_closed:
             return
+        self._close_auto_table()
         if self._active_table is not None:
             raise RuntimeError(
                 f'cannot close OP2StreamWriter while table {self._active_table.table_name!r} is open')
@@ -981,6 +1067,7 @@ class OP2StreamWriter:
     def _check_open(self) -> None:
         if self.is_closed:
             raise RuntimeError('the OP2StreamWriter is closed')
+        self._close_auto_table()
         if self._active_table is not None:
             raise RuntimeError(
                 f'table {self._active_table.table_name!r} is currently open; '
@@ -993,6 +1080,8 @@ class OP2StreamWriter:
         if exc_type is None:
             self.close()
         elif not self.is_closed:
+            self._auto_table = None
+            self._auto_table_key = None
             self._active_table = None
             # leave the file incomplete (no end marker) so it isn't mistaken
             # for a good OP2, and remove it if requested
@@ -1004,6 +1093,25 @@ class OP2StreamWriter:
                     pass
 
 
+def _nudge_matpool_sentinel(vals: np.ndarray, size: int) -> np.ndarray:
+    """Nudges float values whose bit pattern contains a ``-1`` MATPOOL end-of-column word."""
+    if size == 4:
+        if vals.dtype == np.float32:
+            bad = vals.view(np.int32) == -1
+            if np.any(bad):
+                vals[bad] = np.nextafter(vals[bad], np.float32(np.inf))
+        else:
+            i32 = vals.view(np.int32).reshape(-1, 2)
+            bad = (i32[:, 0] == -1) | (i32[:, 1] == -1)
+            if np.any(bad):
+                vals[bad] = np.nextafter(vals[bad], np.inf)
+    else:
+        bad = vals.view(np.int64) == -1
+        if np.any(bad):
+            vals[bad] = np.nextafter(vals[bad], np.inf)
+    return vals
+
+
 def _markers(endian: bytes, values: list[int]) -> bytes:
     """packs each value as a 1-word Fortran record: [4, value, 4]"""
     nvalues = len(values)
@@ -1011,16 +1119,3 @@ def _markers(endian: bytes, values: list[int]) -> bytes:
     for value in values:
         words.extend([4, value, 4])
     return Struct(endian + b'%ii' % (3 * nvalues)).pack(*words)
-
-
-def _get_tout(dtype: np.dtype) -> int:
-    """gets the OP2 matrix precision (tout) from the numpy dtype"""
-    if dtype == np.float32:
-        return 1
-    if dtype == np.complex64:
-        return 3
-    if np.issubdtype(dtype, np.complexfloating):
-        return 4
-    if np.issubdtype(dtype, np.number) or dtype == np.bool_:
-        return 2
-    raise TypeError(f'unsupported matrix dtype={dtype}')

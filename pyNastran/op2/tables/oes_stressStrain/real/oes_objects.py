@@ -52,6 +52,9 @@ TABLE_NAME_TO_TABLE_CODE = {
     'OSTRRMS1': 5, 'OSTRRMS2': 5,
     'OSTRXNO1': 5, 'OSTRXRMS1': 5,
     'OSTRMS1C': 5, 'OSTPSD1C': 5, 'OSTPSD2C': 5, 'OSTNO1C': 5,
+
+    # failure indices / strength ratios
+    'OEFIT': 25, 'OEFITSTN': 25,
 }
 
 class OES_Object(BaseElement):

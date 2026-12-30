@@ -3,9 +3,12 @@ from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 import numpy as np
 from vtkmodules.vtkCommonCore import (
-    vtkVariant, vtkLookupTable, vtkDataArray, VTK_FLOAT, VTK_DOUBLE)
+    vtkVariant, vtkLookupTable, vtkDataArray, vtkPoints, VTK_FLOAT, VTK_DOUBLE)
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData, vtkQuad
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkRenderingCore import vtkColorTransferFunction, vtkTextProperty, vtkMapper
+from vtkmodules.vtkRenderingCore import (
+    vtkActor2D, vtkColorTransferFunction, vtkPolyDataMapper2D,
+    vtkTextActor, vtkTextProperty, vtkMapper)
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 
 from pyNastran.gui.utils.colormaps import colormap_dict, RGB_MAPS, HSV_MAPS
@@ -38,6 +41,7 @@ class ScalarBar:
             self.scalar_bar.VisibilityOn()
             self.scalar_bar.Modified()
             self.is_shown = True
+            self.update_range_swatches()
 
     def VisibilityOff(self):
         """hides the scalar bar"""
@@ -45,6 +49,7 @@ class ScalarBar:
             self.scalar_bar.VisibilityOff()
             self.scalar_bar.Modified()
             self.is_shown = False
+            self._hide_range_swatches()
 
     def __init__(self, settings: Settings):
         """creates the scalar bar"""
@@ -81,6 +86,21 @@ class ScalarBar:
         self.is_discrete = False
         # the label font size in pixels (None: VTK fits the text to the bar)
         self.text_size: Optional[int] = None
+        # compact mode for split-view panes: prevents big numbers/titles from
+        # clipping off narrow viewports
+        self.compact_mode: bool = False
+        self._last_fit_state: Optional[tuple] = None
+
+        # custom above/below range swatches (VTK's built-in swatches are huge
+        # squares with fixed padding and no size/gap API)
+        self._above_color: Optional[tuple[float, float, float]] = None
+        self._below_color: Optional[tuple[float, float, float]] = None
+        self._renderer = None
+        self._swatch_observer_tag: Optional[int] = None
+        self._above_points, self._above_polydata, self.above_swatch_actor = _create_swatch_actor()
+        self._below_points, self._below_polydata, self.below_swatch_actor = _create_swatch_actor()
+        self.above_text_actor = _create_swatch_text_actor('above')
+        self.below_text_actor = _create_swatch_text_actor('below')
 
         #self.color_function.SetNanColor(0., 0., 0.)
         #self.color_function.SetColorSpaceToLab()
@@ -111,6 +131,7 @@ class ScalarBar:
         # put the scalar bar at the right side
         self.scalar_bar.SetOrientationToVertical()
         self._set_geometry()
+        self.update_range_swatches()
 
         prop_title = vtkTextProperty()
         prop_title.SetFontFamilyToArial()
@@ -193,6 +214,137 @@ class ScalarBar:
         self.is_horizontal = is_horizontal
         self.settings.is_horizontal_scalar_bar = is_horizontal
         self._set_geometry()
+        self.update_range_swatches()
+
+    def set_compact_mode(self, compact: bool) -> None:
+        """
+        Enables/disables viewport-aware compact layout (used in split-view
+        panes so long titles and large numbers aren't cut off at the right edge).
+        """
+        compact = bool(compact)
+        if compact == self.compact_mode:
+            return
+        self.compact_mode = compact
+        self._last_fit_state = None
+        if not compact:
+            self.scalar_bar.SetTextPositionToSucceedScalarBar()
+            self.set_text_size(self.text_size)
+            self._set_geometry()
+            self.update_range_swatches()
+        else:
+            self._fit_to_viewport(self._renderer)
+
+    def _estimate_max_label_chars(self) -> int:
+        """Estimates the character width of the longest formatted tick label."""
+        fmt = self.data_format or '%g'
+        max_len = 6
+        for val in (self.min_value, self.max_value):
+            if val is None:
+                continue
+            try:
+                text = fmt % val
+            except (TypeError, ValueError):
+                text = str(val)
+            max_len = max(max_len, len(text.strip()))
+        return max_len
+
+    def _fit_to_viewport(self, renderer=None) -> None:
+        """
+        Adjusts legend width, text position, and font size for narrow/short
+        split-view panes so large numbers and titles don't clip off the edge.
+        """
+        if not self.compact_mode:
+            return
+        if renderer is None:
+            renderer = self._renderer
+        if renderer is None:
+            return
+        vp_w, vp_h = renderer.GetSize()
+        if vp_w <= 0 or vp_h <= 0:
+            return
+
+        title_text = (self.scalar_bar.GetTitle() or '').strip()
+        label_chars = self._estimate_max_label_chars()
+        state = (
+            vp_w, vp_h, self.is_horizontal, self.text_size,
+            self.nlabels, self.settings.legend_length,
+            self._above_color is not None, self._below_color is not None,
+            len(title_text), label_chars,
+        )
+        if state == self._last_fit_state:
+            return
+        self._last_fit_state = state
+
+        length = self.settings.legend_length
+        swatch_span = self.settings.legend_swatch_size + self.settings.legend_swatch_gap
+        has_above = self._above_color is not None
+        has_below = self._below_color is not None
+
+        if self.is_horizontal:
+            self.scalar_bar.SetTextPositionToSucceedScalarBar()
+            width = min(0.94, max(length, 0.80))
+            height = min(0.22, max(0.15, 65.0 / vp_h))
+            x = (1.0 - width) / 2.0
+            y = 1.0 - 0.02 - height
+            d_left = swatch_span * width if has_below else 0.0
+            d_right = swatch_span * width if has_above else 0.0
+            x += d_left
+            width = max(0.1, width - d_left - d_right)
+            self.scalar_bar.SetHeight(height)
+            self.scalar_bar.SetWidth(width)
+            self.scalar_bar.SetPosition(x, y)
+
+            if self.text_size is not None:
+                # Fit labels side-by-side without overlapping
+                nlab = max(int(self.nlabels or 5), 2)
+                avail_per_label = (width * vp_w) / nlab
+                max_label_px = int(avail_per_label / max(label_chars * 0.65, 1.0))
+                scale = min(1.0, vp_w / 600.0, vp_h / 350.0)
+                label_px = max(8, min(self.text_size, max(8, int(round(self.text_size * scale))), max_label_px))
+                title_px = max(9, int(round(label_px * TITLE_TO_LABEL_SIZE)))
+                self.scalar_bar.GetLabelTextProperty().SetFontSize(label_px)
+                self.scalar_bar.GetTitleTextProperty().SetFontSize(title_px)
+                self.scalar_bar.GetAnnotationTextProperty().SetFontSize(label_px)
+        else:
+            # Put tick labels to the LEFT of the bar so large numbers extend
+            # inward into the viewport instead of clipping off the right edge.
+            self.scalar_bar.SetTextPositionToPrecedeScalarBar()
+            base_label_px = self.text_size if self.text_size is not None else 12
+            # Estimate pixel width needed for bar + tick labels (and title)
+            bar_ratio = max(0.1, min(0.6, float(self.settings.legend_bar_ratio)))
+            label_w_px = label_chars * base_label_px * 0.65 + 16.0
+            needed_w_px = label_w_px / max(1.0 - bar_ratio, 0.35)
+            title_w_px = max(len(title_text), 1) * base_label_px * TITLE_TO_LABEL_SIZE * 0.62 + 12.0
+            target_w_px = max(120.0, needed_w_px, min(title_w_px, 0.42 * vp_w))
+            width = min(0.42, max(0.20, target_w_px / vp_w))
+            height = length
+            x = 1.0 - 0.02 - width
+            y = (1.0 - height) / 2.0
+            if has_below:
+                d_bottom = swatch_span * length
+                y += d_bottom
+                height = max(0.05, height - d_bottom)
+            self.scalar_bar.SetHeight(height)
+            self.scalar_bar.SetWidth(width)
+            self.scalar_bar.SetPosition(x, y)
+
+            if self.text_size is not None:
+                box_w_px = width * vp_w
+                box_h_px = height * vp_h
+                # Fit labels horizontally (in space beside bar) and vertically
+                avail_label_w = box_w_px * max(1.0 - bar_ratio, 0.35) - 10.0
+                max_by_w = int(avail_label_w / max(label_chars * 0.65, 1.0))
+                nlab = max(int(self.nlabels or 5), 2)
+                max_by_h = int((box_h_px * 0.78) / (nlab * 1.35))
+                label_px = max(8, min(self.text_size, max(8, max_by_w), max(8, max_by_h)))
+
+                max_title_px = int((box_w_px - 6.0) / max(len(title_text) * 0.62, 1.0)) if title_text else self.text_size
+                title_px = max(8, min(int(round(label_px * TITLE_TO_LABEL_SIZE)), max(8, max_title_px)))
+                self.scalar_bar.GetLabelTextProperty().SetFontSize(label_px)
+                self.scalar_bar.GetTitleTextProperty().SetFontSize(title_px)
+                self.scalar_bar.GetAnnotationTextProperty().SetFontSize(label_px)
+
+        self.scalar_bar.Modified()
 
     def _set_geometry(self) -> None:
         """
@@ -203,18 +355,32 @@ class ScalarBar:
         The length is the fraction of the window the legend spans (height
         when vertical, width when horizontal); it's centered on that side.
         The width is set first; VTK adjusts the position after it.
+        When custom above/below range swatches are active, space is reserved
+        so the swatches stay inside the legend's window span.
         """
         length = self.settings.legend_length
+        swatch_span = self.settings.legend_swatch_size + self.settings.legend_swatch_gap
+        has_above = self._above_color is not None
+        has_below = self._below_color is not None
         if self.is_horizontal:
             width = length
             height = 0.15
             x = (1 - width) / 2.
             y = 1 - 0.02 - height
+            d_left = swatch_span * length if has_below else 0.0
+            d_right = swatch_span * length if has_above else 0.0
+            x += d_left
+            width = max(0.1, width - d_left - d_right)
         else:
             width = 0.2
             height = length
             x = 1 - 0.01 - width
             y = (1 - height) / 2.
+            if has_below:
+                d_bottom = swatch_span * length
+                y += d_bottom
+                height = max(0.05, height - d_bottom)
+        self._last_fit_state = None
         self.scalar_bar.SetHeight(height)
         self.scalar_bar.SetWidth(width)
         self.scalar_bar.SetPosition(x, y)
@@ -260,6 +426,7 @@ class ScalarBar:
         background.SetColor(*settings.legend_background_color)
         background.SetOpacity(BACKGROUND_OPACITY)
         self._set_geometry()
+        self.update_range_swatches()
 
     def update_title(self, title: str) -> None:
         """Updates the title.  Pads the text so text isn't huge."""
@@ -495,6 +662,163 @@ class ScalarBar:
             self.color_function, min_value, max_value, self.lookup_table,
             nan_color=self.settings.nan_color, nan_opacity=self.settings.nan_opacity)
 
+    @property
+    def draw_above_range_swatch(self) -> bool:
+        """True when the custom above-max legend swatch is enabled"""
+        return self._above_color is not None
+
+    @property
+    def draw_below_range_swatch(self) -> bool:
+        """True when the custom below-min legend swatch is enabled"""
+        return self._below_color is not None
+
+    def add_to_renderer(self, renderer) -> None:
+        """Adds the custom above/below swatch actors and StartEvent observer"""
+        if renderer is None or renderer is self._renderer:
+            return
+        self._renderer = renderer
+        add_prop = getattr(renderer, 'AddViewProp', None) or getattr(renderer, 'AddActor', None)
+        if add_prop is not None:
+            for actor in (self.above_swatch_actor, self.below_swatch_actor,
+                          self.above_text_actor, self.below_text_actor):
+                add_prop(actor)
+        self._swatch_observer_tag = renderer.AddObserver(
+            'StartEvent',
+            lambda unused_obj, unused_event: self._on_start_render(renderer))
+
+    def _on_start_render(self, renderer) -> None:
+        """Runs before each render to fit compact legends and update swatches."""
+        if self.compact_mode:
+            self._fit_to_viewport(renderer)
+        self.update_range_swatches(renderer, in_render=True)
+
+    def _hide_range_swatches(self) -> None:
+        """Hides all custom above/below range swatch actors"""
+        for actor in (self.above_swatch_actor, self.below_swatch_actor,
+                      self.above_text_actor, self.below_text_actor):
+            if actor.GetVisibility():
+                actor.VisibilityOff()
+                actor.Modified()
+        if self.scalar_bar.GetVerticalTitleSeparation() != 0:
+            self.scalar_bar.SetVerticalTitleSeparation(0)
+
+    def update_range_swatches(self, renderer=None, in_render: bool=False) -> None:
+        """
+        Positions and styles the custom above/below range swatches next to
+        the color bar using ``settings.legend_swatch_size`` and
+        ``settings.legend_swatch_gap``.
+        """
+        if renderer is None:
+            renderer = self._renderer
+        if (renderer is None or not self.is_shown or
+                not self.scalar_bar.GetVisibility() or
+                self.color_function.GetIndexedLookup() or
+                (self._above_color is None and self._below_color is None)):
+            self._hide_range_swatches()
+            return
+
+        vp_w, vp_h = renderer.GetSize()
+        if vp_w <= 0 or vp_h <= 0:
+            self._hide_range_swatches()
+            return
+
+        swatch_frac = self.settings.legend_swatch_size
+        gap_frac = self.settings.legend_swatch_gap
+        text_pad = max(4.0, float(self.scalar_bar.GetTextPad()))
+
+        if not self.is_horizontal:
+            if self._above_color is not None:
+                # reserve space between the title and the top of the color bar
+                sep = max(1, int(round((swatch_frac + gap_frac) *
+                                       self.settings.legend_length * vp_h * 0.82)) + int(text_pad))
+            else:
+                sep = 0
+            if self.scalar_bar.GetVerticalTitleSeparation() != sep:
+                self.scalar_bar.SetVerticalTitleSeparation(sep)
+        else:
+            if self.scalar_bar.GetVerticalTitleSeparation() != 0:
+                self.scalar_bar.SetVerticalTitleSeparation(0)
+
+        if in_render:
+            # RebuildLayout runs inside RenderOpaqueGeometry (actual drawing is
+            # in RenderOverlay), so calling it during StartEvent (when the GL
+            # context is active) ensures GetScalarBarRect reflects any layout
+            # change on the very first render.
+            self.scalar_bar.RenderOpaqueGeometry(renderer)
+        rect = [0, 0, 0, 0]
+        self.scalar_bar.GetScalarBarRect(rect, renderer)
+        bar_x, bar_y, bar_w, bar_h = rect
+        if bar_w <= 0 or bar_h <= 0:
+            self._hide_range_swatches()
+            return
+
+        label_prop = self.scalar_bar.GetLabelTextProperty()
+
+        if not self.is_horizontal:
+            swatch_px = max(2.0, swatch_frac * bar_h)
+            gap_px = max(0.0, gap_frac * bar_h)
+            if self._above_color is not None:
+                y0 = bar_y + bar_h + gap_px
+                y1 = y0 + swatch_px
+                _set_quad_rect(self._above_points, self._above_polydata,
+                               bar_x, y0, bar_x + bar_w, y1)
+                self.above_swatch_actor.GetProperty().SetColor(*self._above_color)
+                self.above_swatch_actor.VisibilityOn()
+                self.above_swatch_actor.Modified()
+                _style_swatch_text(self.above_text_actor, label_prop,
+                                   bar_x + bar_w + text_pad, 0.5 * (y0 + y1),
+                                   is_horizontal=False)
+            else:
+                self.above_swatch_actor.VisibilityOff()
+                self.above_text_actor.VisibilityOff()
+
+            if self._below_color is not None:
+                y1 = bar_y - gap_px
+                y0 = y1 - swatch_px
+                _set_quad_rect(self._below_points, self._below_polydata,
+                               bar_x, y0, bar_x + bar_w, y1)
+                self.below_swatch_actor.GetProperty().SetColor(*self._below_color)
+                self.below_swatch_actor.VisibilityOn()
+                self.below_swatch_actor.Modified()
+                _style_swatch_text(self.below_text_actor, label_prop,
+                                   bar_x + bar_w + text_pad, 0.5 * (y0 + y1),
+                                   is_horizontal=False)
+            else:
+                self.below_swatch_actor.VisibilityOff()
+                self.below_text_actor.VisibilityOff()
+        else:
+            swatch_px = max(2.0, swatch_frac * bar_w)
+            gap_px = max(0.0, gap_frac * bar_w)
+            if self._above_color is not None:
+                x0 = bar_x + bar_w + gap_px
+                x1 = x0 + swatch_px
+                _set_quad_rect(self._above_points, self._above_polydata,
+                               x0, bar_y, x1, bar_y + bar_h)
+                self.above_swatch_actor.GetProperty().SetColor(*self._above_color)
+                self.above_swatch_actor.VisibilityOn()
+                self.above_swatch_actor.Modified()
+                _style_swatch_text(self.above_text_actor, label_prop,
+                                   0.5 * (x0 + x1), bar_y - text_pad,
+                                   is_horizontal=True)
+            else:
+                self.above_swatch_actor.VisibilityOff()
+                self.above_text_actor.VisibilityOff()
+
+            if self._below_color is not None:
+                x1 = bar_x - gap_px
+                x0 = x1 - swatch_px
+                _set_quad_rect(self._below_points, self._below_polydata,
+                               x0, bar_y, x1, bar_y + bar_h)
+                self.below_swatch_actor.GetProperty().SetColor(*self._below_color)
+                self.below_swatch_actor.VisibilityOn()
+                self.below_swatch_actor.Modified()
+                _style_swatch_text(self.below_text_actor, label_prop,
+                                   0.5 * (x0 + x1), bar_y - text_pad,
+                                   is_horizontal=True)
+            else:
+                self.below_swatch_actor.VisibilityOff()
+                self.below_text_actor.VisibilityOff()
+
     def set_out_of_range_colors(self,
                                 above_color: tuple[float, float, float] | None,
                                 below_color: tuple[float, float, float] | None) -> None:
@@ -510,26 +834,36 @@ class ScalarBar:
         -----
         The lookup table is a vtkColorTransferFunction spanning
         min_value..max_value, so ``SetUseAboveRangeColor`` colors anything
-        past max_value; VTK clamps to the end color otherwise.  The swatch is
-        only drawn when the lookup table also uses the range color.
+        past max_value; VTK clamps to the end color otherwise.  The swatches
+        are drawn by custom 2D actors (VTK's built-in swatches are huge
+        squares with fixed padding) so their size and gap are tunable via
+        ``settings.legend_swatch_size`` and ``settings.legend_swatch_gap``.
         """
         color_function = self.color_function
         scalar_bar = self.scalar_bar
+        had_swatches = (self._above_color is not None, self._below_color is not None)
+        self._above_color = tuple(float(v) for v in above_color) if above_color is not None else None
+        self._below_color = tuple(float(v) for v in below_color) if below_color is not None else None
+        has_swatches = (self._above_color is not None, self._below_color is not None)
+
+        # Keep VTK's built-in swatches off; our custom actors draw them
+        scalar_bar.SetDrawAboveRangeSwatch(False)
+        scalar_bar.SetDrawBelowRangeSwatch(False)
+
         sides = (
-            (above_color, color_function.SetUseAboveRangeColor, color_function.SetAboveRangeColor,
-             scalar_bar.SetDrawAboveRangeSwatch, scalar_bar.SetAboveRangeAnnotation, 'above'),
-            (below_color, color_function.SetUseBelowRangeColor, color_function.SetBelowRangeColor,
-             scalar_bar.SetDrawBelowRangeSwatch, scalar_bar.SetBelowRangeAnnotation, 'below'),
+            (self._above_color, color_function.SetUseAboveRangeColor, color_function.SetAboveRangeColor),
+            (self._below_color, color_function.SetUseBelowRangeColor, color_function.SetBelowRangeColor),
         )
-        for color, set_use, set_color, set_swatch, set_annotation, label in sides:
+        for color, set_use, set_color in sides:
             is_used = color is not None
             set_use(is_used)
-            set_swatch(is_used)
             if is_used:
-                set_color(*[float(value) for value in color])
-                set_annotation(label)
+                set_color(*color)
         color_function.Modified()
         self.update_lookup_table()
+        if has_swatches != had_swatches:
+            self._set_geometry()
+        self.update_range_swatches()
         scalar_bar.Modified()
 
     def update_labels(self, labels: dict[int, str] | None,
@@ -879,3 +1213,60 @@ def get_colormap_space(colormap_space: str,
         else:  # pragma: no cover
             raise NotImplementedError(colormap)
     return colormap_space, colormap
+
+
+def _create_swatch_actor() -> tuple[vtkPoints, vtkPolyData, vtkActor2D]:
+    """Creates a 1-quad 2D actor in Display coordinates for an out-of-range swatch"""
+    points = vtkPoints()
+    points.SetNumberOfPoints(4)
+    quad = vtkQuad()
+    for i in range(4):
+        quad.GetPointIds().SetId(i, i)
+    polys = vtkCellArray()
+    polys.InsertNextCell(quad)
+    polydata = vtkPolyData()
+    polydata.SetPoints(points)
+    polydata.SetPolys(polys)
+    mapper = vtkPolyDataMapper2D()
+    mapper.SetInputData(polydata)
+    actor = vtkActor2D()
+    actor.SetMapper(mapper)
+    actor.PickableOff()
+    actor.VisibilityOff()
+    return points, polydata, actor
+
+
+def _create_swatch_text_actor(label: str) -> vtkTextActor:
+    """Creates a 2D text actor in Display coordinates for an out-of-range swatch"""
+    actor = vtkTextActor()
+    actor.SetInput(label)
+    actor.PickableOff()
+    actor.VisibilityOff()
+    return actor
+
+
+def _set_quad_rect(points: vtkPoints, polydata: vtkPolyData,
+                   x0: float, y0: float, x1: float, y1: float) -> None:
+    """Updates a 4-point quad to the display-pixel rectangle [x0, x1] x [y0, y1]"""
+    points.SetPoint(0, x0, y0, 0.0)
+    points.SetPoint(1, x1, y0, 0.0)
+    points.SetPoint(2, x1, y1, 0.0)
+    points.SetPoint(3, x0, y1, 0.0)
+    points.Modified()
+    polydata.Modified()
+
+
+def _style_swatch_text(text_actor: vtkTextActor, label_prop: vtkTextProperty,
+                       x: float, y: float, is_horizontal: bool) -> None:
+    """Matches a swatch label's font/color/shadow to the legend and places it"""
+    prop = text_actor.GetTextProperty()
+    prop.ShallowCopy(label_prop)
+    if is_horizontal:
+        prop.SetJustificationToCentered()
+        prop.SetVerticalJustificationToTop()
+    else:
+        prop.SetJustificationToLeft()
+        prop.SetVerticalJustificationToCentered()
+    text_actor.SetPosition(x, y)
+    text_actor.VisibilityOn()
+    text_actor.Modified()

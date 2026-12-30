@@ -3,6 +3,8 @@ from pyNastran.op2.result_objects.table_object import RealTableArray, ComplexTab
 
 
 class RealMPCForcesArray(RealTableArray):
+    table_code: int = 39
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
 
@@ -40,6 +42,8 @@ class RealMPCForcesArray(RealTableArray):
 
 
 class ComplexMPCForcesArray(ComplexTableArray):
+    table_code: int = 39
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         ComplexTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
 

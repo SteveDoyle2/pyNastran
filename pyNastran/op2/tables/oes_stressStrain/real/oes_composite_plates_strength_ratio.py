@@ -5,7 +5,8 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, OES_Object) # StrainObject,
+    StressObject, OES_Object, oes_real_data_code,
+    set_static_case, set_modal_case, set_transient_case) # StrainObject,
 from pyNastran.f06.f06_formatting import write_float_12e, write_float_13e, _eigenvalue_header
 from pyNastran.femutils.utils import pivot_table
 
@@ -28,6 +29,89 @@ class RealCompositePlateStrengthRatioArray(OES_Object):
                 #pass
         #else:
             #raise NotImplementedError('SORT2')
+
+    @classmethod
+    def _add_case(cls, table_name: str, element_name: str,
+                  isubcase: int, is_sort1: bool, is_random: bool, is_msc: bool,
+                  random_code: int, title: str, subtitle: str, label: str):
+        num_wide = 7
+        ename = element_name.upper()
+        etype_map = {
+            'CQUAD4': 95,
+            'CQUAD8': 96,
+            'CTRIA3': 97,
+            'CTRIA6': 98,
+            'CQUADR': 232,
+            'CTRIAR': 233,
+        }
+        data_code = oes_real_data_code(
+            table_name, ename, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code,
+            title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        data_code['stress_bits'] = [0, 0, 0, 0]
+        data_code['s_code'] = 0
+        data_code['element_name'] = ename
+        data_code['element_type'] = etype_map[ename]
+        return data_code
+
+    @staticmethod
+    def _set_layer_case(cls, data_code, is_sort1: bool, isubcase: int,
+                        element_layer: np.ndarray, failure_theory_flag: np.ndarray,
+                        data: np.ndarray, times):
+        dt = times[0]
+        obj = cls(data_code, is_sort1, isubcase, dt)
+        obj.element_layer = np.asarray(element_layer)
+        obj.failure_theory_flag = np.asarray(failure_theory_flag)
+        obj.data = np.asarray(data)
+        obj.ntimes = obj.data.shape[0]
+        obj.ntotal = obj.element_layer.shape[0]
+        obj.nelements = len(np.unique(obj.element_layer[:, 0])) if obj.ntotal else 0
+        obj.nnodes = 1
+        obj._times = times
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element_layer: np.ndarray, failure_theory_flag: np.ndarray,
+                        data: np.ndarray, isubcase: int,
+                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                        random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        return set_static_case(cls, is_sort1, isubcase, data_code,
+                               cls._set_layer_case, (element_layer, failure_theory_flag, data))
+
+    @classmethod
+    def add_modal_case(cls, table_name: str, element_name: str,
+                       element_layer: np.ndarray, failure_theory_flag: np.ndarray,
+                       data: np.ndarray, isubcase: int,
+                       modes: np.ndarray, eigns: np.ndarray, cycles: np.ndarray,
+                       is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                       random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        return set_modal_case(cls, is_sort1, isubcase, data_code,
+                              cls._set_layer_case, (element_layer, failure_theory_flag, data),
+                              modes, eigns, cycles)
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element_layer: np.ndarray, failure_theory_flag: np.ndarray,
+                           data: np.ndarray, isubcase: int,
+                           times: np.ndarray,
+                           is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  cls._set_layer_case, (element_layer, failure_theory_flag, data),
+                                  times)
 
     @property
     def is_real(self) -> bool:

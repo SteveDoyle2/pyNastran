@@ -89,14 +89,16 @@ table_name_to_table_code = {
     'OPG2' : 2,
     'OPGV1' : 2,
     'BOPG1' : 2,
+    'OPNL1' : 2,
+    'OPNL2' : 2,
     #'BOPHIG1' : 5, # ???
 
     # spc/mpc forces
     'OQG1' : 3,
     'OQG2' : 3,
     'OQGV1' : 3,
-    'OQMG1' : 3,
-    'OQMG2' : 3,
+    'OQMG1' : 39,
+    'OQMG2' : 39,
 
     # contact / glue forces (nx)
     'OQGCF1': 63,
@@ -212,6 +214,8 @@ class TableArray(ScalarObject):  # displacement style table
      - RealTableArray
      - ComplexTableArray
     """
+    table_code: int = 0
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.nonlinear_factor = np.nan
         #self.table_name = None
@@ -1078,10 +1082,14 @@ class RealTableArray(TableArray):
     @classmethod
     def add_static_case(cls, table_name, node_gridtype, data, isubcase,
                         is_sort1=True, is_random=False, is_msc=True,
+                        table_code: int=0,
                         random_code=0, title='', subtitle='', label=''):
+        if table_code == 0:
+            table_code = cls.table_code
         data_code = oug_data_code(table_name,
                                   is_real=True,
                                   is_sort1=is_sort1, is_random=is_random,
+                                  table_code=table_code,
                                   random_code=random_code,
                                   title=title, subtitle=subtitle, label=label,
                                   is_msc=is_msc)
@@ -1101,10 +1109,14 @@ class RealTableArray(TableArray):
     def add_transient_case(cls, table_name, node_gridtype, data, isubcase,
                            times,
                            is_sort1=True, is_random=False, is_msc=True,
+                           table_code: int=0,
                            random_code=0, title='', subtitle='', label=''):
+        if table_code == 0:
+            table_code = cls.table_code
         data_code = oug_data_code(table_name,
                                   is_real=True,
                                   is_sort1=is_sort1, is_random=is_random,
+                                  table_code=table_code,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
                                   is_msc=is_msc)
         obj = set_transient_case(cls, is_sort1, isubcase, data_code,
@@ -1152,6 +1164,7 @@ class RealTableArray(TableArray):
     def add_buckling_case(cls, table_name, node_gridtype, data, isubcase,
                           modes, eigenvalues, mode_cycles,
                           is_sort1=True, is_random=False, is_msc=True,
+                          table_code: int=0,
                           random_code=0, title='', subtitle='', label=''):
 
         #elif self.analysis_code == 2:  # real eigenvalues
@@ -1164,9 +1177,12 @@ class RealTableArray(TableArray):
             #self.update_mode_cycle('mode_cycle')
             #self.data_names = self.apply_data_code_value('data_names', ['mode', 'eign', 'mode_cycle'])
 
+        if table_code == 0:
+            table_code = cls.table_code
         data_code = oug_data_code(table_name,
                                   is_real=True,
                                   is_sort1=is_sort1, is_random=is_random,
+                                  table_code=table_code,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
                                   is_msc=is_msc)
         obj = set_buckling_case(cls, is_sort1, isubcase, data_code,
@@ -2027,14 +2043,18 @@ class ComplexTableArray(TableArray):
                       isubcase: int,
                       freqs: np.ndarray,
                       is_sort1=True, is_random=False, is_msc=True,
+                      table_code: int=0,
                       random_code=0, title='', subtitle='', label=''):
 
         if not table_name:
             table_name = 'OUGV1' if is_sort1 else 'OUGV2'
+        if table_code == 0:
+            table_code = cls.table_code
         #analysis_code = 5 # freq
         data_code = oug_data_code(table_name,
                                   is_complex=True,
                                   is_sort1=is_sort1, is_random=is_random,
+                                  table_code=table_code,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
                                   is_msc=is_msc)
         #data_code['modes'] = modes
@@ -2073,6 +2093,8 @@ class ComplexTableArray(TableArray):
             #table_name, isubcase,
             #is_sort1, is_random, is_msc,
             #random_code, title, subtitle, label)
+        if table_code == 0:
+            table_code = cls.table_code
         data_code = oug_data_code(table_name,
                                   table_code=table_code,
                                   is_complex=True,

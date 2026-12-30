@@ -15,6 +15,8 @@ def _column_scale(phi: np.ndarray) -> np.ndarray:
 
 
 class ComplexEigenvectorArray(ComplexTableArray):
+    table_code: int = 7
+
     def __init__(self, data_code, is_sort1: bool, isubcase: int, dt: int):
         ComplexTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
 
@@ -84,6 +86,8 @@ class ComplexEigenvectorArray(ComplexTableArray):
 
 
 class RealEigenvectorArray(RealTableArray):
+    table_code: int = 7
+
     def __init__(self, data_code, is_sort1: bool,
                  isubcase: int, dt, f06_flag: bool=False):
         RealTableArray.__init__(self, data_code, is_sort1, isubcase, dt)

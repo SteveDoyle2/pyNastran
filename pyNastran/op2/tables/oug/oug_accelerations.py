@@ -3,6 +3,8 @@ from pyNastran.op2.result_objects.table_object import RealTableArray, ComplexTab
 
 
 class RealAccelerationArray(RealTableArray):
+    table_code: int = 11
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
 
@@ -41,6 +43,8 @@ class RealAccelerationArray(RealTableArray):
 
 
 class ComplexAccelerationArray(ComplexTableArray):
+    table_code: int = 11
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         ComplexTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
 

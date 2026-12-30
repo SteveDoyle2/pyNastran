@@ -10,6 +10,8 @@ from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
+    oes_complex_data_code, set_element_case,
+    set_freq_case, set_complex_modes_case,
     slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, _eigenvalue_header
 
@@ -27,6 +29,61 @@ class ComplexCBushArray(OES_Object):
         obj.element = obj.element[ieid]
         obj.data = obj.data[:, ieid, :]
         obj.nelements = neid2
+        return obj
+
+    @classmethod
+    def _add_case(cls,
+                  table_name: str, element_name: str, isubcase: int,
+                  is_sort1: bool, is_random: bool, is_msc: bool,
+                  random_code: int, title: str, subtitle: str, label: str):
+        num_wide = 13
+        is_strain = 'Strain' in cls.__name__
+        data_code = oes_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code,
+            title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        if is_strain:
+            data_code['stress_bits'] = [0, 1, 0, 1]
+            data_code['s_code'] = 10
+        else:
+            data_code['stress_bits'] = [0, 0, 0, 0]
+            data_code['s_code'] = 0
+        data_code['element_name'] = element_name
+        data_code['element_type'] = 102
+        return data_code
+
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase,
+            is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_case, (element, data), freqs)
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_complex_modes_case(cls, table_name: str, element_name: str,
+                               element: np.ndarray, data: np.ndarray, isubcase: int,
+                               modes: np.ndarray, eigrs: np.ndarray, eigis: np.ndarray,
+                               is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                               random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase,
+            is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_complex_modes_case(cls, is_sort1, isubcase, data_code,
+                                     set_element_case, (element, data),
+                                     modes, eigrs, eigis)
+        obj.is_built = True
         return obj
 
     @property

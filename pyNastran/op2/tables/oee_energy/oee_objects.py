@@ -22,9 +22,12 @@ from pyNastran.op2.result_objects.op2_objects import set_as_sort1
 
 TABLE_NAME_TO_TABLE_CODE = {
     'ONRGY1': 18,
+    'ONRGY2': 18,
+    'OKE1': 18,
 }
 element_name_to_element_type = {
     'CROD': 1,
+    'CBEAM': 2,
     'CTUBE': 3,
     'CSHEAR': 4,
     'CONROD': 10,
@@ -40,14 +43,25 @@ element_name_to_element_type = {
     'CDAMP4': 23,
 
     'CVISC': 24,
+    'CONM1': 28,
+    'CONM2': 29,
 
-    'CBAR': 34,
-    'CBAR-100': 100,
-
-    'CBEAM': 2,
-    'CTRIA3': 74,
+    'CQUAD4': 33,
     'CQUAD4-33': 33,
+    'CBAR': 34,
+    'CTETRA': 39,
+    'CQUAD8': 64,
+    'CHEXA': 67,
+    'CPENTA': 68,
+    'CBEND': 69,
+    'CTRIAR': 70,
+    'CTRIA3': 74,
+    'CTRIA6': 75,
+    'CQUADR': 82,
+    'CBAR-100': 100,
+    'CBUSH': 102,
     'CQUAD4-144': 144,
+    'CPYRAM': 255,
 }
 
 
@@ -471,8 +485,23 @@ class RealEnergyArray(BaseElement):
         #else:
             #data_code['stress_bits'] = [0, 1, 0, 1]
             #data_code['s_code'] = 1  # strain?
-        element_type = element_name_to_element_type[element_name]
-        data_code['element_name'] = element_name
+        ename_up = element_name.upper()
+        # ONRGY1 OP2 Table 3 stores Nastran short names (e.g., 'QUAD4', 'BUSH', 'TETRA').
+        onr_name_map = {
+            'CROD': 'ROD', 'CBEAM': 'BEAM', 'CTUBE': 'TUBE', 'CSHEAR': 'SHEAR',
+            'CELAS1': 'ELAS1', 'CELAS2': 'ELAS2', 'CELAS3': 'ELAS3', 'CELAS4': 'ELAS4',
+            'CDAMP1': 'DAMP1', 'CDAMP2': 'DAMP2', 'CDAMP3': 'DAMP3', 'CDAMP4': 'DAMP4',
+            'CVISC': 'VISC', 'CQUAD4': 'QUAD4', 'CQUAD4-33': 'QUAD4', 'CQUAD4-144': 'QUAD4',
+            'CBAR': 'BAR', 'CBAR-100': 'BAR', 'CTETRA': 'TETRA', 'CQUAD8': 'QUAD8',
+            'CHEXA': 'HEXA', 'CPENTA': 'PENTA', 'CBEND': 'BEND', 'CTRIAR': 'TRIAR',
+            'CTRIA3': 'TRIA3', 'CTRIA6': 'TRIA6', 'CQUADR': 'QUADR', 'CBUSH': 'BUSH',
+            'CPYRAM': 'PYRAM',
+        }
+        onr_ename = onr_name_map.get(ename_up, ename_up)
+        element_type = element_name_to_element_type.get(
+            ename_up, element_name_to_element_type.get('C' + ename_up, 0)
+        )
+        data_code['element_name'] = onr_ename
         data_code['element_type'] = element_type
         #data_code['load_set'] = 1
 
@@ -500,6 +529,162 @@ class RealEnergyArray(BaseElement):
         obj.ntotal = nnodes
         obj._times = [None]
         obj.is_built = True
+        return obj
+
+    @classmethod
+    def _build_energy_case(cls, table_name: str, element_name: str,
+                           element: np.ndarray, data: np.ndarray, isubcase: int,
+                           analysis_code: int, data_code_extra: dict,
+                           times_arr: np.ndarray,
+                           *,
+                           total_energy: np.ndarray | None = None,
+                           is_sort1: bool = True, is_random: bool = False,
+                           is_msc: bool = True, random_code: int = 0,
+                           title: str = '', subtitle: str = '', label: str = ''):
+        element_arr = np.asarray(element)
+        data_arr = np.asarray(data)
+        assert data_arr.ndim == 3, data_arr.shape
+        ntimes = data_arr.shape[0]
+        nelements = data_arr.shape[1]
+        assert data_arr.shape[2] in (1, 3), data_arr.shape
+
+        data_code = oee_data_code(
+            table_name, analysis_code,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code,
+            title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        data_code['num_wide'] = 4
+        data_code.update(data_code_extra)
+
+        ename_up = element_name.upper()
+        # ONRGY1 OP2 Table 3 stores Nastran short names (e.g., 'QUAD4', 'BUSH', 'TETRA').
+        onr_name_map = {
+            'CROD': 'ROD', 'CBEAM': 'BEAM', 'CTUBE': 'TUBE', 'CSHEAR': 'SHEAR',
+            'CELAS1': 'ELAS1', 'CELAS2': 'ELAS2', 'CELAS3': 'ELAS3', 'CELAS4': 'ELAS4',
+            'CDAMP1': 'DAMP1', 'CDAMP2': 'DAMP2', 'CDAMP3': 'DAMP3', 'CDAMP4': 'DAMP4',
+            'CVISC': 'VISC', 'CQUAD4': 'QUAD4', 'CQUAD4-33': 'QUAD4', 'CQUAD4-144': 'QUAD4',
+            'CBAR': 'BAR', 'CBAR-100': 'BAR', 'CTETRA': 'TETRA', 'CQUAD8': 'QUAD8',
+            'CHEXA': 'HEXA', 'CPENTA': 'PENTA', 'CBEND': 'BEND', 'CTRIAR': 'TRIAR',
+            'CTRIA3': 'TRIA3', 'CTRIA6': 'TRIA6', 'CQUADR': 'QUADR', 'CBUSH': 'BUSH',
+            'CPYRAM': 'PYRAM',
+        }
+        onr_ename = onr_name_map.get(ename_up, ename_up)
+        element_type = element_name_to_element_type.get(
+            ename_up, element_name_to_element_type.get('C' + ename_up, 0)
+        )
+        data_code['element_name'] = onr_ename
+        data_code['element_type'] = element_type
+
+        if data_arr.shape[2] == 3:
+            energy = data_arr[:, :, 0]
+            etot = np.asarray(total_energy, dtype=data_arr.dtype).ravel() if total_energy is not None else energy.sum(axis=1)
+            data_out = data_arr
+            elem_out = (
+                np.broadcast_to(element_arr.reshape(1, nelements), (ntimes, nelements)).copy()
+                if element_arr.ndim == 1
+                else element_arr
+            )
+            ntotal = nelements
+        else:
+            assert element_arr.ndim == 1 and len(element_arr) == nelements, (element_arr.shape, data_arr.shape)
+            energy = data_arr[:, :, 0]
+            etot = np.asarray(total_energy, dtype=data_arr.dtype).ravel() if total_energy is not None else energy.sum(axis=1)
+            data_out = np.full((ntimes, nelements + 1, 3), np.nan, dtype=data_arr.dtype)
+            data_out[:, :-1, 0] = energy
+            denom = np.where(etot != 0.0, etot, 1.0)[:, None]
+            percent = np.where(etot[:, None] != 0.0, energy / denom, 0.0)
+            data_out[:, :-1, 1] = percent
+            data_out[:, -1, 0] = etot
+            data_out[:, -1, 1] = percent.sum(axis=1)
+            elem_row = np.concatenate([element_arr, np.array([100000000], dtype=element_arr.dtype)])
+            elem_out = np.broadcast_to(elem_row.reshape(1, nelements + 1), (ntimes, nelements + 1)).copy()
+            ntotal = nelements + 1
+
+        data_code['etotpos'] = etot
+        data_code['etotneg'] = np.zeros_like(etot)
+
+        dt = times_arr[0] if len(times_arr) else None
+        obj = cls(data_code, is_sort1, isubcase, dt)
+        obj.element = elem_out
+        obj.data = data_out
+        obj.ntimes = ntimes
+        obj.nelements = nelements
+        obj.ntotal = ntotal
+        obj._times = np.asarray(times_arr)
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_modal_case(cls, table_name, element_name, element, data, isubcase,
+                       modes, eigns, cycles,
+                       *, total_energy=None,
+                       is_sort1=True, is_random=False, is_msc=True,
+                       random_code=0, title='', subtitle='', label=''):
+        modes_arr = np.asarray(modes)
+        eigns_arr = np.asarray(eigns)
+        cycles_arr = np.asarray(cycles)
+        extra = {
+            'nonlinear_factor': int(modes_arr[0]) if len(modes_arr) else 1,
+            'name': 'mode',
+            'data_names': ['mode', 'eign', 'mode_cycle'],
+            'mode': int(modes_arr[0]) if len(modes_arr) else 1,
+            'eign': float(eigns_arr[0]) if len(eigns_arr) else 0.0,
+            'mode_cycle': float(cycles_arr[0]) if len(cycles_arr) else 0.0,
+        }
+        obj = cls._build_energy_case(
+            table_name, element_name, element, data, isubcase,
+            analysis_code=2, data_code_extra=extra, times_arr=modes_arr,
+            total_energy=total_energy,
+            is_sort1=is_sort1, is_random=is_random, is_msc=is_msc,
+            random_code=random_code, title=title, subtitle=subtitle, label=label)
+        obj.modes = modes_arr
+        obj.eigns = eigns_arr
+        obj.mode_cycles = cycles_arr
+        return obj
+
+    @classmethod
+    def add_transient_case(cls, table_name, element_name, element, data, isubcase,
+                           times,
+                           *, total_energy=None,
+                           is_sort1=True, is_random=False, is_msc=True,
+                           random_code=0, title='', subtitle='', label=''):
+        times_arr = np.asarray(times)
+        extra = {
+            'nonlinear_factor': float(times_arr[0]) if len(times_arr) else 0.0,
+            'name': 'time',
+            'data_names': ['time'],
+            'time': float(times_arr[0]) if len(times_arr) else 0.0,
+        }
+        obj = cls._build_energy_case(
+            table_name, element_name, element, data, isubcase,
+            analysis_code=6, data_code_extra=extra, times_arr=times_arr,
+            total_energy=total_energy,
+            is_sort1=is_sort1, is_random=is_random, is_msc=is_msc,
+            random_code=random_code, title=title, subtitle=subtitle, label=label)
+        obj.times = times_arr
+        return obj
+
+    @classmethod
+    def add_freq_case(cls, table_name, element_name, element, data, isubcase,
+                      freqs,
+                      *, total_energy=None,
+                      is_sort1=True, is_random=False, is_msc=True,
+                      random_code=0, title='', subtitle='', label=''):
+        freqs_arr = np.asarray(freqs)
+        extra = {
+            'nonlinear_factor': float(freqs_arr[0]) if len(freqs_arr) else 0.0,
+            'name': 'freq',
+            'data_names': ['freq'],
+            'freq': float(freqs_arr[0]) if len(freqs_arr) else 0.0,
+        }
+        obj = cls._build_energy_case(
+            table_name, element_name, element, data, isubcase,
+            analysis_code=5, data_code_extra=extra, times_arr=freqs_arr,
+            total_energy=total_energy,
+            is_sort1=is_sort1, is_random=is_random, is_msc=is_msc,
+            random_code=random_code, title=title, subtitle=subtitle, label=label)
+        obj.freqs = freqs_arr
         return obj
 
     def __eq__(self, table):  # pragma: no cover

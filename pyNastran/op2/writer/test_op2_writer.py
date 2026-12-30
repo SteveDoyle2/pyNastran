@@ -1364,7 +1364,7 @@ class TestOP2StreamWriter(unittest.TestCase):
                         with self.assertRaises(RuntimeError):
                             writer.write_geometry(src)
                 with self.assertRaises(RuntimeError):
-                    writer.write_table('OUGV1', [])
+                    writer.write(None)
 
                 out = read_op2_geom(op2_filename_out, log=log)
                 if include_geometry:
@@ -1428,12 +1428,13 @@ class TestOP2StreamWriter(unittest.TestCase):
             pass
 
         with tempfile.TemporaryDirectory() as tmp_dir:
+            from pyNastran.op2.result_objects.matrix import Matrix
             op2_filename_out = Path(tmp_dir) / 'stream_matrix.op2'
             with open(op2_filename_out, 'wb') as op2_file:
                 with OP2StreamWriter(op2_file, nastran_format='nx', log=log) as writer:
                     nheader = op2_file.tell()
                     for name in names:
-                        writer.write_matrix(name, src.matrices[name])
+                        writer.write(src.matrices[name])
                     nend = op2_file.tell()
             with open(op2_filename_out, 'rb') as op2_file:
                 op2_file.seek(nheader)
@@ -1470,17 +1471,19 @@ class TestOP2StreamWriter(unittest.TestCase):
             writer_log, msgs = capture_log(level='warning')
             with OP2StreamWriter(op2_filename_out, nastran_format='msc', log=writer_log) as writer:
                 writer.write_results(list(static.displacements.values()))
-                for name, matrix, form, unused_form, tout, unused_expected in matrices:
+                for name, matrix, form, expected_form, tout, unused_expected in matrices:
+                    mat_form = expected_form if form is None else form
+                    mat_obj = Matrix(name, mat_form, matrix)
                     if name == 'RECTD':
-                        writer.write_matrix(name, matrix, tout=2)
+                        writer.write(mat_obj, tout=2)
                     else:
-                        writer.write_matrix(name, matrix, form=form)
+                        writer.write(mat_obj)
                 with self.assertRaises(ValueError):
-                    writer.write_matrix('BAD', rect, form=6)
+                    writer.write(Matrix('BAD', 6, rect))
                 with self.assertRaises(NotImplementedError):
-                    writer.write_matrix('BAD', a, form=3)
+                    writer.write(Matrix('BAD', 3, a))
                 with self.assertRaises(AssertionError):
-                    writer.write_matrix('NAMETOOLONG', a)
+                    writer.write(Matrix('NAMETOOLONG', 1, a))
             # only the CSR matrix is copied; CSC and dense inputs aren't
             convert_msgs = [msg for msg in msgs if 'to CSC' in msg]
             assert len(convert_msgs) == 1 and 'SYM: converting a CSR' in convert_msgs[0], msgs
@@ -1513,21 +1516,23 @@ class TestOP2StreamWriter(unittest.TestCase):
             with src.open_op2_writer(op2_out, nastran_format='nx', size=4) as stream:
                 stream.write_params(src.params)
                 stream.write_geometry(src)
-                if src.grid_point_weight:
-                    stream.write_grid_point_weight(src.grid_point_weight)
+                for weight in src.grid_point_weight.values():
+                    stream.write(weight)
 
                 stream.write_results([src.displacements[1]])
-                with stream.open_table('OES1X') as tbl:
+                with stream.open_table('OES1X1') as tbl:
                     # Cannot open a second table or close stream while a table is open
                     with self.assertRaises(RuntimeError):
                         stream.open_table('OUGV1')
                     with self.assertRaises(RuntimeError):
                         stream.close()
+                    # Cannot write a result belonging to a different table
+                    with self.assertRaises(ValueError):
+                        tbl.write_result(src.displacements[1])
                     tbl.write_result(src.op2_results.stress.cquad4_stress[1])
                     tbl.write_result(src.op2_results.stress.chexa_stress[1])
                     tbl.write_result(src.op2_results.stress.cbar_stress[1])
-                self.assertIn('OES1X', stream.table_names)
-                stream.flush()
+                self.assertIn('OES1X1', stream.table_names)
 
             out = read_op2_geom(op2_out, log=log)
             self.assertEqual(list(out.nodes), list(src.nodes))
@@ -1575,14 +1580,15 @@ class TestOP2StreamWriter(unittest.TestCase):
             with self.assertRaises(NotImplementedError):
                 OP2StreamWriter(op2_out, nastran_format='nx', post=-2, size=8, log=log)
 
+            from pyNastran.op2.result_objects.matrix import Matrix
             with OP2StreamWriter(op2_out, nastran_format='nx', size=8, log=log) as stream:
                 stream.write_params(src.params)
                 stream.write_geometry(src)
-                stream.write_matrix('KGG', k_mat, form=6)
+                stream.write(Matrix('KGG', 6, k_mat))
                 stream.write_results([disp1, stress1])
-                stream.write_matrix('MGG', m_csc, form=6)
+                stream.write(Matrix('MGG', 6, m_csc))
                 stream.write_results([disp2, stress2])
-                stream.write_matrix('QHHL', c_mat, form=1)
+                stream.write(Matrix('QHHL', 1, c_mat))
 
             self.assertEqual(
                 [t for t in stream.table_names if t != 'PVT0'],
@@ -1671,7 +1677,7 @@ class TestOP2StreamWriter(unittest.TestCase):
             op2_out = Path(tmp_dir) / 'bdfv_matpool.op2'
             with OP2StreamWriter(op2_out, nastran_format='nx', size=4, log=log) as stream:
                 stream.write_geometry(bdfv)
-                stream.write_matpool('KAAX', dmig)
+                stream.write(dmig)
 
             out = OP2Geom(log=log)
             out.read_matpool = True
@@ -1690,8 +1696,118 @@ class TestOP2StreamWriter(unittest.TestCase):
             out64 = read_op2_geom(op2_out64, log=log)
             self.assertEqual(len(out64.nodes), len(bdfv.grid.node_id))
 
+    def test_stream_writer_matpool_32_64_real_complex(self):
+        """Tests write_matpool for 32/64-bit OP2 with real and complex (tout=1,2,3,4)."""
+        from pyNastran.bdf.cards.dmig import DMIG
+
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        gcj = np.array([[1, 1], [1, 1], [1, 2]], dtype=np.int32)
+        gci = np.array([[1, 1], [1, 2], [1, 2]], dtype=np.int32)
+        real_vals = np.array([10.5, -2.25, 20.75], dtype=np.float64)
+        imag_vals = np.array([1.5, -0.5, 3.25], dtype=np.float64)
+        expected_real = np.array([[10.5, -2.25], [-2.25, 20.75]], dtype=np.float64)
+        expected_cplx = np.array([
+            [10.5 + 1.5j, -2.25 - 0.5j],
+            [-2.25 - 0.5j, 20.75 + 3.25j],
+        ], dtype=np.complex128)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for size in (4, 8):
+                for tout in (1, 2, 3, 4):
+                    is_complex = tout in (3, 4)
+                    dmig = DMIG(
+                        name=f'MD{size}{tout}',
+                        ifo=6,
+                        tin=tout,
+                        tout=tout,
+                        polar=0,
+                        ncols=2,
+                        GCj=gcj,
+                        GCi=gci,
+                        Real=real_vals.astype(np.float32 if tout in (1, 3) else np.float64),
+                        Complex=(imag_vals.astype(np.float32 if tout == 3 else np.float64)
+                                 if is_complex else None),
+                        finalize=True,
+                    )
+                    op2_path = Path(tmp_dir) / f'matpool_s{size}_t{tout}.op2'
+                    with OP2StreamWriter(op2_path, nastran_format='nx', size=size, log=log) as stream:
+                        stream.write(dmig)
+
+                    out = OP2(log=log)
+                    out.read_matpool = True
+                    out.read_op2(op2_path)
+                    expected = expected_cplx if is_complex else expected_real
+                    exp_dtype = (
+                        {1: np.float32, 2: np.float64, 3: np.complex64, 4: np.complex128}[tout]
+                        if size == 4 else
+                        (np.complex128 if is_complex else np.float64)
+                    )
+                    mname = f'MD{size}{tout}'
+                    self.assertIn(mname, out.matrices)
+                    mat = out.matrices[mname].data
+                    self.assertEqual(mat.dtype, exp_dtype)
+                    dense = mat.toarray() if hasattr(mat, 'toarray') else mat
+                    np.testing.assert_allclose(dense, expected, rtol=1e-6)
+
+                # tout=0 default follows OP2 word size (size=4 -> 32-bit, size=8 -> 64-bit)
+                dmig_auto_r = DMIG(
+                    name='AUR', ifo=6, tin=2, tout=0, polar=0, ncols=2,
+                    GCj=gcj, GCi=gci, Real=real_vals, Complex=None, finalize=True,
+                )
+                dmig_auto_c = DMIG(
+                    name='AUC', ifo=6, tin=4, tout=0, polar=0, ncols=2,
+                    GCj=gcj, GCi=gci, Real=real_vals, Complex=imag_vals, finalize=True,
+                )
+                op2_auto = Path(tmp_dir) / f'matpool_auto_s{size}.op2'
+                with OP2StreamWriter(op2_auto, nastran_format='nx', size=size, log=log) as stream:
+                    stream.write(dmig_auto_r)
+                    stream.write(dmig_auto_c)
+                out_auto = OP2(log=log)
+                out_auto.read_matpool = True
+                out_auto.read_op2(op2_auto)
+                exp_r_dt = np.float32 if size == 4 else np.float64
+                exp_c_dt = np.complex64 if size == 4 else np.complex128
+                for mname, exp_dt, exp_val in (
+                    ('AUR', exp_r_dt, expected_real),
+                    ('AUC', exp_c_dt, expected_cplx),
+                ):
+                    mat = out_auto.matrices[mname].data
+                    self.assertEqual(mat.dtype, exp_dt)
+                    np.testing.assert_allclose(mat.toarray(), exp_val, rtol=1e-6)
+
+            # Explicit tout takes priority over dmig.tout
+            dmig_f64 = DMIG(
+                name='OVR1', ifo=6, tin=2, tout=2, polar=0, ncols=2,
+                GCj=gcj, GCi=gci, Real=real_vals, Complex=None, finalize=True,
+            )
+            op2_ovr = Path(tmp_dir) / 'matpool_tout_override.op2'
+            with OP2StreamWriter(op2_ovr, nastran_format='nx', size=4, log=log) as stream:
+                stream.write(dmig_f64, tout=1)
+            out_ovr = OP2(log=log)
+            out_ovr.read_matpool = True
+            out_ovr.read_op2(op2_ovr)
+            mat = out_ovr.matrices['OVR1'].data
+            self.assertEqual(mat.dtype, np.float32)
+            np.testing.assert_allclose(mat.toarray(), expected_real, rtol=1e-6)
+
+            # Ungrouped/interleaved gcj columns are grouped automatically
+            dmig_ungrp = DMIG(
+                name='UNGRP', ifo=6, tin=2, tout=2, polar=0, ncols=2,
+                GCj=np.array([[1, 1], [1, 2], [1, 1]], dtype=np.int32),
+                GCi=np.array([[1, 1], [1, 2], [1, 2]], dtype=np.int32),
+                Real=np.array([10.5, 20.75, -2.25], dtype=np.float64),
+                Complex=None, finalize=True,
+            )
+            op2_ungrp = Path(tmp_dir) / 'matpool_ungrouped.op2'
+            with OP2StreamWriter(op2_ungrp, nastran_format='nx', size=4, log=log) as stream:
+                stream.write(dmig_ungrp)
+            out_ungrp = OP2(log=log)
+            out_ungrp.read_matpool = True
+            out_ungrp.read_op2(op2_ungrp)
+            np.testing.assert_allclose(out_ungrp.matrices['UNGRP'].data.toarray(), expected_real, rtol=1e-6)
+
     def test_stream_writer_lazy_and_write_result(self):
-        """Tests lazy=True (no empty file created) and OP2StreamWriter.write_result(result)."""
+        """Tests lazy=True (no empty file created) and OP2StreamWriter.write(result)."""
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         src = read_op2(
             MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
@@ -1707,24 +1823,355 @@ class TestOP2StreamWriter(unittest.TestCase):
                                  lazy=True, log=log) as stream:
                 self.assertFalse(stream.has_written)
                 self.assertIsNone(stream.op2_file)
-                self.assertEqual(stream.write_result(None), 0)
+                self.assertEqual(stream.write(None), 0)
                 self.assertEqual(stream.write_results([]), 0)
-                self.assertEqual(stream.write_grid_point_weight({}), 0)
                 self.assertFalse(stream.has_written)
             self.assertFalse(empty_path.exists())
 
-            # 2. lazy=True opens on first write_result(result) and round-trips
+            # 2. lazy=True opens on first write(result) and round-trips
             out_path = Path(tmp_dir) / 'lazy_single.op2'
             with OP2StreamWriter(out_path, nastran_format='nx', size=4,
                                  lazy=True, log=log) as stream:
                 self.assertFalse(stream.has_written)
                 self.assertFalse(out_path.exists())
-                self.assertEqual(stream.write_result(disp1), 1)
+                self.assertEqual(stream.write(disp1), 1)
                 self.assertTrue(stream.has_written)
                 self.assertIsNotNone(stream.op2_file)
             self.assertEqual(stream.table_names, ['OUGV1'])
             out = read_op2(out_path, log=log)
             np.testing.assert_allclose(out.displacements[1].data, disp1.data, rtol=1e-6)
+
+    def test_stream_writer_write_table_and_write_step(self):
+        """
+        Tests ``table = writer.open_table()`` with interleaved
+        ``table.write_step(dt, disp_obj)`` and ``table.write_step(dt, accel_obj)``
+        at both 32-bit (size=4) and 64-bit (size=8), for:
+        - reusable 1-step template objects (stamping scalar dt without mutating)
+        - multi-step objects (slicing matching scalar dt without mutating)
+        - complex frequency response objects
+        - chunked 1D dt array, None result no-op, empty table, and error guards
+        """
+        from pyNastran.op2.tables.oug.oug_displacements import (
+            RealDisplacementArray, ComplexDisplacementArray,
+        )
+        from pyNastran.op2.tables.oug.oug_accelerations import (
+            RealAccelerationArray, ComplexAccelerationArray,
+        )
+
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        times = [0.0, 0.1, 0.25]
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for size in (4, 8):
+                idtype = np.int32 if size == 4 else np.int64
+                fdtype = np.float32 if size == 4 else np.float64
+                cdtype = np.complex64 if size == 4 else np.complex128
+                ng = np.array([[1, 1], [2, 1]], dtype=idtype)
+
+                # 1. Explicit table = writer.open_table() with reusable
+                #    1-step templates and interleaved disp/accel steps
+                disp_tmpl = RealDisplacementArray.add_transient_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=fdtype), 1,
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                accel_tmpl = RealAccelerationArray.add_transient_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=fdtype), 1,
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                self.assertEqual(accel_tmpl.table_code, 11)
+
+                expected_disp = np.stack([
+                    np.full((2, 6), k + 1.0, dtype=fdtype) for k in range(len(times))
+                ], axis=0)
+                expected_accel = expected_disp * fdtype(10.0)
+
+                out_path = Path(tmp_dir) / f'step_tmpl_{size}.op2'
+                with OP2StreamWriter(out_path, nastran_format='nx', size=size, log=log) as writer:
+                    with writer.open_table() as table:
+                        self.assertEqual(table.write_step(0.0, None, expected_disp[0]), -1)
+                        with self.assertRaises(ValueError):
+                            table.write_step(0.0, disp_tmpl, None)
+                        for k, dt in enumerate(times):
+                            table.write_step(dt, disp_tmpl, expected_disp[k])
+                            table.write_step(dt, accel_tmpl, expected_accel[k])
+                    with self.assertRaises(RuntimeError):
+                        table.write_step(0.5, disp_tmpl, expected_disp[0])
+
+                    # Empty table opened via open_table() writes nothing on close
+                    with writer.open_table():
+                        pass
+
+                self.assertEqual(writer.table_names, ['OUGV1'])
+                # Templates were not mutated by write_step
+                self.assertEqual(float(disp_tmpl._times[0]), 0.0)
+                self.assertEqual(float(accel_tmpl._times[0]), 0.0)
+
+                r = read_op2(out_path, log=log)
+                np.testing.assert_allclose(r.displacements[1]._times, times, rtol=1e-6)
+                np.testing.assert_allclose(r.accelerations[1]._times, times, rtol=1e-6)
+                np.testing.assert_allclose(r.displacements[1].data, expected_disp, rtol=1e-6)
+                np.testing.assert_allclose(r.accelerations[1].data, expected_accel, rtol=1e-6)
+
+                # 2. Complex frequency response + chunked 1D dt array
+                freqs = [10.0, 20.0]
+                cdisp = ComplexDisplacementArray.add_freq_case(
+                    'OUGV1', ng,
+                    np.array([
+                        np.full((2, 6), 1.0 + 2.0j, dtype=cdtype),
+                        np.full((2, 6), 3.0 - 4.0j, dtype=cdtype),
+                    ]),
+                    1, np.array([0.0, 0.0], dtype=fdtype), is_msc=False,
+                )
+                cacc = ComplexAccelerationArray.add_freq_case(
+                    'OUGV1', ng,
+                    np.full((1, 2, 6), 5.0 + 6.0j, dtype=cdtype),
+                    1, np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                self.assertEqual(cacc.table_code, 11)
+
+                out_freq = Path(tmp_dir) / f'step_freq_{size}.op2'
+                with OP2StreamWriter(out_freq, nastran_format='nx', size=size, log=log) as writer:
+                    with writer.open_table() as table:
+                        table.write_step(freqs, cdisp, cdisp.data)
+                        for f in freqs:
+                            table.write_step(f, cacc, cacc.data[0])
+                        with self.assertRaises(ValueError):
+                            table.write_step(np.zeros((1, 2)), cdisp, cdisp.data)
+
+                rf = read_op2(out_freq, log=log)
+                np.testing.assert_allclose(rf.displacements[1]._times, freqs, rtol=1e-6)
+                np.testing.assert_allclose(rf.displacements[1].data, cdisp.data, rtol=1e-6)
+                np.testing.assert_allclose(rf.accelerations[1]._times, freqs, rtol=1e-6)
+                np.testing.assert_allclose(rf.accelerations[1].data[0], cacc.data[0], rtol=1e-6)
+
+            # 4. Guard against SORT2 in write_step and mismatched table_name
+            disp_sort2 = RealDisplacementArray.add_transient_case(
+                'OUGV1', np.array([[1, 1], [2, 1]], dtype=np.int32),
+                np.zeros((2, 2, 6), dtype=np.float32), 1,
+                np.array([0.0, 0.1], dtype=np.float32),
+                is_sort1=False, is_msc=False,
+            )
+            out_guard = Path(tmp_dir) / 'step_guard.op2'
+            with OP2StreamWriter(out_guard, nastran_format='nx', size=4, log=log) as writer:
+                with writer.open_table() as table:
+                    with self.assertRaises(NotImplementedError):
+                        table.write_step(0.0, disp_sort2, disp_sort2.data[0])
+                with writer.open_table() as table:
+                    table.write_step(0.0, disp_tmpl, expected_disp[0])
+                    other_tbl = deepcopy(disp_tmpl)
+                    other_tbl.table_name = 'OES1X'
+                    with self.assertRaises(ValueError):
+                        table.write_step(0.0, other_tbl, expected_disp[0])
+
+            # 5. Passing data= into write_step with empty result.data = np.array([])
+            #    plus element tables (OES1X, OEF1X) and OGPFB1
+            from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import RealPlateStressArray
+            from pyNastran.op2.tables.oef_forces.oef_force_objects import RealRodForceArray
+            from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import RealGridPointForcesArray
+
+            for size in (4, 8):
+                idtype = np.int32 if size == 4 else np.int64
+                fdtype = np.float32 if size == 4 else np.float64
+                ng = np.array([[1, 1], [2, 1]], dtype=idtype)
+
+                disp_empty = RealDisplacementArray.add_transient_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=fdtype), 1,
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                disp_empty.data = np.array([])
+                accel_empty = RealAccelerationArray.add_transient_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=fdtype), 1,
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                accel_empty.data = np.array([])
+
+                en_plate = np.array([[201, 0], [201, 0], [202, 0], [202, 0]], dtype=idtype)
+                fd_plate = np.array([-0.5, 0.5, -0.5, 0.5], dtype=fdtype)
+                plate_data = np.arange(len(times) * 4 * 8, dtype=fdtype).reshape(len(times), 4, 8)
+                plate_data[:, :, 0] = fd_plate[np.newaxis, :]
+                plate_tmpl = RealPlateStressArray.add_transient_case(
+                    'OES1X', 'CQUAD4', 1, en_plate, fd_plate, plate_data[:1].copy(),
+                    isubcase=1, times=np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                plate_tmpl.data = np.array([])
+
+                rod_eids = np.array([101, 102], dtype=idtype)
+                rod_data = np.arange(len(times) * 2 * 2, dtype=fdtype).reshape(len(times), 2, 2) + fdtype(1.0)
+                rod_full = RealRodForceArray.add_transient_case(
+                    'OEF1X', 'CROD', rod_eids, rod_data,
+                    isubcase=1, times=np.asarray(times, dtype=fdtype), is_msc=False,
+                )
+
+                gpf_ne = np.array([[1, 101], [1, 0]], dtype=idtype)
+                gpf_names = np.array(['ROD     ', '*TOTALS*'])
+                gpf_data = np.arange(len(times) * 2 * 6, dtype=fdtype).reshape(len(times), 2, 6) + fdtype(0.5)
+                gpf_full = RealGridPointForcesArray.add_transient_case(
+                    'OGPFB1',
+                    [gpf_ne for _ in times],
+                    [gpf_names for _ in times],
+                    [gpf_data[k:k + 1] for k in range(len(times))],
+                    1, np.asarray(times, dtype=fdtype), is_msc=False,
+                )
+
+                u_steps = np.stack([
+                    np.full((2, 6), k + 1.5, dtype=fdtype) for k in range(len(times))
+                ], axis=0)
+                a_steps = u_steps * fdtype(4.0)
+
+                out_data = Path(tmp_dir) / f'step_data_elem_{size}.op2'
+                with OP2StreamWriter(out_data, nastran_format='nx', size=size, log=log) as writer:
+                    with writer.open_table() as table:
+                        # 2D data (nnodes, 6) for step 0, 3D (1, nnodes, 6) for step 1, 2D for step 2
+                        table.write_step(times[0], disp_empty, data=u_steps[0])
+                        table.write_step(times[0], accel_empty, data=a_steps[0])
+                        table.write_step(times[1], disp_empty, data=u_steps[1:2])
+                        table.write_step(times[1], accel_empty, data=a_steps[1:2])
+                        table.write_step(times[2], disp_empty, data=u_steps[2])
+                        table.write_step(times[2], accel_empty, data=a_steps[2])
+                        # Shape validation guards
+                        with self.assertRaises(ValueError):
+                            table.write_step(0.0, disp_empty, data=np.zeros((3, 6), dtype=fdtype))
+                        with self.assertRaises(ValueError):
+                            table.write_step(0.0, disp_empty, data=np.zeros((2, 2, 6), dtype=fdtype))
+                        with self.assertRaises(ValueError):
+                            table.write_step(0.0, disp_empty, data=np.zeros((6,), dtype=fdtype))
+                    with writer.open_table() as table:
+                        # Chunked 3D data with 1D dt array
+                        table.write_step(times[:2], plate_tmpl, data=plate_data[:2])
+                        table.write_step(times[2], plate_tmpl, data=plate_data[2])
+                    with writer.open_table() as table:
+                        for k, dt in enumerate(times):
+                            table.write_step(dt, rod_full, rod_data[k])
+                    with writer.open_table() as table:
+                        for k, dt in enumerate(times):
+                            table.write_step(dt, gpf_full, gpf_data[k])
+
+                # Empty templates remain untouched
+                self.assertEqual(disp_empty.data.size, 0)
+                self.assertEqual(accel_empty.data.size, 0)
+                self.assertEqual(plate_tmpl.data.size, 0)
+
+                rd = read_op2(out_data, log=log)
+                np.testing.assert_allclose(rd.displacements[1]._times, times, rtol=1e-6)
+                np.testing.assert_allclose(rd.displacements[1].data, u_steps, rtol=1e-6)
+                np.testing.assert_allclose(rd.accelerations[1].data, a_steps, rtol=1e-6)
+                np.testing.assert_allclose(rd.op2_results.stress.cquad4_stress[1].data, plate_data, rtol=1e-6)
+                np.testing.assert_allclose(rd.op2_results.force.crod_force[1].data, rod_data, rtol=1e-6)
+                np.testing.assert_allclose(rd.grid_point_forces[1].data, gpf_data, rtol=1e-6)
+
+                # 6. Per-step params (modal eign/mode_cycle, complex eigr/eigi)
+                from pyNastran.op2.tables.oug.oug_eigenvectors import (
+                    RealEigenvectorArray, ComplexEigenvectorArray,
+                )
+
+                eig_tmpl = RealEigenvectorArray.add_modal_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=fdtype), 1,
+                    np.array([1], dtype=idtype), np.array([0.0], dtype=fdtype),
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                eig_tmpl.data = np.array([])
+                phi_modes = np.stack([
+                    np.full((2, 6), m + 1.0, dtype=fdtype) for m in range(3)
+                ], axis=0)
+                eigns_exp = np.array([100.0, 400.0, 900.0], dtype=fdtype)
+                cycles_exp = np.sqrt(eigns_exp) / (2.0 * np.pi)
+
+                out_modal = Path(tmp_dir) / f'step_modal_{size}.op2'
+                with OP2StreamWriter(out_modal, nastran_format='nx', size=size, log=log) as writer:
+                    with writer.open_table() as table:
+                        # Single mode with 1D ndarray plural kwargs
+                        table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                         eigns=eigns_exp[:1], mode_cycles=cycles_exp[:1])
+                        # Multi-mode chunk with 1D ndarray plural kwargs
+                        table.write_step([2, 3], eig_tmpl, data=phi_modes[1:],
+                                         eigns=eigns_exp[1:], mode_cycles=cycles_exp[1:])
+                        with self.assertRaises(ValueError):
+                            table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                             eigns=np.array([100.0, 200.0], dtype=fdtype))
+                        with self.assertRaises(TypeError):
+                            table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                             subtitle='BAD')
+                        with self.assertRaises(TypeError):
+                            table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                             modes=np.array([1], dtype=idtype))
+                        with self.assertRaises(TypeError):
+                            table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                             mode_cycle=np.array([1.0]))
+                        with self.assertRaises(TypeError):
+                            table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                             eigns=[100.0])
+                        with self.assertRaises(AttributeError):
+                            table.write_step(1, eig_tmpl, data=phi_modes[0],
+                                             eigrs=np.array([1.0], dtype=fdtype))
+                rm = read_op2(out_modal, log=log)
+                np.testing.assert_array_equal(rm.eigenvectors[1].modes, [1, 2, 3])
+                np.testing.assert_allclose(rm.eigenvectors[1].eigns, eigns_exp, rtol=1e-6)
+                np.testing.assert_allclose(rm.eigenvectors[1].mode_cycles, cycles_exp, rtol=1e-6)
+                np.testing.assert_allclose(rm.eigenvectors[1].data, phi_modes, rtol=1e-6)
+
+                cdtype = np.complex64 if size == 4 else np.complex128
+                ceig_tmpl = ComplexEigenvectorArray.add_complex_modes_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=cdtype), 1,
+                    np.array([1], dtype=idtype), np.array([0.0], dtype=fdtype),
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                ceig_tmpl.data = np.array([])
+                cphi = np.stack([
+                    np.full((2, 6), (m + 1.0) + 0.5j, dtype=cdtype) for m in range(2)
+                ], axis=0)
+                out_cmodal = Path(tmp_dir) / f'step_cmodal_{size}.op2'
+                with OP2StreamWriter(out_cmodal, nastran_format='nx', size=size, log=log) as writer:
+                    with writer.open_table() as table:
+                        table.write_step(1, ceig_tmpl, data=cphi[0],
+                                         eigrs=np.array([-0.25], dtype=fdtype),
+                                         eigis=np.array([10.0], dtype=fdtype))
+                        table.write_step(2, ceig_tmpl, data=cphi[1],
+                                         eigrs=np.array([-0.50], dtype=fdtype),
+                                         eigis=np.array([20.0], dtype=fdtype))
+                rcm = read_op2(out_cmodal, log=log)
+                np.testing.assert_array_equal(rcm.eigenvectors[1].modes, [1, 2])
+                np.testing.assert_allclose(rcm.eigenvectors[1].eigrs, [-0.25, -0.50], rtol=1e-6)
+                np.testing.assert_allclose(rcm.eigenvectors[1].eigis, [10.0, 20.0], rtol=1e-6)
+                np.testing.assert_allclose(rcm.eigenvectors[1].data, cphi, rtol=1e-6)
+
+            # 7. data= dtype coercion, bytes table names, and static analysis_code=1 nonlinear_factor
+            for size, wrong_dtype in ((4, np.float64), (8, np.float32)):
+                idtype = np.int32 if size == 4 else np.int64
+                fdtype = np.float32 if size == 4 else np.float64
+                ng = np.array([[1, 1], [2, 1]], dtype=idtype)
+                tmpl = RealDisplacementArray.add_transient_case(
+                    'OUGV1', ng, np.zeros((1, 2, 6), dtype=fdtype), 1,
+                    np.array([0.0], dtype=fdtype), is_msc=False,
+                )
+                tmpl.data = np.array([])
+                step_data = np.full((2, 6), 3.25, dtype=wrong_dtype)
+                out_coerce = Path(tmp_dir) / f'step_coerce_{size}.op2'
+                with OP2StreamWriter(out_coerce, nastran_format='nx', size=size, log=log) as writer:
+                    with writer.open_table(b'OUGV1') as table:
+                        table.write_step(0.5, tmpl, data=step_data)
+                rc = read_op2(out_coerce, log=log)
+                np.testing.assert_allclose(rc.displacements[1].data[0], step_data, rtol=1e-6)
+
+            static_disp = RealDisplacementArray.add_static_case(
+                'OUGV1', np.array([[1, 1], [2, 1]], dtype=np.int32),
+                np.full((1, 2, 6), 2.5, dtype=np.float32), 1, is_msc=False,
+            )
+            out_bytes = Path(tmp_dir) / 'bytes_static.op2'
+            with OP2StreamWriter(out_bytes, nastran_format='nx', size=4, log=log) as writer:
+                writer.write(static_disp)
+            rb = read_op2(out_bytes, log=log)
+            self.assertEqual(rb.displacements[1].analysis_code, 1)
+            self.assertTrue(np.isnan(rb.displacements[1].nonlinear_factor))
+            np.testing.assert_allclose(rb.displacements[1].data, static_disp.data, rtol=1e-6)
+
+            out_static_step = Path(tmp_dir) / 'static_step.op2'
+            with OP2StreamWriter(out_static_step, nastran_format='nx', size=4, log=log) as writer:
+                with writer.open_table() as table:
+                    table.write_step(1, static_disp, static_disp.data[0])
+            rs1 = read_op2(out_static_step, log=log)
+            self.assertEqual(rs1.displacements[1].analysis_code, 1)
+            self.assertTrue(np.isnan(rs1.displacements[1].nonlinear_factor))
+            np.testing.assert_allclose(rs1.displacements[1].data, static_disp.data, rtol=1e-6)
 
 
 if __name__ == '__main__':   # pragma: no cover

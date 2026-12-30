@@ -457,8 +457,8 @@ class TestHeadless(unittest.TestCase):
         def get_flags() -> tuple[bool, bool, bool, bool]:
             return (bool(color_function.GetUseAboveRangeColor()),
                     bool(color_function.GetUseBelowRangeColor()),
-                    bool(scalar_bar.GetDrawAboveRangeSwatch()),
-                    bool(scalar_bar.GetDrawBelowRangeSwatch()))
+                    bool(gui.scalar_bar.draw_above_range_swatch),
+                    bool(gui.scalar_bar.draw_below_range_swatch))
 
         titles = get_case_titles(gui)
         icases = [icase for icase, title in titles.items() if title.startswith('Displacement')]

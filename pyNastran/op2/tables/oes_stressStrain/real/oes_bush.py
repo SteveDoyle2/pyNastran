@@ -9,7 +9,10 @@ from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combination_inplace
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
-from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
+    StressObject, StrainObject, OES_Object, slice_eids_by_index,
+    oes_real_data_code,
+    set_element_case, set_static_case, set_modal_case, set_transient_case)
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 
 
@@ -22,6 +25,69 @@ class RealBushArray(OES_Object):
         self.ielement = 0
         self.nelements = 0  # result specific
         #print('RealBushArray.nonlinear_factor =', self.nonlinear_factor)
+
+    @classmethod
+    def _add_case(cls,
+                  table_name, element_name,
+                  isubcase, is_sort1, is_random, is_msc,
+                  random_code, title, subtitle, label):
+        num_wide = 7
+        is_strain = 'Strain' in cls.__name__
+        data_code = oes_real_data_code(table_name,
+                                       element_name, num_wide,
+                                       is_sort1=is_sort1, is_random=is_random,
+                                       random_code=random_code,
+                                       title=title, subtitle=subtitle, label=label,
+                                       is_msc=is_msc)
+        if is_strain:
+            data_code['stress_bits'] = [0, 1, 0, 1]
+            data_code['s_code'] = 10
+        else:
+            data_code['stress_bits'] = [0, 0, 0, 0]
+            data_code['s_code'] = 0
+        data_code['element_name'] = element_name
+        data_code['element_type'] = 102
+        return data_code
+
+    @classmethod
+    def add_static_case(cls, table_name, element_name, element, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label=''):
+        data_code = cls._add_case(
+            table_name, element_name,
+            isubcase, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_static_case(cls, is_sort1, isubcase, data_code,
+                              set_element_case, (element, data))
+        return obj
+
+    @classmethod
+    def add_modal_case(cls, table_name, element_name, element, data, isubcase,
+                       modes, eigns, cycles,
+                       is_sort1=True, is_random=False, is_msc=True,
+                       random_code=0, title='', subtitle='', label=''):
+        data_code = cls._add_case(
+            table_name, element_name,
+            isubcase, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_modal_case(cls, is_sort1, isubcase, data_code,
+                             set_element_case, (element, data),
+                             modes, eigns, cycles)
+        return obj
+
+    @classmethod
+    def add_transient_case(cls, table_name, element_name, element, data, isubcase,
+                           times,
+                           is_sort1=True, is_random=False, is_msc=True,
+                           random_code=0, title='', subtitle='', label=''):
+        data_code = cls._add_case(
+            table_name, element_name,
+            isubcase, is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        obj = set_transient_case(cls, is_sort1, isubcase, data_code,
+                                 set_element_case, (element, data),
+                                 times)
+        return obj
 
     @property
     def is_real(self) -> bool:

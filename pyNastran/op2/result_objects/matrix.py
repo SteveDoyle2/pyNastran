@@ -2,6 +2,7 @@
 from __future__ import annotations
 from typing import Callable, Optional, TextIO, Any, TYPE_CHECKING
 from itertools import count
+from struct import Struct
 import numpy as np
 
 from pyNastran.utils import object_attributes, object_methods, object_stats
@@ -9,6 +10,7 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.scipy_sparse_utils import (
     coo_matrix, csr_matrix, csc_matrix, coo_types, sparse_types,
     get_coo_type, get_csr_type, get_csc_type, is_sparray)
+from pyNastran.op2.op2_interface.write_utils import pack_markers, pack_record
 
 from pyNastran.bdf.cards.dmig import DMI, dtype_to_tin_tout_str
 from pyNastran.bdf.field_writer import print_card_8, print_card_16, print_card_double
@@ -77,6 +79,147 @@ class Matrix:
         self.row_dof = None
         if not isinstance(name, str):  # pragma: no cover
             raise TypeError(f'name={name!r} must be a string; type={type(name)}')
+
+    @property
+    def table_name(self) -> str:
+        return self.name
+
+    def write_op2(self, op2_file, op2_ascii, itable: int=-1,
+                  new_result: bool=True, date=None,
+                  is_mag_phase: bool=False, endian: bytes=b'<',
+                  size: int=4, tout: Optional[int]=None,
+                  matrix_num: int=101, log: Any=None) -> int:
+        """
+        Writes this matrix datablock to an OP2 file (as from ``OUTPUT2``).
+
+        Supports both 32-bit (``size=4``) and 64-bit NX (``size=8``) OP2 files.
+        Returns the final negative ``itable`` marker so ``OP2TableWriter`` (or
+        ``OP2StreamWriter.write`` / ``write_matrix``) writes the trailing
+        ``[itable, 1, 0]`` and ``[0]`` table footer markers.
+        """
+        if self.is_matpool:
+            raise NotImplementedError(
+                f'{self.name}: use write_matpool() for MATPOOL matrices')
+
+        name = self.name
+        assert len(name) <= 8, f'matrix name={name!r} is too long'
+        name_bytes = b'%-8s' % name.encode('ascii')
+
+        matrix = self.data
+        is_sparse = hasattr(matrix, 'tocsc')
+        if is_sparse:
+            sparse_format = getattr(matrix, 'format', '')
+            if sparse_format != 'csc' and log is not None:
+                log.warning(
+                    f'{name}: converting a {sparse_format.upper()} matrix '
+                    f'(shape={matrix.shape}, nnz={matrix.nnz}) to CSC makes a full '
+                    f'copy; pass a CSC matrix to avoid it')
+            matrix = matrix.tocsc()  # no copy if already CSC
+        else:
+            matrix = np.asarray(matrix)
+        if matrix.ndim != 2:
+            raise ValueError(f'{name}: matrix must be 2D; shape={matrix.shape}')
+        mrows, ncols = matrix.shape
+
+        form = self.form
+        if form is None:
+            form = 1 if mrows == ncols else 2
+        if form not in {1, 2, 6}:
+            raise NotImplementedError(f'{name}: form={form}; supported forms are 1, 2, 6')
+        if form in {1, 6} and mrows != ncols:
+            raise ValueError(f'{name}: form={form} requires a square matrix; shape={matrix.shape}')
+
+        if tout is None:
+            dt = np.dtype(matrix.dtype)
+            if np.issubdtype(dt, np.complexfloating):
+                tout = 3 if dt.itemsize <= 8 else 4
+            elif np.issubdtype(dt, np.floating):
+                tout = 1 if dt.itemsize <= 4 else 2
+            else:
+                tout = 2
+
+        tout_map = (
+            {1: ('float32', 1), 2: ('float64', 2), 3: ('complex64', 2), 4: ('complex128', 4)}
+            if size == 4 else
+            {1: ('float64', 1), 2: ('float64', 2), 3: ('complex128', 2), 4: ('complex128', 4)}
+        )
+        dtype, words_per_value = tout_map[tout]
+
+        if is_sparse:
+            nnz_per_column = np.diff(matrix.indptr)
+        else:
+            nnz_per_column = np.count_nonzero(matrix, axis=0)
+        nnz = int(nnz_per_column.sum())
+        max_words = int(nnz_per_column.max()) * words_per_value if ncols else 0
+        density = int(nnz / (mrows * ncols) * 10000) if mrows * ncols else 0
+
+        rec_len_struct = Struct(endian + b'i')
+        int_struct = Struct(endian + (b'i' if size == 4 else b'q'))
+
+        def _m32(values: list[int]) -> bytes:
+            words = []
+            for v in values:
+                words.extend((4, v, 4))
+            return Struct(endian + f'{3 * len(values)}i'.encode('ascii')).pack(*words)
+
+        if size == 4:
+            op2_file.write(_m32([2]))
+            op2_file.write(Struct(endian + b'i 8s i').pack(8, name_bytes, 8))
+            op2_file.write(_m32([-1, 7]))
+            op2_file.write(Struct(endian + b'9i').pack(
+                28, matrix_num, ncols, mrows, form, tout, max_words, density, 28))
+            op2_file.write(_m32([-2, 1, 0, 4]))
+            op2_file.write(Struct(endian + b'i 8s 3i').pack(16, name_bytes, 170, 170, 16))
+        else:
+            op2_file.write(b''.join([
+                pack_markers([2], 8),
+                pack_record(b'8s', [name_bytes], 8),
+                pack_markers([-1, 7], 8),
+                pack_record(b'7i', [matrix_num, ncols, mrows, form, tout,
+                                    max_words, density], 8),
+                pack_markers([-2, 1, 0, 4], 8),
+                pack_record(b'8s 2i', [name_bytes, 170, 170], 8),
+            ]))
+
+        value_dtype = np.dtype(dtype).newbyteorder(endian.decode('ascii'))
+        itable = -3
+        for jcol in range(ncols):
+            if is_sparse:
+                i0, i1 = matrix.indptr[jcol], matrix.indptr[jcol + 1]
+                rows = matrix.indices[i0:i1]
+                values = matrix.data[i0:i1]
+                isort = np.argsort(rows)  # CSC indices may be unsorted
+                rows, values = rows[isort], values[isort]
+                inonzero = values != 0
+                rows, values = rows[inonzero], values[inonzero]
+            else:
+                column = matrix[:, jcol]
+                rows = np.flatnonzero(column)
+                values = column[rows]
+
+            if size == 4:
+                op2_file.write(_m32([itable, 1, 1]))
+            else:
+                op2_file.write(pack_markers([itable, 1, 1], 8))
+            if len(rows):
+                values = values.astype(value_dtype, copy=False)
+                istarts = np.flatnonzero(np.diff(rows) != 1) + 1
+                for row_values, row_start in zip(np.split(values, istarts),
+                                                 rows[np.r_[0, istarts]]):
+                    nwords = len(row_values) * words_per_value
+                    row_bytes = row_values.tobytes()
+                    record_bytes = size + len(row_bytes)
+                    if size == 4:
+                        op2_file.write(_m32([nwords]))
+                    else:
+                        op2_file.write(pack_markers([nwords], 8))
+                    op2_file.write(rec_len_struct.pack(record_bytes))
+                    op2_file.write(int_struct.pack(int(row_start) + 1))  # 1-based row
+                    op2_file.write(row_bytes)
+                    op2_file.write(rec_len_struct.pack(record_bytes))
+            itable -= 1
+
+        return itable
 
     def set_matpool_data(self,
                          data: np.ndarray,

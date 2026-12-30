@@ -54,11 +54,16 @@ from pyNastran.gui.gui_objects.settings import (
     CORNER_TEXT_SIZE_MIN, CORNER_TEXT_SIZE_MAX,
 
     COORD_SCALE_MIN, COORD_SCALE_MAX, COORD_LINEWIDTH,
-    SHOW_SCALE_BAR, SCALE_BAR_UNITS,
+    SHOW_RULER, RULER_UNITS,
+    RULER_WIDTH, RULER_WIDTH_MIN, RULER_WIDTH_MAX,
+    RULER_DIVISIONS, RULER_DIVISIONS_MIN, RULER_DIVISIONS_MAX,
+    RULER_FONT_SIZE, RULER_FONT_SIZE_MIN, RULER_FONT_SIZE_MAX,
     ABOVE_RANGE_COLOR, BELOW_RANGE_COLOR,
     LEGEND_TEXT_COLOR, LEGEND_TEXT_COLOR_AUTO, LEGEND_TEXT_SHADOW,
     LEGEND_LENGTH, LEGEND_LENGTH_MIN, LEGEND_LENGTH_MAX,
     LEGEND_BAR_RATIO, LEGEND_BAR_RATIO_MIN, LEGEND_BAR_RATIO_MAX,
+    LEGEND_SWATCH_SIZE, LEGEND_SWATCH_SIZE_MIN, LEGEND_SWATCH_SIZE_MAX,
+    LEGEND_SWATCH_GAP, LEGEND_SWATCH_GAP_MIN, LEGEND_SWATCH_GAP_MAX,
     USE_LEGEND_BACKGROUND, LEGEND_BACKGROUND_COLOR,
     ANIMATION_TIME, ANIMATION_FRAME_RATE,
     MAGNIFY_MIN, MAGNIFY_MAX,
@@ -244,6 +249,8 @@ class PreferencesWindow(PyDialog):
         self._legend_text_shadow = data.get('legend_text_shadow', LEGEND_TEXT_SHADOW)
         self._legend_length = data.get('legend_length', LEGEND_LENGTH)
         self._legend_bar_ratio = data.get('legend_bar_ratio', LEGEND_BAR_RATIO)
+        self._legend_swatch_size = data.get('legend_swatch_size', LEGEND_SWATCH_SIZE)
+        self._legend_swatch_gap = data.get('legend_swatch_gap', LEGEND_SWATCH_GAP)
         self._use_legend_background = data.get('use_legend_background', USE_LEGEND_BACKGROUND)
         self.legend_background_color_float, self.legend_background_color_int = check_color(
             data.get('legend_background_color', LEGEND_BACKGROUND_COLOR))
@@ -256,8 +263,11 @@ class PreferencesWindow(PyDialog):
         self._coord_linewidth = data.get('coord_linewidth', COORD_LINEWIDTH)
         self._use_gradient_background = data['use_gradient_background']  # bool
         self._show_corner_coord = data['show_corner_coord']
-        self._show_scale_bar = data.get('show_scale_bar', SHOW_SCALE_BAR)
-        self._scale_bar_units = data.get('scale_bar_units', SCALE_BAR_UNITS)
+        self._show_ruler = data.get('show_ruler', SHOW_RULER)
+        self._ruler_units = data.get('ruler_units', RULER_UNITS)
+        self._ruler_width = data.get('ruler_width', RULER_WIDTH)
+        self._ruler_divisions = data.get('ruler_divisions', RULER_DIVISIONS)
+        self._ruler_font_size = data.get('ruler_font_size', RULER_FONT_SIZE)
         self._annotation_size = data['annotation_size']  # int
 
         #self.out_data = data
@@ -460,10 +470,10 @@ class PreferencesWindow(PyDialog):
         self.lighting_pulldown.addItems(LIGHTING_MODES)
         self.lighting_pulldown.setCurrentText(self._lighting)
         self.lighting_pulldown.setToolTip(
-            'shaded: the model is lit by a headlight (default); shows the shape,\n'
-            '        but faces angled away from you are darker than the legend\n'
-            'auto:   flat when a fringe is shown (the colors match the legend),\n'
-            '        shaded otherwise\n'
+            'shaded: VTK headlight, faceted per-face shading (default)\n'
+            'smooth: VTK headlight with Phong interpolation and smooth point normals\n'
+            'studio: 3-point studio lighting (key/fill/back/head) with Phong smooth normals\n'
+            'auto:   flat when a fringe is shown (colors match the legend), shaded otherwise\n'
             'flat:   no shading; the colors are exact')
 
         self.discrete_colors_label = QLabel('Discrete Colors:')
@@ -531,17 +541,45 @@ class PreferencesWindow(PyDialog):
         self.corner_coord_checkbox = QCheckBox()
         self.corner_coord_checkbox.setChecked(self._show_corner_coord)
 
-        # Physical scale bar
-        self.show_scale_bar_label = QLabel('Show Scale Bar:')
-        self.show_scale_bar_checkbox = QCheckBox()
-        self.show_scale_bar_checkbox.setChecked(self._show_scale_bar)
-        self.show_scale_bar_checkbox.setToolTip(
+        # Physical ruler
+        self.show_ruler_label = QLabel('Show Ruler:')
+        self.show_ruler_checkbox = QCheckBox()
+        self.show_ruler_checkbox.setChecked(self._show_ruler)
+        self.show_ruler_checkbox.setToolTip(
             'Shows an auto-scaling physical ruler in model units at the bottom of the view')
-        self.scale_bar_units_label = QLabel('Scale Bar Units:')
-        self.scale_bar_units_edit = QLineEdit(self._scale_bar_units)
-        self.scale_bar_units_edit.setPlaceholderText('e.g. in, mm, m')
-        self.scale_bar_units_edit.setToolTip(
-            'Optional unit suffix appended to the scale bar label (e.g., in, mm, m)')
+        self.ruler_units_label = QLabel('Units:')
+        self.ruler_units_edit = QLineEdit(self._ruler_units)
+        self.ruler_units_edit.setPlaceholderText('e.g. in, mm, m')
+        self.ruler_units_edit.setToolTip(
+            'Optional unit suffix appended to the ruler label (e.g., in, mm, m)')
+
+        self.ruler_width_label = QLabel('Width (%):')
+        self.ruler_width_edit = QDoubleSpinBox(self)
+        self.ruler_width_edit.setRange(RULER_WIDTH_MIN * 100., RULER_WIDTH_MAX * 100.)
+        self.ruler_width_edit.setDecimals(0)
+        self.ruler_width_edit.setSingleStep(5.)
+        self.ruler_width_edit.setValue(self._ruler_width * 100.)
+        self.ruler_width_edit.setToolTip(
+            'Target ruler width as a percent of the viewport width; default=30')
+        self.ruler_width_button = QPushButton('Default')
+
+        self.ruler_divisions_label = QLabel('Divisions:')
+        self.ruler_divisions_edit = QSpinBox(self)
+        self.ruler_divisions_edit.setRange(RULER_DIVISIONS_MIN, RULER_DIVISIONS_MAX)
+        self.ruler_divisions_edit.setSpecialValueText('Auto')
+        self.ruler_divisions_edit.setValue(self._ruler_divisions)
+        self.ruler_divisions_edit.setToolTip(
+            'Number of ruler subdivisions (Auto picks 4 or 5 matching the 1-2-5 length)')
+        self.ruler_divisions_button = QPushButton('Default')
+
+        self.ruler_font_size_label = QLabel('Font Size:')
+        self.ruler_font_size_edit = QSpinBox(self)
+        self.ruler_font_size_edit.setRange(RULER_FONT_SIZE_MIN, RULER_FONT_SIZE_MAX)
+        self.ruler_font_size_edit.setValue(self._ruler_font_size)
+        self.ruler_font_size_edit.setToolTip('Ruler label font size in pixels; default=14')
+        self.ruler_font_size_button = QPushButton('Default')
+
+        self._set_ruler_controls_enabled(self._show_ruler)
 
         self.coord_linewidth_label = QLabel('Line Width:')
         self.coord_linewidth_edit = create_line_width_edit(self, self._coord_linewidth)
@@ -615,6 +653,27 @@ class PreferencesWindow(PyDialog):
             'The percent of the legend width the color bar takes up\n'
             '(the rest is for the labels); default=37.5')
         self.legend_bar_ratio_button = QPushButton('Default')
+
+        self.legend_swatch_size_label = QLabel('Range Swatch Size (%):')
+        self.legend_swatch_size_edit = QDoubleSpinBox(self)
+        self.legend_swatch_size_edit.setRange(LEGEND_SWATCH_SIZE_MIN * 100., LEGEND_SWATCH_SIZE_MAX * 100.)
+        self.legend_swatch_size_edit.setDecimals(1)
+        self.legend_swatch_size_edit.setSingleStep(1.0)
+        self.legend_swatch_size_edit.setValue(self._legend_swatch_size * 100.)
+        self.legend_swatch_size_edit.setToolTip(
+            'Above/below range swatch length as a percent of the color bar length; default=5.0')
+        self.legend_swatch_size_button = QPushButton('Default')
+
+        self.legend_swatch_gap_label = QLabel('Range Swatch Gap (%):')
+        self.legend_swatch_gap_edit = QDoubleSpinBox(self)
+        self.legend_swatch_gap_edit.setRange(LEGEND_SWATCH_GAP_MIN * 100., LEGEND_SWATCH_GAP_MAX * 100.)
+        self.legend_swatch_gap_edit.setDecimals(1)
+        self.legend_swatch_gap_edit.setSingleStep(0.5)
+        self.legend_swatch_gap_edit.setValue(self._legend_swatch_gap * 100.)
+        self.legend_swatch_gap_edit.setToolTip(
+            'Gap between the color bar and above/below range swatches as a percent\n'
+            'of the color bar length (0 = flush); default=1.0')
+        self.legend_swatch_gap_button = QPushButton('Default')
 
         self.legend_background_checkbox = QCheckBox('Background:')
         self.legend_background_checkbox.setChecked(self._use_legend_background)
@@ -854,7 +913,8 @@ class PreferencesWindow(PyDialog):
         #return grid2
 
     def create_layout(self):
-        grid = self._get_general_layout()
+        grid_general = self._get_general_layout()
+        grid_legend = self._get_legend_layout()
 
         out = self._get_nastran_vboxes()
         vbox_nastran, vbox_nastran_results, vbox_nastran_actors = out
@@ -869,8 +929,12 @@ class PreferencesWindow(PyDialog):
         if USE_TABS:
             vbox = QVBoxLayout()
             tabs = QTabWidget(self)
+            self.tabs = tabs
             general_tab_widget = QWidget(self)
-            general_tab_widget.setLayout(grid)
+            general_tab_widget.setLayout(grid_general)
+
+            legend_tab_widget = QWidget(self)
+            legend_tab_widget.setLayout(grid_legend)
 
             vbox_nastran_tab = QVBoxLayout()
             vbox_nastran_tab.addLayout(vbox_nastran)
@@ -895,6 +959,7 @@ class PreferencesWindow(PyDialog):
             other_tab_widget.setLayout(vbox_other_tab)
 
             tabs.addTab(general_tab_widget, 'General')
+            tabs.addTab(legend_tab_widget, 'Legend')
             tabs.addTab(nastran_tab_widget, 'Nastran')
             tabs.addTab(other_tab_widget, 'Other')
             if self.format_checkboxes:
@@ -905,7 +970,8 @@ class PreferencesWindow(PyDialog):
 
         else:
             vbox = QVBoxLayout()
-            vbox.addLayout(grid)
+            vbox.addLayout(grid_general)
+            vbox.addLayout(grid_legend)
             vbox.addLayout(vbox_nastran)
             vbox.addLayout(vbox_nastran_results)
             vbox.addLayout(vbox_nastran_actors)
@@ -921,12 +987,10 @@ class PreferencesWindow(PyDialog):
         """
         General tab: titled groups in two columns
 
-        Window           Camera
-        Background       Legend (legend, then fringe colors)
-        Highlight        Coordinate Systems
-        Text
-        Edges
-        Animation
+        Window           Coordinate Systems
+        Background       Ruler
+        Camera           Highlight
+        Edges            Text
         """
         window = _make_group_box('Window', [
             (self.font_size_label, self.font_size_edit),
@@ -936,6 +1000,34 @@ class PreferencesWindow(PyDialog):
             (self.gradient_scale_label, self.gradient_scale_checkbox),
             (self.background_color2_label, self.background_color2_edit),
             (self.background_color_label, self.background_color_edit),
+        ])
+        camera = _make_group_box('Camera', [
+            (self.parallel_projection_label, self.parallel_projection_checkbox),
+            (self.trackball_camera_label, self.trackball_camera_checkbox),
+            (self.lighting_label, self.lighting_pulldown),
+            (self.picker_size_label, self.picker_size_edit),
+        ])
+        edges = _make_group_box('Edges', [
+            (self.edges_visible_label, self.edges_visible_checkbox),
+            (self.edges_black_label, self.edges_black_checkbox),
+        ])
+        coords = _make_group_box('Coordinate Systems', [
+            (self.corner_coord_label, self.corner_coord_checkbox),
+            (self.coord_scale_label, self.coord_scale_edit, self.coord_scale_button),
+            (self.coord_text_scale_label, self.coord_text_scale_edit,
+             self.coord_text_scale_button),
+            (self.coord_linewidth_label, self.coord_linewidth_edit,
+             self.coord_linewidth_button),
+        ])
+        ruler = _make_group_box('Ruler', [
+            (self.show_ruler_label, self.show_ruler_checkbox),
+            (self.ruler_units_label, self.ruler_units_edit),
+            (self.ruler_width_label, self.ruler_width_edit,
+             self.ruler_width_button),
+            (self.ruler_divisions_label, self.ruler_divisions_edit,
+             self.ruler_divisions_button),
+            (self.ruler_font_size_label, self.ruler_font_size_edit,
+             self.ruler_font_size_button),
         ])
         highlight = _make_group_box('Highlight', [
             (self.highlight_color_label, self.highlight_color_edit),
@@ -952,13 +1044,27 @@ class PreferencesWindow(PyDialog):
             (self.annotation_size_label, self.annotation_size_edit,
              self.annotation_size_button),
         ])
-        camera = _make_group_box('Camera', [
-            (self.parallel_projection_label, self.parallel_projection_checkbox),
-            (self.trackball_camera_label, self.trackball_camera_checkbox),
-            (self.lighting_label, self.lighting_pulldown),
-            (self.picker_size_label, self.picker_size_edit),
-        ])
-        # the legend's look first, then the fringe colors it shows
+        # clipping min/max widgets exist, but aren't shown
+
+        self._general_group_columns = [
+            [window, background, camera, edges],
+            [coords, ruler, highlight, text],
+        ]
+        left, right = [_stack_group_boxes(groups)
+                       for groups in self._general_group_columns]
+
+        hbox = QHBoxLayout()
+        hbox.addLayout(left)
+        hbox.addLayout(right)
+        return hbox
+
+    def _get_legend_layout(self) -> QHBoxLayout:
+        """
+        Legend tab: titled groups in two columns
+
+        Legend           Fringe
+        Animation        Min / Max Labels
+        """
         legend = _make_group_box('Legend', [
             (self.horizontal_legend_label, self.horizontal_legend_checkbox),
             (self.legend_text_size_label, self.legend_text_size_edit),
@@ -969,30 +1075,6 @@ class PreferencesWindow(PyDialog):
             (self.legend_bar_ratio_label, self.legend_bar_ratio_edit,
              self.legend_bar_ratio_button),
             (self.legend_background_checkbox, self.legend_background_color_edit),
-            (self.colormap_label, self.colormap_pulldown),
-            (self.discrete_colors_label, self.discrete_colors_checkbox),
-            (self.above_range_checkbox, self.above_range_color_edit),
-            (self.below_range_checkbox, self.below_range_color_edit),
-            (self.nan_color_label, self.nan_color_edit),
-            (self.nan_opacity_label, self.nan_opacity_edit, self.nan_opacity_button),
-            (self.min_visible_label, self.min_visible_checkbox),
-            (self.max_visible_label, self.max_visible_checkbox),
-        ])
-        coords = _make_group_box('Coordinate Systems', [
-            (self.corner_coord_label, self.corner_coord_checkbox),
-            (self.coord_scale_label, self.coord_scale_edit, self.coord_scale_button),
-            (self.coord_text_scale_label, self.coord_text_scale_edit,
-             self.coord_text_scale_button),
-            (self.coord_linewidth_label, self.coord_linewidth_edit,
-             self.coord_linewidth_button),
-        ])
-        scale_bar = _make_group_box('Scale Bar', [
-            (self.show_scale_bar_label, self.show_scale_bar_checkbox),
-            (self.scale_bar_units_label, self.scale_bar_units_edit),
-        ])
-        edges = _make_group_box('Edges', [
-            (self.edges_visible_label, self.edges_visible_checkbox),
-            (self.edges_black_label, self.edges_black_checkbox),
         ])
         animation = _make_group_box('Animation', [
             (self.animation_time_label, self.animation_time_edit,
@@ -1000,14 +1082,29 @@ class PreferencesWindow(PyDialog):
             (self.animation_frame_rate_label, self.animation_frame_rate_edit,
              self.animation_frame_rate_button),
         ])
-        # clipping min/max widgets exist, but aren't shown
+        fringe = _make_group_box('Fringe', [
+            (self.colormap_label, self.colormap_pulldown),
+            (self.discrete_colors_label, self.discrete_colors_checkbox),
+            (self.above_range_checkbox, self.above_range_color_edit),
+            (self.below_range_checkbox, self.below_range_color_edit),
+            (self.legend_swatch_size_label, self.legend_swatch_size_edit,
+             self.legend_swatch_size_button),
+            (self.legend_swatch_gap_label, self.legend_swatch_gap_edit,
+             self.legend_swatch_gap_button),
+            (self.nan_color_label, self.nan_color_edit),
+            (self.nan_opacity_label, self.nan_opacity_edit, self.nan_opacity_button),
+        ])
+        min_max = _make_group_box('Min / Max Labels', [
+            (self.min_visible_label, self.min_visible_checkbox),
+            (self.max_visible_label, self.max_visible_checkbox),
+        ])
 
-        self._general_group_columns = [
-            [window, background, highlight, text, edges, animation],
-            [camera, legend, coords, scale_bar],
+        self._legend_group_columns = [
+            [legend, animation],
+            [fringe, min_max],
         ]
         left, right = [_stack_group_boxes(groups)
-                       for groups in self._general_group_columns]
+                       for groups in self._legend_group_columns]
 
         hbox = QHBoxLayout()
         hbox.addLayout(left)
@@ -1407,8 +1504,17 @@ class PreferencesWindow(PyDialog):
         self.coord_scale_edit.editingFinished.connect(self.on_coord_scale)
         self.coord_scale_button.clicked.connect(self.on_default_coord_scale)
         self.corner_coord_checkbox.clicked.connect(self.on_corner_coord)
-        self.show_scale_bar_checkbox.clicked.connect(self.on_scale_bar)
-        self.scale_bar_units_edit.textChanged.connect(self.on_scale_bar)
+        self.show_ruler_checkbox.clicked.connect(self.on_ruler)
+        self.ruler_units_edit.textChanged.connect(self.on_ruler)
+        self.ruler_width_edit.valueChanged.connect(self.on_ruler)
+        self.ruler_divisions_edit.valueChanged.connect(self.on_ruler)
+        self.ruler_font_size_edit.valueChanged.connect(self.on_ruler)
+        self.ruler_width_button.clicked.connect(
+            lambda: self.ruler_width_edit.setValue(RULER_WIDTH * 100.))
+        self.ruler_divisions_button.clicked.connect(
+            lambda: self.ruler_divisions_edit.setValue(RULER_DIVISIONS))
+        self.ruler_font_size_button.clicked.connect(
+            lambda: self.ruler_font_size_edit.setValue(RULER_FONT_SIZE))
 
         self.coord_text_scale_edit.valueChanged.connect(self.on_coord_text_scale)
         self.coord_text_scale_edit.editingFinished.connect(self.on_coord_text_scale)
@@ -1430,10 +1536,16 @@ class PreferencesWindow(PyDialog):
         self.legend_background_checkbox.clicked.connect(self.on_legend_style)
         self.legend_length_edit.valueChanged.connect(self.on_legend_style)
         self.legend_bar_ratio_edit.valueChanged.connect(self.on_legend_style)
+        self.legend_swatch_size_edit.valueChanged.connect(self.on_legend_style)
+        self.legend_swatch_gap_edit.valueChanged.connect(self.on_legend_style)
         self.legend_length_button.clicked.connect(
             lambda: self.legend_length_edit.setValue(LEGEND_LENGTH * 100.))
         self.legend_bar_ratio_button.clicked.connect(
             lambda: self.legend_bar_ratio_edit.setValue(LEGEND_BAR_RATIO * 100.))
+        self.legend_swatch_size_button.clicked.connect(
+            lambda: self.legend_swatch_size_edit.setValue(LEGEND_SWATCH_SIZE * 100.))
+        self.legend_swatch_gap_button.clicked.connect(
+            lambda: self.legend_swatch_gap_edit.setValue(LEGEND_SWATCH_GAP * 100.))
         self.min_visible_checkbox.clicked.connect(self.on_min_max_visible)
         self.max_visible_checkbox.clicked.connect(self.on_min_max_visible)
 
@@ -1516,7 +1628,9 @@ class PreferencesWindow(PyDialog):
             widget.setChecked(value)
             widget.blockSignals(False)
         for widget, value in ((self.legend_length_edit, LEGEND_LENGTH * 100.),
-                              (self.legend_bar_ratio_edit, LEGEND_BAR_RATIO * 100.)):
+                              (self.legend_bar_ratio_edit, LEGEND_BAR_RATIO * 100.),
+                              (self.legend_swatch_size_edit, LEGEND_SWATCH_SIZE * 100.),
+                              (self.legend_swatch_gap_edit, LEGEND_SWATCH_GAP * 100.)):
             widget.blockSignals(True)
             widget.setValue(value)
             widget.blockSignals(False)
@@ -1532,12 +1646,19 @@ class PreferencesWindow(PyDialog):
         self.gradient_scale_checkbox.setChecked(True)
         self.on_gradient_scale()
         self.corner_coord_checkbox.setChecked(True)
-        self.show_scale_bar_checkbox.blockSignals(True)
-        self.show_scale_bar_checkbox.setChecked(SHOW_SCALE_BAR)
-        self.show_scale_bar_checkbox.blockSignals(False)
-        self.scale_bar_units_edit.blockSignals(True)
-        self.scale_bar_units_edit.setText(SCALE_BAR_UNITS)
-        self.scale_bar_units_edit.blockSignals(False)
+        self.show_ruler_checkbox.blockSignals(True)
+        self.show_ruler_checkbox.setChecked(SHOW_RULER)
+        self.show_ruler_checkbox.blockSignals(False)
+        self.ruler_units_edit.blockSignals(True)
+        self.ruler_units_edit.setText(RULER_UNITS)
+        self.ruler_units_edit.blockSignals(False)
+        for widget, value in ((self.ruler_width_edit, RULER_WIDTH * 100.),
+                              (self.ruler_divisions_edit, RULER_DIVISIONS),
+                              (self.ruler_font_size_edit, RULER_FONT_SIZE)):
+            widget.blockSignals(True)
+            widget.setValue(value)
+            widget.blockSignals(False)
+        self._set_ruler_controls_enabled(SHOW_RULER)
 
         self.background_color1_int = tuple([round(val * 255) for val in BACKGROUND_COLOR])
         self.background_color2_int = tuple([round(val * 255) for val in BACKGROUND_COLOR2])
@@ -1585,7 +1706,7 @@ class PreferencesWindow(PyDialog):
             self.on_horizontal_legend()
             self.on_out_of_range_colors()
             self.on_legend_style()
-            self.on_scale_bar()
+            self.on_ruler()
             settings.set_coord_linewidth(settings.coord_linewidth, render=False)
 
             settings.set_highlight_color(self.highlight_color_float, render=False)
@@ -1653,7 +1774,7 @@ class PreferencesWindow(PyDialog):
             bold_labels.append(self.shear_moment_torque_label)
         for label in bold_labels:
             label.setFont(bold_font)
-        for groups in self._general_group_columns:
+        for groups in self._general_group_columns + self._legend_group_columns:
             _align_group_boxes(groups)
 
     def on_annotation_size(self, value=None) -> None:
@@ -1929,14 +2050,32 @@ class PreferencesWindow(PyDialog):
         if self.win_parent is not None:
             self.settings.set_coord_linewidth(value)
 
-    def on_scale_bar(self, *unused_args) -> None:
-        """shows/hides the physical scale bar and updates its unit label"""
-        self._show_scale_bar = self.show_scale_bar_checkbox.isChecked()
-        self._scale_bar_units = self.scale_bar_units_edit.text().strip()
+    def _set_ruler_controls_enabled(self, is_enabled: bool) -> None:
+        """Enables/disables the ruler options when Show Ruler is toggled"""
+        for widget in (self.ruler_units_label, self.ruler_units_edit,
+                       self.ruler_width_label, self.ruler_width_edit,
+                       self.ruler_width_button,
+                       self.ruler_divisions_label, self.ruler_divisions_edit,
+                       self.ruler_divisions_button,
+                       self.ruler_font_size_label, self.ruler_font_size_edit,
+                       self.ruler_font_size_button):
+            widget.setEnabled(is_enabled)
+
+    def on_ruler(self, *unused_args) -> None:
+        """shows/hides the physical ruler and updates its options"""
+        self._show_ruler = self.show_ruler_checkbox.isChecked()
+        self._ruler_units = self.ruler_units_edit.text().strip()
+        self._ruler_width = self.ruler_width_edit.value() / 100.
+        self._ruler_divisions = self.ruler_divisions_edit.value()
+        self._ruler_font_size = self.ruler_font_size_edit.value()
+        self._set_ruler_controls_enabled(self._show_ruler)
         if self.win_parent is not None:
-            self.settings.set_scale_bar(
-                show=self._show_scale_bar,
-                units=self._scale_bar_units)
+            self.settings.set_ruler(
+                show=self._show_ruler,
+                units=self._ruler_units,
+                width=self._ruler_width,
+                divisions=self._ruler_divisions,
+                font_size=self._ruler_font_size)
 
     def on_horizontal_legend(self) -> None:
         """puts the legend along the top (checked) or the right side"""
@@ -2002,6 +2141,8 @@ class PreferencesWindow(PyDialog):
         self._use_legend_background = self.legend_background_checkbox.isChecked()
         self._legend_length = self.legend_length_edit.value() / 100.
         self._legend_bar_ratio = self.legend_bar_ratio_edit.value() / 100.
+        self._legend_swatch_size = self.legend_swatch_size_edit.value() / 100.
+        self._legend_swatch_gap = self.legend_swatch_gap_edit.value() / 100.
         if self.win_parent is not None:
             self.settings.set_legend_style(
                 text_color=self.legend_text_color_float,
@@ -2010,7 +2151,9 @@ class PreferencesWindow(PyDialog):
                 length=self._legend_length,
                 bar_ratio=self._legend_bar_ratio,
                 use_background=self._use_legend_background,
-                background_color=self.legend_background_color_float)
+                background_color=self.legend_background_color_float,
+                swatch_size=self._legend_swatch_size,
+                swatch_gap=self._legend_swatch_gap)
         if self._legend_text_color_auto:
             self._set_auto_legend_text_color_button()
         else:

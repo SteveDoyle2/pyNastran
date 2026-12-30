@@ -1232,11 +1232,11 @@ def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=No
     shot['edges'] = bool(settings.is_edges_visible)
     shot['lighting'] = str(settings.lighting)
     shot['parallel_projection'] = bool(gui.rend.GetActiveCamera().GetParallelProjection())
-    if getattr(settings, 'show_scale_bar', False):
-        shot['scale_bar'] = True
-        scale_bar_units = getattr(settings, 'scale_bar_units', '')
-        if scale_bar_units:
-            shot['scale_bar_units'] = str(scale_bar_units)
+    if getattr(settings, 'show_ruler', False):
+        shot['ruler'] = True
+        ruler_units = getattr(settings, 'ruler_units', '')
+        if ruler_units:
+            shot['ruler_units'] = str(ruler_units)
     if icase_fringe is not None:
         shot['legend_horizontal'] = bool(settings.is_horizontal_scalar_bar)
         shot['legend_reverse'] = not bool(gui.legend_obj.is_low_to_high)

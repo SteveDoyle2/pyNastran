@@ -18,6 +18,7 @@ from pyNastran.gui.gui_objects.settings import (
     FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY,
     COORD_LINEWIDTH, ANIMATION_TIME, ANIMATION_FRAME_RATE,
     LEGEND_TEXT_COLOR, LEGEND_TEXT_COLOR_AUTO, LEGEND_TEXT_SHADOW, LEGEND_LENGTH, LEGEND_BAR_RATIO,
+    LEGEND_SWATCH_SIZE, LEGEND_SWATCH_GAP,
     USE_LEGEND_BACKGROUND, LEGEND_BACKGROUND_COLOR)
 
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
@@ -376,10 +377,14 @@ class TestPreferences(UsesQApplication):
         window.legend_background_checkbox.click()
         window.legend_length_edit.setValue(60.)
         window.legend_bar_ratio_edit.setValue(50.)
+        window.legend_swatch_size_edit.setValue(8.0)
+        window.legend_swatch_gap_edit.setValue(2.0)
         self.assertEqual(settings.legend_text_color, (1., 1., 0.))
         self.assertFalse(settings.legend_text_shadow)
         self.assertEqual(settings.legend_length, 0.6)
         self.assertEqual(settings.legend_bar_ratio, 0.5)
+        self.assertAlmostEqual(settings.legend_swatch_size, 0.08)
+        self.assertAlmostEqual(settings.legend_swatch_gap, 0.02)
         self.assertTrue(settings.use_legend_background)
         self.assertEqual(settings.legend_background_color, (0., 0., 1.))
 
@@ -400,6 +405,10 @@ class TestPreferences(UsesQApplication):
         with self.assertRaises(ValueError):
             settings.set_legend_style(bar_ratio=0.)
         with self.assertRaises(ValueError):
+            settings.set_legend_style(swatch_size=0.0)
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(swatch_gap=-0.01)
+        with self.assertRaises(ValueError):
             settings.set_legend_style(text_color=(2., 0., 0.))
 
         with tempfile.TemporaryDirectory() as dirname:
@@ -413,6 +422,8 @@ class TestPreferences(UsesQApplication):
         self.assertFalse(settings.legend_text_shadow)
         self.assertAlmostEqual(settings.legend_length, 0.6, delta=1e-12)
         self.assertAlmostEqual(settings.legend_bar_ratio, 0.5, delta=1e-12)
+        self.assertAlmostEqual(settings.legend_swatch_size, 0.08, delta=1e-12)
+        self.assertAlmostEqual(settings.legend_swatch_gap, 0.02, delta=1e-12)
         self.assertTrue(settings.use_legend_background)
 
         window.on_reset_defaults()
@@ -422,9 +433,13 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(settings.legend_text_shadow, LEGEND_TEXT_SHADOW)
         self.assertEqual(settings.legend_length, LEGEND_LENGTH)
         self.assertEqual(settings.legend_bar_ratio, LEGEND_BAR_RATIO)
+        self.assertEqual(settings.legend_swatch_size, LEGEND_SWATCH_SIZE)
+        self.assertEqual(settings.legend_swatch_gap, LEGEND_SWATCH_GAP)
         self.assertEqual(settings.use_legend_background, USE_LEGEND_BACKGROUND)
         self.assertEqual(settings.legend_background_color, LEGEND_BACKGROUND_COLOR)
         self.assertEqual(window.legend_length_edit.value(), LEGEND_LENGTH * 100.)
+        self.assertAlmostEqual(window.legend_swatch_size_edit.value(), LEGEND_SWATCH_SIZE * 100.)
+        self.assertAlmostEqual(window.legend_swatch_gap_edit.value(), LEGEND_SWATCH_GAP * 100.)
         self.assertEqual(actor.GetBarRatio(), LEGEND_BAR_RATIO)
         self.assertFalse(actor.GetDrawBackground())
 
@@ -467,6 +482,95 @@ class TestPreferences(UsesQApplication):
             self.assertIs(prefs._preferences_window, window)
         window.on_cancel()
         self.assertTrue(window.out_data['close'])
+
+    def test_tabs_layout(self) -> None:
+        """
+        Tests the Preferences tab organization (exact checks):
+         - General and Legend are separate tabs before Nastran/Other
+         - General holds the viewport/scene groups; Legend holds Legend,
+           Animation, Fringe, and Min / Max Labels
+        """
+        window = _make_window(self.gui)
+        tab_names = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+        self.assertEqual(tab_names[:4], ['General', 'Legend', 'Nastran', 'Other'])
+
+        general_titles = [[group.title() for group in col]
+                          for col in window._general_group_columns]
+        self.assertEqual(general_titles, [
+            ['Window', 'Background', 'Camera', 'Edges'],
+            ['Coordinate Systems', 'Ruler', 'Highlight', 'Text'],
+        ])
+        legend_titles = [[group.title() for group in col]
+                         for col in window._legend_group_columns]
+        self.assertEqual(legend_titles, [
+            ['Legend', 'Animation'],
+            ['Fringe', 'Min / Max Labels'],
+        ])
+
+    def test_range_swatch_geometry_and_lighting_modes(self) -> None:
+        """
+        Tests custom above/below range swatch geometry and smooth/studio lighting:
+         - above and below swatches have equal size and equal gap to the color bar
+           in both vertical and horizontal orientations, and respond to swatch_size/gap
+         - smooth lighting computes smooth point normals and enables Phong interpolation
+         - studio lighting adds vtkLightKit lights and subtle specular highlights
+         - switching back to shaded cleans up normals and vtkLightKit
+        """
+        gui = self.gui
+        gui.render_window.SetOffScreenRendering(1)
+        gui.render_window.SetSize(800, 600)
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        gui.on_load_geometry(infile_name=bdf_filename, geometry_format='nastran',
+                             stop_on_failure=True)
+
+        settings = gui.settings
+        sb = gui.scalar_bar
+        sb.VisibilityOn()
+        settings.set_out_of_range_colors(True, (1., 0., 1.), True, (0.3, 0.3, 0.3), render=False)
+        settings.set_legend_style(swatch_size=0.06, swatch_gap=0.015, render=False)
+
+        for is_horizontal in (False, True):
+            sb.update_position(is_horizontal=is_horizontal)
+            gui.render_window.Render()
+            self.assertTrue(sb.above_swatch_actor.GetVisibility())
+            self.assertTrue(sb.below_swatch_actor.GetVisibility())
+            rect = [0, 0, 0, 0]
+            sb.scalar_bar.GetScalarBarRect(rect, gui.rend)
+            bar_x, bar_y, bar_w, bar_h = rect
+            ab = sb._above_polydata.GetBounds()
+            bb = sb._below_polydata.GetBounds()
+            if not is_horizontal:
+                self.assertAlmostEqual(ab[3] - ab[2], bb[3] - bb[2], places=4)
+                self.assertAlmostEqual(ab[3] - ab[2], 0.06 * bar_h, places=4)
+                self.assertAlmostEqual(ab[2] - (bar_y + bar_h), 0.015 * bar_h, places=4)
+                self.assertAlmostEqual(bar_y - bb[3], 0.015 * bar_h, places=4)
+            else:
+                self.assertAlmostEqual(ab[1] - ab[0], bb[1] - bb[0], places=4)
+                self.assertAlmostEqual(ab[1] - ab[0], 0.06 * bar_w, places=4)
+                self.assertAlmostEqual(ab[0] - (bar_x + bar_w), 0.015 * bar_w, places=4)
+                self.assertAlmostEqual(bar_x - bb[1], 0.015 * bar_w, places=4)
+
+        # lighting modes: smooth and studio
+        prop = gui.geom_actor.GetProperty()
+        settings.set_lighting('smooth', render=False)
+        gui.render_window.Render()
+        self.assertEqual(prop.GetInterpolationAsString(), 'Phong')
+        self.assertIsNotNone(gui.grid.GetPointData().GetNormals())
+        self.assertIsNone(getattr(gui, '_studio_light_kit', None))
+
+        settings.set_lighting('studio', render=False)
+        gui.render_window.Render()
+        self.assertEqual(prop.GetInterpolationAsString(), 'Phong')
+        self.assertIsNotNone(gui.grid.GetPointData().GetNormals())
+        self.assertIsNotNone(getattr(gui, '_studio_light_kit', None))
+        self.assertGreater(prop.GetSpecular(), 0.0)
+
+        settings.set_lighting('shaded', render=False)
+        gui.render_window.Render()
+        self.assertEqual(prop.GetInterpolationAsString(), 'Gouraud')
+        self.assertIsNone(gui.grid.GetPointData().GetNormals())
+        self.assertIsNone(getattr(gui, '_studio_light_kit', None))
+        self.assertEqual(prop.GetSpecular(), 0.0)
 
     def test_modes_to_str(self) -> None:
         """Tests modes_to_str round trips through check_tuple_ints (exact)"""

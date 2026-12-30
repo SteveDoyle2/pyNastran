@@ -48,6 +48,7 @@ from pyNastran.utils.numpy_utils import integer_types
 from .qt_files.gui_attributes import IS_CUTTING_PLANE
 from .qt_files.gui_vtk_common import GuiVTKCommon
 from .qt_files.scalar_bar import ScalarBar
+from .qt_files.split_view import SplitViewManager
 
 from .gui_objects.alt_geometry_storage import AltGeometry
 
@@ -146,6 +147,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.quit_on_close: bool = inputs.get('quit_on_close', True)
 
         self.scalar_bar = ScalarBar(self.settings)
+        self.split_view_manager = SplitViewManager(self)
 
         # in,lb,s
         self.input_units = ['', '', ''] # '' means not set
@@ -361,7 +363,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 'area_pick' : False,
                 'highlight' : False,
                 'zoom' : False,
-                'show_scale_bar' : False,
+                'show_ruler' : False,
+                'split_view_1' : True,
+                'split_view_2v' : False,
+                'split_view_2h' : False,
+                'split_view_4' : False,
+                'split_view_sync_cameras' : False,
             }
 
         is_visible = True
@@ -398,6 +405,13 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('surface',    'Surface Model',        'tsolid.png',     'Show Model as a Surface Model', self.on_surface, is_visible),
                 ('screenshot', 'Take a Screenshot...', 'tcamera.png',    'Take a Screenshot of current view', self.tool_actions.on_take_screenshot, is_visible),
 
+                # split view
+                ('split_view_1',  '1 View',               '', 'Single viewport',                    lambda: self.set_split_view('1'), is_visible),
+                ('split_view_2v', '2 Views (Vertical)',   '', 'Two side-by-side viewports',         lambda: self.set_split_view('2v'), is_visible),
+                ('split_view_2h', '2 Views (Horizontal)', '', 'Two stacked viewports',              lambda: self.set_split_view('2h'), is_visible),
+                ('split_view_4',  '4 Views',              '', 'Four viewports (clockwise 1-2-3-4)', lambda: self.set_split_view('4'), is_visible),
+                ('split_view_sync_cameras', 'Sync Cameras', '', 'Synchronize cameras across split views', self.on_toggle_sync_cameras, is_visible),
+
                 # geometry
                 # Geometry:
                 #  - Create
@@ -406,7 +420,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 #
                 # core menus
                 ('legend',             'Modify Legend...',           'legend.png',      'Set Legend', self.legend_obj.set_legend_menu, is_visible),
-                ('show_scale_bar',     'Show Scale Bar',             '',                'Show/Hide the physical scale bar', self.on_show_scale_bar, is_visible),
+                ('show_ruler',         'Show Ruler',                 '',                'Show/Hide the physical ruler', self.on_show_ruler, is_visible),
                 ('animation',          'Create Animation...',        'animation.png',   'Create Animation', self.legend_obj.set_animation_menu, is_visible),
                 ('calculator',         'Result Calculator...',       '',                'Create results from expressions of other results', self.calculator_obj.set_calculator_menu, is_visible),
                 ('clipping',           'Set Clipping...',            '',                'Set Clipping', self.clipping_obj.set_clipping_menu, is_visible),
@@ -624,10 +638,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         cutting_plane = ['cutting_plane'] if IS_CUTTING_PLANE else []
         menu_view = [
             'set_preferences', ''] + cutting_plane + [
-            'camera_reset', '',
+            'camera_reset',
+            ['Split View', 'split_view_1', 'split_view_2v', 'split_view_2h', 'split_view_4', 'split_view_sync_cameras'],
+            '',
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
-            'legend', 'show_scale_bar', 'animation', 'geo_properties',
+            'legend', 'show_ruler', 'animation', 'geo_properties',
             '', 'model_browser', 'goto_id', 'show_all_elements', '',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
@@ -737,17 +753,58 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.actions['show_command'].setChecked(settings.show_command)
         self.actions['show_warning'].setChecked(settings.show_warning)
         self.actions['show_error'].setChecked(settings.show_error)
-        if 'show_scale_bar' in self.actions:
-            self.actions['show_scale_bar'].setChecked(settings.show_scale_bar)
+        if 'show_ruler' in self.actions:
+            self.actions['show_ruler'].setChecked(settings.show_ruler)
 
-    def on_show_scale_bar(self, checked: Optional[bool]=None) -> None:
-        """Shows/hides the physical scale bar"""
+    def on_show_ruler(self, checked: Optional[bool]=None) -> None:
+        """Shows/hides the physical ruler"""
         if checked is None:
-            if 'show_scale_bar' in self.actions:
-                checked = self.actions['show_scale_bar'].isChecked()
+            if 'show_ruler' in self.actions:
+                checked = self.actions['show_ruler'].isChecked()
             else:
-                checked = not self.settings.show_scale_bar
-        self.settings.set_scale_bar(show=bool(checked))
+                checked = not self.settings.show_ruler
+        self.settings.set_ruler(show=bool(checked))
+
+    def set_split_view(self, layout: Any='1') -> str:
+        """
+        Sets the split-view layout: '1', '2v', '2h', or '4' (clockwise 1-2-3-4).
+        """
+        mode = self.split_view_manager.set_layout(layout)
+        mode_to_action = {
+            '1': 'split_view_1',
+            '2v': 'split_view_2v',
+            '2h': 'split_view_2h',
+            '4': 'split_view_4',
+        }
+        for key, action_name in mode_to_action.items():
+            if action_name in self.actions:
+                self.actions[action_name].setChecked(key == mode)
+        self.log_command(f'self.set_split_view({mode!r})')
+        return mode
+
+    def set_active_view(self, view_id: int) -> int:
+        """Selects the active split view (1..4 in clockwise order)."""
+        active_id = self.split_view_manager.set_active_view(view_id)
+        self.log_command(f'self.set_active_view({active_id})')
+        return active_id
+
+    def cycle_active_view(self) -> int:
+        """Cycles the active split view in clockwise order (1 -> 2 -> 3 -> 4)."""
+        active_id = self.split_view_manager.cycle_active_view()
+        self.log_command(f'self.set_active_view({active_id})')
+        return active_id
+
+    def on_toggle_sync_cameras(self, checked: Optional[bool]=None) -> None:
+        """Toggles camera synchronization across visible split views."""
+        if checked is None:
+            if 'split_view_sync_cameras' in self.actions:
+                checked = self.actions['split_view_sync_cameras'].isChecked()
+            else:
+                checked = not self.split_view_manager.sync_cameras
+        self.split_view_manager.set_sync_cameras(bool(checked))
+        if 'split_view_sync_cameras' in self.actions:
+            self.actions['split_view_sync_cameras'].setChecked(bool(checked))
+        self.log_command(f'self.on_toggle_sync_cameras({bool(checked)})')
 
     def add_tools_menu_group(self, group: str, tools: list[Tool],
                              formats: Optional[dict[str, tuple[str, ...]]]=None,
@@ -2748,6 +2805,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         for unused_module_name, module in self.modules.items():
             module.post_load_geometry()
+        self.split_view_manager.sync_geometry_from_active(reset_labels=reset_labels)
         #self.create_groups_by_model_group()
 
     def _set_methods_by_icase(self, icase: Optional[int]) -> bool:

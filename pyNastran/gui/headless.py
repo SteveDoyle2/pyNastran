@@ -470,8 +470,8 @@ def validate_save_views_args(
     discrete_colors: Optional[bool]=None,
     legend_text_size: Optional[int]=None,
     result_options: Optional[dict[str, Any]]=None,
-    scale_bar: Optional[bool]=None,
-    scale_bar_units: Optional[str]=None,
+    ruler: Optional[bool]=None,
+    ruler_units: Optional[str]=None,
     section_cuts: Optional[list[dict[str, Any]]]=None,
     path_probes: Optional[list[dict[str, Any]]]=None,
     export_3d_filename: Optional[str]=None,
@@ -617,10 +617,10 @@ def validate_save_views_args(
             if name not in gui.geometry_actors:
                 raise ValueError(f'actor={name!r} not in {list(gui.geometry_actors)}')
             point_scaling_options(options)
-    if scale_bar is not None and not isinstance(scale_bar, bool):
-        raise ValueError(f'scale_bar={scale_bar!r} must be a bool')
-    if scale_bar_units is not None and not isinstance(scale_bar_units, str):
-        raise ValueError(f'scale_bar_units={scale_bar_units!r} must be a str')
+    if ruler is not None and not isinstance(ruler, bool):
+        raise ValueError(f'ruler={ruler!r} must be a bool')
+    if ruler_units is not None and not isinstance(ruler_units, str):
+        raise ValueError(f'ruler_units={ruler_units!r} must be a str')
     if section_cuts is not None:
         if not isinstance(section_cuts, list):
             raise ValueError('section_cuts must be a list of dicts')
@@ -771,8 +771,8 @@ def save_views(gui: MainWindow,
                discrete_colors: Optional[bool]=None,
                legend_text_size: Optional[int]=None,
                result_options: Optional[dict[str, Any]]=None,
-               scale_bar: Optional[bool]=None,
-               scale_bar_units: Optional[str]=None,
+               ruler: Optional[bool]=None,
+               ruler_units: Optional[str]=None,
                section_cuts: Optional[list[dict[str, Any]]]=None,
                path_probes: Optional[list[dict[str, Any]]]=None,
                export_3d_filename: Optional[str]=None) -> list[str]:
@@ -1072,7 +1072,7 @@ def save_views(gui: MainWindow,
         quality=quality, jpeg_quality=jpeg_quality, lighting=lighting,
         discrete_colors=discrete_colors, legend_text_size=legend_text_size,
         result_options=result_options,
-        scale_bar=scale_bar, scale_bar_units=scale_bar_units,
+        ruler=ruler, ruler_units=ruler_units,
         section_cuts=section_cuts, path_probes=path_probes,
         export_3d_filename=export_3d_filename,
     )
@@ -1134,11 +1134,13 @@ def save_views(gui: MainWindow,
     groups2: dict[str, np.ndarray] = {}
     try:
         settings = gui.settings
-        if scale_bar is not None or scale_bar_units is not None:
-            restore.append((settings.set_scale_bar,
-                            settings.show_scale_bar, settings.scale_bar_units, False, True))
-            settings.set_scale_bar(
-                show=scale_bar, units=scale_bar_units, render=False, quiet=True)
+        if ruler is not None or ruler_units is not None:
+            restore.append((settings.set_ruler,
+                            settings.show_ruler, settings.ruler_units,
+                            settings.ruler_width, settings.ruler_divisions,
+                            settings.ruler_font_size, False, True))
+            settings.set_ruler(
+                show=ruler, units=ruler_units, render=False, quiet=True)
         if discrete_colors is not None:
             restore.append((settings.set_discrete_colors, settings.is_discrete_colors, False))
             settings.set_discrete_colors(discrete_colors, render=False)

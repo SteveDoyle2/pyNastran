@@ -83,6 +83,13 @@ LEGEND_LENGTH_MAX = 0.98
 LEGEND_BAR_RATIO = 0.375
 LEGEND_BAR_RATIO_MIN = 0.05
 LEGEND_BAR_RATIO_MAX = 1.0
+# above/below range swatch size and gap as fractions of the legend bar length
+LEGEND_SWATCH_SIZE = 0.05
+LEGEND_SWATCH_SIZE_MIN = 0.01
+LEGEND_SWATCH_SIZE_MAX = 0.25
+LEGEND_SWATCH_GAP = 0.01
+LEGEND_SWATCH_GAP_MIN = 0.0
+LEGEND_SWATCH_GAP_MAX = 0.15
 USE_LEGEND_BACKGROUND = False
 LEGEND_BACKGROUND_COLOR = BLACK_FLOAT
 HIGHLIGHT_OPACITY = 0.9
@@ -136,8 +143,17 @@ COORD_SCALE_MIN = 0.1  # percent (Preferences)
 COORD_SCALE_MAX = 1000.  # percent (Preferences)
 COORD_LINEWIDTH = 2.0  # pixels; the axis shafts of the model coordinate systems
 
-SHOW_SCALE_BAR = False
-SCALE_BAR_UNITS = ''
+SHOW_RULER = False
+RULER_UNITS = ''
+RULER_WIDTH = 0.30
+RULER_WIDTH_MIN = 0.10
+RULER_WIDTH_MAX = 0.70
+RULER_DIVISIONS = 0  # 0 = Auto (4 or 5 matching 1-2-5)
+RULER_DIVISIONS_MIN = 0
+RULER_DIVISIONS_MAX = 20
+RULER_FONT_SIZE = 14
+RULER_FONT_SIZE_MIN = 8
+RULER_FONT_SIZE_MAX = 36
 
 MAGNIFY = 5
 MAGNIFY_MIN = 1
@@ -702,9 +718,12 @@ class Settings:
         self.coord_text_scale = COORD_TEXT_SCALE  # float
         self.coord_linewidth = COORD_LINEWIDTH
 
-        # physical scale bar
-        self.show_scale_bar = SHOW_SCALE_BAR
-        self.scale_bar_units = SCALE_BAR_UNITS
+        # physical ruler
+        self.show_ruler = SHOW_RULER
+        self.ruler_units = RULER_UNITS
+        self.ruler_width = RULER_WIDTH
+        self.ruler_divisions = RULER_DIVISIONS
+        self.ruler_font_size = RULER_FONT_SIZE
 
         self.animation_frame_rate = ANIMATION_FRAME_RATE
         self.animation_time = ANIMATION_TIME
@@ -733,6 +752,8 @@ class Settings:
         self.legend_text_shadow = LEGEND_TEXT_SHADOW  # bool
         self.legend_length = LEGEND_LENGTH            # float; window fraction
         self.legend_bar_ratio = LEGEND_BAR_RATIO      # float; legend width fraction
+        self.legend_swatch_size = LEGEND_SWATCH_SIZE  # float; bar length fraction
+        self.legend_swatch_gap = LEGEND_SWATCH_GAP    # float; bar length fraction
         self.use_legend_background = USE_LEGEND_BACKGROUND  # bool
         self.legend_background_color = LEGEND_BACKGROUND_COLOR  # rgb floats
 
@@ -757,9 +778,11 @@ class Settings:
         if hasattr(self.parent, 'scalar_bar'):
             self.parent.scalar_bar.set_text_size(self.legend_text_size)
             self.parent.scalar_bar.set_style()
-        if hasattr(self.parent, 'scale_bar'):
-            self.set_scale_bar(
-                show=self.show_scale_bar, units=self.scale_bar_units,
+        if hasattr(self.parent, 'ruler'):
+            self.set_ruler(
+                show=self.show_ruler, units=self.ruler_units,
+                width=self.ruler_width, divisions=self.ruler_divisions,
+                font_size=self.ruler_font_size,
                 render=False, quiet=True)
         self.set_gradient_background(self.use_gradient_background, render=True, quiet=True)
 
@@ -827,9 +850,12 @@ class Settings:
             'coord_linewidth': self.coord_linewidth,
             'coord_text_scale': self.coord_text_scale,
 
-            # physical scale bar
-            'show_scale_bar': self.show_scale_bar,
-            'scale_bar_units': self.scale_bar_units,
+            # physical ruler
+            'show_ruler': self.show_ruler,
+            'ruler_units': self.ruler_units,
+            'ruler_width': self.ruler_width,
+            'ruler_divisions': self.ruler_divisions,
+            'ruler_font_size': self.ruler_font_size,
             # str
             'colormap': self.colormap,
             'lighting': self.lighting,
@@ -844,6 +870,8 @@ class Settings:
             'legend_text_shadow': self.legend_text_shadow,
             'legend_length': self.legend_length,
             'legend_bar_ratio': self.legend_bar_ratio,
+            'legend_swatch_size': self.legend_swatch_size,
+            'legend_swatch_gap': self.legend_swatch_gap,
             'use_legend_background': self.use_legend_background,
             'legend_background_color': self.legend_background_color,
 
@@ -981,11 +1009,25 @@ class Settings:
             self.coord_text_scale,
             min_value=COORD_TEXT_SCALE_MIN / 100., max_value=COORD_TEXT_SCALE_MAX / 100.)
 
-        # physical scale bar
-        _set_setting(self, settings, setting_keys, ['show_scale_bar'],
-                     default=SHOW_SCALE_BAR, save=True, auto_type=bool)
-        _set_setting(self, settings, setting_keys, ['scale_bar_units'],
-                     default=SCALE_BAR_UNITS, save=True, auto_type=str)
+        # physical ruler (with fallback to deprecated scale_bar_* keys)
+        _set_setting(self, settings, setting_keys, ['show_ruler', 'show_scale_bar'],
+                     default=SHOW_RULER, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['ruler_units', 'scale_bar_units'],
+                     default=RULER_UNITS, save=True, auto_type=str)
+        _set_setting(self, settings, setting_keys, ['ruler_width', 'scale_bar_width'],
+                     default=RULER_WIDTH, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['ruler_divisions', 'scale_bar_divisions'],
+                     default=RULER_DIVISIONS, save=True, auto_type=int)
+        _set_setting(self, settings, setting_keys, ['ruler_font_size', 'scale_bar_font_size'],
+                     default=RULER_FONT_SIZE, save=True, auto_type=int)
+        self.ruler_width = force_ranged(
+            self.ruler_width, min_value=RULER_WIDTH_MIN, max_value=RULER_WIDTH_MAX)
+        self.ruler_divisions = force_ranged(
+            self.ruler_divisions, min_value=RULER_DIVISIONS_MIN,
+            max_value=RULER_DIVISIONS_MAX)
+        self.ruler_font_size = force_ranged(
+            self.ruler_font_size, min_value=RULER_FONT_SIZE_MIN,
+            max_value=RULER_FONT_SIZE_MAX)
 
         # this is for the 3d annotation
         _set_setting(self, settings, setting_keys, ['annotation_color'],
@@ -1119,6 +1161,10 @@ class Settings:
                      default=LEGEND_LENGTH, save=True, auto_type=float)
         _set_setting(self, settings, setting_keys, ['legend_bar_ratio'],
                      default=LEGEND_BAR_RATIO, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['legend_swatch_size'],
+                     default=LEGEND_SWATCH_SIZE, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['legend_swatch_gap'],
+                     default=LEGEND_SWATCH_GAP, save=True, auto_type=float)
         _set_setting(self, settings, setting_keys, ['use_legend_background'],
                      default=USE_LEGEND_BACKGROUND, save=True, auto_type=bool)
         _set_setting(self, settings, setting_keys, ['legend_background_color'],
@@ -1131,6 +1177,12 @@ class Settings:
         self.legend_bar_ratio = force_ranged(
             self.legend_bar_ratio, min_value=LEGEND_BAR_RATIO_MIN,
             max_value=LEGEND_BAR_RATIO_MAX)
+        self.legend_swatch_size = force_ranged(
+            self.legend_swatch_size, min_value=LEGEND_SWATCH_SIZE_MIN,
+            max_value=LEGEND_SWATCH_SIZE_MAX)
+        self.legend_swatch_gap = force_ranged(
+            self.legend_swatch_gap, min_value=LEGEND_SWATCH_GAP_MIN,
+            max_value=LEGEND_SWATCH_GAP_MAX)
         # general gui sizing
         screen_shape = _set_setting(self, settings, setting_keys, ['screen_shape'],
                                     default=screen_shape_default, save=False, auto_type=int)
@@ -1781,6 +1833,8 @@ class Settings:
                          bar_ratio: Optional[float]=None,
                          use_background: Optional[bool]=None,
                          background_color: Optional[ColorFloat]=None,
+                         swatch_size: Optional[float]=None,
+                         swatch_gap: Optional[float]=None,
                          render: bool=True, quiet: bool=False) -> None:
         """
         Sets the legend style; None keeps the current value
@@ -1804,6 +1858,11 @@ class Settings:
             draw a translucent box behind the legend (default=False)
         background_color : (r, g, b) floats in [0, 1]
             the legend box color (default=black)
+        swatch_size : float in [LEGEND_SWATCH_SIZE_MIN, LEGEND_SWATCH_SIZE_MAX]
+            above/below range swatch length as a fraction of the color bar length
+        swatch_gap : float in [LEGEND_SWATCH_GAP_MIN, LEGEND_SWATCH_GAP_MAX]
+            gap between the color bar and above/below swatches as a fraction of
+            the color bar length
         render : bool; default=True
             rerender
         quiet : bool; default=False
@@ -1820,6 +1879,12 @@ class Settings:
         if bar_ratio is not None and not LEGEND_BAR_RATIO_MIN <= bar_ratio <= LEGEND_BAR_RATIO_MAX:
             raise ValueError(f'bar_ratio={bar_ratio} not in '
                              f'[{LEGEND_BAR_RATIO_MIN}, {LEGEND_BAR_RATIO_MAX}]')
+        if swatch_size is not None and not LEGEND_SWATCH_SIZE_MIN <= swatch_size <= LEGEND_SWATCH_SIZE_MAX:
+            raise ValueError(f'swatch_size={swatch_size} not in '
+                             f'[{LEGEND_SWATCH_SIZE_MIN}, {LEGEND_SWATCH_SIZE_MAX}]')
+        if swatch_gap is not None and not LEGEND_SWATCH_GAP_MIN <= swatch_gap <= LEGEND_SWATCH_GAP_MAX:
+            raise ValueError(f'swatch_gap={swatch_gap} not in '
+                             f'[{LEGEND_SWATCH_GAP_MIN}, {LEGEND_SWATCH_GAP_MAX}]')
 
         if text_color is not None:
             self.legend_text_color = tuple(float(value) for value in text_color)
@@ -1835,6 +1900,10 @@ class Settings:
             self.use_legend_background = bool(use_background)
         if background_color is not None:
             self.legend_background_color = tuple(float(value) for value in background_color)
+        if swatch_size is not None:
+            self.legend_swatch_size = float(swatch_size)
+        if swatch_gap is not None:
+            self.legend_swatch_gap = float(swatch_gap)
 
         self._update_legend_style()
         if render:
@@ -1846,41 +1915,67 @@ class Settings:
                 f'text_shadow={self.legend_text_shadow}, length={self.legend_length}, '
                 f'bar_ratio={self.legend_bar_ratio}, '
                 f'use_background={self.use_legend_background}, '
-                f'background_color={self.legend_background_color})')
+                f'background_color={self.legend_background_color}, '
+                f'swatch_size={self.legend_swatch_size}, '
+                f'swatch_gap={self.legend_swatch_gap})')
 
-    def set_scale_bar(self, show: Optional[bool]=None,
-                      units: Optional[str]=None,
-                      render: bool=True, quiet: bool=False) -> None:
-        """Shows/hides the physical scale bar and/or sets its unit suffix"""
+    def set_ruler(self, show: Optional[bool]=None,
+                  units: Optional[str]=None,
+                  width: Optional[float]=None,
+                  divisions: Optional[int]=None,
+                  font_size: Optional[int]=None,
+                  render: bool=True, quiet: bool=False) -> None:
+        """Shows/hides the physical ruler and/or sets its options"""
+        if width is not None and not RULER_WIDTH_MIN <= width <= RULER_WIDTH_MAX:
+            raise ValueError(f'width={width} not in [{RULER_WIDTH_MIN}, {RULER_WIDTH_MAX}]')
+        if divisions is not None and not RULER_DIVISIONS_MIN <= divisions <= RULER_DIVISIONS_MAX:
+            raise ValueError(f'divisions={divisions} not in '
+                             f'[{RULER_DIVISIONS_MIN}, {RULER_DIVISIONS_MAX}]')
+        if font_size is not None and not RULER_FONT_SIZE_MIN <= font_size <= RULER_FONT_SIZE_MAX:
+            raise ValueError(f'font_size={font_size} not in '
+                             f'[{RULER_FONT_SIZE_MIN}, {RULER_FONT_SIZE_MAX}]')
+
         if show is not None:
-            self.show_scale_bar = bool(show)
+            self.show_ruler = bool(show)
         if units is not None:
-            self.scale_bar_units = str(units).strip()
+            self.ruler_units = str(units).strip()
+        if width is not None:
+            self.ruler_width = float(width)
+        if divisions is not None:
+            self.ruler_divisions = int(divisions)
+        if font_size is not None:
+            self.ruler_font_size = int(font_size)
         parent = self.parent
-        scale_bar = getattr(parent, 'scale_bar', None)
-        if scale_bar is not None:
-            scale_bar.set_units(self.scale_bar_units)
-            scale_bar.set_visible(self.show_scale_bar)
+        ruler = getattr(parent, 'ruler', None)
+        if ruler is not None:
+            ruler.set_options(
+                units=self.ruler_units,
+                width_fraction=self.ruler_width,
+                divisions=self.ruler_divisions,
+                font_size=self.ruler_font_size,
+            )
+            ruler.set_visible(self.show_ruler)
         actions = getattr(parent, 'actions', None)
-        if actions and 'show_scale_bar' in actions:
-            action = actions['show_scale_bar']
-            if action.isChecked() != self.show_scale_bar:
+        if actions and 'show_ruler' in actions:
+            action = actions['show_ruler']
+            if action.isChecked() != self.show_ruler:
                 action.blockSignals(True)
-                action.setChecked(self.show_scale_bar)
+                action.setChecked(self.show_ruler)
                 action.blockSignals(False)
         if render and hasattr(parent, 'vtk_interactor'):
             parent.vtk_interactor.Render()
         if not quiet:
             parent.log_command(
-                f'self.settings.set_scale_bar(show={self.show_scale_bar}, '
-                f'units={self.scale_bar_units!r})')
+                f'self.settings.set_ruler(show={self.show_ruler}, '
+                f'units={self.ruler_units!r}, width={self.ruler_width}, '
+                f'divisions={self.ruler_divisions}, font_size={self.ruler_font_size})')
 
     def _update_legend_style(self) -> None:
         """reapplies the legend style (e.g., the auto text color after a background change)"""
         if hasattr(self.parent, 'scalar_bar'):
             self.parent.scalar_bar.set_style()
-        if hasattr(self.parent, 'scale_bar'):
-            self.parent.scale_bar.set_style()
+        if hasattr(self.parent, 'ruler'):
+            self.parent.ruler.set_style()
 
     def set_colormap(self, colormap: str, render: bool=True) -> None:
         """

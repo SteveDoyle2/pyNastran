@@ -164,9 +164,8 @@ def read_matpool_dmig_4(op2: OP2, data: bytes,
 
         is_complex = False
         if tin > 2 or tout > 2:
-            #is_complex = True
+            is_complex = True
             assert is_phase == 0, f'is_phase={is_phase}'
-            #imags = []
 
         #if size == 8 and tin == 1:
             #tin = 2
@@ -334,6 +333,17 @@ def read_matpool_dmig_4(op2: OP2, data: bytes,
                 # [int, x, x, x
                 #  int, x, x, x] -> get int
                 irow = np.arange(2, nints, step=4, dtype='int32')
+            elif dtype == 'complex64':
+                # [gj, cj, (gi, ci, real_f4, imag_f4), ...]
+                real = floats[4::4]
+                imag = floats[5::4]
+                irow = np.arange(2, nints, step=4, dtype='int32')
+            elif dtype == 'complex128':
+                # [gj, cj, (gi, ci, real_f8, imag_f8), ...]; as float64 words:
+                # [(gj, cj), (gi, ci), real, imag, (gi, ci), real, imag, ...]
+                real = floats[2::3]
+                imag = floats[3::3]
+                irow = np.arange(2, nints, step=6, dtype='int32')
             else:
                 raise RuntimeError((size, dtype))
 
@@ -564,9 +574,8 @@ def read_matpool_dmig(op2: OP2, data: bytes,
 
         is_complex = False
         if tin > 2 or tout > 2:
-            #is_complex = True
+            is_complex = True
             assert is_phase == 0, f'is_phase={is_phase}'
-            #imags = []
 
         #if size == 8 and tin == 1:
             #tin = 2
@@ -1019,9 +1028,8 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
 
         is_complex = False
         if tin > 2 or tout > 2:
-            #is_complex = True
+            is_complex = True
             assert is_phase == 0, f'is_phase={is_phase}'
-            #imags = []
 
         #if size == 8 and tin == 1:
             #tin = 2
@@ -1168,12 +1176,11 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
                 # validated against the DMIGPCH punch of an EXTSEOUT run (NX 2412)
                 irow = np.arange(2, nints, step=3, dtype='int64')
                 real = floats[irow + 2]
-            #elif dtype == 'float64':
-                #print(ints)
-                #irow = np.arange(2, nints, step=4, dtype='int64')
-                #print(floats, floats.dtype)
-                #real = floats[2::3]
-                #print(real)
+            elif dtype == 'complex128':  # complex64 (tin=3) is complex128 for 64 bit
+                # [gj, cj, (gi, ci, real_f8, imag_f8), ...]
+                irow = np.arange(2, nints, step=4, dtype='int64')
+                real = floats[irow + 2]
+                imag = floats[irow + 3]
             else:
                 raise RuntimeError((size, dtype))
             log.debug(f'ints2 = {ints2}')
@@ -1454,12 +1461,22 @@ def find_all_dmigs_start_stop(data: bytes, header_fmt: bytes, size: int,
 
         matrix_name, junk1, matrix_shape, tin, tout, is_phase, junk2, ncols_gset = out
 
-        if tout == 1:
-            nvalues = 3
-        elif tout == 2:
-            nvalues = 4
-        else:  # pragma: no cover
-            raise RuntimeError(tout)
+        if size == 4:
+            if tout == 1:
+                nvalues = 3
+            elif tout in (2, 3):
+                nvalues = 4
+            elif tout == 4:
+                nvalues = 6
+            else:  # pragma: no cover
+                raise RuntimeError(tout)
+        else:
+            if tout in (1, 2):
+                nvalues = 3
+            elif tout in (3, 4):
+                nvalues = 4
+            else:  # pragma: no cover
+                raise RuntimeError(tout)
         kstart, kstop = _get_dmig_kstop(ig, nvalues, istopi, iminus1, debug=debug)
         kstarts.append(kstart)
         kstops.append(kstop)

@@ -89,9 +89,18 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CBAR': 34,
 
     'CQUAD4': 33,
+    'CQUAD4-33': 33,
+    'CQUAD4-144': 144,
+    'CQUAD8': 64,
     'CTRIAR': 70,
     'CTRIA3': 74,
+    'CTRIA6': 75,
     'CQUADR': 82,
+    'CBUSH': 102,
+    'CFAST': 126,
+    'CWELD': 200,
+    'CBEAR': 280,
+    'CGAP': 38,
 
     'CELAS1': 11,
     'CELAS2': 12,
@@ -4139,6 +4148,78 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
         self.dt = dt
         self.nelements = 0
 
+    @classmethod
+    def _set_bilinear_case(cls, table_name, element_name,
+                           isubcase, is_sort1, is_random, is_msc,
+                           random_code, title, subtitle, label):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        element_type = data_code['element_type']
+        if element_type in (64, 82, 144):  # CQUAD8, CQUADR, CQUAD4-144
+            nnodes_per_eid = 5
+        elif element_type in (70, 75):  # CTRIAR, CTRIA6
+            nnodes_per_eid = 4
+        else:
+            raise NotImplementedError(f'element_name={element_name!r} element_type={element_type}')
+        data_code['num_wide'] = 2 + nnodes_per_eid * 9
+        return data_code, nnodes_per_eid
+
+    @staticmethod
+    def _set_element_node_case(cls, data_code, is_sort1, isubcase, element_node, data, times):
+        dt = times[0]
+        obj = cls(data_code, is_sort1, isubcase, dt)
+        obj.element_node = np.asarray(element_node)
+        obj.data = np.asarray(data)
+        obj.ntimes = obj.data.shape[0]
+        obj.ntotal = obj.element_node.shape[0]
+        obj._times = times
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_static_case(cls, table_name, element_name, element_node, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label=''):
+        data_code, nnodes_per_eid = cls._set_bilinear_case(
+            table_name, element_name, isubcase, is_sort1,
+            is_random, is_msc, random_code, title, subtitle, label)
+        obj = set_static_case(cls, is_sort1, isubcase, data_code,
+                              cls._set_element_node_case, (element_node, data))
+        obj.nnodes = nnodes_per_eid
+        obj.nelements = element_node.shape[0] // nnodes_per_eid
+        return obj
+
+    @classmethod
+    def add_modal_case(cls, table_name, element_name, element_node, data, isubcase,
+                       modes, eigns, freqs,
+                       is_sort1=True, is_random=False, is_msc=True,
+                       random_code=0, title='', subtitle='', label=''):
+        data_code, nnodes_per_eid = cls._set_bilinear_case(
+            table_name, element_name, isubcase, is_sort1,
+            is_random, is_msc, random_code, title, subtitle, label)
+        obj = set_modal_case(cls, is_sort1, isubcase, data_code,
+                             cls._set_element_node_case, (element_node, data),
+                             modes, eigns, freqs)
+        obj.nnodes = nnodes_per_eid
+        obj.nelements = element_node.shape[0] // nnodes_per_eid
+        return obj
+
+    @classmethod
+    def add_transient_case(cls, table_name, element_name, element_node, data, isubcase,
+                           times,
+                           is_sort1=True, is_random=False, is_msc=True,
+                           random_code=0, title='', subtitle='', label=''):
+        data_code, nnodes_per_eid = cls._set_bilinear_case(
+            table_name, element_name, isubcase, is_sort1,
+            is_random, is_msc, random_code, title, subtitle, label)
+        obj = set_transient_case(cls, is_sort1, isubcase, data_code,
+                                 cls._set_element_node_case, (element_node, data), times)
+        obj.nnodes = nnodes_per_eid
+        obj.nelements = element_node.shape[0] // nnodes_per_eid
+        return obj
+
         # if is_sort1:
         #     if dt is not None:
         #         self.add = self.add_sort1
@@ -6569,6 +6650,51 @@ class RealForceMomentArray(RealForceObject):
         # self.ntimes = 0  # or frequency/mode
         # self.ntotal = 0
         self.nelements = 0  # result specific
+
+    @classmethod
+    def add_static_case(cls, table_name, element_name, element, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 7
+        obj = set_static_case(cls, is_sort1, isubcase, data_code,
+                              set_element_case, (element, data))
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_modal_case(cls, table_name, element_name, element, data, isubcase,
+                       modes, eigns, freqs,
+                       is_sort1=True, is_random=False, is_msc=True,
+                       random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 7
+        obj = set_modal_case(cls, is_sort1, isubcase, data_code,
+                             set_element_case, (element, data),
+                             modes, eigns, freqs)
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_transient_case(cls, table_name, element_name, element, data, isubcase,
+                           times,
+                           is_sort1=True, is_random=False, is_msc=True,
+                           random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 7
+        obj = set_transient_case(cls, is_sort1, isubcase, data_code,
+                                 set_element_case, (element, data), times)
+        obj.is_built = True
+        return obj
 
         # if not is_sort1:
         #     raise NotImplementedError('SORT2; code_info=\n%s' % self.code_information())
