@@ -203,7 +203,9 @@ def create_headless_gui(width: int=1600, height: int=1000,
     # QT_QPA_PLATFORM at import time, so it must be set first
     from qtpy.QtWidgets import QApplication
     from pyNastran.gui.main_window import MainWindow
+    from pyNastran.gui.utils.qt.utils import install_qt_offscreen_message_filter
 
+    install_qt_offscreen_message_filter()
     app = QApplication.instance()
     if app is None:
         app = QApplication(sys.argv[:1])

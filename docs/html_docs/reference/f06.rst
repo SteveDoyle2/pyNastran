@@ -1,0 +1,19 @@
+===
+F06
+===
+
+The :mod:`pyNastran.f06` package parses selected Nastran F06 outputs such as
+SOL 145 flutter tables and real eigenvalues.
+
+Flutter (SOL 145)
+-----------------
+
+.. autofunction:: pyNastran.f06.parse_flutter.make_flutter_response
+
+.. autoclass:: pyNastran.f06.flutter_response.FlutterResponse
+   :members:
+
+Eigenvalues
+-----------
+
+.. autofunction:: pyNastran.f06.f06_matrix_parser.read_real_eigenvalues

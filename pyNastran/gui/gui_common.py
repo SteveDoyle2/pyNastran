@@ -1756,24 +1756,13 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         method_new = f'_create_{self.format}_tools_and_menu_items'
         method_cleanup = f'_cleanup_{self.menu_bar_format}_tools_and_menu_items'
 
-        # the current state of the format
-        #method_new = '_create_%s_tools_and_menu_items' % self.menu_bar_format
+        if self.menu_bar_format != self.format:
+            if self.menu_bar_format is not None and hasattr(self, method_cleanup):
+                self.menu_bar_format = None
+                getattr(self, method_cleanup)()
 
-        # TODO: what is cwo?
-        self.menu_bar_format = 'cwo'
-        if self.menu_bar_format is None:
+        if hasattr(self, method_new):
             self._update_menu_bar_to_format(self.format, method_new)
-        else:
-            if not pyNastran.is_pynastrangui_exe:  # pragma: no cover
-                print(f'need to add {method_new!r}')
-            if self.menu_bar_format != self.format:
-                if hasattr(self, method_cleanup):
-                #if hasattr(self, method_old):
-                    self.menu_bar_format = None
-                    getattr(self, method_cleanup)()
-
-            if hasattr(self, method_new):
-                self._update_menu_bar_to_format(self.format, method_new)
                 #self._update_menu_bar_to_format(self.format)
                 #actions = self._prepare_actions(self._icon_path, self.tools, self.checkables)
                 #menu_items = self._create_menu_items(actions)

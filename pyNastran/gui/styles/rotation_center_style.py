@@ -27,7 +27,8 @@ class RotationCenterStyle(vtkInteractorStyleTrackballCamera):
             return
         camera = self.parent.rend.GetActiveCamera()
         world_position = picker.GetPickPosition()
-        focal_point = self.parent._get_closest_node_xyz(cell_id, world_position)
+        grid = self.parent.get_picked_grid(picker)
+        focal_point = self.parent._get_closest_node_xyz(cell_id, world_position, grid=grid)
 
         self.parent.set_focal_point(focal_point)
         self.parent.setup_mouse_buttons(mode='default')

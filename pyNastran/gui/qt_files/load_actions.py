@@ -83,8 +83,8 @@ class LoadActions(BaseGui):
                         else infile_name)
         is_failed, out = self._load_geometry_filename(
             geometry_format, infile_name)
-        print("is_failed =", is_failed)
         if is_failed:
+            print("is_failed =", is_failed)
             return is_failed
 
         if not hasattr(self, 'model_objs'):

@@ -2,6 +2,7 @@
 import unittest
 
 from qtpy.QtWidgets import QApplication
+from pyNastran.gui.utils.qt.utils import install_qt_offscreen_message_filter
 _instance = None
 
 class UsesQApplication(unittest.TestCase):
@@ -12,6 +13,7 @@ class UsesQApplication(unittest.TestCase):
         """Creates the QApplication instance"""
         # Simple way of making instance a singleton
         super(UsesQApplication, self).setUp()
+        install_qt_offscreen_message_filter()
         global _instance
         if _instance is None:
             # another test (e.g., create_headless_gui) may have made it;

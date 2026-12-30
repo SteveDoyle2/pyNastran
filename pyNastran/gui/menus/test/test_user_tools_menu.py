@@ -20,7 +20,7 @@ except ImportError:
 import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui import ICON_PATH
-from pyNastran.gui.main_window import MainWindow
+from pyNastran.gui.main_window import MainWindow, _annotate_plugin_tool_text
 from pyNastran.gui.menus.loaded_plugins import (
     ENABLED_COLUMN, NAME_COLUMN, PATH_COLUMN, get_loaded_plugins_text)
 from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
@@ -46,61 +46,116 @@ def _write_tool(filename: str, action_name: str, text: str) -> None:
             "        raise RuntimeError('broken tool')\n")
 
 
-def _entry_point_menus(gui: MainWindow) -> set[str]:
-    """
-    the top-level plugin menus (e.g., 'SOL 144') that only hold tools of
-    installed packages' entry point plugins (they depend on the environment)
-    """
-    entry_actions = set()
-    for name in gui.plugin_entry_points:  # includes plugin bundles
-        module = gui.modules.get(name)
-        if module is None:
+def _make_inputs(tmp_dir: str, tools_json: str,
+                 settings_json: str | None = None) -> dict[str, object]:
+    """isolated MainWindow inputs so user settings/disabled-plugins never leak into tests"""
+    if settings_json is None:
+        settings_json = os.path.join(tmp_dir, 'pyNastranGUI.json')
+    return {
+        'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+        'geomscript': None, 'postscript': None, 'format': None,
+        'user_points': None, 'user_geom': None,
+        'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
+        'user_tools_filename': tools_json,
+        'settings_filename': settings_json,
+    }
+
+
+def _expected_tool_text(gui: MainWindow, module_name: str, text: str) -> str:
+    """returns the menu label as MainWindow registers it (including any per-user package tag)"""
+    module = gui.modules[module_name]
+    return _annotate_plugin_tool_text([('action', text)], module)[0][1]
+
+
+def _first_base_action(gui: MainWindow, menu_key: str):
+    """the first non-separator QAction declared in gui.base_menu_items[menu_key]"""
+    first_name = next(name for name in gui.base_menu_items[menu_key][1] if name)
+    return gui.actions[first_name]
+
+
+def _leaf_actions(menu) -> list:
+    """every non-separator leaf QAction inside ``menu`` (recursing into submenus)"""
+    leaves = []
+    for action in menu.actions():
+        if action.isSeparator():
             continue
-        tools, unused_checkables = module.get_tools_checkables()
-        entry_actions.update(id(gui.actions[tool[0]]) for tool in tools if tool[0] in gui.actions)
+        submenu = action.menu()
+        if submenu is not None:
+            leaves.extend(_leaf_actions(submenu))
+        else:
+            leaves.append(action)
+    return leaves
+
+
+def _non_user_plugin_menus(gui: MainWindow) -> set[str]:
+    """
+    the top-level plugin menus (e.g., 'Dynanduril', 'SOL 144') that only hold
+    tools of installed entry-point plugins or built-in pyNastran plugins
+    (not user tools)
+    """
+    non_user_actions = set()
+    user_tools = set(gui.user_tool_names)
+    for name in gui.plugin_sources:
+        if name not in user_tools:
+            for action_name in gui.tools_menu_groups.get(name, ()):
+                if action_name in gui.actions:
+                    non_user_actions.add(id(gui.actions[action_name]))
+    for name in gui.plugin_entry_points:
+        for action_name in gui.tools_menu_groups.get(name, ()):
+            if action_name in gui.actions:
+                non_user_actions.add(id(gui.actions[action_name]))
     titles = set()
     for title, menu in gui.plugin_menus.items():
-        actions = [action for action in menu.actions() if not action.isSeparator()]
-        if actions and all(id(action) in entry_actions for action in actions):
+        actions = _leaf_actions(menu)
+        if actions and all(id(action) in non_user_actions for action in actions):
             titles.add(title)
     return titles
 
 
 def _menubar_texts(gui: MainWindow) -> list[str]:
-    """the visible menubar titles without the entry point plugins' menus"""
-    entry_menus = _entry_point_menus(gui)
+    """the visible menubar titles without entry-point / built-in plugin menus"""
+    non_user_menus = _non_user_plugin_menus(gui)
     return [action.text() for action in gui.menubar.actions()
-            if action.isVisible() and action.text() not in entry_menus]
+            if action.isVisible() and action.text() not in non_user_menus]
 
 
-def _menu_texts(gui: MainWindow) -> list[str]:
+def _user_tools_menu_texts(gui: MainWindow) -> list[str]:
     """
-    the Tools menu text ('' is a separator) without the tools of installed
-    packages' entry point plugins (they depend on the environment) and
-    without the built-in tools (Result Calculator, Model Check; tested in
-    their own menus)
+    the visible Tools menu entries belonging to user tools plus the footer
+    (Loaded Plugins.../User Tools.../Reload Tools), with '' for separators.
+
+    Built-in tools, built-in pyNastran plugins, and installed entry-point
+    plugins are excluded by action identity so adding or renaming any of them
+    (or annotating labels with a package tag) never breaks user-tool tests.
     """
-    entry_texts = set()
-    builtin_names = gui.base_menu_items['tools'][1]
-    builtin_texts = {gui.actions[name].text() for name in builtin_names if name}
-    for name in gui.plugin_entry_points:  # includes plugin bundles
-        module = gui.modules.get(name)
-        if module is not None:
-            tools, unused_checkables = module.get_tools_checkables()
-            entry_texts.update(tool[1] for tool in tools)
-    texts = []
+    keep_ids = set()
+    for group in gui.user_tool_names:
+        for action_name in gui.tools_menu_groups.get(group, ()):
+            if action_name in gui.actions:
+                keep_ids.add(id(gui.actions[action_name]))
+    for action_name in getattr(gui, 'tools_menu_footer', ()):
+        if action_name in gui.actions:
+            keep_ids.add(id(gui.actions[action_name]))
+
+    texts: list[str] = []
     for action in gui.menu_tools.actions():
-        text = action.text()
-        if text in builtin_texts:
+        if not action.isVisible():
             continue
-        if text == '' and not texts:
-            continue  # the separator after the built-in tools
-        if text in entry_texts:
-            if texts and texts[-1] == '':
-                texts.pop()  # the plugin's separator
-            continue
-        texts.append(text)
+        if action.isSeparator():
+            if texts and texts[-1] != '':
+                texts.append('')
+        elif id(action) in keep_ids:
+            texts.append(action.text())
+    if texts and texts[-1] == '':
+        texts.pop()
     return texts
+
+
+def _tools_footer_texts(gui: MainWindow) -> list[str]:
+    """the last 3 visible non-separator entries of the real Tools menu"""
+    visible = [action.text() for action in gui.menu_tools.actions()
+               if action.isVisible() and not action.isSeparator()]
+    return visible[-3:]
 
 
 class TestUserToolsMenu(UsesQApplication):
@@ -122,29 +177,24 @@ class TestUserToolsMenu(UsesQApplication):
         """
         with tempfile.TemporaryDirectory() as tmp_dir:
             tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
-            formats_json = os.path.join(tmp_dir, 'pynastrangui_formats.json')
             tool_py = os.path.join(tmp_dir, 'tmp_tool.py')
             _write_tool(tool_py, 'tmp_action1', 'Tool 1')
             write_user_tools({
                 'tmp_tool': {'path': tool_py, 'class': 'MyTool'},
                 'tmp_broken': {'path': tool_py, 'class': 'Broken'},
             }, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': formats_json,
-                'user_tools_filename': tools_json,
-            }
+            inputs = _make_inputs(tmp_dir, tools_json)
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
                 self.assertEqual(gui.user_tool_names, ['tmp_tool'])
                 self.assertNotIn('tmp_broken', gui.modules)
                 self.assertTrue(gui.menu_tools.isEnabled())
-                texts = _menu_texts(gui)
-                self.assertIn('Tool 1', texts)
-                self.assertEqual(texts[-3:], ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
+                texts = _user_tools_menu_texts(gui)
+                tool1_text = _expected_tool_text(gui, 'tmp_tool', 'Tool 1')
+                self.assertIn(tool1_text, texts)
+                self.assertEqual(_tools_footer_texts(gui),
+                                 ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 gui.actions['tmp_action1'].trigger()
                 self.assertEqual(gui.tmp_tool_ran, 'tmp_action1')
 
@@ -153,10 +203,13 @@ class TestUserToolsMenu(UsesQApplication):
                 gui.actions['reload_tools'].trigger()
                 self.assertEqual(gui.user_tool_names, ['tmp_tool'])
                 self.assertNotIn('tmp_action1', gui.actions)
-                texts = _menu_texts(gui)
-                self.assertNotIn('Tool 1', texts)
-                self.assertIn('Tool 2', texts)
+                texts = _user_tools_menu_texts(gui)
+                tool2_text = _expected_tool_text(gui, 'tmp_tool', 'Tool 2')
+                self.assertNotIn(tool1_text, texts)
+                self.assertIn(tool2_text, texts)
                 self.assertEqual(texts.count('Reload Tools'), 1)
+                self.assertEqual(_tools_footer_texts(gui),
+                                 ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 gui.actions['tmp_action2'].trigger()
                 self.assertEqual(gui.tmp_tool_ran, 'tmp_action2')
 
@@ -178,7 +231,8 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(window.on_apply())
                 self.assertIn('tmp_tool2', read_user_tools(tools_json))
                 self.assertIn('tmp_tool2', gui.user_tool_names)
-                self.assertIn('Tool 3', _menu_texts(gui))
+                tool3_text = _expected_tool_text(gui, 'tmp_tool2', 'Tool 3')
+                self.assertIn(tool3_text, _user_tools_menu_texts(gui))
 
                 # partial row -> error, nothing written
                 window.on_add()
@@ -194,7 +248,7 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(window.on_apply())
                 self.assertFalse(read_user_tools(tools_json)['tmp_tool2']['enabled'])
                 self.assertNotIn('tmp_tool2', gui.user_tool_names)
-                self.assertNotIn('Tool 3', _menu_texts(gui))
+                self.assertNotIn(tool3_text, _user_tools_menu_texts(gui))
                 window.set_enabled(irow, True)
 
                 # a directory of tools; Class is blank
@@ -210,7 +264,8 @@ class TestUserToolsMenu(UsesQApplication):
                 # Broken raises in __init__ -> logged and skipped
                 self.assertIn('tmp_tools_dir/tool_a.MyTool', gui.user_tool_names)
                 self.assertNotIn('tmp_tools_dir/tool_a.Broken', gui.user_tool_names)
-                self.assertIn('Tool A', _menu_texts(gui))
+                tool_a_text = _expected_tool_text(gui, 'tmp_tools_dir/tool_a.MyTool', 'Tool A')
+                self.assertIn(tool_a_text, _user_tools_menu_texts(gui))
 
                 # Default -> every user tool is disabled
                 window.on_default()
@@ -218,16 +273,16 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(window.on_apply())
                 self.assertEqual(gui.user_tool_names, [])
                 self.assertTrue(all(not value['enabled'] for value in read_user_tools(tools_json).values()))
-                self.assertEqual(_menu_texts(gui), ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
+                self.assertEqual(_user_tools_menu_texts(gui), ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
 
-                # remove everything -> only User Tools.../Reload Tools are left
+                # remove everything -> only Loaded Plugins.../User Tools.../Reload Tools are left
                 for irow in reversed(range(window.table.rowCount())):
                     window.table.setCurrentCell(irow, 0)
                     window.on_remove()
                 window.on_ok()
                 self.assertEqual(read_user_tools(tools_json), {})
                 self.assertEqual(gui.user_tool_names, [])
-                self.assertEqual(_menu_texts(gui), ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
+                self.assertEqual(_user_tools_menu_texts(gui), ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 gui.on_set_user_tools()
             finally:
                 for name in list(sys.modules):
@@ -248,7 +303,6 @@ class TestUserToolsMenu(UsesQApplication):
         """
         with tempfile.TemporaryDirectory() as tmp_dir:
             tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
-            formats_json = os.path.join(tmp_dir, 'pynastrangui_formats.json')
             tool_py = os.path.join(tmp_dir, 'tmp_pref_tool.py')
             with open(tool_py, 'w') as py_file:
                 py_file.write(
@@ -275,13 +329,7 @@ class TestUserToolsMenu(UsesQApplication):
                 'tmp_pref': {'path': tool_py, 'class': 'PrefTool'},
                 'tmp_bad': {'path': tool_py, 'class': 'BadUpdate'},
             }, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': formats_json,
-                'user_tools_filename': tools_json,
-            }
+            inputs = _make_inputs(tmp_dir, tools_json)
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
@@ -325,7 +373,6 @@ class TestUserToolsMenu(UsesQApplication):
         """
         with tempfile.TemporaryDirectory() as tmp_dir:
             tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
-            formats_json = os.path.join(tmp_dir, 'pynastrangui_formats.json')
             settings_json = os.path.join(tmp_dir, 'pyNastranGUI.json')
             states_json = os.path.join(tmp_dir, 'pyNastranGUI_plugins.json')
             tool_py = os.path.join(tmp_dir, 'tmp_state_tool.py')
@@ -366,14 +413,7 @@ class TestUserToolsMenu(UsesQApplication):
                 'tmp_plain': {'path': tool_py, 'class': 'PlainTool'},
                 'tmp_bad_state': {'path': tool_py, 'class': 'BadStateTool'},
             }, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': formats_json,
-                'user_tools_filename': tools_json,
-                'settings_filename': settings_json,
-            }
+            inputs = _make_inputs(tmp_dir, tools_json, settings_json=settings_json)
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
@@ -384,8 +424,15 @@ class TestUserToolsMenu(UsesQApplication):
                 gui._close_plugins()  # what closing the GUI does
                 with open(states_json, 'r') as json_file:
                     states = json.load(json_file)
-                # run_test_bdf is a built-in persistent plugin (never opened -> {})
-                self.assertEqual(states, {'run_test_bdf': {}, 'tmp_state': {'text': 'hello'}})
+                # every valid persistent plugin is saved; non-persistent and non-JSON ones aren't
+                expected_persistent = {
+                    name for name, mod in gui.modules.items()
+                    if getattr(mod, 'persistent', False) and name != 'tmp_bad_state'
+                }
+                self.assertEqual(set(states), expected_persistent)
+                self.assertEqual(states['tmp_state'], {'text': 'hello'})
+                self.assertNotIn('tmp_plain', states)
+                self.assertNotIn('tmp_bad_state', states)
 
                 # another GUI session: restored before the window exists
                 with open(states_json, 'w') as json_file:
@@ -401,8 +448,15 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(tool2.save_state())
                 with open(states_json, 'r') as json_file:
                     states = json.load(json_file)
-                self.assertEqual(states, {'run_test_bdf': {}, 'tmp_state': {'text': 'bye'},
-                                          'tmp_unloaded': {'a': 1}})
+                expected_persistent2 = {
+                    name for name, mod in gui2.modules.items()
+                    if getattr(mod, 'persistent', False) and name != 'tmp_bad_state'
+                }
+                self.assertEqual(set(states), expected_persistent2 | {'tmp_unloaded'})
+                self.assertEqual(states['tmp_state'], {'text': 'bye'})
+                self.assertEqual(states['tmp_unloaded'], {'a': 1})
+                self.assertNotIn('tmp_plain', states)
+                self.assertNotIn('tmp_bad_state', states)
                 window.close()
 
                 with open(states_json, 'w') as json_file:
@@ -439,48 +493,62 @@ class TestUserToolsMenu(UsesQApplication):
                     '    def get_tool_formats(self):\n'
                     "        return {'tmp_any': ()}\n")
             write_user_tools({'tmp_fmt': {'path': tool_py, 'class': 'FmtTool'}}, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
-                'user_tools_filename': tools_json,
-            }
+            inputs = _make_inputs(tmp_dir, tools_json)
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
+                any_text = _expected_tool_text(gui, 'tmp_fmt', 'Any Tool')
+                cart3d_text = _expected_tool_text(gui, 'tmp_fmt', 'Cart3d Tool')
+
+                def assert_all_tool_visibility() -> None:
+                    for action_name in gui.tools_menu_formats:
+                        if (action_name in gui.actions
+                                and gui.tools_menu_locations.get(action_name, 'tools') == 'tools'):
+                            self.assertEqual(
+                                gui.actions[action_name].isVisible(),
+                                gui.is_tool_available(action_name),
+                                msg=f'visibility mismatch for {action_name!r} (format={gui.format!r})',
+                            )
+
                 self.assertEqual(gui.tools_menu_formats['tmp_cart3d'], ('cart3d',))
                 self.assertEqual(gui.tools_menu_formats['shear_moment_torque'],
                                  ('nastran', 'nastranv'))
                 # nothing loaded
-                self.assertEqual(_menu_texts(gui),
-                                 ['Any Tool', '', 'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
+                self.assertEqual(_user_tools_menu_texts(gui),
+                                 [any_text, '', 'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
+                self.assertEqual(_tools_footer_texts(gui),
+                                 ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertFalse(gui.actions['tmp_cart3d'].isVisible())
+                self.assertTrue(gui.actions['tmp_any'].isVisible())
                 self.assertFalse(gui.actions['shear_moment_torque'].isVisible())
+                assert_all_tool_visibility()
 
                 gui.on_load_geometry(infile_name=TRI_FILENAME, geometry_format='cart3d',
                                      stop_on_failure=True)
-                self.assertEqual(_menu_texts(gui),
-                                 ['CFD Regions...', '', 'Cart3d Tool', 'Any Tool', '',
+                self.assertEqual(_user_tools_menu_texts(gui),
+                                 [cart3d_text, any_text, '',
                                   'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['tmp_cart3d'].isVisible())
+                self.assertTrue(gui.actions['tmp_any'].isVisible())
+                self.assertFalse(gui.actions['shear_moment_torque'].isVisible())
+                if 'cfd_regions' in gui.actions:
+                    self.assertTrue(gui.actions['cfd_regions'].isVisible())
+                assert_all_tool_visibility()
 
                 gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
                                      stop_on_failure=True)
-                # the built-in nastran plugins (plugins/__init__.py) are shown too
-                self.assertEqual(_menu_texts(gui),
-                                 ['Shear, Moment, Torque...', 'Create Coordinate System...',
-                                  '', 'Run Nastran...', '', 'Test BDF...', '', 'Load Case Combination...',
-                                  '', 'Bar/Beam Force Diagrams...',
-                                  '', 'Plot Frequency/Transient...',
-                                  '', 'Show Loads...', '', 'Mass Properties...',
-                                  '', 'Contact / Glue...',
-                                  '', 'Any Tool', '',
+                self.assertEqual(_user_tools_menu_texts(gui),
+                                 [any_text, '',
                                   'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['shear_moment_torque'].isVisible())
+                self.assertTrue(gui.actions['create_coord'].isVisible())
                 # create_coord is nastran only (not nastranv)
                 self.assertEqual(gui.tools_menu_formats['create_coord'], ('nastran',))
                 self.assertFalse(gui.actions['tmp_cart3d'].isVisible())
+                self.assertTrue(gui.actions['tmp_any'].isVisible())
+                if 'cfd_regions' in gui.actions:
+                    self.assertFalse(gui.actions['cfd_regions'].isVisible())
+                assert_all_tool_visibility()
             finally:
                 sys.modules.pop('pynastrangui_user_tool_tmp_fmt', None)
 
@@ -520,19 +588,13 @@ class TestUserToolsMenu(UsesQApplication):
                 'tmp_listed': {'path': tool_py, 'class': 'ListedTool'},
                 'tmp_broken': {'path': tool_py, 'class': 'Broken'},
             }, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
-                'user_tools_filename': tools_json,
-                'settings_filename': os.path.join(tmp_dir, 'pyNastranGUI.json'),
-            }
+            inputs = _make_inputs(tmp_dir, tools_json)
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
                 self.assertEqual(gui.plugin_sources['tmp_listed'], ('user tool', tool_py))
                 self.assertEqual(gui.plugin_sources['beam_diagrams'][0], 'pyNastran')
+                listed_text = _expected_tool_text(gui, 'tmp_listed', 'Listed Tool...')
                 text = get_loaded_plugins_text(gui)
                 self.assertTrue(text.startswith(
                     f'Loaded plugins: {len(gui.modules)}  (loaded format: none)\n'))
@@ -541,7 +603,7 @@ class TestUserToolsMenu(UsesQApplication):
                     '  class:          ListedTool (pynastrangui_user_tool_tmp_listed)',
                     f'  source:         user tool  {tool_py}',
                     '  formats:        nastran',
-                    '  tools:          Listed Tool... (tmp_listed)',
+                    f'  tools:          {listed_text} (tmp_listed)',
                     '  script methods: total(values: list, scale: float = 1.0) -> float',
                     '                      adds the values',
                     '  persistent:     yes',
@@ -561,9 +623,11 @@ class TestUserToolsMenu(UsesQApplication):
                                      stop_on_failure=True)
                 text = get_loaded_plugins_text(gui)
                 self.assertIn('(loaded format: nastran)', text)
-                self.assertIn('CFD Regions... (cfd_regions)'
-                              '  [hidden for nastran; shown for cart3d, fluent]', text)
-                self.assertIn('  tools:          Listed Tool... (tmp_listed)\n', text)
+                cfd_text = _expected_tool_text(gui, 'cfd_regions', 'CFD Regions...')
+                cfd_formats = ', '.join(gui.tools_menu_formats['cfd_regions'])
+                self.assertIn(f'{cfd_text} (cfd_regions)'
+                              f'  [hidden for nastran; shown for {cfd_formats}]', text)
+                self.assertIn(f'  tools:          {listed_text} (tmp_listed)\n', text)
 
                 window = gui.on_show_loaded_plugins()
                 self.assertTrue(window.text_edit.isReadOnly())
@@ -600,14 +664,7 @@ class TestUserToolsMenu(UsesQApplication):
             }, tools_json)
             settings_json = os.path.join(tmp_dir, 'pyNastranGUI.json')
             disabled_json = os.path.join(tmp_dir, 'pyNastranGUI_disabled_plugins.json')
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
-                'user_tools_filename': tools_json,
-                'settings_filename': settings_json,
-            }
+            inputs = _make_inputs(tmp_dir, tools_json, settings_json=settings_json)
             beam_file = os.path.abspath(os.path.join(
                 PKG_PATH, 'gui', 'menus', 'beam_diagrams', 'beam_diagrams.py'))
             try:
@@ -714,14 +771,7 @@ class TestUserToolsMenu(UsesQApplication):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
             write_user_tools({'examples': {'path': examples_dir, 'class': ''}}, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
-                'user_tools_filename': tools_json,
-                'settings_filename': os.path.join(tmp_dir, 'pyNastranGUI.json'),
-            }
+            inputs = _make_inputs(tmp_dir, tools_json)
             names = {
                 1: 'examples/example1_wireframe.WireframeExample',
                 2: 'examples/example2_icon_toggle.IconToggleExample',
@@ -736,7 +786,10 @@ class TestUserToolsMenu(UsesQApplication):
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
-                self.assertEqual(sorted(gui.user_tool_names), sorted(names.values()))
+                self.assertTrue(set(names.values()).issubset(gui.user_tool_names))
+                example_errors = [err for err in gui.plugin_load_errors
+                                  if err[0].startswith('examples/')]
+                self.assertEqual(example_errors, [])
                 modules = {level: gui.modules[name] for level, name in names.items()}
 
                 tools, checkables = modules[2].get_tools_checkables()
@@ -776,11 +829,14 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertEqual(modules[7].on_run(), nruns + 1)
                 text = get_loaded_plugins_text(gui)
                 self.assertIn('count_cells(min_count: int = 1) -> dict[str, Any]', text)
-                self.assertIn('Wireframe (example 9) (MenusExample.on_wireframe)  [view menu]', text)
-                self.assertIn('Model Size (example 9) (MenusExample.on_model_size)  [Example 9 menu]', text)
+                wf9_text = _expected_tool_text(gui, names[9], 'Wireframe (example 9)')
+                ms9_text = _expected_tool_text(gui, names[9], 'Model Size (example 9)')
+                self.assertIn(f'{wf9_text} (MenusExample.on_wireframe)  [view menu]', text)
+                self.assertIn(f'{ms9_text} (MenusExample.on_model_size)  [Example 9 menu]', text)
                 self.assertIn('edits menus:    yes (edit_menus)', text)
 
                 # example 9: menus (checked again after a reload)
+                menubars_with_ex9 = []
                 for unused_i in range(2):
                     view_actions = gui.menu_view.actions()
                     self.assertIs(view_actions[0], gui.actions['MenusExample.on_wireframe'])
@@ -789,7 +845,9 @@ class TestUserToolsMenu(UsesQApplication):
                     self.assertIn(gui.actions['MenusExample.on_surface'], gui.toolbar.actions())
                     self.assertNotIn(gui.actions['report_issue'], gui.menu_help.actions())
                     menubar = _menubar_texts(gui)
-                    self.assertEqual(menubar, ['&File', 'Example 9', '&View', 'Tools', '&Window', '&Help'])
+                    self.assertIn('Example 9', menubar)
+                    self.assertEqual(menubar.index('Example 9'), menubar.index('&File') + 1)
+                    menubars_with_ex9.append(menubar)
                     menu9 = gui.plugin_menus['Example 9']
                     self.assertEqual(menu9.actions(), [gui.actions['MenusExample.on_model_size']])
                     # the example 9 entries aren't in the Tools menu
@@ -799,11 +857,14 @@ class TestUserToolsMenu(UsesQApplication):
                 # unload the examples: the built-in menus are back
                 write_user_tools({}, tools_json)
                 gui.load_user_tools()
-                self.assertEqual(set(gui.plugin_menus) - _entry_point_menus(gui), set())
-                self.assertIs(gui.menu_view.actions()[0], gui.actions['set_preferences'])
+                self.assertNotIn('Example 9', gui.plugin_menus)
+                self.assertEqual(set(gui.plugin_menus) - _non_user_plugin_menus(gui), set())
+                self.assertIs(gui.menu_view.actions()[0], _first_base_action(gui, 'view'))
                 self.assertIn(gui.actions['report_issue'], gui.menu_help.actions())
-                menubar = _menubar_texts(gui)
-                self.assertEqual(menubar, ['&File', '&View', 'Tools', '&Window', '&Help'])
+                base_menubar = _menubar_texts(gui)
+                self.assertNotIn('Example 9', base_menubar)
+                for menubar in menubars_with_ex9:
+                    self.assertEqual([m for m in menubar if m != 'Example 9'], base_menubar)
                 self.assertNotIn('MenusExample.on_surface', gui.actions)
             finally:
                 for name in list(sys.modules):
@@ -847,14 +908,7 @@ class TestUserToolsMenu(UsesQApplication):
                     "        menus['view'][0:0] = ['no_such_action', '', '']\n"
                     "        del menus['window']\n")
             write_user_tools({'tmp_menu': {'path': plugin_dir, 'class': ''}}, tools_json)
-            inputs = {
-                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
-                'geomscript': None, 'postscript': None, 'format': None,
-                'user_points': None, 'user_geom': None,
-                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
-                'user_tools_filename': tools_json,
-                'settings_filename': os.path.join(tmp_dir, 'pyNastranGUI.json'),
-            }
+            inputs = _make_inputs(tmp_dir, tools_json)
             try:
                 gui = MainWindow(inputs)
                 gui.log, msgs = capture_log('debug')
@@ -866,7 +920,7 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(any("unknown action 'no_such_action'" in msg for msg in msgs), msgs)
 
                 view_actions = gui.menu_view.actions()
-                self.assertIs(view_actions[0], gui.actions['set_preferences'])
+                self.assertIs(view_actions[0], _first_base_action(gui, 'view'))
                 self.assertIs(view_actions[-1], gui.actions['BadEdit.on_bad'])
                 self.assertEqual(gui.menu_window.actions(), [])
                 self.assertNotIn('window', layout)

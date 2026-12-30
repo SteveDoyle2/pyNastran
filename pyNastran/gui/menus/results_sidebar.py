@@ -596,8 +596,8 @@ class ResultsSidebar(QWidget):
         #self.vector_label, self.vector_edit,
 
         if self._use_new_sidebar:
-            vbox_top = QVBoxLayout(self)
-            vbox_btm = QVBoxLayout(self)
+            vbox_top = QVBoxLayout()
+            vbox_btm = QVBoxLayout()
         else:
             vbox_top = vbox
 

@@ -78,6 +78,8 @@ def _get_fonts() -> tuple[str, str]:
         #assert os.path.exists(font_file), os.listdir(font_dirname)
         bi_font_file = font_file
 
+    if font_dirname and os.path.isdir(font_dirname):
+        os.environ.setdefault('QT_QPA_FONTDIR', font_dirname)
     del font_dirname # , IS_WINDOWS, IS_LINUX, IS_MAC
     return font_file, bi_font_file
 

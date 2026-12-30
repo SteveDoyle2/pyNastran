@@ -1,0 +1,11 @@
+###########
+How To: F06
+###########
+
+Use :func:`~pyNastran.f06.parse_flutter.make_flutter_response` to parse SOL 145
+flutter summary tables from an F06 file into
+:class:`~pyNastran.f06.flutter_response.FlutterResponse` objects.
+
+.. literalinclude:: ../examples/f06_flutter.py
+   :language: python
+   :linenos:

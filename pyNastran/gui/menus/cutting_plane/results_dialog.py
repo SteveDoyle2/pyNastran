@@ -29,7 +29,7 @@ class ResultsDialog(QDialog):
             header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
 
-        vbox = QVBoxLayout(self)
+        vbox = QVBoxLayout()
         vbox.addWidget(table_widget)
         self.setLayout(vbox)
         self.show()

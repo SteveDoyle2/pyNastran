@@ -787,6 +787,7 @@ class RBE2(RigidElement):
         element.element_id = self.element_id[i]
         element.independent_node = self.independent_node[i]
         element.independent_dof = self.independent_dof[i]
+        element.alpha = self.alpha[i]
         element.tref = self.tref[i]
         element.dependent_nodes = hslice_by_idim(i, self.idim, self.dependent_nodes)
         element.nnode = self.nnode[i]

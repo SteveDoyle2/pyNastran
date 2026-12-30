@@ -609,17 +609,34 @@ class MouseActions:
 
     def _get_closest_node_xyz(self,
                               cell_id: int,
-                              world_position: np.ndarray) -> np.ndarray:
-        unused_duplicate_key = None
-        out = self.gui.get_result_by_xyz_cell_id(world_position, cell_id)
-        if out is None:
-            ## TODO: I think this happens when you do a focal point
-            print(f'MouseActions._get_closest_node_xyz bug')
-            return
-        (result_name, unused_result_value, unused_node_id, xyz) = out
-        assert self.gui.icase in self.gui.label_actors, result_name
-        assert not isinstance(xyz, int), xyz
+                              world_position: np.ndarray,
+                              grid: Optional[vtkUnstructuredGrid]=None) -> np.ndarray:
+        if grid is None:
+            grid = self.gui.grid
+        if grid is None or cell_id < 0 or cell_id >= grid.GetNumberOfCells():
+            return np.asarray(world_position, dtype='float32')
+        point_id = find_point_id_closest_to_xyz(grid, cell_id, world_position)
+        if point_id is None or point_id < 0:
+            return np.asarray(world_position, dtype='float32')
+        xyz = np.array(grid.GetPoint(point_id), dtype='float32')
         return xyz
+
+    def _log_picked_position(self, cell_id: int, world_position) -> None:
+        """Logs the picked element/node and coordinates when no fringe result is active."""
+        gui = self.gui
+        xyz = self._get_closest_node_xyz(cell_id, world_position)
+        x1, y1, z1 = xyz
+        x2, y2, z2 = world_position
+        parts = []
+        if gui.grid is not None and 0 <= cell_id < gui.grid.GetNumberOfCells():
+            if hasattr(gui, 'element_ids') and gui.element_ids is not None and cell_id < len(gui.element_ids):
+                parts.append(f'eid={gui.element_ids[cell_id]}')
+            point_id = find_point_id_closest_to_xyz(gui.grid, cell_id, world_position)
+            if (point_id is not None and hasattr(gui, 'node_ids') and
+                    gui.node_ids is not None and 0 <= point_id < len(gui.node_ids)):
+                parts.append(f'nid={gui.node_ids[point_id]}')
+        prefix = ', '.join(parts) + '; ' if parts else ''
+        gui.log_info(f'{prefix}xyz=({x1}, {y1}, {z1}); pierce_xyz=({x2}, {y2}, {z2})')
 
     def on_measure_distance(self) -> None:
         self.revert_pressed('measure_distance')
@@ -648,7 +665,8 @@ class MouseActions:
             pass
         else:
             world_position = picker.GetPickPosition()
-            closest_point = self._get_closest_node_xyz(cell_id, world_position)
+            grid = self.get_picked_grid(picker)
+            closest_point = self._get_closest_node_xyz(cell_id, world_position, grid=grid)
 
             if len(self._measure_distance_pick_points) == 0:
                 self._measure_distance_pick_points.append(closest_point)
@@ -787,12 +805,15 @@ class MouseActions:
             pass
         else:
             gui = self.gui
-            self.emit_element_picked(cell_id, picker.GetPickPosition())
+            world_position = picker.GetPickPosition()
+            self.emit_element_picked(cell_id, world_position)
             icase = gui.icase_fringe
             if icase is None:
+                self._log_picked_position(cell_id, world_position)
+                if self.revert:
+                    self.setup_mouse_buttons(mode='default')
                 return
 
-            world_position = picker.GetPickPosition()
             mark_actions = gui.mark_actions
             if 0:  # pragma : no cover
                 camera = self.rend.GetActiveCamera()
@@ -829,6 +850,9 @@ class MouseActions:
             location = gui.get_case_location(key)
 
             if location is None:
+                self._log_picked_position(cell_id, world_position)
+                if self.revert:
+                    self.setup_mouse_buttons(mode='default')
                 return  # Normals
             if location == 'centroid':
                 out = self._cell_centroid_pick(cell_id, world_position)
@@ -841,7 +865,7 @@ class MouseActions:
             if return_flag is True:
                 return
             if xyz is None:
-                log.warning(f'xyz is None using _cell_{location}_pick(cell_id={cell_id}, world_position={world_position}; returning...')
+                gui.log.warning(f'xyz is None using _cell_{location}_pick(cell_id={cell_id}, world_position={world_position}; returning...')
                 return
 
             # prevent duplicate labels with the same value on the same cell
@@ -1068,6 +1092,15 @@ class MouseActions:
         if original_ids is None:
             return cell_id
         return int(original_ids.GetValue(cell_id))
+
+    def get_picked_grid(self, picker):
+        """Gets the VTK dataset corresponding to ``get_picked_cell_id(picker)``."""
+        gui = self.gui
+        dataset = picker.GetDataSet()
+        is_main = dataset is gui.grid_selected or dataset is gui.grid_mapper.GetInput()
+        if dataset is None or dataset is gui.grid or is_main:
+            return gui.grid
+        return dataset
 
     def get_shown_ids(self, model_name: str) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         """

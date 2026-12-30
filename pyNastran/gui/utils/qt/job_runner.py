@@ -59,7 +59,7 @@ class JobRunner(QWidget):
         hbox_timer.addWidget(self._busy)
         hbox_timer.addWidget(self._timer_label)
 
-        vbox = QVBoxLayout(self)
+        vbox = QVBoxLayout()
         vbox.addWidget(self._iteration_edit)
         vbox.addWidget(self._run_button)
         vbox.addLayout(hbox_timer)
