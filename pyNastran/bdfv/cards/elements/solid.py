@@ -59,6 +59,8 @@ if TYPE_CHECKING:  # pragma: no cover
 class SolidElement(Element):
     nnode = 0
     nnode_base = 0
+    # the corner nodes on both sides of each midside node
+    _midside_edges: list[tuple[int, int]] = []
     _skip_equal_check = ['allowed_properties']
 
     @Element.clear_check
@@ -93,6 +95,34 @@ class SolidElement(Element):
 
     def volume(self) -> np.ndarray:
         raise RuntimeError(f'volume is not impemented for {self.type}')
+
+    def _quadratic_xyz(self) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets the elements that have midside nodes and the locations of their nodes.
+
+        A blank midside node is put in the middle of its edge, which makes
+        the edge linear.
+
+        Returns
+        -------
+        ielem : (nquadratic,) int array
+            the rows of the elements with at least one midside node
+        xyz : (nquadratic, nnode, 3) float array
+            the corner and midside node locations in the global frame
+        """
+        ielem = np.where((self.midside_nodes > 0).any(axis=1))[0]
+        if len(ielem) == 0:
+            return ielem, np.zeros((0, self.nnode, 3))
+
+        grid = self.model.grid
+        nodes = self.nodes[ielem, :]
+        xyz = grid.xyz_cid0()[np.searchsorted(grid.node_id, nodes)]
+
+        iblank, imid = np.where(nodes[:, self.nnode_base:] == 0)
+        edges = np.array(self._midside_edges)[imid]
+        xyz[iblank, self.nnode_base + imid] = (
+            xyz[iblank, edges[:, 0]] + xyz[iblank, edges[:, 1]]) / 2.
+        return ielem, xyz
 
     @property
     def allowed_properties(self) -> list[Any]:
@@ -373,6 +403,7 @@ class SolidElement(Element):
 class CTETRA(SolidElement):
     nnode = 10
     nnode_base = 4
+    _midside_edges = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)]
     def clear(self) -> None:
         self.n = 0
         self.nodes = np.zeros((0, 10), dtype='int32')
@@ -450,21 +481,18 @@ class CTETRA(SolidElement):
     def volume(self) -> np.ndarray:
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        midside_nodes = self.midside_nodes
-        has_midside = midside_nodes.shape[1] > 0 and midside_nodes.max() > 0
-
-        if has_midside:
-            inode = np.searchsorted(nid, self.nodes)
-            all_xyz = xyz[inode]  # (nelements, 10, 3)
-            return volume_ctetra10(all_xyz)
-
         nodes = self.base_nodes
         inode = np.searchsorted(nid, nodes)
         n1 = xyz[inode[:, 0], :]
         n2 = xyz[inode[:, 1], :]
         n3 = xyz[inode[:, 2], :]
         n4 = xyz[inode[:, 3], :]
-        return volume_ctetra(n1, n2, n3, n4)
+        volume = volume_ctetra(n1, n2, n3, n4)
+
+        ielem, xyz_quad = self._quadratic_xyz()
+        if len(ielem):
+            volume[ielem] = volume_ctetra10(xyz_quad)
+        return volume
 
     def consistent_mass_matrix(self) -> np.ndarray:
         """Returns (nelements, ndof, ndof) consistent mass matrix."""
@@ -618,6 +646,10 @@ class SolidPenta(SolidElement):
     """
     nnode = 15
     nnode_base = 6
+    _midside_edges = [
+        (0, 1), (1, 2), (0, 2),
+        (0, 3), (1, 4), (2, 5),
+        (3, 4), (4, 5), (3, 5)]
     def clear(self) -> None:
         self.n = 0
         self.nodes = np.zeros((0, 15), dtype='int32')
@@ -722,14 +754,6 @@ class SolidPenta(SolidElement):
     def volume(self):
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        midside_nodes = self.midside_nodes
-        has_midside = midside_nodes.shape[1] > 0 and midside_nodes.max() > 0
-
-        if has_midside:
-            inode = np.searchsorted(nid, self.nodes)
-            all_xyz = xyz[inode]  # (nelements, 15, 3)
-            return volume_cpenta15(all_xyz)
-
         nodes = self.base_nodes
         inode = np.searchsorted(nid, nodes)
         n1 = xyz[inode[:, 0], :]
@@ -738,7 +762,12 @@ class SolidPenta(SolidElement):
         n4 = xyz[inode[:, 3], :]
         n5 = xyz[inode[:, 4], :]
         n6 = xyz[inode[:, 5], :]
-        return volume_cpenta(n1, n2, n3, n4, n5, n6)
+        volume = volume_cpenta(n1, n2, n3, n4, n5, n6)
+
+        ielem, xyz_quad = self._quadratic_xyz()
+        if len(ielem):
+            volume[ielem] = volume_cpenta15(xyz_quad)
+        return volume
 
     def consistent_mass_matrix(self) -> np.ndarray:
         """Returns (nelements, ndof, ndof) consistent mass matrix."""
@@ -804,6 +833,9 @@ class SolidPenta(SolidElement):
 class CPYRAM(SolidElement):
     nnode = 13
     nnode_base = 5
+    _midside_edges = [
+        (0, 1), (1, 2), (2, 3), (3, 0),
+        (0, 4), (1, 4), (2, 4), (3, 4)]
     def clear(self) -> None:
         self.n = 0
         self.nodes = np.zeros((0, 13), dtype='int32')
@@ -885,14 +917,6 @@ class CPYRAM(SolidElement):
     def volume(self):
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        midside_nodes = self.midside_nodes
-        has_midside = midside_nodes.shape[1] > 0 and midside_nodes.max() > 0
-
-        if has_midside:
-            inode = np.searchsorted(nid, self.nodes)
-            all_xyz = xyz[inode]  # (nelements, 13, 3)
-            return volume_cpyram13(all_xyz)
-
         nodes = self.base_nodes
         inode = np.searchsorted(nid, nodes)
         n1 = xyz[inode[:, 0], :]
@@ -900,7 +924,12 @@ class CPYRAM(SolidElement):
         n3 = xyz[inode[:, 2], :]
         n4 = xyz[inode[:, 3], :]
         n5 = xyz[inode[:, 4], :]
-        return volume_cpyram(n1, n2, n3, n4, n5)
+        volume = volume_cpyram(n1, n2, n3, n4, n5)
+
+        ielem, xyz_quad = self._quadratic_xyz()
+        if len(ielem):
+            volume[ielem] = volume_cpyram13(xyz_quad)
+        return volume
 
     def consistent_mass_matrix(self) -> np.ndarray:
         """Returns (nelements, ndof, ndof) consistent mass matrix."""
@@ -965,6 +994,10 @@ class CPYRAM(SolidElement):
 class SolidHex(SolidElement):
     nnode_base = 8
     nnode = 20
+    _midside_edges = [
+        (0, 1), (1, 2), (2, 3), (3, 0),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+        (4, 5), (5, 6), (6, 7), (7, 4)]
     def clear(self) -> None:
         self.n = 0
         self.nodes = np.zeros((0, 20), dtype='int32')
@@ -1093,14 +1126,6 @@ class SolidHex(SolidElement):
     def volume(self) -> np.ndarray:
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        midside_nodes = self.midside_nodes
-        has_midside = midside_nodes.shape[1] > 0 and midside_nodes.max() > 0
-
-        if has_midside:
-            inode = np.searchsorted(nid, self.nodes)
-            all_xyz = xyz[inode]  # (nelements, 20, 3)
-            return volume_chexa20(all_xyz)
-
         nodes = self.base_nodes
         inode = np.searchsorted(nid, nodes)
         n1 = xyz[inode[:, 0], :]
@@ -1111,7 +1136,12 @@ class SolidHex(SolidElement):
         n6 = xyz[inode[:, 5], :]
         n7 = xyz[inode[:, 6], :]
         n8 = xyz[inode[:, 7], :]
-        return volume_chexa(n1, n2, n3, n4, n5, n6, n7, n8)
+        volume = volume_chexa(n1, n2, n3, n4, n5, n6, n7, n8)
+
+        ielem, xyz_quad = self._quadratic_xyz()
+        if len(ielem):
+            volume[ielem] = volume_chexa20(xyz_quad)
+        return volume
 
     def consistent_mass_matrix(self) -> np.ndarray:
         """Returns (nelements, ndof, ndof) consistent mass matrix."""
