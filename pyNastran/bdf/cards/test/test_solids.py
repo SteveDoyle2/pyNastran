@@ -8,7 +8,8 @@ from pyNastran.bdf.bdf import BDF, BDFCard
 from pyNastran.bdf.cards.elements.solid import (
     #CTETRA4, CHEXA8, CPENTA6,
     #CTETRA10, CHEXA20,
-    CPENTA15
+    CPENTA15,
+    hexa_centroid,
 )
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.mass_properties import (
@@ -734,6 +735,83 @@ class TestSolids(unittest.TestCase):
             elem = getattr(model, 'add_' + etype.lower())(1, 1, [i + 1 for i in inodes])
             model.cross_reference()
             assert np.allclose(elem.Volume(), volume_expected), etype
+
+    def test_solid_center_of_gravity_tapered(self):
+        """
+        The center of gravity of a pyramid is a quarter of the way up and that
+        of a frustum is closer to the larger face.
+        """
+        base = np.array([[0., 0., 0.], [3., 0., 0.], [3., 2., 0.], [0., 2., 0.]])
+        tip = np.array([4., 1., 5.])
+        # the faces of the frustum have areas of 6 and 1.5
+        top = base / 2. + tip
+        fraction = (6. + 2. * 3. + 3. * 1.5) / (6. + 3. + 1.5) / 4.
+        c1_quad, c2_quad = base.mean(axis=0), top.mean(axis=0)
+        c1_tri, c2_tri = base[:3].mean(axis=0), top[:3].mean(axis=0)
+
+        elements = [
+            ('CPYRAM', [*base, tip], 13, c1_quad + (tip - c1_quad) / 4.),
+            ('CHEXA', [*base, *top], 20, c1_quad + (c2_quad - c1_quad) * fraction),
+            ('CPENTA', [*base[:3], *top[:3]], 15, c1_tri + (c2_tri - c1_tri) * fraction),
+        ]
+        for etype, xyz, nnodes_quadratic, cg_expected in elements:
+            for nnodes in (len(xyz), nnodes_quadratic):
+                model = BDF(debug=None)
+                model.add_mat1(1, 3.0e7, None, 0.3, rho=0.1)
+                model.add_psolid(1, 1)
+                for nid, xyzi in enumerate(xyz, start=1):
+                    model.add_grid(nid, xyzi)
+                nids = list(range(1, len(xyz) + 1)) + [None] * (nnodes - len(xyz))
+                elem = getattr(model, 'add_' + etype.lower())(1, 1, nids)
+                model.cross_reference()
+
+                msg = f'{etype} nnodes={nnodes}'
+                assert np.allclose(elem.Centroid(), cg_expected), msg
+                assert np.allclose(elem.centroid_mass()[0], cg_expected), msg
+                for func in (mass_properties, mass_properties_nsm, mass_properties_breakdown):
+                    cg = func(model)[1]
+                    assert np.allclose(cg, cg_expected), f'{msg} {func.__name__}'
+
+    def test_solid_center_of_gravity_warped(self):
+        """
+        compares the center of gravity of solids with warped faces to values
+        from symbolic integration of the shape functions
+        """
+        xyz = np.array([
+            [0., 0., 0.], [2., 0.1, 0.3], [2.2, 1.7, -0.2], [-0.3, 1.5, 0.1],
+            [0.2, -0.2, 1.1], [1.9, 0.2, 0.8], [2.4, 1.8, 1.3], [0.1, 1.4, 0.9],
+        ])
+        n1, n2, n3, n4, n5, n6, n7, n8 = xyz
+        for etype, nodes, cg_expected in [
+                ('CHEXA', (n1, n2, n3, n4, n5, n6, n7, n8),
+                 [1.0830448496, 0.8946303562, 0.5252993820]),
+                ('CPENTA', (n1, n2, n3, n3, n5, n6, n7, n7),
+                 [1.4517212285, 0.6586314546, 0.5334627067]),
+                ('CPYRAM', (n1, n2, n3, n4, n5, n5, n5, n5),
+                 [0.7292798020, 0.5644774503, 0.3145741471])]:
+            assert np.allclose(hexa_centroid(*nodes), cg_expected), etype
+
+            # vectorized
+            nodes2 = [np.array([node, node + 1.]) for node in nodes]
+            cg_expected2 = np.array([cg_expected, np.array(cg_expected) + 1.])
+            assert np.allclose(hexa_centroid(*nodes2), cg_expected2), etype
+
+    def test_solid_center_of_gravity_flat(self):
+        """a cohesive element (CHEXCZ, CPENTCZ) may have no thickness"""
+        # a right trapezoid and the triangle above its diagonal
+        n1, n2, n3, n4 = np.array([[0., 0., 5.], [3., 0., 5.], [2., 2., 5.], [0., 2., 5.]])
+        for dz in (0.1, 1.e-6, 1.e-13, 0.):
+            dxyz = np.array([0., 0., dz])
+            quad = [n1, n2, n3, n4, n1 + dxyz, n2 + dxyz, n3 + dxyz, n4 + dxyz]
+            tri = [n1, n3, n4, n4, n1 + dxyz, n3 + dxyz, n4 + dxyz, n4 + dxyz]
+            cg_quad = np.array([19. / 15., 14. / 15., 5.]) + dxyz / 2.
+            cg_tri = (n1 + n3 + n4) / 3. + dxyz / 2.
+            assert np.allclose(hexa_centroid(*quad), cg_quad), dz
+            assert np.allclose(hexa_centroid(*tri), cg_tri), dz
+
+        # a line and a point
+        assert np.allclose(hexa_centroid(n1, n2, n2, n1, n1, n2, n2, n1), (n1 + n2) / 2.)
+        assert np.allclose(hexa_centroid(n2, n2, n2, n2, n2, n2, n2, n2), n2)
 
     def check_solid(self, model, eid, etype, pid, ptype, mid, mtype, nsm, rho, volume):
         """checks that various solid methods work"""
