@@ -11,6 +11,7 @@ from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, integer_or_blank, double_or_blank,
     integer_string_or_blank, string_or_blank)
+from pyNastran.bdf.cards.elements.solid import hexa_centroid
 
 from pyNastran.bdfv.utils import hstack_msg
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check, find_missing, stack_ids
@@ -55,6 +56,13 @@ if TYPE_CHECKING:  # pragma: no cover
     #from pyNastran.bdfv.bdf import BDF
     from pyNastran.bdfv.types import TextIOLike
 
+
+def _hexa_center_of_mass(elem: SolidElement, ihexa: list[int]) -> np.ndarray:
+    """Gets the center of mass of a CHEXA or a collapsed CHEXA (CPENTA, CPYRAM)"""
+    grid = elem.model.grid
+    inode = np.searchsorted(grid.node_id, elem.base_nodes[:, ihexa])
+    xyz = grid.xyz_cid0()[inode]  # (nelements, 8, 3)
+    return hexa_centroid(*xyz.transpose(1, 0, 2))
 
 class SolidElement(Element):
     nnode = 0
@@ -774,7 +782,7 @@ class SolidPenta(SolidElement):
         return centroid
 
     def center_of_mass(self) -> np.ndarray:
-        return self.centroid()
+        return _hexa_center_of_mass(self, [0, 1, 2, 2, 3, 4, 5, 5])
 
     def element_coordinate_system(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Returns (centroid, xe, ye, ze) each (nelements, 3)."""
@@ -935,7 +943,7 @@ class CPYRAM(SolidElement):
         return centroid
 
     def center_of_mass(self) -> np.ndarray:
-        return self.centroid()
+        return _hexa_center_of_mass(self, [0, 1, 2, 3, 4, 4, 4, 4])
 
     def element_coordinate_system(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Returns (centroid, xe, ye, ze) each (nelements, 3)."""
@@ -1088,7 +1096,7 @@ class SolidHex(SolidElement):
         return centroid
 
     def center_of_mass(self) -> np.ndarray:
-        return self.centroid()
+        return _hexa_center_of_mass(self, [0, 1, 2, 3, 4, 5, 6, 7])
 
     def volume(self) -> np.ndarray:
         xyz = self.model.grid.xyz_cid0()

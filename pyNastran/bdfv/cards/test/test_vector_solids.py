@@ -1136,6 +1136,32 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
         vol = elem.volume()[0]
         assert np.isclose(vol, 1.0, atol=1e-10), f'expected 1.0, got {vol}'
 
+    def test_center_of_mass_tapered(self):
+        """The center of mass matches the first moment of the consistent mass matrix."""
+        base = np.array([[0., 0., 0.], [3., 0., 0.], [3., 2., 0.], [0., 2., 0.]])
+        tip = np.array([4., 1., 5.])
+        top = base / 2. + tip
+
+        for etype, xyz in [
+                ('cpyram', [*base, tip]),
+                ('cpenta', [*base[:3], *top[:3]]),
+                ('chexa', [*base, *top])]:
+            model = BDF(debug=False)
+            for nid, xyzi in enumerate(xyz, start=1):
+                model.add_grid(nid, xyzi)
+            getattr(model, f'add_{etype}')(1, 1, list(range(1, len(xyz) + 1)))
+            model.add_psolid(1, 1)
+            model.add_mat1(1, 3e7, None, 0.3, rho=1.0)
+            model.setup()
+
+            elem = getattr(model, etype)
+            nodal_mass = elem.consistent_mass_matrix()[0, ::3, ::3].sum(axis=0)
+            cg_expected = nodal_mass @ np.array(xyz) / nodal_mass.sum()
+            assert np.allclose(elem.center_of_mass(), [cg_expected]), etype
+            if etype == 'cpyram':
+                # a quarter of the way up
+                assert np.allclose(cg_expected, base.mean(axis=0) * 0.75 + tip * 0.25)
+
 
 class TestConsistentMassMatrix(unittest.TestCase):
     """Tests for consistent mass matrix of solid elements.
