@@ -650,6 +650,31 @@ class TestOP4Fast(unittest.TestCase):
             if os.path.exists(op4_filename):
                 os.remove(op4_filename)
 
+    def test_sparse_large_segment_small_mat(self):
+        """read_op4 and read_op4_fast handle small_mat segments with IS >= 2**31"""
+        op4 = OP4(debug=False)
+        op4_filename = os.path.join(OP4_PATH, 'roundtrip_large_seg.op4')
+        cases = [
+            ('REAL', 24000, np.arange(1, 24001, dtype=np.float64)),
+            ('CMPLX', 8192, np.arange(1, 8193, dtype=np.float64) + 1j),
+        ]
+        for name, nrows, vals in cases:
+            with self.subTest(name=name):
+                try:
+                    rows = np.arange(nrows, dtype=np.int32)
+                    cols = np.zeros(nrows, dtype=np.int32)
+                    A = coo_matrix((vals, (rows, cols)), shape=(nrows, 1))
+                    matrices = {name: Matrix(name, 2, data=A)}
+                    op4.write_op4(op4_filename, matrices, name_order=name, is_binary=True)
+                    expected = A.toarray()
+                    m_old = read_op4(op4_filename)
+                    self.assertTrue(np.allclose(m_old[name].data.toarray(), expected))
+                    m_fast = read_op4_fast(op4_filename)
+                    self.assertTrue(np.allclose(m_fast[name].data.toarray(), expected))
+                finally:
+                    if os.path.exists(op4_filename):
+                        os.remove(op4_filename)
+
 
 def get_matrices():
     """creates dummy matrices"""
