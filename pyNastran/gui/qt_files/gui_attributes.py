@@ -5,6 +5,7 @@ and is inherited from many GUI classes
 from __future__ import annotations
 import os
 import sys
+import threading
 import traceback
 from typing import Callable, Optional, Any, TYPE_CHECKING
 
@@ -132,7 +133,11 @@ class GuiAttributes:
         self.log = None # it hasn't been initialized yet
         self.log_widget = None
         self._log_messages = []
+        self._log_lock = threading.Lock()
         self._performance_mode = False
+        self._is_loading = False
+        self._close_after_load = False
+        self._background_loading_enabled = True
         #self.performance_mode = True
 
         # totally broken for solids
@@ -460,14 +465,29 @@ class GuiAttributes:
         Set the performance mode.  If performance mode flips
         to False, we dump the log buffer.
         """
-        if not performance_mode and self._log_messages:
-            msg = ''.join(self._log_messages)
-            #setUpdatesEnabled(False)
-            #TxtBrows.append(SomeBigHTMLString)
-            self._log_msg(msg)
-            #setUpdatesEnabled(True)
-            self._log_messages = []
+        if not performance_mode:
+            with self._log_lock:
+                buffered = self._log_messages
+                self._log_messages = []
+            if buffered:
+                msg = ''.join(buffered)
+                #setUpdatesEnabled(False)
+                #TxtBrows.append(SomeBigHTMLString)
+                self._log_msg(msg)
+                #setUpdatesEnabled(True)
         self._performance_mode = performance_mode
+
+    def run_in_background(self, func: Callable[..., Any],
+                          *args: Any,
+                          message: Optional[str]=None,
+                          **kwargs: Any) -> Any:
+        """
+        Runs pure Python/NumPy I/O on a background QThread while keeping the
+        Qt event loop responsive.  Falls back to synchronous execution when
+        running headless/without Qt or already on a worker thread.
+        """
+        from pyNastran.gui.utils.qt.background_worker import run_in_background
+        return run_in_background(self, func, *args, message=message, **kwargs)
 
     def start_stop_performance_mode(func):
         """

@@ -653,8 +653,16 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                                 xref_loads: bool=True) -> tuple[BDF, bool]:
         """Loads the BDF/OP2 geometry"""
         log = self.gui.log
-        model, xref_nodes = get_model_unvectorized(
-            log, bdf_filename, xref_loads=xref_loads, is_tables=IS_TABLES)
+        if isinstance(bdf_filename, (str, PurePath)):
+            msg = f'Loading {os.path.basename(str(bdf_filename))}...'
+            model, xref_nodes = self.gui.run_in_background(
+                get_model_unvectorized,
+                log, bdf_filename, xref_loads=xref_loads, is_tables=IS_TABLES,
+                message=msg,
+            )
+        else:
+            model, xref_nodes = get_model_unvectorized(
+                log, bdf_filename, xref_loads=xref_loads, is_tables=IS_TABLES)
         self.model_type = 'nastran'
         return model, xref_nodes
 
@@ -3188,8 +3196,11 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         except AttributeError:
             log.error('Skipping displacment transformation')
         else:
-            model.transform_displacements_to_global(
-                icd_transform, self.model.coords, xyz_cid0=self.xyz_cid0)
+            gui.run_in_background(
+                model.transform_displacements_to_global,
+                icd_transform, self.model.coords, xyz_cid0=self.xyz_cid0,
+                message='Transforming displacements...',
+            )
 
         #if 0:
             #cases = {}
@@ -3267,13 +3278,19 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 exclude_results=exclude_results,
                 # include_results=include_results,
             )
-            model.read_op2(op2_filename, combine=False)
+            gui.run_in_background(
+                model.read_op2, op2_filename, combine=False,
+                message=f'Loading {os.path.basename(str(op2_filename))}...',
+            )
 
             if not IS_TESTING or gui.is_testing_flag:
                 log.info(model.get_op2_stats())
             # print(model.get_op2_stats())
         elif ext == '.neu':
-            neu_model = read_neu(results_filename, is_geom=False, log=log)
+            neu_model = gui.run_in_background(
+                read_neu, results_filename, is_geom=False, log=log,
+                message=f'Loading {os.path.basename(str(results_filename))}...',
+            )
             model = neu_model.results_model
         elif ext == '.nod':
             gui.load_patran_nod(results_filename)
@@ -3283,7 +3300,10 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             model = OP2(log=log, mode=mode, debug=True)
             model.read_matpool = False
             hdf5_filename = results_filename
-            model.load_hdf5_filename(hdf5_filename, combine=False)
+            gui.run_in_background(
+                model.load_hdf5_filename, hdf5_filename, combine=False,
+                message=f'Loading {os.path.basename(str(hdf5_filename))}...',
+            )
         # elif ext == '.pch':
         #     raise NotImplementedError('*.pch is not implemented; filename=%r' % op2_filename)
         # elif ext == '.f06':
@@ -3353,11 +3373,19 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         """Writes the underlying BDF model to an HDF5 group."""
         if self.model is not None:
             self.model.write_h5(h5_group)
+            nastran_format = getattr(self.model, '_nastran_format', None)
+            if nastran_format:
+                h5_group.attrs['nastran_format'] = str(nastran_format)
 
     def load_h5(self, h5_group) -> None:
         """Loads the underlying BDF model from an HDF5 group."""
         model = BDF(debug=False, log=self.gui.log)
         model.load_h5(h5_group)
+        if 'nastran_format' in h5_group.attrs:
+            nfmt = h5_group.attrs['nastran_format']
+            if isinstance(nfmt, (bytes, np.bytes_)):
+                nfmt = bytes(nfmt).decode('utf-8')
+            model._nastran_format = str(nfmt)
         self.model = model
 
     def _cleanup_nastran_tools_and_menu_items(self) -> None:

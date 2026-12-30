@@ -328,6 +328,62 @@ class TestModelBrowser(unittest.TestCase):
         self.assertEqual(gui.mark_actions.clear_highlight(GOTO_HIGHLIGHT_NAME), [])
         window.close()
 
+    def test_patran_and_femap_comments_nastran_and_nastranv(self):
+        """
+        Tests that both Nastran and NastranV loaders create matching property/material
+        groups and Model Browser categories from Femap and Patran comments.
+        """
+        deck = """SOL 101
+CEND
+BEGIN BULK
+GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,1.,1.,0.
+GRID,4,,0.,1.,0.
+CQUAD4,10,1,1,2,3,4
+CTRIA3,20,2,1,2,3
+CTRIA3,30,3,2,3,4
+$ Femap Property 1 : femap_skin
+PSHELL,1,1,0.1
+$ Elements and Element Properties for region : patran_plate
+PSHELL,2,2,0.2
+$HMNAME PROP                   3"opti_panel" 4
+$HWCOLOR PROP                  3      40
+PSHELL,3,3,0.3
+$ Femap Material 1 : Al_7075
+MAT1,1,1.e7,,0.3
+$ Referenced Material Records
+$ Material Record : Aluminum_Patran
+$ Description of Material : Date: 29-Nov-17
+MAT1,2,1.e7,,0.33
+$HMNAME MAT                    3"Al Alloy (Elastic)" "MAT1"
+$HWCOLOR MAT                   3      11
+MAT1,3,1.e7,,0.31
+ENDDATA
+"""
+        expected_props = [
+            'PID 1 PSHELL: femap_skin',
+            'PID 2 PSHELL: patran_plate',
+            'PID 3 PSHELL: opti_panel',
+        ]
+        expected_mats = [
+            'MID 1 MAT1: Al_7075',
+            'MID 2 MAT1: Aluminum_Patran',
+            'MID 3 MAT1: Al Alloy (Elastic)',
+        ]
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'femap_patran_gui.bdf')
+            with open(bdf_filename, 'w') as bdf_file:
+                bdf_file.write(deck)
+            for fmt in ('nastran', 'nastranv'):
+                gui = create_headless_gui(400, 300, default_settings=True)
+                load_model(gui, bdf_filename, input_format=fmt)
+                for name in expected_props + expected_mats:
+                    self.assertIn(name, gui.groups, (fmt, name, list(gui.groups)))
+                categories = gui.model_browser_obj.categories
+                self.assertEqual(list(categories['Property']), expected_props, fmt)
+                self.assertEqual(list(categories['Material']), expected_mats, fmt)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

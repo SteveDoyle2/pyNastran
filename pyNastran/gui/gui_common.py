@@ -98,6 +98,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
     # emitted when an element is picked with the mouse (probe, highlight cell, or
     # ``mouse_actions.on_pick_element``): (element_id, cell_id, (x, y, z))
     element_picked = QtCore.Signal(int, int, object)
+    node_picked = QtCore.Signal(int, int, object)
+    # marshals HTML log writes from worker threads onto the Qt main thread
+    _log_msg_signal = QtCore.Signal(str)
 
     def __init__(self, **kwds):
         """
@@ -140,6 +143,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         self.html_logging = html_logging
         self._startup_log_messages: Optional[list[tuple[str, str, int, str]]] = None
+        self._log_msg_signal.connect(self._log_msg, QtCore.Qt.QueuedConnection)
         self.execute_python = True
 
         # inputs a tool that embeds the GUI can set:
@@ -1258,7 +1262,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             log_type = log_type[4:] # drop the GUI
 
         if self._startup_log_messages is not None:
-            self._startup_log_messages.append((log_type, filename, lineno, msg))
+            with self._log_lock:
+                if self._startup_log_messages is not None:
+                    self._startup_log_messages.append((log_type, filename, lineno, msg))
 
         settings = self.settings
         if 'DEBUG' in log_type and not settings.show_debug:
@@ -1275,13 +1281,17 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         html_msg = str_to_html(log_type, filename, lineno, msg)
 
         if self.performance_mode or self.log_widget is None:
-            self._log_messages.append(html_msg)
+            with self._log_lock:
+                self._log_messages.append(html_msg)
         else:
             self._log_msg(html_msg)
         return html_msg
 
     def _log_msg(self, msg: str) -> None:
-        """prints an HTML log message"""
+        """prints an HTML log message (marshaled to the main Qt thread if needed)"""
+        if QtCore.QThread.currentThread() != self.thread():
+            self._log_msg_signal.emit(msg)
+            return
         self.log_mutex.lockForWrite()
         text_cursor = self.log_widget.textCursor()
         end = QTextCursor.MoveOperation.End

@@ -1,5 +1,6 @@
 """Defines the GUI IO file for Tecplot."""
 from __future__ import annotations
+import os
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -50,9 +51,12 @@ class TecplotIO:
         zones_to_include = None
         #zones_to_exclude = [0, 5, 6, 9, 10]
         #zones_to_include = np.array([54, 55, 56, 57, 58, 59, 60, 61]) - 1
-        model = read_tecplot(tecplot_filename, log=self.gui.log, debug=False,
-                             zones_to_exclude=zones_to_exclude,
-                             zones_to_include=zones_to_include)
+        model = self.gui.run_in_background(
+            read_tecplot, tecplot_filename, log=self.gui.log, debug=False,
+            zones_to_exclude=zones_to_exclude,
+            zones_to_include=zones_to_include,
+            message=f'Loading {os.path.basename(str(tecplot_filename))}...',
+        )
 
         self.gui.model_type = 'tecplot'
         self.gui.nnodes = sum([zone.nnodes for zone in model.zones])

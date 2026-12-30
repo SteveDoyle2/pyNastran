@@ -1,4 +1,5 @@
 """Defines how the GUI reads Abaqus files"""
+import os
 from typing import Any
 
 import numpy as np
@@ -40,7 +41,10 @@ class AbaqusIO:
         self.gui.nid_maps[name] = {}
         model = Abaqus(log=self.gui.log, debug=False)
         self.gui.model_type = 'abaqus'
-        model.read_abaqus_inp(abaqus_filename)
+        self.gui.run_in_background(
+            model.read_abaqus_inp, abaqus_filename,
+            message=f'Loading {os.path.basename(str(abaqus_filename))}...',
+        )
 
         self.gui.nid_map = {}
         nnodes, nids, nodes, nelements = get_nodes_nnodes_nelements(model)

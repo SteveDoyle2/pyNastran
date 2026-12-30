@@ -78,6 +78,42 @@ class TestRunNastran(unittest.TestCase):
             self.assertEqual(args[:2], ['nastran_not_installed', 'tmp_fake.bdf'])
             self.assertFalse(os.path.exists(op2))
 
+    def test_background_console_log_and_njobs_max(self):
+        """tests background=True, console_log=, and njobs_max (0=unbounded, int>=0)"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bdf = os.path.join(tmpdir, 'tmp_bg.bdf')
+            with open(bdf, 'w') as fh:
+                fh.write('import time; time.sleep(0.5); print("bg_done")\n')
+
+            for bad in (None, -1, True):
+                with self.assertRaises(ValueError):
+                    run_nastran(bdf, nastran_cmd=sys.executable, run=False, njobs_max=bad)
+
+            log1 = os.path.join(tmpdir, 'console1.log')
+            p1, _args = run_nastran(
+                bdf, nastran_cmd=sys.executable, keywords=['old=no'],
+                background=True, njobs_max=1, console_log=log1)
+            with self.assertRaises(RuntimeError):
+                run_nastran(
+                    bdf, nastran_cmd=sys.executable, keywords=['old=no'],
+                    background=True, njobs_max=1)
+
+            # njobs_max=0 is unbounded
+            p2, _args = run_nastran(
+                bdf, nastran_cmd=sys.executable, keywords=['old=no'],
+                background=True, njobs_max=0)
+            p1.wait()
+            p2.wait()
+            p1._console_log_file.close()
+            with open(log1) as fh:
+                self.assertIn('bg_done', fh.read())
+
+            # After both finish, njobs_max=1 accepts a new job
+            p3, _args = run_nastran(
+                bdf, nastran_cmd=sys.executable, keywords=['old=no'],
+                background=True, njobs_max=1)
+            p3.wait()
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

@@ -91,7 +91,10 @@ class Cart3dIO:
         gui = self.gui
         gui.eid_maps[name] = {}
         gui.nid_maps[name] = {}
-        model = read_cart3d(cart3d_filename, log=gui.log, debug=False)
+        model = gui.run_in_background(
+            read_cart3d, cart3d_filename, log=gui.log, debug=False,
+            message=f'Loading {os.path.basename(str(cart3d_filename))}...',
+        )
         self.model = model
         gui.model_type = 'cart3d'
         nodes = model.nodes

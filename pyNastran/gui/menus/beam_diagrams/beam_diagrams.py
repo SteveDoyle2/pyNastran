@@ -507,10 +507,51 @@ class BeamDiagramWindow(QDialog):
 class BeamDiagramPlugin(Module):
     """opens the Bar/Beam Force Diagrams dialog (made on first use)"""
     formats = ('nastran', 'nastranv')
+    script_methods = ('plot_beam_diagram', 'clear_beam_diagram')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)
         self.window: Optional[BeamDiagramWindow] = None
+
+    def plot_beam_diagram(self, component: str='Moment plane 1 (M1)',
+                          subcase_id: Optional[int]=None,
+                          scale: str | float='auto',
+                          show_labels: bool=True) -> dict[str, Any]:
+        """Draws CBAR/CBEAM force diagrams and returns the peak-value table."""
+        if self.window is None:
+            self.window = self.add_window(BeamDiagramWindow(self.gui))
+        if not self.window.update_results():
+            raise RuntimeError('no CBAR/CBEAM force results loaded')
+        if subcase_id is not None:
+            for idx in range(self.window.result_combo.count()):
+                key = self.window.result_combo.itemData(idx)
+                if key == int(subcase_id) or (isinstance(key, tuple) and key[0] == int(subcase_id)):
+                    self.window.result_combo.setCurrentIndex(idx)
+                    break
+        cidx = self.window.component_combo.findText(component)
+        if cidx < 0:
+            avail = [self.window.component_combo.itemText(i)
+                     for i in range(self.window.component_combo.count())]
+            raise ValueError(f'component={component!r} not in {avail}')
+        self.window.component_combo.setCurrentIndex(cidx)
+        self.window.scale_edit.setText(str(scale))
+        self.window.label_checkbox.setChecked(bool(show_labels))
+        rows = self.window.on_show()
+        return {
+            'component': component,
+            'nelements': len(rows),
+            'rows': [
+                {'element_id': int(r[0]), 'element_type': str(r[1]),
+                 'value_a': float(r[2]), 'value_b': float(r[3]), 'max_abs': float(r[4])}
+                for r in rows
+            ],
+        }
+
+    def clear_beam_diagram(self) -> dict[str, Any]:
+        """Clears the drawn CBAR/CBEAM force diagram overlay."""
+        if self.window is not None:
+            self.window.on_clear()
+        return {'cleared': True}
 
     def get_tools_checkables(self):
         """the Tools menu entry"""

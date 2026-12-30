@@ -132,3 +132,55 @@ class CentroidalNodalGuiResult(GuiResult):
         if len(vals) == 0 or not np.any(np.isfinite(vals)):
             return np.nan, np.nan
         return float(np.nanmin(vals)), float(np.nanmax(vals))
+
+    def write_h5(self, h5_group) -> None:
+        """Writes this CentroidalNodalGuiResult to an HDF5 group."""
+        super().write_h5(h5_group)
+        h5_group.attrs['nodal_combine'] = str(self.nodal_combine)
+        h5_group.attrs['averaging_domain'] = str(self.averaging_domain)
+        h5_group.attrs['base_header'] = str(self._base_header)
+        if self.element_id is not None and len(self.element_id) > 0:
+            h5_group.create_dataset('element_id', data=np.asarray(self.element_id, dtype='int64'))
+
+    @classmethod
+    def load_h5(cls, h5_group, context=None) -> CentroidalNodalGuiResult:
+        """Loads a CentroidalNodalGuiResult from an HDF5 group written by ``write_h5``."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import attr_str
+        base = GuiResult.load_h5(h5_group)
+        ctx = context or {}
+        if 'element_id' in h5_group:
+            element_id = np.asarray(h5_group['element_id'][()], dtype='int64')
+        else:
+            element_id = np.asarray(ctx.get('element_id', np.zeros(0, dtype='int64')), dtype='int64')
+        node_id = ctx.get('node_id', None)
+        geometry = ctx.get('geometry', None)
+        base_header = attr_str(h5_group, 'base_header', base.header_default)
+        obj = cls(
+            subcase_id=base.subcase_id,
+            header=base_header,
+            title=base.title_default,
+            scalar=base.scalar,
+            element_id=element_id,
+            node_id=node_id,
+            geometry=geometry,
+            data_format=base.data_format_default,
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            uname=base.uname,
+        )
+        obj.header = base.header
+        obj.title = base.title
+        obj.data_format = base.data_format
+        obj.colormap = base.colormap
+        obj.nlabels = base.nlabels
+        obj.labelsize = base.labelsize
+        obj.ncolors = base.ncolors
+        obj.min_value = base.min_value
+        obj.max_value = base.max_value
+        obj.min_default = base.min_default
+        obj.max_default = base.max_default
+        obj.nodal_combine = attr_str(h5_group, 'nodal_combine', 'Centroid')
+        obj.averaging_domain = attr_str(h5_group, 'averaging_domain', AVERAGING_DOMAIN_ALL)
+        return obj

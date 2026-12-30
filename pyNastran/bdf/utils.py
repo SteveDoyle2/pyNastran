@@ -9,6 +9,7 @@ Defines various utilities including:
 """
 from __future__ import annotations
 import os
+import re
 from copy import deepcopy
 from typing import TYPE_CHECKING
 import numpy as np  # type: ignore
@@ -212,6 +213,53 @@ def _get_femap_comments_dict(data_dict, word: str):
     return comment_dict
 
 
+#: Patran property comment:
+#:   ``$ Elements and Element Properties for region : skin``
+#:   ``$ Elements and Element Properties for Body: Mesh_1``
+#:   ``$ Elements and Element Properties for Part: Part_1``
+_PATRAN_PROPERTY_REGEX = re.compile(
+    r'^\$*\s*Elements\s+and\s+Element\s+Properties\s+for\s+\S+\s*:\s*(.+?)\s*$',
+    re.IGNORECASE,
+)
+#: Patran Pset comment fallback:
+#:   ``$ Pset: "plate" will be imported as: "pshell.1"``
+_PATRAN_PSET_REGEX = re.compile(
+    r'^\$*\s*Pset\s*:\s*["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+#: Patran material comment:
+#:   ``$ Material Record : Aluminum``
+#:   ``$ Composite Material Record : T300``
+_PATRAN_MATERIAL_REGEX = re.compile(
+    r'^\$*\s*(?:[\w-]+\s+)?Material\s+Record\s*:\s*(.+?)\s*$',
+    re.IGNORECASE,
+)
+#: OptiStruct / HyperMesh property comment:
+#:   ``$HMNAME PROP                   1"composite_pcomp" 4``
+#:   ``$HMNAME PROP                 102"pshell_Pan_Etoile"``
+#:   ``$HMNAME PROPS 1solid element``
+_OPTISTRUCT_PROPERTY_QUOTED_REGEX = re.compile(
+    r'^\$*\s*HMNAME\s+PROPS?\s+\d+\s*["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_OPTISTRUCT_PROPERTY_UNQUOTED_REGEX = re.compile(
+    r'^\$*\s*HMNAME\s+PROPS?\s+\d+\s*([^"\'\s][^"\']*?)\s*$',
+    re.IGNORECASE,
+)
+#: OptiStruct / HyperMesh material comment:
+#:   ``$HMNAME MAT                    1"Al Alloy (Elastic)" "MAT1"``
+#:   ``$HMNAME MAT                    1"aluminum"``
+#:   ``$HMNAME MATS 1steel``
+_OPTISTRUCT_MATERIAL_QUOTED_REGEX = re.compile(
+    r'^\$*\s*HMNAME\s+MATS?\s+\d+\s*["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_OPTISTRUCT_MATERIAL_UNQUOTED_REGEX = re.compile(
+    r'^\$*\s*HMNAME\s+MATS?\s+\d+\s*([^"\'\s][^"\']*?)\s*$',
+    re.IGNORECASE,
+)
+
+
 def get_femap_title(comment: str, word: str) -> str:
     """
     Gets the Femap title from a card comment.
@@ -229,10 +277,169 @@ def get_femap_title(comment: str, word: str) -> str:
         'skin'; '' if there isn't one
     """
     word = word.lower()
-    for line in comment.split('\n'):
+    for line in comment.splitlines():
         if word in line.lower() and ':' in line:
             return line.split(':', 1)[1].strip()
     return ''
+
+
+def get_patran_title(comment: str, entity: str) -> str:
+    """
+    Gets the Patran title from a property or material card comment.
+
+    Parameters
+    ----------
+    comment : str
+        the card comment, e.g.:
+        - ``$ Elements and Element Properties for region : plate\\n``
+        - ``$ Elements and Element Properties for Body: Mesh_1\\n``
+        - ``$ Pset: "plate" will be imported as: "pshell.1"\\n``
+        - ``$ Material Record : Aluminum\\n``
+    entity : str
+        'property' or 'material' (case-insensitive)
+
+    Returns
+    -------
+    title : str
+        the extracted title; '' if there isn't one
+    """
+    if not comment:
+        return ''
+    entity_lower = entity.strip().lower()
+    if entity_lower.startswith('femap '):
+        entity_lower = entity_lower[6:].strip()
+
+    lines = comment.splitlines()
+    if entity_lower == 'property':
+        for line in lines:
+            match = _PATRAN_PROPERTY_REGEX.match(line)
+            if match is not None:
+                title = match.group(1).strip()
+                if title:
+                    return title
+        for line in lines:
+            match = _PATRAN_PSET_REGEX.match(line)
+            if match is not None:
+                title = match.group(1).strip()
+                if title:
+                    return title
+        return ''
+
+    if entity_lower == 'material':
+        for line in lines:
+            match = _PATRAN_MATERIAL_REGEX.match(line)
+            if match is not None:
+                title = match.group(1).strip()
+                if title:
+                    return title
+        return ''
+
+    return ''
+
+
+def get_optistruct_title(comment: str, entity: str) -> str:
+    """
+    Gets the OptiStruct / HyperMesh title from a property or material card comment.
+
+    Parameters
+    ----------
+    comment : str
+        the card comment, e.g.:
+        - ``$HMNAME PROP                   1"composite_pcomp" 4\\n``
+        - ``$HMNAME PROP                 102"pshell_Pan_Etoile"\\n``
+        - ``$HMNAME MAT                    1"Al Alloy (Elastic)" "MAT1"\\n``
+        - ``$HMNAME MATS 1steel\\n``
+    entity : str
+        'property' or 'material' (case-insensitive)
+
+    Returns
+    -------
+    title : str
+        the extracted title; '' if there isn't one
+    """
+    if not comment:
+        return ''
+    entity_lower = entity.strip().lower()
+    if entity_lower.startswith('femap '):
+        entity_lower = entity_lower[6:].strip()
+
+    if entity_lower == 'property':
+        quoted_regex = _OPTISTRUCT_PROPERTY_QUOTED_REGEX
+        unquoted_regex = _OPTISTRUCT_PROPERTY_UNQUOTED_REGEX
+    elif entity_lower == 'material':
+        quoted_regex = _OPTISTRUCT_MATERIAL_QUOTED_REGEX
+        unquoted_regex = _OPTISTRUCT_MATERIAL_UNQUOTED_REGEX
+    else:
+        return ''
+
+    # check in reverse so the card's own $HMNAME line wins if a summary block precedes it
+    lines = comment.splitlines()
+    for line in reversed(lines):
+        match = quoted_regex.match(line)
+        if match is not None:
+            title = match.group(1).strip()
+            if title:
+                return title
+    for line in reversed(lines):
+        match = unquoted_regex.match(line)
+        if match is not None:
+            title = match.group(1).strip()
+            if title:
+                return title
+    return ''
+
+
+def get_comment_title(comment: str, entity: str) -> str:
+    """
+    Gets a card title from a Femap, Patran, or OptiStruct/HyperMesh comment.
+
+    Checks Femap comments first (e.g., ``$ Femap Property 2 : skin``,
+    ``$ Femap Material 1 : Al_7075_T73``), then Patran comments (e.g.,
+    ``$ Elements and Element Properties for region : plate``,
+    ``$ Material Record : Aluminum``), then OptiStruct/HyperMesh comments
+    (e.g., ``$HMNAME PROP 1"composite_pcomp" 4``,
+    ``$HMNAME MAT 1"Al Alloy" "MAT1"``).
+
+    Parameters
+    ----------
+    comment : str
+        the card comment (with or without leading ``$``)
+    entity : str
+        'property' or 'material' (or 'Femap Property' / 'Femap Material')
+
+    Returns
+    -------
+    title : str
+        the extracted title; '' if there isn't one
+    """
+    if not comment:
+        return ''
+    entity_clean = entity.strip()
+    entity_lower = entity_clean.lower()
+    if entity_lower.startswith('femap '):
+        femap_word = entity_clean
+        entity_name = entity_lower[6:].strip()
+    else:
+        femap_word = f'Femap {entity_clean}'
+        entity_name = entity_lower
+
+    title = get_femap_title(comment, femap_word)
+    if title:
+        return title
+    title = get_patran_title(comment, entity_name)
+    if title:
+        return title
+    return get_optistruct_title(comment, entity_name)
+
+
+def get_property_title(comment: str) -> str:
+    """Gets a property title from a Femap, Patran, or OptiStruct/HyperMesh comment."""
+    return get_comment_title(comment, 'property')
+
+
+def get_material_title(comment: str) -> str:
+    """Gets a material title from a Femap, Patran, or OptiStruct/HyperMesh comment."""
+    return get_comment_title(comment, 'material')
 
 
 def Position(xyz: NDArray3float, cid: int, model: BDF) -> np.ndarray:

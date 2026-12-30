@@ -124,7 +124,7 @@ def _get_acoustic_case(table: dict, key: NastranKey) -> Optional[Any]:
     a SORT2 table (e.g., ACVELOCITY(SORT2)) is plotted on the SORT1 key.
     SORT2 keys return None, so a table isn't plotted twice.
     """
-    if isinstance(key, int):
+    if isinstance(key, (int, np.integer)):
         return table.get(key, None)
     if key[2] != 1:
         return None

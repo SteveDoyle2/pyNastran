@@ -2460,7 +2460,13 @@ class GuiQtCommon(GuiAttributes):
                                   min_value: Optional[float]=None,
                                   max_value: Optional[float]=None,
                                   colormap: Optional[str]=None,
-                                  ncolors: int=11) -> vtkLookupTable:
+                                  ncolors: int=11,
+                                  show_legend: bool=False,
+                                  legend_title: Optional[str]=None,
+                                  legend_format: str='%.3g',
+                                  nlabels: int=5,
+                                  legend_position: tuple[float, float]=(0.02, 0.15),
+                                  ) -> vtkLookupTable:
         """
         Colors an alternate geometry by a value per cell (e.g., cavities,
         arrows or panels of another tool) instead of a single color.
@@ -2478,6 +2484,18 @@ class GuiQtCommon(GuiAttributes):
             a pyNastran colormap name
         ncolors : int; default=11
             colormap points
+        show_legend : bool; default=False
+            when True (or when ``legend_title`` is given), attaches a secondary
+            vertical ``vtkScalarBarActor`` for this alt grid on the left side
+        legend_title : str; default=None
+            title for the secondary scalar bar (implies ``show_legend=True``
+            when non-empty)
+        legend_format : str; default='%.3g'
+            printf format for the secondary scalar bar labels
+        nlabels : int; default=5
+            number of labels on the secondary scalar bar
+        legend_position : (x, y) float; default=(0.02, 0.15)
+            normalized viewport position of the secondary scalar bar
 
         Returns
         -------
@@ -2486,8 +2504,8 @@ class GuiQtCommon(GuiAttributes):
 
         Notes
         -----
-        The alt grid has no legend of its own; the main legend shows the main
-        fringe.  ``clear_alt_grid_cell_scalars`` goes back to the single color.
+        ``clear_alt_grid_cell_scalars`` goes back to the single color and
+        removes any secondary legend attached to ``name``.
         """
         grid = self.alt_grids[name]
         actor = self.geometry_actors[name]
@@ -2531,13 +2549,108 @@ class GuiQtCommon(GuiAttributes):
         mapper.SetScalarModeToUseCellData()
         mapper.SetScalarRange(min_value, max_value)
         mapper.ScalarVisibilityOn()
+
+        if show_legend or legend_title:
+            self.set_actor_legend(
+                name, lookup_table, title=legend_title or name,
+                data_format=legend_format, nlabels=nlabels,
+                position=legend_position)
         return lookup_table
+
+    def set_actor_legend(self, name: str, lookup_table: Any,
+                         title: str='',
+                         data_format: str='%.3g',
+                         nlabels: int=5,
+                         position: tuple[float, float]=(0.02, 0.15),
+                         width: float=0.08,
+                         height: float=0.6,
+                         horizontal: bool=False) -> vtkScalarBarActor:
+        """Creates or updates a secondary ``vtkScalarBarActor`` for actor ``name``."""
+        legends = getattr(self, '_actor_legends', None)
+        if legends is None:
+            legends = {}
+            self._actor_legends = legends
+        legend = legends.get(name)
+        if legend is None:
+            from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
+            legend = vtkScalarBarActor()
+            self.rend.AddActor(legend)
+            legends[name] = legend
+        legend.SetLookupTable(lookup_table)
+        legend.SetTitle(str(title))
+        if horizontal:
+            legend.SetOrientationToHorizontal()
+        else:
+            legend.SetOrientationToVertical()
+        legend.SetNumberOfLabels(int(nlabels))
+        legend.SetLabelFormat(str(data_format))
+        legend.SetPosition(float(position[0]), float(position[1]))
+        legend.SetWidth(float(width))
+        legend.SetHeight(float(height))
+        color = tuple(self.settings.corner_text_color)
+        for text_prop in (legend.GetTitleTextProperty(), legend.GetLabelTextProperty()):
+            text_prop.SetColor(*color)
+            text_prop.ItalicOff()
+            text_prop.ShadowOff()
+        legend.VisibilityOn()
+        legend.Modified()
+        return legend
+
+    def clear_actor_legend(self, name: Optional[str]=None) -> None:
+        """Removes the secondary scalar bar for ``name`` (or all if ``name is None``)."""
+        legends = getattr(self, '_actor_legends', None)
+        if not legends:
+            return
+        names = list(legends) if name is None else [name]
+        for key in names:
+            legend = legends.pop(key, None)
+            if legend is not None:
+                self.rend.RemoveActor(legend)
 
     def clear_alt_grid_cell_scalars(self, name: str) -> None:
         """goes back to the single color of an alt grid"""
         actor = self.geometry_actors[name]
         actor.GetMapper().ScalarVisibilityOff()
         self.alt_grid_lookup_tables.pop(name, None)
+        self.clear_actor_legend(name)
+
+    def update_fringe_scalars(self, values: np.ndarray,
+                              location: Optional[str]=None,
+                              min_value: Optional[float]=None,
+                              max_value: Optional[float]=None,
+                              render: bool=True) -> None:
+        """
+        Fast in-place update of the main grid's fringe scalars without
+        rebuilding VTK pipelines or resetting the camera.  Intended for
+        interactive band / phase / time / velocity sliders.
+        """
+        arr = np.asarray(values, dtype='float64')
+        if location is None:
+            if len(arr) == self.grid.GetNumberOfCells():
+                location = 'centroid'
+            elif len(arr) == self.grid.GetNumberOfPoints():
+                location = 'node'
+            else:
+                raise ValueError(
+                    f'len(values)={len(arr)} matches neither ncells='
+                    f'{self.grid.GetNumberOfCells()} nor npoints={self.grid.GetNumberOfPoints()}')
+        vtk_arr = numpy_to_vtk(arr, deep=1)
+        vtk_arr.SetName('fast_fringe')
+        if location == 'centroid':
+            self.grid.GetCellData().SetScalars(vtk_arr)
+            self.grid_mapper.SetScalarModeToUseCellData()
+        elif location == 'node':
+            self.grid.GetPointData().SetScalars(vtk_arr)
+            self.grid_mapper.SetScalarModeToUsePointData()
+        else:
+            raise ValueError(f"location={location!r}; use 'node' or 'centroid'")
+        self.grid.Modified()
+        if min_value is not None and max_value is not None:
+            self.grid_mapper.SetScalarRange(float(min_value), float(max_value))
+        self.grid_mapper.ScalarVisibilityOn()
+        self.grid_mapper.Modified()
+        if render and hasattr(self, 'vtk_interactor') and self.vtk_interactor is not None:
+            self.vtk_interactor.Render()
 
     def register_shell_thickness(self, name: str,
                                  thickness: Optional[np.ndarray]=None,

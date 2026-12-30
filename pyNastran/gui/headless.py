@@ -254,7 +254,7 @@ def _turn_on_nastran_results(nastran_settings: Any) -> None:
 
 
 def load_model(gui: MainWindow, input_filename: str | Any,
-               output_filename: Optional[str]=None,
+               output_filename: Optional[str | Any]=None,
                input_format: Optional[str]=None) -> str:
     """
     Loads a model (and optionally results) into a (headless) GUI.
@@ -269,8 +269,8 @@ def load_model(gui: MainWindow, input_filename: str | Any,
             ``pyNastran.bdf.bdf.BDF`` (format 'nastran') or a vectorized
             ``pyNastran.bdfv.bdf.BDF`` (format 'nastranv',
             call ``model.setup()`` first); other formats need input_format
-    output_filename : str; default=None
-        the results file (e.g., an op2)
+    output_filename : str, PathLike, or in-memory results object (e.g., OP2); default=None
+        the results file (e.g., an op2) or an already-loaded ``OP2`` object
     input_format : str; default=None
         the GUI format (nastran, cart3d, stl, ...)
         None : guess from the extensions like pyNastranGUI (.bdf/.op2 -> nastran,
@@ -289,13 +289,14 @@ def load_model(gui: MainWindow, input_filename: str | Any,
     reloading.
     """
     is_file = isinstance(input_filename, (str, os.PathLike))
+    is_out_file = isinstance(output_filename, (str, os.PathLike))
     if is_file and not os.path.exists(input_filename):
         raise FileNotFoundError(input_filename)
-    if output_filename is not None and not os.path.exists(output_filename):
+    if is_out_file and not os.path.exists(output_filename):
         raise FileNotFoundError(output_filename)
 
     if input_format is None and is_file:
-        output_filenames = [] if output_filename is None else [output_filename]
+        output_filenames = [str(output_filename)] if is_out_file else []
         input_format = determine_format(str(input_filename), output_filenames)
     elif input_format is None:
         input_format = _model_format(input_filename)
@@ -307,26 +308,27 @@ def load_model(gui: MainWindow, input_filename: str | Any,
     if is_failed:
         raise RuntimeError(f'failed to load {input_filename!r} (format={input_format!r})')
     if output_filename is not None:
-        gui.on_load_results(output_filename)
+        gui.on_load_results(str(output_filename) if is_out_file else output_filename)
     return input_format
 
 
-def load_results(gui: MainWindow, results_filename: str) -> list[int]:
+def load_results(gui: MainWindow, results_filename: str | Any) -> list[int]:
     """
-    Loads another results file onto the loaded model (e.g., rev B of a run).
+    Loads another results file (or an in-memory ``OP2`` object) onto the
+    loaded model (e.g., rev B of a run, or a Python-computed OP2).
 
     Parameters
     ----------
     gui : MainWindow
         from ``create_headless_gui``; ``load_model`` must have been called
-    results_filename : str
-        the results file (e.g., an op2) of the same model
+    results_filename : str, PathLike, or in-memory results object (e.g., OP2)
+        the results file (e.g., an op2) or an ``OP2`` instance of the same model
 
     Returns
     -------
     icases : list[int]
-        the cases the file added (sorted); use them with
-        ``find_case(..., icases=)`` to pick a case from this file, and with
+        the cases the file/object added (sorted); use them with
+        ``find_case(..., icases=)`` to pick a case from this load, and with
         ``difference_case``
 
     Notes
@@ -337,12 +339,13 @@ def load_results(gui: MainWindow, results_filename: str) -> list[int]:
     With two or more results files, ``get_case_info`` paths start with the
     '<file>-Results' root, so case text can name the file.
     """
-    if not os.path.exists(results_filename):
+    is_file = isinstance(results_filename, (str, os.PathLike))
+    if is_file and not os.path.exists(results_filename):
         raise FileNotFoundError(results_filename)
     if gui.format is None:
         raise RuntimeError('load a model (load_model) before load_results')
     icases0 = set(gui.result_cases)
-    gui.on_load_results(str(results_filename))
+    gui.on_load_results(str(results_filename) if is_file else results_filename)
     icases = sorted(set(gui.result_cases) - icases0)
     if not icases:
         raise RuntimeError(f'no result cases were loaded from {results_filename!r}')

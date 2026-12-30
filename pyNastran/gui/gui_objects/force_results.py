@@ -204,6 +204,58 @@ class ForceResults2(DispForceVectorResults):
         assert len(deflected_xyz.shape) == 2, deflected_xyz.shape
         return self.xyz, deflected_xyz
 
+    def write_h5(self, h5_group) -> None:
+        """Writes this ForceResults2 to an HDF5 group."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import (
+            dumps_tagged, write_op2_case_h5, write_vector_common_h5)
+        write_vector_common_h5(self, h5_group)
+        h5_group.attrs['t123_offset'] = int(self.t123_offset)
+        h5_group.attrs['dim_max'] = float(self.dim_max)
+        h5_group.attrs['transform'] = str(self.transform)
+        h5_group.create_dataset('methods_txyz_rxyz', data=dumps_tagged(list(self.methods_txyz_rxyz)))
+        h5_group.create_dataset('index_to_base_title_annotation',
+                                data=dumps_tagged(self.index_to_base_title_annotation))
+        h5_group.create_dataset('component_indices', data=dumps_tagged(tuple(self.component_indices)))
+        write_op2_case_h5(h5_group.create_group('case'), self.case)
+
+    @classmethod
+    def load_h5(cls, h5_group, context=None) -> 'ForceResults2':
+        """Loads a ForceResults2 from an HDF5 group written by ``write_h5``."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import (
+            attr_str, attr_opt_int, loads_tagged, load_op2_case_h5, restore_vector_common_h5)
+        ctx = context or {}
+        node_id = ctx['node_id']
+        xyz = ctx['xyz']
+        coords = ctx.get('coords', None)
+        case = load_op2_case_h5(h5_group['case'])
+        methods_txyz_rxyz = loads_tagged(h5_group['methods_txyz_rxyz'][()])
+        index_to_base_title_annotation = loads_tagged(h5_group['index_to_base_title_annotation'][()])
+        obj = cls(
+            subcase_id=int(h5_group.attrs['subcase_id']),
+            node_id=node_id,
+            xyz=xyz,
+            case=case,
+            title=attr_str(h5_group, 'title_str', ''),
+            t123_offset=int(h5_group.attrs['t123_offset']),
+            methods_txyz_rxyz=methods_txyz_rxyz,
+            index_to_base_title_annotation=index_to_base_title_annotation,
+            dim_max=float(h5_group.attrs['dim_max']) if 'dim_max' in h5_group.attrs else 1.0,
+            data_format=attr_str(h5_group, 'data_format_default', '%g'),
+            is_variable_data_format=bool(h5_group.attrs['is_variable_data_format']) if 'is_variable_data_format' in h5_group.attrs else False,
+            nlabels=attr_opt_int(h5_group, 'nlabels'),
+            labelsize=attr_opt_int(h5_group, 'labelsize'),
+            ncolors=attr_opt_int(h5_group, 'ncolors'),
+            colormap=attr_str(h5_group, 'colormap_default', ''),
+            uname=attr_str(h5_group, 'uname', 'ForceResults2'),
+            coords=coords,
+        )
+        restore_vector_common_h5(obj, h5_group)
+        if 'transform' in h5_group.attrs:
+            obj.transform = attr_str(h5_group, 'transform', obj.transform)
+        if 'component_indices' in h5_group:
+            obj.component_indices = tuple(loads_tagged(h5_group['component_indices'][()]))
+        return obj
+
     def __repr__(self) -> str:
         """defines str(self)"""
         msg = 'ForceResults2\n'

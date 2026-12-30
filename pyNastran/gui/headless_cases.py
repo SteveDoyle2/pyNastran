@@ -11,7 +11,7 @@ import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
-from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.gui_result import GuiResult, VectorGuiResult
 from pyNastran.gui.utils.vtk.base_utils import get_cell_types_array
 from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from pyNastran.gui.menus.clipping.clip_utils import keep_mask
@@ -796,8 +796,38 @@ def get_point_cells(gui: MainWindow, ipoints: np.ndarray) -> np.ndarray:
     return np.unique(cell_of_point[np.isin(connectivity, np.asarray(ipoints, dtype='int64'))])
 
 
+def _map_sparse_values(gui: MainWindow, location: str,
+                       values: np.ndarray,
+                       ids: Optional[Iterable[int]],
+                       fill_value: Any=np.nan) -> np.ndarray:
+    """Maps ``values`` onto the full GUI node or element array when ``ids`` is given."""
+    if location not in {'node', 'centroid'}:
+        raise ValueError(f"location={location!r}; use 'node' or 'centroid'")
+    all_ids = gui.node_ids if location == 'node' else gui.element_ids
+    nexpected = len(all_ids)
+    arr = np.asarray(values)
+    if ids is None:
+        if arr.shape[0] != nexpected:
+            raise ValueError(f'values has shape {arr.shape}; expected leading dimension '
+                             f'{nexpected} for location={location!r}')
+        return arr
+    id_arr = np.asarray(list(ids), dtype='int64').ravel()
+    if len(id_arr) != arr.shape[0]:
+        raise ValueError(f'len(ids)={len(id_arr)} != len(values)={arr.shape[0]}')
+    out_shape = (nexpected, ) + arr.shape[1:]
+    out = np.full(out_shape, fill_value, dtype=arr.dtype)
+    id_to_idx = {int(gid): idx for idx, gid in enumerate(all_ids)}
+    for k, gid in enumerate(id_arr):
+        idx = id_to_idx.get(int(gid))
+        if idx is not None:
+            out[idx] = arr[k]
+    return out
+
+
 def add_fringe_case(gui: MainWindow, title: str, values: np.ndarray, location: str,
-                    data_format: Optional[str]=None, folder: str='Custom') -> int:
+                    data_format: Optional[str]=None, folder: str='Custom',
+                    ids: Optional[Iterable[int]]=None,
+                    colormap: str='', subcase_id: int=0) -> int:
     """
     Adds a fringe result case (e.g., a derived or envelope value).
 
@@ -807,8 +837,8 @@ def add_fringe_case(gui: MainWindow, title: str, values: np.ndarray, location: s
         the sidebar name and legend title
     values : (n, ) float ndarray
         one value per node (location='node', ``gui.node_ids`` order) or per
-        element (location='centroid', ``gui.element_ids`` order); NaN for
-        none
+        element (location='centroid', ``gui.element_ids`` order), or one per
+        entry in ``ids`` when ``ids`` is given; NaN for none
     location : str
         'node' or 'centroid'
     data_format : str; default=None -> GUI default
@@ -816,28 +846,212 @@ def add_fringe_case(gui: MainWindow, title: str, values: np.ndarray, location: s
         the float values aborts the process when the legend is drawn)
     folder : str; default='Custom'
         the results sidebar folder
+    ids : iterable[int]; default=None
+        optional node/element ids corresponding to ``values`` (unlisted ids
+        are filled with NaN)
+    colormap : str; default=''
+        optional colormap name
+    subcase_id : int; default=0
+        subcase id metadata
 
     Returns
     -------
     icase : int
         the new case (use with ``save_views(icase=...)``/``find_case``)
-
-    Notes
-    -----
-    Each call adds a case; cases are not replaced, so reuse the icase when
-    the values don't change.
     """
-    if location not in {'node', 'centroid'}:
-        raise ValueError(f"location={location!r}; use 'node' or 'centroid'")
-    values = np.asarray(values, dtype='float64')
-    nexpected = len(gui.node_ids) if location == 'node' else len(gui.element_ids)
-    if values.shape != (nexpected, ):
-        raise ValueError(f'values has shape {values.shape}; expected ({nexpected}, ) '
-                         f'for location={location!r}')
-    res = GuiResult(0, header=title, title=title, location=location, scalar=values,
-                    data_format=data_format, colormap='')
+    values = _map_sparse_values(gui, location, np.asarray(values, dtype='float64'),
+                                ids, fill_value=np.nan)
+    if values.ndim != 1:
+        raise ValueError(f'values must be 1D; got shape {values.shape}')
+    res = GuiResult(subcase_id, header=title, title=title, location=location, scalar=values,
+                    data_format=data_format, colormap=colormap)
     icases = gui.load_actions.add_results([(folder, [(title, res)])])
     return icases[0]
+
+
+def add_categorical_case(gui: MainWindow, title: str,
+                         values: Iterable[Any], location: str,
+                         labels: Optional[dict[int, str]]=None,
+                         ids: Optional[Iterable[int]]=None,
+                         mask_value: int=-1,
+                         colormap: str='',
+                         folder: str='Custom',
+                         subcase_id: int=0) -> int:
+    """
+    Adds a categorical (name-in-legend) fringe result case.
+
+    Parameters
+    ----------
+    title : str
+        sidebar name and legend title
+    values : (n, ) int or str sequence/ndarray
+        integer codes (with ``labels={code: name}``) or string/object category
+        names (mapped automatically to 0..K-1; ``None``/``''`` become ``mask_value``)
+    location : str
+        'node' or 'centroid'
+    labels : dict[int, str]; default=None
+        code -> label mapping (required when ``values`` are ints; auto-built
+        when ``values`` are strings)
+    ids : iterable[int]; default=None
+        optional node/element ids corresponding to ``values`` (unlisted ids
+        get ``mask_value``)
+    mask_value : int; default=-1
+        integer code for missing/blank entries
+    colormap : str; default=''
+        optional colormap name
+    folder : str; default='Custom'
+        results sidebar folder
+    subcase_id : int; default=0
+        subcase id metadata
+
+    Returns
+    -------
+    icase : int
+        the new case id
+    """
+    raw = np.asarray(list(values))
+    if raw.dtype.kind in 'iu':
+        codes = raw.astype('int64')
+        if labels is None:
+            unique_codes = [int(c) for c in np.unique(codes) if int(c) != int(mask_value)]
+            labels = {c: str(c) for c in unique_codes}
+    else:
+        name_to_code: dict[str, int] = {}
+        codes = np.full(len(raw), int(mask_value), dtype='int64')
+        for k, val in enumerate(raw):
+            if val is None:
+                continue
+            sval = str(val)
+            if sval == '' or sval.lower() == 'nan':
+                continue
+            if sval not in name_to_code:
+                code = len(name_to_code)
+                if code == int(mask_value):
+                    code += 1
+                name_to_code[sval] = code
+            codes[k] = name_to_code[sval]
+        labels = {code: name for name, code in name_to_code.items()}
+
+    full_codes = _map_sparse_values(gui, location, codes, ids, fill_value=int(mask_value))
+    res = GuiResult(subcase_id, header=title, title=title, location=location,
+                    scalar=full_codes, mask_value=int(mask_value),
+                    data_format='%i', colormap=colormap, labels=labels)
+    icases = gui.load_actions.add_results([(folder, [(title, res)])])
+    return icases[0]
+
+
+def add_vector_case(gui: MainWindow, title: str, vectors: np.ndarray,
+                    location: str='node',
+                    scalar: Optional[np.ndarray]=None,
+                    deflects: bool=False,
+                    ids: Optional[Iterable[int]]=None,
+                    data_format: Optional[str]=None,
+                    colormap: str='',
+                    folder: str='Custom',
+                    subcase_id: int=0,
+                    dim_max: Optional[float]=None) -> int:
+    """
+    Adds a 3-component vector result case (usable as ``icase_vector`` and,
+    when ``deflects=True`` on ``location='node'``, as ``icase_disp``).
+
+    Parameters
+    ----------
+    title : str
+        sidebar name and legend title
+    vectors : (n, 3) float ndarray
+        vector components in basic coordinates
+    location : str; default='node'
+        'node' or 'centroid'
+    scalar : (n, ) float ndarray; default=None -> vector magnitude
+        optional scalar fringe paired with the vectors
+    deflects : bool; default=False
+        allow this case to deflect the mesh (nodal cases only)
+    ids : iterable[int]; default=None
+        optional node/element ids corresponding to ``vectors``
+    data_format : str; default=None
+        legend format string
+    colormap : str; default=''
+        optional colormap name
+    folder : str; default='Custom'
+        results sidebar folder
+    subcase_id : int; default=0
+        subcase id metadata
+    dim_max : float; default=None -> model bounding-box diagonal
+        reference length used to compute default arrow/deflection scale
+
+    Returns
+    -------
+    icase : int
+        the new case id
+    """
+    vec_arr = np.asarray(vectors, dtype='float64')
+    if vec_arr.ndim != 2 or vec_arr.shape[1] != 3:
+        raise ValueError(f'vectors must have shape (n, 3); got {vec_arr.shape}')
+    full_vec = _map_sparse_values(gui, location, vec_arr, ids, fill_value=np.nan)
+    full_scalar = None
+    if scalar is not None:
+        full_scalar = _map_sparse_values(
+            gui, location, np.asarray(scalar, dtype='float64'), ids, fill_value=np.nan)
+    node_xyz = get_node_xyz(gui)
+    xyz = node_xyz if location == 'node' else get_element_centroids(gui, node_xyz)
+    if dim_max is None:
+        dim_max = float(np.linalg.norm(node_xyz.max(axis=0) - node_xyz.min(axis=0))) if len(node_xyz) else 1.0
+    res = VectorGuiResult(
+        subcase_id, header=title, title=title, location=location,
+        vectors=full_vec, scalar=full_scalar, xyz=xyz, deflects=deflects,
+        dim_max=dim_max, data_format=data_format, colormap=colormap)
+    icases = gui.load_actions.add_results([(folder, [(title, res)])])
+    return icases[0]
+
+
+def add_multi_step_cases(gui: MainWindow, folder: str,
+                         steps: dict[str, np.ndarray] | Iterable[tuple[str, np.ndarray]],
+                         location: str,
+                         title_prefix: str='',
+                         data_format: Optional[str]=None,
+                         colormap: str='',
+                         ids: Optional[Iterable[int]]=None,
+                         subcase_id: int=0) -> list[int]:
+    """
+    Adds a sequence of step/band/frequency fringe cases into one sidebar folder
+    in a single ``add_results`` call.
+
+    Parameters
+    ----------
+    folder : str
+        sidebar folder name (e.g., 'SEA / g rms' or 'Zonal Random')
+    steps : dict[str, ndarray] or iterable of (step_label, values)
+        ordered step labels and 1D value arrays
+    location : str
+        'node' or 'centroid'
+    title_prefix : str; default=''
+        optional prefix prepended to each legend title (e.g., ``'SPL; '``)
+    data_format : str; default=None
+        legend format string
+    colormap : str; default=''
+        optional colormap name
+    ids : iterable[int]; default=None
+        optional node/element ids shared by every step
+    subcase_id : int; default=0
+        subcase id metadata
+
+    Returns
+    -------
+    icases : list[int]
+        the added case ids in step order
+    """
+    items = list(steps.items()) if isinstance(steps, dict) else list(steps)
+    if not items:
+        raise ValueError('steps must be non-empty')
+    children: list[tuple[str, GuiResult]] = []
+    for label, vals in items:
+        full_vals = _map_sparse_values(
+            gui, location, np.asarray(vals, dtype='float64'), ids, fill_value=np.nan)
+        title = f'{title_prefix}{label}' if title_prefix else str(label)
+        res = GuiResult(subcase_id, header=title, title=title, location=location,
+                        scalar=full_vals, data_format=data_format, colormap=colormap)
+        children.append((str(label), res))
+    return gui.load_actions.add_results([(folder, children)])
 
 
 def envelope_values(gui: MainWindow, icases: list[int | str],
@@ -1800,3 +2014,195 @@ def find_hotspots(
         'n_candidates': int(len(ivalid)),
         'hotspots': hotspots,
     }
+
+
+def db_case(gui: MainWindow, icase: int | str,
+            ref: float=2.0e-5,
+            power: bool=False,
+            title: Optional[str]=None,
+            floor_db: Optional[float]=None,
+            folder: str='Acoustic',
+            colormap: str='') -> int:
+    """
+    Converts a fringe case to decibels (dB / SPL):
+    - ``power=False`` (default, amplitude e.g. pressure |p|): ``20 * log10(|v| / ref)``
+    - ``power=True`` (power / PSD e.g. G(f)): ``10 * log10(|v| / ref)``
+
+    Zero/non-positive values become NaN (or ``floor_db`` if provided).
+    """
+    if ref <= 0.0:
+        raise ValueError(f'ref must be > 0; got {ref}')
+    icase_id = find_case(gui, icase)
+    location, values, _ = _case_arrays(gui, icase_id)
+    mag = np.abs(values)
+    mult = 10.0 if power else 20.0
+    out = np.full_like(mag, np.nan, dtype='float64')
+    pos = np.isfinite(mag) & (mag > 0.0)
+    out[pos] = mult * np.log10(mag[pos] / float(ref))
+    if floor_db is not None:
+        out = np.where(np.isfinite(out), np.maximum(out, float(floor_db)), float(floor_db))
+    if title is None:
+        base_title = get_case_titles(gui).get(icase_id, f'Case {icase_id}')
+        title = f'{base_title} (dB re {ref:g})'
+    return add_fringe_case(gui, title, out, location,
+                           data_format='%.1f', folder=folder, colormap=colormap)
+
+
+def _integrate_band_matrix(freqs: np.ndarray,
+                           matrix: np.ndarray,
+                           fmin: float, fmax: float) -> np.ndarray:
+    """Trapezoidally integrates ``matrix`` (nfreq, nitems) over ``[fmin, fmax]``
+    with linear interpolation at the band edges."""
+    order = np.argsort(freqs)
+    f = np.asarray(freqs, dtype='float64')[order]
+    y = np.asarray(matrix, dtype='float64')[order]
+    f0 = max(float(fmin), float(f[0]))
+    f1 = min(float(fmax), float(f[-1]))
+    if f1 <= f0:
+        return np.full(y.shape[1], np.nan, dtype='float64')
+
+    inside = (f > f0) & (f < f1)
+    f_sub = np.concatenate(([f0], f[inside], [f1]))
+    # Linear interpolation at f0 and f1 across all columns
+    def _interp_row(fx: float) -> np.ndarray:
+        idx = int(np.searchsorted(f, fx))
+        if idx <= 0:
+            return y[0]
+        if idx >= len(f):
+            return y[-1]
+        if f[idx] == fx:
+            return y[idx]
+        t = (fx - f[idx - 1]) / (f[idx] - f[idx - 1])
+        return (1.0 - t) * y[idx - 1] + t * y[idx]
+
+    y_sub = np.vstack((_interp_row(f0)[np.newaxis, :], y[inside], _interp_row(f1)[np.newaxis, :]))
+    df = np.diff(f_sub)[:, np.newaxis]
+    return np.sum(0.5 * (y_sub[:-1] + y_sub[1:]) * df, axis=0)
+
+
+def band_integrated_case(gui: MainWindow,
+                         icases: list[int | str],
+                         freqs: Iterable[float],
+                         fmin: float, fmax: float,
+                         is_psd: bool=True,
+                         ref: Optional[float]=None,
+                         title: Optional[str]=None,
+                         folder: str='Acoustic',
+                         colormap: str='') -> int:
+    """
+    Integrates a sequence of frequency-domain cases over ``[fmin, fmax]`` into
+    a band RMS (or band SPL / dB when ``ref`` is given) fringe case.
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        frequency-step result cases (same location)
+    freqs : iterable[float]
+        corresponding frequencies (Hz), same length as ``icases``
+    fmin, fmax : float
+        band limits (Hz)
+    is_psd : bool; default=True
+        True if cases are PSD values ``G(f)``; False if amplitude/FRF ``|H(f)|``
+        (squared before integration)
+    ref : float; default=None
+        if None, returns RMS ``sqrt(int df)``; if > 0 (e.g. ``2e-5`` Pa),
+        returns ``10 * log10(int / ref**2)`` dB
+    """
+    freq_arr = np.asarray(list(freqs), dtype='float64')
+    if len(freq_arr) != len(icases) or len(freq_arr) < 2:
+        raise ValueError('freqs and icases must have the same length (>= 2)')
+    case_ids = [find_case(gui, c) for c in icases]
+    loc0, arr0, _ = _case_arrays(gui, case_ids[0])
+    mat = np.empty((len(case_ids), len(arr0)), dtype='float64')
+    mat[0] = arr0
+    for k, cid in enumerate(case_ids[1:], start=1):
+        lock, arrk, _ = _case_arrays(gui, cid)
+        if lock != loc0:
+            raise ValueError(f'icase={cid} location={lock!r} != {loc0!r}')
+        mat[k] = arrk
+    if not is_psd:
+        mat = mat * mat
+    integral = _integrate_band_matrix(freq_arr, mat, fmin, fmax)
+    if ref is not None:
+        if ref <= 0.0:
+            raise ValueError(f'ref must be > 0; got {ref}')
+        out = np.full_like(integral, np.nan)
+        pos = np.isfinite(integral) & (integral > 0.0)
+        out[pos] = 10.0 * np.log10(integral[pos] / (float(ref) ** 2))
+        fmt = '%.1f'
+        default_title = f'Band SPL [{fmin:g}, {fmax:g}] Hz (dB)'
+    else:
+        out = np.sqrt(np.maximum(integral, 0.0))
+        out = np.where(np.isfinite(integral), out, np.nan)
+        fmt = '%.3g'
+        default_title = f'Band RMS [{fmin:g}, {fmax:g}] Hz'
+    return add_fringe_case(gui, title or default_title, out, loc0,
+                           data_format=fmt, folder=folder, colormap=colormap)
+
+
+def one_third_octave_cases(gui: MainWindow,
+                           icases: list[int | str],
+                           freqs: Iterable[float],
+                           is_psd: bool=True,
+                           ref: Optional[float]=None,
+                           folder: str='1/3-Octave Bands',
+                           fmin: Optional[float]=None,
+                           fmax: Optional[float]=None,
+                           colormap: str='') -> dict[float, int]:
+    """
+    Computes IEC 1/3-octave band RMS (or SPL when ``ref`` is given) fringes
+    across the analysis frequency range and registers them in one sidebar folder.
+
+    Returns ``{center_freq_hz: icase}``.
+    """
+    freq_arr = np.asarray(list(freqs), dtype='float64')
+    if len(freq_arr) != len(icases) or len(freq_arr) < 2:
+        raise ValueError('freqs and icases must have the same length (>= 2)')
+    case_ids = [find_case(gui, c) for c in icases]
+    loc0, arr0, _ = _case_arrays(gui, case_ids[0])
+    mat = np.empty((len(case_ids), len(arr0)), dtype='float64')
+    mat[0] = arr0
+    for k, cid in enumerate(case_ids[1:], start=1):
+        lock, arrk, _ = _case_arrays(gui, cid)
+        if lock != loc0:
+            raise ValueError(f'icase={cid} location={lock!r} != {loc0!r}')
+        mat[k] = arrk
+    if not is_psd:
+        mat = mat * mat
+
+    lo = float(fmin) if fmin is not None else float(freq_arr.min())
+    hi = float(fmax) if fmax is not None else float(freq_arr.max())
+    if lo <= 0.0:
+        pos_f = freq_arr[freq_arr > 0.0]
+        lo = float(pos_f.min()) if pos_f.size else 1.0
+    factor = 2.0 ** (1.0 / 6.0)
+    # Standard IEC base-10 1/3-octave center frequencies: 1000 * 10^(n/10)
+    n_lo = int(np.floor(10.0 * np.log10(lo / 1000.0)))
+    n_hi = int(np.ceil(10.0 * np.log10(hi / 1000.0)))
+
+    steps: list[tuple[str, np.ndarray]] = []
+    centers: list[float] = []
+    for n in range(n_lo, n_hi + 1):
+        fc = 1000.0 * (10.0 ** (n / 10.0))
+        b_lo = fc / factor
+        b_hi = fc * factor
+        if b_hi <= lo or b_lo >= hi:
+            continue
+        integral = _integrate_band_matrix(freq_arr, mat, b_lo, b_hi)
+        if ref is not None:
+            out = np.full_like(integral, np.nan)
+            pos = np.isfinite(integral) & (integral > 0.0)
+            out[pos] = 10.0 * np.log10(integral[pos] / (float(ref) ** 2))
+        else:
+            out = np.where(np.isfinite(integral), np.sqrt(np.maximum(integral, 0.0)), np.nan)
+        fc_round = float(f'{fc:.3g}')
+        steps.append((f'{fc_round:g} Hz', out))
+        centers.append(fc_round)
+
+    if not steps:
+        raise ValueError(f'no 1/3-octave bands overlap [{lo:g}, {hi:g}] Hz')
+    fmt = '%.1f' if ref is not None else '%.3g'
+    prefix = 'Band SPL; ' if ref is not None else 'Band RMS; '
+    added = add_multi_step_cases(gui, folder, steps, loc0,
+                                 title_prefix=prefix, data_format=fmt, colormap=colormap)
+    return dict(zip(centers, added))

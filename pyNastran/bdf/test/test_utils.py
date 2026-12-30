@@ -10,7 +10,9 @@ from pyNastran.bdf.utils import (
     parse_femap_syntax, parse_femap_syntax_copy,
     split_comment_to_femap_comment,
     get_femap_property_comments_dict,
-    get_femap_material_comments_dict)
+    get_femap_material_comments_dict,
+    get_femap_title, get_patran_title, get_optistruct_title, get_comment_title,
+    get_property_title, get_material_title)
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models'
 
@@ -63,6 +65,97 @@ class TestBdfUtils(unittest.TestCase):
         out = get_femap_material_comments_dict(model.materials)
         # {1: 'fake material'}
         print(out)
+
+    def test_get_comment_title_femap_and_patran(self):
+        """tests common Femap/Patran property and material comment title parsing"""
+        # Femap property & material (with $, $$, and without $ like bdfv)
+        self.assertEqual(get_property_title('$ Femap Property 2 : skin\n'), 'skin')
+        self.assertEqual(get_property_title(' Femap Property 3 : stringer\n'), 'stringer')
+        self.assertEqual(get_property_title('$ Femap Property 1: Ribs\n'), 'Ribs')
+        self.assertEqual(get_property_title('$$ Femap Property 10 : Wing:Upper\n'), 'Wing:Upper')
+        femap_multi = (
+            '$ Femap Property 8000007 : Aileron, Steel Pin dia=.375\n'
+            '$ Femap PropShape 8000007 : 5,0,0.1875,0.,0.,0.,0.,0.\n'
+        )
+        self.assertEqual(get_property_title(femap_multi), 'Aileron, Steel Pin dia=.375')
+        self.assertEqual(get_material_title('$ Femap Material 1 : Al_7075_T73\n'), 'Al_7075_T73')
+        self.assertEqual(get_material_title('$$ Femap Material 202 : Steel:42\n'), 'Steel:42')
+        self.assertEqual(get_material_title(' Femap Material 1 : Al\n'), 'Al')
+
+        # Patran property comments (region, Body, Part, Pset fallback, composite)
+        self.assertEqual(
+            get_property_title('$ Elements and Element Properties for region : plate\n'),
+            'plate')
+        self.assertEqual(
+            get_property_title(' Elements and Element Properties for region : pbar.33\n'),
+            'pbar.33')
+        self.assertEqual(
+            get_property_title('$ Elements and Element Properties for Body: Mesh_1\n'),
+            'Mesh_1')
+        self.assertEqual(
+            get_property_title('$ Elements and Element Properties for Part: Part_1\n'),
+            'Part_1')
+        patran_pcomp = (
+            '$ Elements and Element Properties for region : Composite_Shell_Props\n'
+            '$ Composite Property Reference Material: T300_lay-up\n'
+            '$ Composite Material Description :\n'
+        )
+        self.assertEqual(get_property_title(patran_pcomp), 'Composite_Shell_Props')
+        self.assertEqual(
+            get_property_title('$ Pset: "plate" will be imported as: "pshell.1"\n'),
+            'plate')
+
+        # Patran material comments (must ignore Description of Material)
+        patran_mat = (
+            '$ Referenced Material Records\n'
+            '$ Material Record : Aluminum\n'
+            '$ Description of Material : Date: 29-Nov-17           Time: 14:51:22\n'
+        )
+        self.assertEqual(get_material_title(patran_mat), 'Aluminum')
+        self.assertEqual(get_material_title(' Material Record : mat1.1\n'), 'mat1.1')
+        self.assertEqual(
+            get_material_title('$ Description of Material : Date: 29-Nov-17\n'), '')
+        self.assertEqual(get_material_title('$ Referenced Material Records\n'), '')
+
+        # Femap entity forms accepted by get_comment_title / get_patran_title
+        self.assertEqual(
+            get_comment_title('$ Elements and Element Properties for region : wing\n',
+                              'Femap Property'),
+            'wing')
+        self.assertEqual(
+            get_comment_title('$ Material Record : Ti_6Al_4V\n', 'Femap Material'),
+            'Ti_6Al_4V')
+        self.assertEqual(get_patran_title('', 'property'), '')
+        self.assertEqual(get_comment_title('$ just a plain comment\n', 'property'), '')
+        self.assertEqual(get_femap_title('$ Femap Property 2 : skin\n', 'Femap Property'), 'skin')
+
+        # OptiStruct / HyperMesh ($HMNAME PROP / $HMNAME MAT, with and without $)
+        self.assertEqual(
+            get_property_title('$HMNAME PROP                   1"composite_pcomp" 4\n$HWCOLOR PROP 1 40\n'),
+            'composite_pcomp')
+        self.assertEqual(
+            get_property_title('HMNAME PROP                 102"pshell_Pan_Etoile"\n'),
+            'pshell_Pan_Etoile')
+        self.assertEqual(
+            get_property_title('$HMNAME PROP 80001 "Outer Panel 1"\n'),
+            'Outer Panel 1')
+        self.assertEqual(
+            get_property_title('$HMNAME PROPS 1solid element\n'),
+            'solid element')
+        opti_mat = (
+            '$ Referenced Material Records\n'
+            '$ Description of Material : Date: 22-May-12\n'
+            '$HMNAME MAT                    1"Al Alloy (Elastic)" "MAT1"\n'
+            '$HWCOLOR MAT                   1       11\n'
+        )
+        self.assertEqual(get_material_title(opti_mat), 'Al Alloy (Elastic)')
+        self.assertEqual(
+            get_material_title('HMNAME MAT                    2"fakemat" "MAT8"\n'),
+            'fakemat')
+        self.assertEqual(get_material_title('$HMNAME MATS 1foam\n'), 'foam')
+        self.assertEqual(get_optistruct_title('', 'property'), '')
+        self.assertEqual(
+            get_optistruct_title('$HMNAME PROP 1"" 4\n', 'property'), '')
 
     def test_femap_syntax_copy(self):
         """tests ``parse_femap_syntax``"""

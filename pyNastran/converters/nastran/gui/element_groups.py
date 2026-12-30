@@ -12,6 +12,8 @@ defines:
  - get_bdf_include_file_groups(model, element_ids)
  - get_bdf_include_file_children(model)
  - get_bdf_property_names(model) / get_bdf_material_names(model)
+ - get_bdfv_property_names(model) / get_bdfv_material_names(model)
+ - get_bdfv_card_names(cards, id_name, entity)
  - type_title(card_type, title)
  - is_material_result_name(name)
 
@@ -27,19 +29,22 @@ The element -> property/material maps are the GUI's own property and
 material results (one value per element, in ``gui.element_ids`` order), so
 the groups match the sidebar fringes and work for any loader that makes
 those results (BDF and the vectorized BDF).  The loader only supplies the
-card type and Femap title of each id (``$ Femap Property 2 : skin``; the
-title is left off when the deck doesn't have one).
+card type and Femap/Patran title of each id (e.g., ``$ Femap Property 2 : skin``,
+``$ Elements and Element Properties for region : skin``,
+``$ Material Record : Aluminum``; the title is left off when the deck
+doesn't have one).
 
 """
 from __future__ import annotations
 import os
 import re
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
 
 from cpylog import SimpleLogger
-from pyNastran.bdf.utils import get_femap_title
+from pyNastran.bdf.utils import (
+    get_femap_title, get_comment_title, get_property_title, get_material_title)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.bdf.bdf_interface.model_group import ModelGroup
@@ -99,6 +104,15 @@ def get_element_groups(element_ids: np.ndarray,
     groups: dict[str, np.ndarray] = {}
     groups.update(get_id_groups('PID', pids[:, np.newaxis], property_names, log, nlimit=nlimit))
     groups.update(get_id_groups('MID', mids, material_names, log, nlimit=nlimit))
+
+    # Automatic Fluid (MAT10) vs Structure split for coupled vibroacoustic decks
+    fluid_mids = {int(mid) for mid, mname in material_names.items()
+                  if str(mname).startswith('MAT10')}
+    if fluid_mids and mids.size:
+        is_fluid = np.any(np.isin(mids, list(fluid_mids)), axis=1)
+        if is_fluid.any() and (~is_fluid).any():
+            groups.setdefault('Fluid (MAT10)', np.flatnonzero(is_fluid))
+            groups.setdefault('Structure (non-MAT10)', np.flatnonzero(~is_fluid))
 
     comment_groups = get_model_group_element_groups(element_ids, pids, mids, model_groups, log)
     for name, ielements in comment_groups.items():
@@ -466,15 +480,49 @@ def get_bdf_include_file_children(model: BDF) -> dict[str, list[str]]:
 
 
 def get_bdf_property_names(model: BDF) -> dict[int, str]:
-    """pid -> 'PSHELL: skin' for a ``BDF``"""
-    return {pid: type_title(prop.type, get_femap_title(prop.comment, 'Femap Property'))
+    """pid -> 'PSHELL: skin' for a ``BDF`` (Femap or Patran comment title)"""
+    return {pid: type_title(prop.type, get_property_title(prop.comment))
             for pid, prop in model.properties.items()}
 
 
 def get_bdf_material_names(model: BDF) -> dict[int, str]:
-    """mid -> 'MAT1: Al_7075_T73' for a ``BDF``"""
-    return {mid: type_title(mat.type, get_femap_title(mat.comment, 'Femap Material'))
+    """mid -> 'MAT1: Al_7075_T73' for a ``BDF`` (Femap or Patran comment title)"""
+    return {mid: type_title(mat.type, get_material_title(mat.comment))
             for mid, mat in model.materials.items()}
+
+
+def get_bdfv_card_names(cards: list[Any], id_name: str, entity: str) -> dict[int, str]:
+    """
+    Gets id -> 'PSHELL: skin' (card type and Femap/Patran title) for
+    vectorized BDF cards.
+
+    Parameters
+    ----------
+    cards : list[VectorizedBaseCard]
+        model.property_cards / model.material_cards
+    id_name : str
+        'property_id' / 'material_id'
+    entity : str
+        'property' / 'material' (or 'Femap Property' / 'Femap Material')
+    """
+    names: dict[int, str] = {}
+    for card in cards:
+        if card.n == 0 or not hasattr(card, id_name):
+            continue
+        for idi in getattr(card, id_name).tolist():
+            title = get_comment_title(card.comment.get(idi, ''), entity)
+            names[idi] = type_title(card.type, title)
+    return names
+
+
+def get_bdfv_property_names(model: Any) -> dict[int, str]:
+    """pid -> 'PSHELL: skin' for a vectorized ``BDF`` (Femap or Patran comment title)"""
+    return get_bdfv_card_names(model.property_cards, 'property_id', 'property')
+
+
+def get_bdfv_material_names(model: Any) -> dict[int, str]:
+    """mid -> 'MAT1: Al_7075_T73' for a vectorized ``BDF`` (Femap or Patran comment title)"""
+    return get_bdfv_card_names(model.material_cards, 'material_id', 'material')
 
 
 def _expand_colon_tuples(values: list[tuple[int, int, int]]) -> np.ndarray:

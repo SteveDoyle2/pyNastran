@@ -1,6 +1,6 @@
 # encoding: utf-8
 from __future__ import annotations
-#import os
+import os
 #from itertools import count
 import warnings
 from pathlib import PurePath
@@ -48,7 +48,9 @@ from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.converters.nastran.gui.results_helper import (
     NastranGuiResults, fill_op2_output)
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
-from pyNastran.converters.nastran.gui.element_groups import type_title
+from pyNastran.converters.nastran.gui.element_groups import (
+    type_title, get_bdfv_card_names,
+    get_bdfv_property_names, get_bdfv_material_names)
 from pyNastran.bdf.utils import get_femap_title
 
 IS_TABLES = True
@@ -100,11 +102,19 @@ class NastranV:
     def write_h5(self, h5_group) -> None:
         """Writes the underlying vectorized BDF model to an HDF5 group."""
         self.model.write_h5(h5_group, write_ifile=True, write_comments=True)
+        nastran_format = getattr(self.model, '_nastran_format', None)
+        if nastran_format:
+            h5_group.attrs['nastran_format'] = str(nastran_format)
 
     def load_h5(self, h5_group) -> None:
         """Loads the underlying vectorized BDF model from an HDF5 group."""
         self.model = BDF(debug=False, log=self.gui.log)
         self.model.load_h5(h5_group)
+        if 'nastran_format' in h5_group.attrs:
+            nfmt = h5_group.attrs['nastran_format']
+            if isinstance(nfmt, (bytes, np.bytes_)):
+                nfmt = bytes(nfmt).decode('utf-8')
+            self.model._nastran_format = str(nfmt)
 
     def get_nastranv_wildcard_geometry_results_functions(self) -> tuple:
         """
@@ -121,7 +131,13 @@ class NastranV:
     def load_op2_results(self, op2_filename: PathLike,
                          plot: bool=True) -> None:
         """loads results from an op2 file"""
-        model = self.get_op2_results(op2_filename, log=self.gui.log)
+        if isinstance(op2_filename, (str, PurePath)):
+            model = self.gui.run_in_background(
+                self.get_op2_results, op2_filename, log=self.gui.log,
+                message=f'Loading {os.path.basename(str(op2_filename))}...',
+            )
+        else:
+            model = self.get_op2_results(op2_filename, log=self.gui.log)
         self._load_op2_results(model, plot)
 
     def get_op2_results(self, op2_filename: PathLike | OP2, log=None) -> OP2:
@@ -138,7 +154,13 @@ class NastranV:
 
     def load_h5_results(self, h5_filename: PathLike, plot: bool=True) -> None:
         """loads results from an h5 file"""
-        model = self.get_h5_results(h5_filename, log=self.gui.log)
+        if isinstance(h5_filename, (str, PurePath)):
+            model = self.gui.run_in_background(
+                self.get_h5_results, h5_filename, log=self.gui.log,
+                message=f'Loading {os.path.basename(str(h5_filename))}...',
+            )
+        else:
+            model = self.get_h5_results(h5_filename, log=self.gui.log)
         self._load_op2_results(model, plot)
 
     def get_h5_results(self, h5_filename: PathLike | Results,
@@ -214,9 +236,15 @@ class NastranV:
         if not str(op2_filename).lower().endswith('.op2'):
             log.error(f'op2_filename={op2_filename!r} is not a .op2 file')
             assert op2_filename.endswith('.op2'), op2_filename
-        model.read_op2(op2_filename)
-        model.idtype = idtype
-        model.setup(run_geom_check=False)
+        def _read_op2_geom() -> None:
+            model.read_op2(op2_filename)
+            model.idtype = idtype
+            model.setup(run_geom_check=False)
+
+        self.gui.run_in_background(
+            _read_op2_geom,
+            message=f'Loading {os.path.basename(str(op2_filename))}...',
+        )
 
         ugrid, form, cases, icase = self._load_geometry_from_model(
             model, name, plot)
@@ -284,7 +312,10 @@ class NastranV:
                          name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
         """loads a geometry only an h5 file"""
         model = OP2Geom(debug=True, log=None, mode='msc')
-        model.read_h5(h5_filename)
+        self.gui.run_in_background(
+            model.read_h5, h5_filename,
+            message=f'Loading {os.path.basename(str(h5_filename))}...',
+        )
         ugrid, form, cases, icase = self._load_geometry_from_model(
             model, name, plot)
         self._load_results_from_model(model,
@@ -301,7 +332,13 @@ class NastranV:
                           mode: Optional[str]=None) -> vtkUnstructuredGrid:
         """loads a geometry from a bdf/inp file"""
         log = self.gui.log
-        model = self.get_bdf_geometry(bdf_filename, log=log, mode=mode)
+        if isinstance(bdf_filename, (str, PurePath)):
+            model = self.gui.run_in_background(
+                self.get_bdf_geometry, bdf_filename, log=log, mode=mode,
+                message=f'Loading {os.path.basename(str(bdf_filename))}...',
+            )
+        else:
+            model = self.get_bdf_geometry(bdf_filename, log=log, mode=mode)
         ugrid, form, cases, unused_icase = self._load_geometry_from_model(
             model, name, plot)
         if cases:
@@ -374,8 +411,8 @@ class NastranV:
         gui = self.gui
         try:
             gui.group_actions.create_groups_by_nastran_model(
-                _get_card_names(model.property_cards, 'property_id', 'Femap Property'),
-                _get_card_names(model.material_cards, 'material_id', 'Femap Material'),
+                get_bdfv_property_names(model),
+                get_bdfv_material_names(model),
                 getattr(model, 'model_groups', {}))
         except Exception as error:
             # the groups are a convenience; a bad group must not stop the model from loading
@@ -2312,7 +2349,7 @@ if __name__ == '__main__':  # pragma: no cover
 
 def _get_card_names(cards: list[Any], id_name: str, femap_word: str) -> dict[int, str]:
     """
-    Gets id -> 'PSHELL: skin' (card type and Femap title) for the groups.
+    Gets id -> 'PSHELL: skin' (card type and Femap/Patran title) for the groups.
 
     Parameters
     ----------
@@ -2321,16 +2358,9 @@ def _get_card_names(cards: list[Any], id_name: str, femap_word: str) -> dict[int
     id_name : str
         'property_id' / 'material_id'
     femap_word : str
-        'Femap Property' / 'Femap Material'
+        'Femap Property' / 'Femap Material' (or 'property' / 'material')
     """
-    names = {}
-    for card in cards:
-        if card.n == 0 or not hasattr(card, id_name):
-            continue
-        for idi in getattr(card, id_name).tolist():
-            title = get_femap_title(card.comment.get(idi, ''), femap_word)
-            names[idi] = type_title(card.type, title)
-    return names
+    return get_bdfv_card_names(cards, id_name, femap_word)
 
 
 def get_model_check_data(model: BDF) -> tuple[np.ndarray, list[np.ndarray]]:

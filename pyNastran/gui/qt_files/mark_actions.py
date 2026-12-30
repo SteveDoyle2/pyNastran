@@ -528,6 +528,40 @@ class MarkActions:
             self.gui.vtk_interactor.Render()
         return names
 
+    def set_highlight_layer(self, name: str,
+                            nids: Optional[Any]=None,
+                            eids: Optional[Any]=None,
+                            color: Optional[tuple[float, float, float]]=None,
+                            point_size: Optional[float]=None,
+                            line_width: Optional[float]=None,
+                            representation: str='wire',
+                            opacity: Optional[float]=None,
+                            render: bool=True) -> list[Any]:
+        """Atomically replaces the named highlight layer ``name`` with nodes and/or elements."""
+        self.clear_highlight(f'{re.escape(name)}$', render=False)
+        actors: list[Any] = []
+        if nids is not None and len(nids):
+            actor = self.highlight_nodes(nids, add_actor=True, name=name)
+            if actor is not None:
+                prop = actor.GetProperty()
+                if color is not None:
+                    prop.SetColor(*color)
+                if point_size is not None:
+                    prop.SetPointSize(float(point_size))
+                if opacity is not None:
+                    prop.SetOpacity(float(opacity))
+                actors.append(actor)
+        if eids is not None and len(eids):
+            actor = self.highlight_elements(
+                eids, add_actor=True, name=name,
+                color=color, line_width=line_width,
+                representation=representation, opacity=opacity)
+            if actor is not None:
+                actors.append(actor)
+        if render:
+            self.gui.vtk_interactor.Render()
+        return actors
+
     def _highlight_picker_by_selection_node(self, grid, selection_node,
                                             representation: str='surface',
                                             add_actor: bool=True):

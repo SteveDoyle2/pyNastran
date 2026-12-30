@@ -2173,8 +2173,8 @@ def _get_random_times(rand_obj, key) -> Optional[np.ndarray]:
 
 def _unpack_key(key) -> tuple[int, int, int, int, int, str, str]:
     """Unpacks a 7-tuple NastranKey or an int subcase key (combine=True)."""
-    if isinstance(key, int):
-        return (key, 0, 1, 0, 0, '', '')
+    if isinstance(key, (int, np.integer)):
+        return (int(key), 0, 1, 0, 0, '', '')
     if len(key) >= 7:
         return key[:7]
     padded = list(key) + [0, 1, 0, 0, '', '']

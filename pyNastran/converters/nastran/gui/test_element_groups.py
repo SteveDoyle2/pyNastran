@@ -8,9 +8,13 @@ from cpylog import SimpleLogger
 
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.bdf_interface.model_group import ModelGroup
+from pyNastran.bdfv.bdf import BDF as BDFV
 from pyNastran.converters.nastran.gui.element_groups import (
-    get_element_groups, UNGROUPED_NAME, get_id_groups, get_model_browser_categories,
-    get_bdf_element_type_groups, get_bdf_include_file_groups, get_bdf_include_file_children)
+    get_element_groups, get_element_groups_and_categories,
+    UNGROUPED_NAME, get_id_groups, get_model_browser_categories,
+    get_bdf_element_type_groups, get_bdf_include_file_groups, get_bdf_include_file_children,
+    get_bdf_property_names, get_bdf_material_names,
+    get_bdfv_property_names, get_bdfv_material_names)
 
 #: a deck with an INCLUDE: 2 CQUAD4s in the main deck; a CTRIA3 (2 materials)
 #: and a CELAS2 (no property/material) in the include
@@ -184,6 +188,89 @@ class TestElementGroups(unittest.TestCase):
         children = get_bdf_include_file_children(model)
         self.assertEqual(children, {'tmp_main.bdf': ['a.inc', 'c.inc', b_inc],
                                     'a.inc': [b_inc]})
+
+    def test_femap_and_patran_comment_names_bdf_and_bdfv(self):
+        """
+        Tests that BDF (Nastran) and vectorized BDF (NastranV) produce the exact
+        same property/material group names and Model Browser categories for both
+        Femap and Patran formatted comments.
+        """
+        deck = """SOL 101
+CEND
+BEGIN BULK
+GRID,1,,0.,0.,0.
+GRID,2,,1.,0.,0.
+GRID,3,,1.,1.,0.
+GRID,4,,0.,1.,0.
+CQUAD4,10,1,1,2,3,4
+CTRIA3,20,2,1,2,3
+CTRIA3,30,3,2,3,4
+$ Femap Property 1 : femap_skin
+PSHELL,1,1,0.1
+$ Elements and Element Properties for region : patran_plate
+PSHELL,2,2,0.2
+$HMNAME PROP                   3"opti_panel" 4
+$HWCOLOR PROP                  3      40
+PSHELL,3,3,0.3
+$ Femap Material 1 : Al_7075
+MAT1,1,1.e7,,0.3
+$ Referenced Material Records
+$ Material Record : Aluminum_Patran
+$ Description of Material : Date: 29-Nov-17
+MAT1,2,1.e7,,0.33
+$HMNAME MAT                    3"Al Alloy (Elastic)" "MAT1"
+$HWCOLOR MAT                   3      11
+MAT1,3,1.e7,,0.31
+ENDDATA
+"""
+        log = SimpleLogger(level='error')
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'femap_patran_opti.bdf')
+            with open(bdf_filename, 'w') as bdf_file:
+                bdf_file.write(deck)
+            model_bdf = read_bdf(bdf_filename, xref=False, log=log)
+            model_bdfv = BDFV(log=log)
+            model_bdfv.read_bdf(bdf_filename)
+
+        prop_names_bdf = get_bdf_property_names(model_bdf)
+        mat_names_bdf = get_bdf_material_names(model_bdf)
+        prop_names_bdfv = get_bdfv_property_names(model_bdfv)
+        mat_names_bdfv = get_bdfv_material_names(model_bdfv)
+
+        expected_props = {
+            1: 'PSHELL: femap_skin',
+            2: 'PSHELL: patran_plate',
+            3: 'PSHELL: opti_panel',
+        }
+        expected_mats = {
+            1: 'MAT1: Al_7075',
+            2: 'MAT1: Aluminum_Patran',
+            3: 'MAT1: Al Alloy (Elastic)',
+        }
+        self.assertEqual(prop_names_bdf, expected_props)
+        self.assertEqual(mat_names_bdf, expected_mats)
+        self.assertEqual(prop_names_bdfv, expected_props)
+        self.assertEqual(mat_names_bdfv, expected_mats)
+
+        element_ids = np.array([10, 20, 30])
+        pids = np.array([1, 2, 3])
+        mids = np.array([[1], [2], [3]])
+        groups, categories = get_element_groups_and_categories(
+            element_ids, pids, mids, prop_names_bdf, mat_names_bdf, {}, log)
+        self.assertEqual(
+            list(groups),
+            ['PID 1 PSHELL: femap_skin', 'PID 2 PSHELL: patran_plate',
+             'PID 3 PSHELL: opti_panel',
+             'MID 1 MAT1: Al_7075', 'MID 2 MAT1: Aluminum_Patran',
+             'MID 3 MAT1: Al Alloy (Elastic)'])
+        self.assertEqual(
+            list(categories['Property']),
+            ['PID 1 PSHELL: femap_skin', 'PID 2 PSHELL: patran_plate',
+             'PID 3 PSHELL: opti_panel'])
+        self.assertEqual(
+            list(categories['Material']),
+            ['MID 1 MAT1: Al_7075', 'MID 2 MAT1: Aluminum_Patran',
+             'MID 3 MAT1: Al Alloy (Elastic)'])
 
 
 if __name__ == '__main__':  # pragma: no cover

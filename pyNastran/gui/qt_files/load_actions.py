@@ -73,6 +73,9 @@ class LoadActions(BaseGui):
             did the function fail?
 
         """
+        if getattr(self.gui, '_is_loading', False):
+            self.gui.log_warning('A file is already being loaded; please wait until it finishes.')
+            return True
         assert isinstance(name, str), f'name={name!r} type={type(name)}; infile_name={infile_name} geometry_format={geometry_format!r}; plot={plot}; stop_on_failure={stop_on_failure}'
         if isinstance(infile_name, bool):
             # the menu/toolbar action passes QAction.triggered's checked
@@ -352,6 +355,9 @@ class LoadActions(BaseGui):
 
         """
         gui: MainWindow = self.gui
+        if getattr(gui, '_is_loading', False):
+            gui.log_warning('A file is already being loaded; please wait until it finishes.')
+            return
         geometry_format = gui.format
         if gui.format is None:
             msg = 'on_load_results failed:  You need to load a file first...'
@@ -359,7 +365,7 @@ class LoadActions(BaseGui):
             return
             #raise RuntimeError(msg)
 
-        if out_filename in [None, False]:
+        if out_filename is None or out_filename is False:
             title = 'Select a Results File for %s' % gui.format
             wildcard = None
             load_function = None
@@ -394,18 +400,23 @@ class LoadActions(BaseGui):
                 gui.log_error(msg)
                 raise RuntimeError(msg)
 
-        if out_filename == '':
+        if isinstance(out_filename, str) and out_filename == '':
             return
-        if isinstance(out_filename, str):
+        if isinstance(out_filename, (str, os.PathLike)):
+            out_filename = [str(out_filename)]
+        elif not isinstance(out_filename, (list, tuple)):
             out_filename = [out_filename]
 
         for out_filenamei in out_filename:
-            if not os.path.exists(out_filenamei):
-                msg = f'result file={out_filenamei!r} does not exist'
-                gui.log_error(msg)
-                return
-                #raise IOError(msg)
-            gui.last_dir = os.path.split(out_filenamei)[0]
+            is_path = isinstance(out_filenamei, (str, os.PathLike))
+            if is_path:
+                out_filenamei = str(out_filenamei)
+                if not os.path.exists(out_filenamei):
+                    msg = f'result file={out_filenamei!r} does not exist'
+                    gui.log_error(msg)
+                    return
+                    #raise IOError(msg)
+                gui.last_dir = os.path.split(out_filenamei)[0]
 
             name = 'main'
             if name in self.model_objs:
@@ -427,20 +438,26 @@ class LoadActions(BaseGui):
                 return
                 #raise
 
-            gui.out_filename = out_filenamei
-            if out_filenamei not in gui.results_filenames:
+            out_label = (out_filenamei if is_path else
+                         (getattr(out_filenamei, 'op2_filename', None) or
+                          f'<{type(out_filenamei).__name__}>'))
+            gui.out_filename = out_label
+            if is_path and out_filenamei not in gui.results_filenames:
                 gui.results_filenames.append(out_filenamei)
-            msg = '%s - %s - %s' % (gui.format, gui.infile_name, out_filenamei)
+            msg = '%s - %s - %s' % (gui.format, gui.infile_name, out_label)
             gui.window_title = msg
-            print("self.load_actions.on_load_results(%r)" % out_filenamei)
-            gui.out_filename = out_filenamei
-            gui.log_command("self.on_load_results(%r)" % out_filenamei)
+            if is_path:
+                print("self.load_actions.on_load_results(%r)" % out_filenamei)
+                gui.log_command("self.on_load_results(%r)" % out_filenamei)
 
     #---------------------------------------------------------------------------
     def on_load_custom_results(self, out_filename=None,
                                restype=None,
                                stop_on_failure: bool=False) -> bool:
         """will be a more generalized results reader"""
+        if getattr(self.gui, '_is_loading', False):
+            self.gui.log_warning('A file is already being loaded; please wait until it finishes.')
+            return True
         is_failed, out_filename, iwildcard = self._on_load_custom_results_load_filename(
             out_filename=out_filename, restype=restype)
 
@@ -545,7 +562,10 @@ class LoadActions(BaseGui):
                                is_force: bool=False) -> None:
         """loads a force/deflection file"""
         out_filename_short = os.path.basename(out_filename)
-        A, nids_index, fmt_dict, headers = load_deflection_csv(out_filename)
+        A, nids_index, fmt_dict, headers = self.gui.run_in_background(
+            load_deflection_csv, out_filename,
+            message=f'Loading {out_filename_short}...',
+        )
         #nrows, ncols, fmts
         header0 = headers[0]
         result0 = A[header0]
@@ -682,8 +702,10 @@ class LoadActions(BaseGui):
         point_name = name + '_point'
         geom_name = name + '_geom'
 
-        grid_ids, xyz, bars, tris, quads = load_user_geom(
-            csv_filename, self.gui.log, encoding='latin1')
+        grid_ids, xyz, bars, tris, quads = gui.run_in_background(
+            load_user_geom, csv_filename, self.gui.log, encoding='latin1',
+            message=f'Loading {os.path.basename(csv_filename)}...',
+        )
         nbars = len(bars)
         ntris = len(tris)
         nquads = len(quads)
@@ -890,7 +912,10 @@ class LoadActions(BaseGui):
     #---------------------------------------------------------------------------
     def load_patran_nod(self, nod_filename: str) -> None:
         """reads a Patran formatted *.nod file"""
-        A, fmt_dict, headers = load_patran_nod(nod_filename, self.gui.node_ids)
+        A, fmt_dict, headers = self.gui.run_in_background(
+            load_patran_nod, nod_filename, self.gui.node_ids,
+            message=f'Loading {os.path.basename(nod_filename)}...',
+        )
 
         out_filename_short = os.path.relpath(nod_filename)
         result_type = 'node'
@@ -916,7 +941,10 @@ class LoadActions(BaseGui):
         """
         gui: MainWindow = self.gui
         out_filename_short = os.path.relpath(out_filename)
-        A, fmt_dict, headers = load_csv(out_filename)
+        A, fmt_dict, headers = gui.run_in_background(
+            load_csv, out_filename,
+            message=f'Loading {os.path.basename(out_filename)}...',
+        )
         #nrows, ncols, fmts
         header0 = headers[0]
         result0 = A[header0]

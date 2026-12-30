@@ -687,6 +687,60 @@ class PlateStrainStressResults2(VectorResultsCommon):
         msg += f'    uname={self.uname!r}\n'
         return msg
 
+    def write_h5(self, h5_group) -> None:
+        """Writes this PlateStrainStressResults2 to an HDF5 group."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import (
+            dumps_tagged, write_op2_case_h5, write_vector_common_h5)
+        write_vector_common_h5(self, h5_group)
+        h5_group.attrs['is_fiber_distance'] = bool(self.is_fiber_distance)
+        h5_group.attrs['transform'] = str(self.transform)
+        h5_group.attrs['averaging_domain'] = str(self.averaging_domain)
+        h5_group.create_dataset('result', data=dumps_tagged(self.result))
+        h5_group.create_dataset('layer_indices', data=dumps_tagged(tuple(self.layer_indices)))
+        cases_grp = h5_group.create_group('cases')
+        for idx, case in enumerate(self.cases):
+            write_op2_case_h5(cases_grp.create_group(str(idx)), case)
+
+    @classmethod
+    def load_h5(cls, h5_group, context=None) -> 'PlateStrainStressResults2':
+        """Loads a PlateStrainStressResults2 from an HDF5 group written by ``write_h5``."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import (
+            attr_str, attr_opt_int, loads_tagged, load_op2_case_h5, restore_vector_common_h5)
+        ctx = context or {}
+        cases_grp = h5_group['cases']
+        cases = [
+            load_op2_case_h5(cases_grp[k])
+            for k in sorted(cases_grp.keys(), key=int)
+        ]
+        result = loads_tagged(h5_group['result'][()])
+        obj = cls(
+            subcase_id=int(h5_group.attrs['subcase_id']),
+            model=ctx.get('model', None),
+            node_id=ctx['node_id'],
+            element_id=ctx['element_id'],
+            cases=cases,
+            result=result,
+            title=attr_str(h5_group, 'title_str', ''),
+            is_fiber_distance=bool(h5_group.attrs['is_fiber_distance']),
+            data_format=attr_str(h5_group, 'data_format_default', '%g'),
+            is_variable_data_format=bool(h5_group.attrs['is_variable_data_format']) if 'is_variable_data_format' in h5_group.attrs else False,
+            nlabels=attr_opt_int(h5_group, 'nlabels'),
+            labelsize=attr_opt_int(h5_group, 'labelsize'),
+            ncolors=attr_opt_int(h5_group, 'ncolors'),
+            colormap=attr_str(h5_group, 'colormap_default', ''),
+            uname=attr_str(h5_group, 'uname', 'PlateStressStrainResults2'),
+            geometry=ctx.get('geometry', None),
+            element_rows=ctx.get('element_rows', None),
+        )
+        restore_vector_common_h5(obj, h5_group)
+        if 'transform' in h5_group.attrs:
+            obj.transform = attr_str(h5_group, 'transform', obj.transform)
+        if 'averaging_domain' in h5_group.attrs:
+            obj.averaging_domain = attr_str(h5_group, 'averaging_domain', obj.averaging_domain)
+        if 'layer_indices' in h5_group:
+            obj.layer_indices = tuple(loads_tagged(h5_group['layer_indices'][()]))
+        return obj
+
 
 def get_plate_result(result: dict[str, Any],
                      iresult: int | str, index: int):

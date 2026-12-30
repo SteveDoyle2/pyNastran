@@ -106,7 +106,10 @@ class Usm3dIO:
     def load_usm3d_results(self, flo_filename):
         model = Usm3d(log=self.gui.log, debug=False)
         npoints = self.gui.nnodes
-        unused_node_ids_volume, loads = model.read_flo(flo_filename, n=npoints)
+        unused_node_ids_volume, loads = self.gui.run_in_background(
+            model.read_flo, flo_filename, n=npoints,
+            message=f'Loading {os.path.basename(str(flo_filename))}...',
+        )
 
         cases = self.gui.result_cases
         form = self.gui.get_form()
@@ -139,8 +142,11 @@ class Usm3dIO:
             raise RuntimeError('unsupported extension.  Use "cogsg" or "front".')
 
         read_loads = True
-        nodes, tris_tets, tris, bcs, mapbc, loads, flo_filename = model.read_usm3d(
-            base_filename, dimension_flag, read_loads=read_loads)
+        nodes, tris_tets, tris, bcs, mapbc, loads, flo_filename = self.gui.run_in_background(
+            model.read_usm3d,
+            base_filename, dimension_flag, read_loads=read_loads,
+            message=f'Loading {os.path.basename(str(cogsg_filename))}...',
+        )
         del tris_tets
         nodes = model.nodes
         tris = model.tris

@@ -2204,3 +2204,165 @@ def draw_geometry_diff(
         'removed_node_ids': removed_nids,
     }
     return actors, summary
+
+
+def set_actor_scalars(gui: MainWindow, actor_name: str, values: np.ndarray,
+                      title: str='',
+                      colormap: Optional[str]=None,
+                      min_value: Optional[float]=None,
+                      max_value: Optional[float]=None,
+                      ncolors: int=11,
+                      data_format: str='%.3g',
+                      nlabels: int=5,
+                      show_legend: bool=True,
+                      legend_position: tuple[float, float]=(0.02, 0.15),
+                      hide_actors_list: Optional[list[str] | tuple[str, ...]]=None,
+                      ) -> Any:
+    """
+    Colors an alternate geometry actor (e.g. ``'caero_boxes'``) by per-cell
+    scalars and attaches a secondary scalar bar legend.
+    """
+    lut = gui.set_alt_grid_cell_scalars(
+        actor_name, values,
+        min_value=min_value, max_value=max_value,
+        colormap=colormap, ncolors=ncolors,
+        show_legend=show_legend, legend_title=title or actor_name,
+        legend_format=data_format, nlabels=nlabels,
+        legend_position=legend_position,
+    )
+    if not show_legend:
+        gui.clear_actor_legend(actor_name)
+    if actor_name in gui.geometry_actors:
+        gui.geometry_actors[actor_name].SetVisibility(True)
+    if hide_actors_list:
+        for hname in hide_actors_list:
+            if hname in gui.geometry_actors:
+                gui.geometry_actors[hname].SetVisibility(False)
+    return lut
+
+
+def clear_actor_legend(gui: MainWindow, actor_name: Optional[str]=None) -> None:
+    """Removes the secondary scalar bar for ``actor_name`` (or all if ``None``)."""
+    gui.clear_actor_legend(actor_name)
+
+
+def draw_oriented_glyphs(gui: MainWindow,
+                         glyphs: list[dict[str, Any]],
+                         name: Optional[str]=None,
+                         default_length: Optional[float]=None,
+                         declutter: bool=True,
+                         ) -> list[vtkProp]:
+    """
+    Draws multi-item oriented 3D glyphs (uniaxial/triaxial sensor arrows,
+    CBUSH fastener stack directions, mapped load vectors, SEA power-flow
+    arrows, and optional origin marker spheres + decluttered labels).
+
+    Each dict in ``glyphs`` supports:
+    - ``xyz`` : (3,) origin, OR ``node_id`` : int, OR ``element_id`` : int
+    - ``direction`` : (3,) vector, OR ``directions`` : list of (3,) vectors
+    - ``length`` : float (optional; defaults to ``default_length`` or 6% of model diagonal)
+    - ``scale_by_magnitude`` : bool (default False)
+    - ``double_headed`` : bool (default False; draws opposing arrows from ``xyz``)
+    - ``color`` : (r, g, b) in [0, 1], or ``colors`` : list of (r, g, b) per direction
+    - ``marker_radius`` : float (optional; sphere at ``xyz``)
+    - ``marker_color`` : (r, g, b) (optional; defaults to ``color``)
+    - ``label`` : str (optional; 3D label near ``xyz``)
+    """
+    if not glyphs:
+        return []
+
+    node_xyz = get_node_xyz(gui)
+    if default_length is None:
+        if len(node_xyz):
+            diag = float(np.linalg.norm(node_xyz.max(axis=0) - node_xyz.min(axis=0)))
+            default_length = 0.06 * diag if diag > 0.0 else 1.0
+        else:
+            default_length = 1.0
+
+    node_lookup: Optional[dict[int, np.ndarray]] = None
+    elem_lookup: Optional[dict[int, np.ndarray]] = None
+
+    by_color: dict[tuple[float, float, float], list[vtkPolyData]] = {}
+    sphere_specs: list[dict[str, Any]] = []
+    label_specs: list[tuple[str, np.ndarray, tuple[float, float, float]]] = []
+
+    for item in glyphs:
+        if 'xyz' in item and item['xyz'] is not None:
+            origin = np.asarray(item['xyz'], dtype='float64').ravel()
+        elif 'node_id' in item and item['node_id'] is not None:
+            if node_lookup is None:
+                node_lookup = _node_xyz_lookup(gui)
+            nid = int(item['node_id'])
+            if nid not in node_lookup:
+                continue
+            origin = node_lookup[nid]
+        elif 'element_id' in item and item['element_id'] is not None:
+            if elem_lookup is None:
+                centroids = get_element_centroids(gui, node_xyz)
+                elem_lookup = {int(eid): centroids[i] for i, eid in enumerate(gui.element_ids)}
+            eid = int(item['element_id'])
+            if eid not in elem_lookup:
+                continue
+            origin = elem_lookup[eid]
+        else:
+            raise ValueError("each glyph needs 'xyz', 'node_id', or 'element_id'")
+
+        base_color = tuple(float(c) for c in item.get('color', (0.0, 0.7, 0.2)))
+        double_headed = bool(item.get('double_headed', False))
+        scale_by_mag = bool(item.get('scale_by_magnitude', False))
+        base_len = float(item.get('length', default_length))
+
+        if 'directions' in item and item['directions'] is not None:
+            dirs = [np.asarray(d, dtype='float64').ravel() for d in item['directions']]
+            dir_colors = item.get('colors')
+            if dir_colors is not None:
+                colors = [tuple(float(c) for c in col) for col in dir_colors]
+            else:
+                colors = [base_color] * len(dirs)
+        elif 'direction' in item and item['direction'] is not None:
+            dirs = [np.asarray(item['direction'], dtype='float64').ravel()]
+            colors = [base_color]
+        else:
+            dirs = []
+            colors = []
+
+        for vec, col in zip(dirs, colors):
+            mag = float(np.linalg.norm(vec))
+            if not np.isfinite(mag) or mag <= 0.0:
+                continue
+            length = base_len * mag if scale_by_mag else base_len
+            if length <= 0.0:
+                continue
+            poly = _arrow_polydata(origin, vec, length)
+            by_color.setdefault(col, []).append(poly)
+            if double_headed:
+                poly_rev = _arrow_polydata(origin, -vec, length)
+                by_color.setdefault(col, []).append(poly_rev)
+
+        if item.get('marker_radius'):
+            mcol = tuple(float(c) for c in item.get('marker_color', base_color))
+            sphere_specs.append({
+                'xyz': origin,
+                'radius': float(item['marker_radius']),
+                'color': mcol,
+            })
+
+        if item.get('label'):
+            label_specs.append((str(item['label']), origin, base_color))
+
+    actors: list[vtkProp] = []
+    for col, polys in by_color.items():
+        actor = _arrow_actor(gui, polys, col)
+        gui.rend.AddActor(actor)
+        actors.append(actor)
+
+    if sphere_specs:
+        actors.extend(draw_spheres(gui, sphere_specs, name=None))
+
+    for text, xyz, col in label_specs:
+        actors.append(_create_label(gui, text, xyz, col))
+    if declutter and label_specs:
+        declutter_labels(gui, actors)
+
+    gui.mark_actions.add_highlight(name, actors)
+    return actors

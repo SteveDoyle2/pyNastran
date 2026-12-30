@@ -302,6 +302,34 @@ class GridPointForceResult(GuiResultCommon):
     def get_min_max(self, i: int, name: str) -> tuple[float, float]:
         return np.nan, np.nan
 
+    def write_h5(self, h5_group) -> None:
+        """Writes this GridPointForceResult to an HDF5 group (h5_tables.Group)."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import write_op2_case_h5
+        h5_group.attrs['class_obj'] = self.__class__.__name__
+        h5_group.attrs['version'] = '1.0'
+        h5_group.attrs['subcase_id'] = int(self.subcase_id)
+        h5_group.attrs['header'] = str(self.header)
+        h5_group.attrs['title'] = str(self.title)
+        h5_group.attrs['nnodes'] = int(self.nnodes)
+        h5_group.attrs['uname'] = str(self.uname)
+        if self.gpforce_array is not None:
+            write_op2_case_h5(h5_group.create_group('gpforce_array'), self.gpforce_array)
+
+    @classmethod
+    def load_h5(cls, h5_group, context: Optional[dict[str, Any]] = None) -> GridPointForceResult:
+        """Loads a GridPointForceResult from an HDF5 group written by ``write_h5``."""
+        from pyNastran.gui.gui_objects.pynas_result_h5 import attr_str, load_op2_case_h5
+        gpforce_array = load_op2_case_h5(h5_group['gpforce_array']) if 'gpforce_array' in h5_group else None
+        nnodes = int(h5_group.attrs['nnodes']) if 'nnodes' in h5_group.attrs else int((context or {}).get('nnodes', 0))
+        return cls(
+            subcase_id=int(h5_group.attrs['subcase_id']),
+            header=attr_str(h5_group, 'header', ''),
+            title=attr_str(h5_group, 'title', ''),
+            gpforce_array=gpforce_array,
+            nnodes=nnodes,
+            uname=attr_str(h5_group, 'uname', 'GridPointForceResult'),
+        )
+
     def __repr__(self) -> str:
         msg = '<GridPointForceResult>'
         return msg
@@ -1114,6 +1142,100 @@ class GuiResultIDs(GuiResult):
         obj.min_default = base.min_default
         obj.max_default = base.max_default
         return obj
+
+
+class VectorGuiResult(GuiResult):
+    """Lightweight 3-component vector result (nodal or centroidal, optionally deflecting)."""
+
+    def __init__(self, subcase_id: int, header: str, title: str, location: str,
+                 vectors: np.ndarray,
+                 scalar: Optional[np.ndarray]=None,
+                 xyz: Optional[np.ndarray]=None,
+                 deflects: bool=False,
+                 dim_max: float=1.0,
+                 nlabels: Optional[int]=None,
+                 labelsize: Optional[int]=None,
+                 ncolors: Optional[int]=None,
+                 colormap: str='',
+                 data_format: Optional[str]=None,
+                 uname: str='VectorGuiResult'):
+        vectors = np.asarray(vectors, dtype='float64')
+        if vectors.ndim != 2 or vectors.shape[1] != 3:
+            raise ValueError(f'vectors must have shape (n, 3); got {vectors.shape}')
+        if scalar is None:
+            scalar = np.linalg.norm(vectors, axis=1)
+        else:
+            scalar = np.asarray(scalar, dtype='float64')
+        self.vectors = vectors
+        self.xyz = None if xyz is None else np.asarray(xyz, dtype='float64')
+        self._deflects = bool(deflects) and location == 'node' and self.xyz is not None
+        super().__init__(
+            subcase_id, header, title, location, scalar,
+            nlabels=nlabels, labelsize=labelsize, ncolors=ncolors,
+            colormap=colormap, data_format=data_format, uname=uname)
+        finite_mag = np.linalg.norm(vectors, axis=1)
+        finite_mag = finite_mag[np.isfinite(finite_mag)]
+        max_mag = float(finite_mag.max()) if finite_mag.size else 0.0
+        default_scale = (0.1 * float(dim_max) / max_mag) if max_mag > 0.0 else 1.0
+        self.default_scale = default_scale
+        self.scale = default_scale
+        self.default_arrow_scale = default_scale
+        self.arrow_scale = default_scale
+
+    def get_vector_size(self, i: int, name: str) -> int:
+        return 3
+
+    def deflects(self, i: int, name: str) -> bool:
+        return self._deflects
+
+    def has_output_checks(self, i: int, resname: str) -> tuple[bool, bool, bool,
+                                                               bool, bool, bool]:
+        return (
+            True, True,
+            self._deflects, self._deflects,
+            True, not self._deflects,
+        )
+
+    def get_default_scale(self, i: int, name: str) -> float:
+        return self.default_scale
+
+    def get_scale(self, i: int, name: str) -> float:
+        return self.scale
+
+    def set_scale(self, i: int, name: str, scale: float) -> None:
+        self.scale = float(scale)
+
+    def get_default_arrow_scale(self, i: int, name: str) -> float:
+        return self.default_arrow_scale
+
+    def get_arrow_scale(self, i: int, name: str) -> float:
+        return self.arrow_scale
+
+    def set_arrow_scale(self, i: int, name: str, scale: float) -> None:
+        self.arrow_scale = float(scale)
+
+    def get_fringe_vector_result(self, i: int, name: str) -> tuple[np.ndarray, np.ndarray]:
+        return self.get_fringe_result(i, name), self.vectors
+
+    def get_force_vector_result(self, i: int, name: str) -> tuple[np.ndarray, np.ndarray]:
+        if self.xyz is None:
+            raise ValueError(f'{self.title!r}: xyz is required for get_force_vector_result')
+        vec = np.where(np.isfinite(self.vectors), self.vectors, 0.0)
+        return self.xyz, self.arrow_scale * vec
+
+    def get_vector_result(self, i: int, name: str) -> tuple[np.ndarray, np.ndarray]:
+        if self.xyz is None:
+            raise ValueError(f'{self.title!r}: xyz is required for get_vector_result')
+        vec = np.where(np.isfinite(self.vectors), self.vectors, 0.0)
+        return self.xyz, self.xyz + self.scale * vec
+
+    def get_vector_result_by_scale_phase(self, i: int, name: str,
+                                         scale: float, phase: float=0.0,
+                                         ) -> tuple[np.ndarray, np.ndarray]:
+        if self.xyz is None:
+            raise ValueError(f'{self.title!r}: xyz is required for get_vector_result')
+        vec = np.where(np.isfinite(self.vectors), self.vectors, 0.0)
+        return self.xyz, self.xyz + float(scale) * vec
 
 
 def check_title(title: str, used_titles: set[str]) -> str:

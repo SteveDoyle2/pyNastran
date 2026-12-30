@@ -1127,6 +1127,9 @@ class MainWindow(GuiCommon):
         If you don't like this behavior, implement the self.on_reload_nastran()
         or similar method for a given format.
         """
+        if getattr(self, '_is_loading', False):
+            self.log_warning('A file is already being loaded; please wait until it finishes.')
+            return
         if self.infile_name is None or self.format is None:
             self.log_error('No model has been loaded to reload.')
             return
@@ -1331,6 +1334,14 @@ class MainWindow(GuiCommon):
         Handling saving state before application when application is
         being closed.
         """
+        if getattr(self, '_is_loading', False):
+            # Never destroy the QMainWindow while a background QThread is still running.
+            if args and hasattr(args[0], 'ignore'):
+                args[0].ignore()
+            self._close_after_load = True
+            if hasattr(self, 'statusBar') and self.statusBar() is not None:
+                self.statusBar().showMessage('Closing after load finishes...')
+            return
         self._close_plugins()
         self._save_settings()
         if hasattr(self, 'split_view_manager'):

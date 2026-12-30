@@ -1,4 +1,5 @@
 """Defines the GUI IO file for STL."""
+import os
 from numpy import arange
 
 import vtkmodules
@@ -25,8 +26,11 @@ class STL_IO:
         if skip_reading:
             return
 
-        model = read_stl(stl_filename, remove_elements_with_bad_normals=True,
-                         log=self.gui.log, debug=False)
+        model = self.gui.run_in_background(
+            read_stl, stl_filename, remove_elements_with_bad_normals=True,
+            log=self.gui.log, debug=False,
+            message=f'Loading {os.path.basename(str(stl_filename))}...',
+        )
         #self.model_type = model.model_type
         nodes = model.nodes
         elements = model.elements

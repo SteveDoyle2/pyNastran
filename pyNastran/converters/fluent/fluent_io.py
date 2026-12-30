@@ -1,5 +1,6 @@
 """Defines the GUI IO file for Fluent."""
 from __future__ import annotations
+import os
 from typing import Any, TYPE_CHECKING, cast
 import numpy as np
 
@@ -60,9 +61,12 @@ class FluentIO:
         if isinstance(fld_filename, Fluent):
             model = fld_filename
         else:
-            model = read_fluent(
+            model = gui.run_in_background(
+                read_fluent,
                 fld_filename,  # auto_read_write_h5=False,
-                log=log, debug=False)
+                log=log, debug=False,
+                message=f'Loading {os.path.basename(str(fld_filename))}...',
+            )
         model = cast(Fluent, model)
         self.model = model
         assert len(model.result_element_id) > 0, str(model)

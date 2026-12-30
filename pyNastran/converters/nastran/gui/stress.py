@@ -65,7 +65,7 @@ def nocrash_log(func):
     return wrapper
 
 def _get_subcase_id(key: NastranKey | int) -> int:
-    return key if isinstance(key, int) else key[0]
+    return int(key) if isinstance(key, (int, np.integer)) else int(key[0])
 
 
 def _match_element_ids(eids: np.ndarray,

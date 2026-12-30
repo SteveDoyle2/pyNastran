@@ -413,6 +413,36 @@ class MouseActions:
             signal.emit(element_id, int(cell_id), tuple(float(value) for value in xyz))
         return element_id
 
+    def on_pick_node(self, enable: bool=True) -> None:
+        """
+        Turns node picking on/off.  While on, a left click picks the nearest
+        node under the mouse and emits ``gui.node_picked``
+        (node_id, point_id, (x, y, z)).
+        """
+        if enable:
+            self.setup_mouse_buttons('pick_node', left_button_down=self._pick_node_picker,
+                                     revert=False, force=True)
+        else:
+            self.setup_mouse_buttons(mode='default', force=True)
+
+    def _pick_node_picker(self, unused_obj, unused_event) -> None:
+        """picks the node under the mouse (see ``on_pick_node``)"""
+        picker = self.node_picker
+        pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
+        picker.Pick(pixel_x, pixel_y, 0, self.rend)
+        self.emit_node_picked(picker.GetPointId(), picker.GetPickPosition())
+
+    def emit_node_picked(self, point_id: int, xyz) -> Optional[int]:
+        """Emits ``gui.node_picked`` for a picked point of the main grid."""
+        gui = self.gui
+        if not 0 <= point_id < len(gui.node_ids):
+            return None
+        node_id = int(gui.node_ids[point_id])
+        signal = getattr(gui, 'node_picked', None)
+        if signal is not None:
+            signal.emit(node_id, int(point_id), tuple(float(value) for value in xyz))
+        return node_id
+
     def on_area_pick_callback(self, eids: list[int],
                               nids: list[int],
                               name: str) -> None:

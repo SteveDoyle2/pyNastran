@@ -68,7 +68,10 @@ class UGRID_IO:
         self.gui.model_type = 'ugrid'
         self.gui.log.debug('ugrid_filename = %s' % ugrid_filename)
 
-        model.read_ugrid(ugrid_filename)
+        self.gui.run_in_background(
+            model.read_ugrid, ugrid_filename,
+            message=f'Loading {os.path.basename(str(ugrid_filename))}...',
+        )
         self.gui.model = model
 
         nnodes = model.nodes.shape[0]
