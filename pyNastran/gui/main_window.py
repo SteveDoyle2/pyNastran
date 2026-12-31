@@ -1346,6 +1346,9 @@ class MainWindow(GuiCommon):
         self._save_settings()
         if hasattr(self, 'split_view_manager'):
             self.split_view_manager.finalize()
+        interactor = getattr(self, 'vtk_interactor', None)
+        if interactor is not None and hasattr(interactor, 'Finalize'):
+            interactor.Finalize()
         if not self.quit_on_close:
             # embedded in another tool's QApplication; just close this window
             return

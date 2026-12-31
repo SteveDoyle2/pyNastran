@@ -5756,6 +5756,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         self._type_to_id_map = defaultdict(list)
 
         self._iparse_errors = 0
+        self._nparse_errors = 100
         self._stored_parse_errors = []
         self.values_to_skip = None
         self._stop_on_parsing_error = True

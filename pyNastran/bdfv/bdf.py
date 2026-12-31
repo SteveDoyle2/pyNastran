@@ -38,7 +38,7 @@ from pyNastran.bdf.utils import parse_patran_syntax
 from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from pyNastran.bdf.bdf_interface.utils import (
     _parse_pynastran_header, to_fields,
-    parse_executive_control_deck, parse_system_control_lines,
+    parse_executive_control_deck, parse_system_control_lines, parse_fms_and_exec_control,
     fill_dmigs, DMIG_FAST_CARDS, try_defer_dmig_raw,
     _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
@@ -602,6 +602,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         self.system_command_lines: list[str] = []
         self.system_codes: dict[int | str, int | float | str] = {}
         self.system_dmap: dict[str, list[str]] = {}
+        self.system_assigns: list[dict[str, Any]] = []
+        self.geomcheck: dict[str, Any] = {}
+        self.diag: list[int] = []
+        self.is_restart: bool = False
         self.executive_control_lines: list[str] = []
         self.sol: int | str | None = None
         self.sol_method: str | None = None
@@ -1460,6 +1464,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         self.executive_control_lines = executive_control_lines
         self.case_control_lines = case_control_lines
         self.system_codes, self.system_dmap = parse_system_control_lines(
+            system_lines, executive_control_lines, log=self.log)
+        self.system_assigns, self.geomcheck, self.diag, self.is_restart = parse_fms_and_exec_control(
             system_lines, executive_control_lines, log=self.log)
 
         sol, method, sol_iline, app = parse_executive_control_deck(executive_control_lines)
@@ -4670,6 +4676,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         self.executive_control_lines = executive_control_lines
         self.case_control_lines = case_control_lines
         self.system_codes, self.system_dmap = parse_system_control_lines(
+            system_lines, executive_control_lines, log=self.log)
+        self.system_assigns, self.geomcheck, self.diag, self.is_restart = parse_fms_and_exec_control(
             system_lines, executive_control_lines, log=self.log)
 
         sol, method, sol_iline, app = parse_executive_control_deck(executive_control_lines)

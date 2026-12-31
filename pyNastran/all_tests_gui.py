@@ -51,9 +51,75 @@ if IS_TABLES:
     from pyNastran.dev.h5.test.test_h5 import *
 
 
+def _top_level_widget_ids() -> set[int]:
+    try:
+        from qtpy.QtWidgets import QApplication
+    except ImportError:
+        return set()
+    app = QApplication.instance()
+    if app is None:
+        return set()
+    return {id(w) for w in app.topLevelWidgets()}
+
+
+def _cleanup_new_gui_widgets(keep_ids: set[int]) -> None:
+    """Finalize VTK render windows and delete top-level Qt widgets created by a test.
+
+    On Linux/Xvfb with VTK 9.4, each ``vtkXOpenGLRenderWindow`` opens an X11
+    connection that is only closed by ``Finalize()``.  Headless tests create
+    many ``MainWindow`` instances without closing them, which otherwise leaks
+    X11 connections until Xvfb hits ``-maxclients`` and VTK segfaults.
+    """
+    try:
+        from qtpy.QtWidgets import QApplication
+    except ImportError:
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+    removed = False
+    for widget in list(app.topLevelWidgets()):
+        if id(widget) in keep_ids:
+            continue
+        removed = True
+        if hasattr(widget, 'split_view_manager'):
+            try:
+                widget.split_view_manager.finalize()
+            except Exception:
+                pass
+        interactor = getattr(widget, 'vtk_interactor', None)
+        if interactor is not None and hasattr(interactor, 'Finalize'):
+            try:
+                interactor.Finalize()
+            except Exception:
+                pass
+        try:
+            widget.hide()
+            widget.deleteLater()
+        except RuntimeError:
+            pass
+    if removed:
+        app.processEvents()
+
+
 def run_tests_cleanup():
     import os
     import unittest
+
+    class _GuiCleanupTestResult(unittest.TextTestResult):
+        def startTest(self, test):
+            self._gui_keep_ids = _top_level_widget_ids()
+            super().startTest(test)
+
+        def stopTest(self, test):
+            try:
+                _cleanup_new_gui_widgets(getattr(self, '_gui_keep_ids', set()))
+            finally:
+                super().stopTest(test)
+
+    class _GuiCleanupTestRunner(unittest.TextTestRunner):
+        resultclass = _GuiCleanupTestResult
+
     # qt_qpa = os.environ.get('QT_QPA_PLATFORM')
     # print(f'QT_QPA_PLATFORM = {qt_qpa!r}')
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
@@ -61,7 +127,7 @@ def run_tests_cleanup():
         #unittest.main()
 
         # 1. Run unittest without letting it invoke sys.exit()
-        res = unittest.main(exit=False)
+        res = unittest.main(exit=False, testRunner=_GuiCleanupTestRunner)
 
         # When there are issues with headless mode (gui testing),
         # typically you'd use the following for more debugging:

@@ -878,6 +878,18 @@ _NASTRAN_KV_RE = re.compile(
     r"([A-Za-z_]\w*(?:\s*\(\s*\d+\s*\))?)\s*=\s*('[^']*'|\"[^\"]*\"|\([^)]*\)|[^\s,]+)"
 )
 _SYSTEM_CELL_RE = re.compile(r'^(?:SYSTEM|SYS)\s*\(\s*(\d+)\s*\)$', re.IGNORECASE)
+_SYSTEM_NAME_TO_CELL: dict[str, int] = {
+    'BUFFSIZE': 1,
+    'MAXLINES': 14,
+    'HICORE': 57,
+    'REAL': 81,
+    'IORATE': 84,
+    'PARALLEL': 107,
+    'SMP': 107,
+    'BUFFPOOL': 114,
+    'ITER': 216,
+    'QUARTICDLM': 270,
+}
 _NON_DMAP_KEYWORDS = (
     'ID ', 'TIME ', 'DIAG ', 'APP ', 'GEOMCHECK ', 'COMPILER ', 'ECHO ',
     'NASTRAN ', 'ASSIGN ', 'INIT ', 'ACQUIRE ', 'CONNECT ', 'INCLUDE ',
@@ -927,8 +939,24 @@ def _parse_nastran_statement(text: str, system_codes: dict[int | str, int | floa
         cell_match = _SYSTEM_CELL_RE.match(raw_key)
         if cell_match:
             key: int | str = int(cell_match.group(1))
+            for existing in system_codes:
+                if isinstance(existing, str) and _SYSTEM_NAME_TO_CELL.get(existing) == key:
+                    raise ValueError(
+                        f'Conflicting NASTRAN system cell: both SYSTEM({key}) and {existing} were specified'
+                    )
         else:
             key = raw_key.upper()
+            cell = _SYSTEM_NAME_TO_CELL.get(key)
+            if cell is not None:
+                if cell in system_codes:
+                    raise ValueError(
+                        f'Conflicting NASTRAN system cell: both SYSTEM({cell}) and {key} were specified'
+                    )
+                for existing in system_codes:
+                    if isinstance(existing, str) and existing != key and _SYSTEM_NAME_TO_CELL.get(existing) == cell:
+                        raise ValueError(
+                            f'Conflicting NASTRAN system cell: both {existing} and {key} (SYSTEM({cell})) were specified'
+                        )
         system_codes[key] = _cast_system_value(raw_val)
 
 
@@ -986,13 +1014,15 @@ def parse_system_control_lines(
                         _parse_nastran_statement(nastran_buf, system_codes)
                         nastran_buf = ''
                         in_nastran_cont = False
-                elif uline.startswith('NASTRAN ') or uline.startswith('NASTRAN\t'):
-                    body = code_line[7:].strip()
+                elif uline.startswith(('NASTRAN ', 'NASTRAN\t', 'NASTRAN,')):
+                    body = code_line[7:].lstrip(' \t,')
                     if body.endswith(','):
                         nastran_buf = body
                         in_nastran_cont = True
                     else:
                         _parse_nastran_statement(body, system_codes)
+            except ValueError:
+                raise
             except Exception as exc:  # pragma: no cover
                 if log is not None:
                     log.warning(f'Failed parsing NASTRAN system line {raw_line!r}: {exc}')
@@ -1002,6 +1032,8 @@ def parse_system_control_lines(
         if in_nastran_cont and nastran_buf:
             try:
                 _parse_nastran_statement(nastran_buf, system_codes)
+            except ValueError:
+                raise
             except Exception as exc:  # pragma: no cover
                 if log is not None:
                     log.warning(f'Failed parsing continued NASTRAN system line {nastran_buf!r}: {exc}')
@@ -1104,11 +1136,253 @@ def parse_system_control_lines(
                     log.warning(f'Failed parsing DMAP line {raw_line!r}: {exc}')
 
         _flush_dmap()
+    except ValueError:
+        raise
     except Exception as exc:  # pragma: no cover
         if log is not None:
             log.warning(f'Failed parsing system control lines: {exc}')
 
     return system_codes, system_dmap
+
+
+_ASSIGN_KV_RE = re.compile(
+    r"([A-Za-z_]\w*)\s*=\s*('[^']*'|\"[^\"]*\"|[^\s,]+)"
+)
+
+
+def _parse_assign_statement(body: str) -> dict[str, Any] | None:
+    """Parses the body of an FMS ``ASSIGN`` statement into a dict."""
+    matches = list(_ASSIGN_KV_RE.finditer(body))
+    if not matches:
+        return None
+    entry: dict[str, Any] = {}
+    first = matches[0]
+    entry['type'] = first.group(1).upper()
+    entry['filename'] = str(_cast_system_value(first.group(2)))
+
+    # Collect remaining KEY=VAL pairs and mask out matched spans for bare flags
+    spans = [(first.start(), first.end())]
+    for match in matches[1:]:
+        spans.append((match.start(), match.end()))
+        k = match.group(1).lower()
+        val = _cast_system_value(match.group(2))
+        if isinstance(val, str) and k in ('form', 'status'):
+            val = val.upper()
+        entry[k] = val
+
+    # Extract bare flag tokens (e.g., UNFORMATTED, FORMATTED, DELETE, TEMP, NEW/OLD/UNKNOWN)
+    rem_parts: list[str] = []
+    pos = 0
+    for start, end in spans:
+        if start > pos:
+            rem_parts.append(body[pos:start])
+        pos = end
+    if pos < len(body):
+        rem_parts.append(body[pos:])
+    for tok in re.split(r'[\s,]+', ' '.join(rem_parts)):
+        utok = tok.strip().upper()
+        if not utok:
+            continue
+        if utok in ('UNFORMATTED', 'FORMATTED'):
+            entry['form'] = utok
+        elif utok in ('NEW', 'OLD', 'UNKNOWN'):
+            entry['status'] = utok
+        elif utok in ('DELETE', 'TEMP'):
+            entry[utok.lower()] = True
+    return entry
+
+
+def _parse_geomcheck_statement(body: str, geomcheck: dict[str, Any]) -> None:
+    """Parses a ``GEOMCHECK`` statement body into ``geomcheck``."""
+    rest = re.sub(r'\s*=\s*', '=', body.strip())
+    if not rest:
+        return
+    for tok in re.split(r'[\s,]+', rest):
+        if not tok:
+            continue
+        if '=' in tok:
+            k_raw, v_raw = tok.split('=', 1)
+            k = k_raw.strip().upper()
+            v = _cast_system_value(v_raw.strip())
+            if isinstance(v, str):
+                v = v.upper()
+            geomcheck[k] = v
+        else:
+            utok = tok.upper()
+            if utok in ('INFORM', 'WARN', 'FATAL'):
+                geomcheck['MSGTYPE'] = utok
+            else:
+                geomcheck[utok] = True
+
+
+def parse_fms_and_exec_control(
+        system_command_lines: list[str],
+        executive_control_lines: Optional[list[str]]=None,
+        log: Any=None,
+        ) -> tuple[list[dict[str, Any]], dict[str, Any], list[int], bool]:
+    """
+    Best-effort parser for FMS and Executive Control statements:
+    ``ASSIGN``, ``GEOMCHECK``, ``DIAG``, and ``RESTART``. Guaranteed not to crash.
+
+    Returns
+    -------
+    system_assigns : list[dict[str, Any]]
+        Parsed ``ASSIGN`` entries (e.g., ``{'type': 'OUTPUT4', 'filename': 'kt.op4',
+        'unit': 25, 'form': 'UNFORMATTED'}``).
+    geomcheck : dict[str, Any]
+        Parsed ``GEOMCHECK`` flags and element quality tolerances.
+    diag : list[int]
+        Sorted unique ``DIAG`` integer flags.
+    is_restart : bool
+        True when a ``RESTART`` statement is present.
+    """
+    system_assigns: list[dict[str, Any]] = []
+    geomcheck: dict[str, Any] = {}
+    diag_seen: set[int] = set()
+    is_restart = False
+
+    try:
+        all_lines: list[str] = []
+        if system_command_lines:
+            all_lines.extend(system_command_lines)
+        if executive_control_lines:
+            all_lines.extend(executive_control_lines)
+
+        cont_kind: Optional[str] = None
+        cont_buf = ''
+
+        def _flush_cont() -> None:
+            nonlocal cont_kind, cont_buf
+            if not cont_kind or not cont_buf:
+                cont_kind = None
+                cont_buf = ''
+                return
+            try:
+                if cont_kind == 'ASSIGN':
+                    parsed = _parse_assign_statement(cont_buf)
+                    if parsed is not None:
+                        system_assigns.append(parsed)
+                elif cont_kind == 'GEOMCHECK':
+                    _parse_geomcheck_statement(cont_buf, geomcheck)
+            except Exception as exc:  # pragma: no cover
+                if log is not None:
+                    log.warning(f'Failed parsing {cont_kind} line {cont_buf!r}: {exc}')
+            cont_kind = None
+            cont_buf = ''
+
+        for raw_line in all_lines:
+            if not isinstance(raw_line, str):
+                continue
+            try:
+                code_line = _strip_nastran_comment(raw_line).strip()
+                if not code_line:
+                    continue
+                uline = code_line.upper()
+
+                if cont_kind is not None:
+                    cont_buf += ' ' + code_line
+                    if not code_line.endswith(','):
+                        _flush_cont()
+                    continue
+
+                if uline.startswith(('ASSIGN ', 'ASSIGN\t', 'ASSIGN,')):
+                    body = code_line[6:].lstrip(' \t,')
+                    if body.endswith(','):
+                        cont_kind = 'ASSIGN'
+                        cont_buf = body
+                    else:
+                        parsed = _parse_assign_statement(body)
+                        if parsed is not None:
+                            system_assigns.append(parsed)
+
+                elif uline == 'GEOMCHECK' or uline.startswith(('GEOMCHECK ', 'GEOMCHECK\t', 'GEOMCHECK,')):
+                    body = code_line[9:].lstrip(' \t,')
+                    if body.endswith(','):
+                        cont_kind = 'GEOMCHECK'
+                        cont_buf = body
+                    else:
+                        _parse_geomcheck_statement(body, geomcheck)
+
+                elif uline.startswith(('DIAG ', 'DIAG\t', 'DIAG,')):
+                    body = code_line[4:].lstrip(' \t,')
+                    for tok in re.split(r'[\s,]+', body):
+                        if not tok:
+                            continue
+                        try:
+                            dval = int(tok)
+                        except ValueError:
+                            continue
+                        diag_seen.add(dval)
+
+                elif uline == 'RESTART' or uline.startswith(('RESTART ', 'RESTART\t', 'RESTART,', 'RESTART=')):
+                    is_restart = True
+            except Exception as exc:  # pragma: no cover
+                if log is not None:
+                    log.warning(f'Failed parsing executive/FMS line {raw_line!r}: {exc}')
+                cont_kind = None
+                cont_buf = ''
+
+        _flush_cont()
+    except Exception as exc:  # pragma: no cover
+        if log is not None:
+            log.warning(f'Failed parsing FMS/executive control lines: {exc}')
+
+    return system_assigns, geomcheck, sorted(diag_seen), is_restart
+
+
+_DMAP_IO_OPS = ('OUTPUT4', 'INPUTT4', 'OUTPUT2', 'INPUTT2')
+
+
+def parse_dmap_io_statements(system_dmap: dict[str, list[str]]) -> list[dict[str, Any]]:
+    """
+    Extracts ``OUTPUT4``, ``INPUTT4``, ``OUTPUT2``, and ``INPUTT2`` calls from
+    ``model.system_dmap``.
+
+    Returns a list of dicts with keys:
+    ``module``, ``op``, ``matrices``, ``params``, ``unit``.
+    """
+    results: list[dict[str, Any]] = []
+    if not system_dmap:
+        return results
+    for module, lines in system_dmap.items():
+        for raw_line in lines:
+            if not isinstance(raw_line, str):
+                continue
+            code = _strip_nastran_comment(raw_line).strip()
+            if not code:
+                continue
+            ucode = code.upper()
+            op = None
+            for cand in _DMAP_IO_OPS:
+                if ucode.startswith((cand + ' ', cand + '\t', cand + ',')):
+                    op = cand
+                    break
+            if op is None:
+                continue
+            rest = code[len(op):].strip()
+            if '//' in rest:
+                db_part, param_part = rest.split('//', 1)
+            else:
+                db_part, param_part = rest, ''
+            matrices = [
+                tok.strip().upper()
+                for tok in re.split(r'[,/]+', db_part)
+                if tok.strip()
+            ]
+            params: list[int | float | str | None] = []
+            if param_part.strip():
+                for p in param_part.split('/'):
+                    ps = p.strip()
+                    params.append(_cast_system_value(ps) if ps else None)
+            unit = abs(params[1]) if len(params) > 1 and isinstance(params[1], int) else None
+            results.append({
+                'module': module,
+                'op': op,
+                'matrices': matrices,
+                'params': params,
+                'unit': unit,
+            })
+    return results
 
 
 def _parse_pynastran_header(line: str) -> tuple[Optional[str], Optional[str]]:

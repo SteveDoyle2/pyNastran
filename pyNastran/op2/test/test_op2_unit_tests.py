@@ -777,6 +777,61 @@ class TestOP2Params(unittest.TestCase):
             reader._read_subtable_3_4(table3_parser, table4_parser, passer=False)
         assert calls == ['table4'], calls
 
+    def test_pvt0_all_documented_params_32_and_64bit(self):
+        """all documented MSC/NX PARAMS defaults round-trip through PVT0 in 32-bit and 64-bit OP2"""
+        import tempfile
+        from pathlib import Path
+        from pyNastran.bdf.cards.params import PARAM, PARAMS
+        from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+
+        params_dict = {}
+        for entry in PARAMS:
+            name = entry[0]
+            default = entry[1]
+            vals = list(default) if isinstance(default, (list, tuple)) else [default]
+            params_dict[name] = PARAM(name, vals)
+
+        with tempfile.TemporaryDirectory() as td:
+            for size in (4, 8):
+                op2_path = Path(td) / f'all_params_{size}.op2'
+                with OP2StreamWriter(op2_path, size=size, nastran_format='nx') as sw:
+                    sw.write_params(params_dict)
+                op2 = read_op2(str(op2_path), build_dataframe=False, debug=False)
+                self.assertEqual(set(op2.params), set(params_dict))
+                for key, expected in params_dict.items():
+                    got_vals = op2.params[key].values
+                    self.assertEqual(len(got_vals), len(expected.values), (size, key))
+                    for gv, ev in zip(got_vals, expected.values):
+                        if isinstance(ev, float):
+                            exp_v = float(np.float32(ev)) if size == 4 else ev
+                            self.assertEqual(gv, exp_v, (size, key, gv, exp_v))
+                        else:
+                            self.assertEqual(gv, ev, (size, key, gv, ev))
+
+    def test_pvt0_unusual_string_param_values_32_and_64bit(self):
+        """string PARAM values with digits, dots, spaces, hyphens, underscores round-trip"""
+        import tempfile
+        from pathlib import Path
+        from pyNastran.bdf.cards.params import PARAM
+        from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+
+        params_dict = {
+            'P1': PARAM('P1', ['8s']),
+            'P2': PARAM('P2', ['s8']),
+            'P3': PARAM('P3', ['8.0s']),
+            'P4': PARAM('P4', ['8 s']),
+            'UNITSYS': PARAM('UNITSYS', ['N-MM']),
+            'PRTMAXIM': PARAM('PRTMAXIM', ['NOTEST_']),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            for size in (4, 8):
+                op2_path = Path(td) / f'str_params_{size}.op2'
+                with OP2StreamWriter(op2_path, size=size, nastran_format='nx') as sw:
+                    sw.write_params(params_dict)
+                op2 = read_op2(str(op2_path), build_dataframe=False, debug=False)
+                for key, expected in params_dict.items():
+                    self.assertEqual(op2.params[key].values, expected.values, (size, key))
+
 
 class TestOP2Functions(unittest.TestCase):
     def test_filter1d(self):

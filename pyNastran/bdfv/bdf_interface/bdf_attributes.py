@@ -887,6 +887,10 @@ class BDFAttributes:
         self.system_command_lines: list[str] = []
         self.system_codes: dict[int | str, int | float | str] = {}
         self.system_dmap: dict[str, list[str]] = {}
+        self.system_assigns: list[dict[str, Any]] = []
+        self.geomcheck: dict[str, Any] = {}
+        self.diag: list[int] = []
+        self.is_restart: bool = False
         self.executive_control_lines: list[str] = []
         self.superelement_models = {}
 

@@ -878,6 +878,102 @@ class TestReadWrite(unittest.TestCase):
         self.assertIsInstance(codes, dict)
         self.assertIsInstance(dmap, dict)
 
+    def test_system_cell_alias_conflict_and_fms_exec_parsing(self):
+        """tests alias conflict errors, ASSIGN, GEOMCHECK, DIAG, RESTART, and DMAP I/O"""
+        from pyNastran.bdf.bdf_interface.utils import (
+            parse_system_control_lines, parse_fms_and_exec_control, parse_dmap_io_statements,
+        )
+        # Specifying both SYSTEM(270) and QUARTICDLM (in either order) must raise ValueError
+        with self.assertRaises(ValueError):
+            parse_system_control_lines([
+                "NASTRAN SYSTEM(270)=1",
+                "NASTRAN QUARTICDLM=0",
+            ])
+        with self.assertRaises(ValueError):
+            parse_system_control_lines([
+                "NASTRAN QUARTICDLM=1",
+                "NASTRAN SYSTEM(270)=0",
+            ])
+        with self.assertRaises(ValueError):
+            parse_system_control_lines(["NASTRAN,PARALLEL=4,SYSTEM(107)=8"])
+        with self.assertRaises(ValueError):
+            parse_system_control_lines(["NASTRAN PARALLEL=4, SMP=8"])
+
+        # Same form repeated still overrides cleanly (later wins)
+        codes, _ = parse_system_control_lines([
+            "NASTRAN,SYSTEM(270)=1",
+            "NASTRAN SYSTEM(270)=0",
+        ])
+        self.assertEqual(codes, {270: 0})
+
+        bdf_text = (
+            "RESTART VERSION=1, KEEP\n"
+            "ASSIGN OUTPUT4='kt.op4', UNIT=25, UNFORMATTED, STATUS=UNKNOWN\n"
+            "ASSIGN OUTPUT2='OUTDIR:se10.op2',\n"
+            "       UNIT=20, FORM=UNFORMATTED, DELETE\n"
+            "ASSIGN INPUTT4='ext.op4', UNIT=31, FORMATTED\n"
+            "GEOMCHECK Q4_SKEW = 10.0, Q4_WARP=0.05,\n"
+            "          TET_AR=100.0, MSGLIMIT=50, FATAL\n"
+            "GEOMCHECK SUMMARY\n"
+            "SOL 106\n"
+            "DIAG 22, 8 14, 8\n"
+            "COMPILE NLSTATIC,SOUIN=MSCSOU,NOLIST,NOREF\n"
+            "ALTER 'CALL XADD5  KLLT0,BKAA,KDLL,,/KLLRH'\n"
+            "OUTPUT4 KLLRH,KLLT0,KDLL,,//-1/-25 $\n"
+            "OUTPUT2 KGG//-3/-20/KGG// $\n"
+            "ENDALTER\n"
+            "CEND\n"
+            "BEGIN BULK\n"
+            "GRID,1,,0.,0.,0.\n"
+            "ENDDATA\n"
+        )
+        model = BDF(debug=False)
+        model.read_bdf(StringIO(bdf_text), xref=False)
+
+        self.assertTrue(model.is_restart)
+        self.assertEqual(model.diag, [8, 14, 22])
+        self.assertEqual(model.geomcheck, {
+            'Q4_SKEW': 10.0,
+            'Q4_WARP': 0.05,
+            'TET_AR': 100.0,
+            'MSGLIMIT': 50,
+            'MSGTYPE': 'FATAL',
+            'SUMMARY': True,
+        })
+        self.assertEqual(model.system_assigns, [
+            {'type': 'OUTPUT4', 'filename': 'kt.op4', 'unit': 25, 'form': 'UNFORMATTED', 'status': 'UNKNOWN'},
+            {'type': 'OUTPUT2', 'filename': 'OUTDIR:se10.op2', 'unit': 20, 'form': 'UNFORMATTED', 'delete': True},
+            {'type': 'INPUTT4', 'filename': 'ext.op4', 'unit': 31, 'form': 'FORMATTED'},
+        ])
+
+        dmap_io = parse_dmap_io_statements(model.system_dmap)
+        self.assertEqual(dmap_io, [
+            {
+                'module': 'NLSTATIC',
+                'op': 'OUTPUT4',
+                'matrices': ['KLLRH', 'KLLT0', 'KDLL'],
+                'params': [-1, -25],
+                'unit': 25,
+            },
+            {
+                'module': 'NLSTATIC',
+                'op': 'OUTPUT2',
+                'matrices': ['KGG'],
+                'params': [-3, -20, 'KGG', None, None],
+                'unit': 20,
+            },
+        ])
+
+        # malformed inputs must not crash parse_fms_and_exec_control
+        assigns, gc, diag, is_restart = parse_fms_and_exec_control(
+            ["ASSIGN", "GEOMCHECK ===", "DIAG abc", None, 123],
+            ["DIAG"],
+        )
+        self.assertEqual(assigns, [])
+        self.assertIsInstance(gc, dict)
+        self.assertEqual(diag, [])
+        self.assertFalse(is_restart)
+
 def set_path_keys(paths: dict[str, Path]) -> None:
     """sets environment variables"""
     for key, path in paths.items():

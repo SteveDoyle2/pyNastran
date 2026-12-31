@@ -364,7 +364,7 @@ def create_highlighted_ugrids(gui, grid: vtkUnstructuredGrid,
 
         ugrid = create_unstructured_point_grid(points2, nnodes)
         if set_node_scalars:
-            point_ids_array: vtkDataArray = numpy_to_vtk(nodes)
+            point_ids_array: vtkDataArray = numpy_to_vtk(nodes) # ??? , deep=1)
             point_data2: vtkPointData = ugrid.GetPointData()
             point_data2.SetScalars(point_ids_array)
         ugrid_node = ugrid
@@ -375,7 +375,7 @@ def create_highlighted_ugrids(gui, grid: vtkUnstructuredGrid,
         selection_node = create_vtk_selection_node_by_cell_ids(cell_ids)
         ugrid = extract_selection_node_from_grid_to_ugrid(grid, selection_node)
         if set_element_scalars:
-            element_ids_array: vtkDataArray = numpy_to_vtk(elements)
+            element_ids_array: vtkDataArray = numpy_to_vtk(elements) # ???, deep=1)
             point_data: vtkPointData = ugrid.GetPointData()
             cell_data: vtkCellData = ugrid.GetCellData()
             point_data.SetScalars(None)
@@ -450,7 +450,7 @@ def create_highlighted_actors_old(gui, grid: vtkUnstructuredGrid,
 
         ugrid = create_unstructured_point_grid(points2, nnodes)
         if set_node_scalars:
-            point_ids_array: vtkDataArray = numpy_to_vtk(nodes)
+            point_ids_array: vtkDataArray = numpy_to_vtk(nodes, deep=1)
             point_data: vtkPointData = ugrid.GetPointData()
             point_data.SetScalars(point_ids_array)
         actor = create_highlighted_actor(
@@ -464,7 +464,7 @@ def create_highlighted_actors_old(gui, grid: vtkUnstructuredGrid,
         selection_node = create_vtk_selection_node_by_cell_ids(cell_ids)
         ugrid = extract_selection_node_from_grid_to_ugrid(grid, selection_node)
         if set_element_scalars:
-            element_ids_array: vtkDataArray = numpy_to_vtk(elements)
+            element_ids_array: vtkDataArray = numpy_to_vtk(elements, deep=1)
             point_data: vtkPointData = ugrid.GetPointData()
             cell_data: vtkCellData = ugrid.GetCellData()
             point_data.SetScalars(None)

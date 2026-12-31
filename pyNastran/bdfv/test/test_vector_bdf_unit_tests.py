@@ -742,7 +742,10 @@ class TestVectorComments(unittest.TestCase):
         bdf_text = (
             "INIT MASTER(S)\n"
             "NASTRAN SYSTEM(187)='cat', SYSTEM(1)=53, SYSTEM(3)=4.0, PARALLEL=8\n"
+            "ASSIGN OUTPUT4='kt.op4', UNIT=25, UNFORMATTED\n"
+            "GEOMCHECK Q4_SKEW=10.0, WARN\n"
             "SOL 145\n"
+            "DIAG 8,14\n"
             "COMPILE FLUTTER,SOUIN=MSCSOU,LIST,NOREF\n"
             "ALTER 'DO WHILE ( FLOOP>=0 )' $\n"
             "MATPRN MHH,BHH,KHH// $\n"
@@ -760,7 +763,17 @@ class TestVectorComments(unittest.TestCase):
 
         self.assertEqual(model.system_codes, modelv.system_codes)
         self.assertEqual(model.system_dmap, modelv.system_dmap)
+        self.assertEqual(model.system_assigns, modelv.system_assigns)
+        self.assertEqual(model.geomcheck, modelv.geomcheck)
+        self.assertEqual(model.diag, modelv.diag)
+        self.assertEqual(model.is_restart, modelv.is_restart)
         self.assertEqual(modelv.system_codes, {187: 'cat', 1: 53, 3: 4.0, 'PARALLEL': 8})
+        self.assertEqual(modelv.system_assigns, [
+            {'type': 'OUTPUT4', 'filename': 'kt.op4', 'unit': 25, 'form': 'UNFORMATTED'},
+        ])
+        self.assertEqual(modelv.geomcheck, {'Q4_SKEW': 10.0, 'MSGTYPE': 'WARN'})
+        self.assertEqual(modelv.diag, [8, 14])
+        self.assertFalse(modelv.is_restart)
         self.assertIn('FLUTTER', modelv.system_dmap)
         self.assertEqual(len(modelv.system_dmap['FLUTTER']), 4)
 

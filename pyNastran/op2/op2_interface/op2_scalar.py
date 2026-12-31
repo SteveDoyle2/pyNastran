@@ -397,6 +397,7 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     #    is converted to viscous damping per mode instead of with W3FL/W4FL
     b'ADTOQDLD', b'SLOSHXY', b'STABAO', b'TIREAPP', b'VCONSTRS', b'WMODALFL',
     b'WTMASALL',
+    b'AUTOSPCR', b'FIXDIFFK', b'FOLLOWK', b'FULLGPF', b'RMSINT',
     b'UNITSYS', b'F56', b'OUGCORD', b'OGEM', b'EXTSEOUT',
     b'CDIF', b'SUPAERO', b'RSCON', b'AUTOMPC', b'AUTOQSET', b'DBCCONV',
     b'AUTOSPRT', b'PBRPROP', b'OMID', b'HEATSTAT', b'SECOMB', b'ELEMITER',
@@ -1796,44 +1797,40 @@ class OP2_Scalar(OP2Common, FortranFormat):
                 assert self.size in [4, 8], (key, self.size, flag)
                 slot = data[(i+3)*xword:(i+5)*xword]
                 try:
-                    bvalue, = structs8.unpack(slot)
-                    if self.size == 8:
+                    if self.size == 4 and word in FLOAT_PARAMS_1:
+                        value, = Struct(self._endian + b'd').unpack(slot)
+                    elif self.size == 8:
+                        bvalue, = structs8.unpack(slot)
                         bvalue = reshape_bytes_block(bvalue)
-                    value = bvalue.decode('latin1').rstrip()
-                    if debug_param:  # pragma: no cover
-                        print(f'str_value = {value}')
-                    if value:
-                        if word == b'NXVER':
-                            assert value.replace('.', '').isalnum(), f'{key} = {value!r}'
-                        elif word == b'UNITSYS':
-                            assert value.replace('-', '').isalnum(), f'{key} = {value!r}'
-                        elif word == b'PRTMAXIM':
-                            # NOTEST_ -> NO
-                            #if value == 'NOTEST_':
-                                #value = 'NO'
-                            check_param_strings(key, value, {'NOTEST_', 'YES', 'NO'})
-                            #pass\assert value.replace('-', '').isalnum(), f'{key} = {value!r}'
+                        value = bvalue.decode('latin1').rstrip()
+                        if debug_param:  # pragma: no cover
+                            print(f'str_value = {value}')
+                    else:
+                        bvalue, = structs8.unpack(slot)
+                        if all(32 <= b <= 126 for b in bvalue):
+                            value = bvalue.decode('latin1').rstrip()
+                            if debug_param:  # pragma: no cover
+                                print(f'str_value = {value}')
                         else:
-                            assert value.isalnum(), f'{key} = {value!r}'
-                except AssertionError:
-                    # not text, so it's a double (all 8 bytes);
-                    # e.g., PARAM,K6ROT,100. -> 00 00 00 00 00 00 59 40
-                    if self.size != 4:
-                        # no 64-bit examples of this yet
-                        raise NotImplementedError(
-                            f'PARAM {key} flag=3 numeric value for size={self.size}; '
-                            f'slot={slot!r}')
-                    value, = Struct(self._endian + b'd').unpack(slot)
+                            # not printable ASCII text, so it's a double (all 8 bytes);
+                            # e.g., PARAM,K6ROT,100. -> 00 00 00 00 00 00 59 40
+                            value, = Struct(self._endian + b'd').unpack(slot)
                 values = [value]
 
                 if isinstance(value, str):
-                    assert word in STR_PARAMS_1, f'word={word}'
+                    # PARAMs are DMAP user variables, so allow custom/solver string PARAMs
+                    #assert word in STR_PARAMS_1, f'word={word}'
+                    if word not in STR_PARAMS_1:
+                        self.log.debug(f'unknown string PARAM {key}={value!r}')
                 else:
                     #if self.size == 4:
                         #self.show_data(data[istart:istart+20], types='sifqd')
                     #elif self.size == 8:
                         #self.show_data(data[istart:istart+40], types='sifqd')
-                    assert word in FLOAT_PARAMS_1, f'float/str; word={word} value={value}'
+                    # PARAMs are DMAP user variables, so allow custom/solver double PARAMs
+                    #assert word in FLOAT_PARAMS_1, f'float/str; word={word} value={value}'
+                    if word not in FLOAT_PARAMS_1:
+                        self.log.debug(f'unknown double PARAM {key}={value!r}')
                 i += 5
             #elif flag == 3: # string
                 #assert self.size in [4, 8], (key, self.size, flag)
@@ -1852,9 +1849,13 @@ class OP2_Scalar(OP2Common, FortranFormat):
                     if word[1:].isdigit():  # G1, G21, G123
                         pass
                     else:
-                        assert word in FLOAT_PARAMS_2, f'word={word}'
+                        #assert word in FLOAT_PARAMS_2, f'word={word}'
+                        if word not in FLOAT_PARAMS_2:
+                            self.log.debug(f'unknown 2-float PARAM {key}={values!r}')
                 else:
-                    assert word in FLOAT_PARAMS_2, f'word={word}'
+                    #assert word in FLOAT_PARAMS_2, f'word={word}'
+                    if word not in FLOAT_PARAMS_2:
+                        self.log.debug(f'unknown 2-float PARAM {key}={values!r}')
                 i += 5
 
             elif flag == 7:  # logical/int
