@@ -1,6 +1,6 @@
 """pyNastran fast OP2 memory-mapped reader package."""
 from pyNastran.op2.fast.compat import FastOP2Results
-from pyNastran.op2.fast.core import FastOP2
+from pyNastran.op2.fast.core import DEFAULT_SKIP_TABLES, GEOMETRY_TABLES, FastOP2
 from pyNastran.op2.fast.geom import ElementTopology, read_elements, read_nodes
 from pyNastran.op2.fast.mmap_io import DataBlock, FastOP2Error, LogicalRecord
 from pyNastran.op2.fast.tables import (
@@ -20,11 +20,14 @@ from pyNastran.op2.fast.tables import (
     VectorDict,
     VectorTable,
     read_kinetic_energy,
+    read_params,
     read_strain_energy,
     read_unit_kinetic_energy,
 )
 
 __all__ = [
+    "DEFAULT_SKIP_TABLES",
+    "GEOMETRY_TABLES",
     "FastOP2",
     "FastOP2Results",
     "FastOP2Error",
@@ -45,6 +48,7 @@ __all__ = [
     "read_strain_energy",
     "read_unit_kinetic_energy",
     "read_kinetic_energy",
+    "read_params",
     "GridPointForcesTable",
     "GridPointStressTable",
     "GridPointStressDict",

@@ -2547,8 +2547,72 @@ def read_hisadd(op2: "FastOP2", table_name: str = "HISADD") -> OptimizationConve
     )
 
 
+def _seek_read_op2_blocks(
+    helper: Any,
+    op2_path: Any,
+    blocks: list[Any],
+    read_mode: int,
+    mode: Optional[str] = None,
+    encoding: Optional[str] = None,
+    passes: Optional[list[tuple[int, list[Any]]]] = None,
+) -> None:
+    """Reads selected OP2 blocks via direct file seek (non-mmapped) using pyNastran's OP2 reader."""
+    block_passes = passes if passes is not None else [(read_mode, blocks)]
+    if not any(blks for _, blks in block_passes):
+        return
+    if encoding is None:
+        import locale
+        encoding = locale.getpreferredencoding(False)
+    helper.encoding = encoding
+    helper.read_mode = 1
+    helper._close_op2 = False
+    helper._setup_filenames(str(op2_path), force=True)
+    helper._create_binary_debug()
+    helper._setup_op2()
+    try:
+        helper.op2_reader.read_nastran_version(mode)
+        helper._make_tables()
+        helper.table_mapper = helper._get_table_mapper()
+        op2_reader = helper.op2_reader
+        for rmode, blks in block_passes:
+            if not blks:
+                continue
+            helper.read_mode = rmode
+            helper.table_count.clear()
+            for blk in blks:
+                helper.f.seek(blk.header_start)
+                helper.n = blk.header_start
+                table_name = op2_reader._read_table_name(rewind=True, stop_on_failure=False)
+                if table_name is None:
+                    continue
+                helper.table_name = table_name
+                helper.table_count[table_name] += 1
+                op2_reader.read_geom_table()
+    finally:
+        helper.close_op2(force=True)
+
+
+def read_params(op2: "FastOP2", table_name: Optional[str] = None) -> dict[str, Any]:
+    """Reads PARAM cards from PVT / PVT0 / PVTS using pyNastran's OP2 reader (non-mmapped)."""
+    if table_name is not None:
+        blocks = op2.get_blocks(table_name)
+    else:
+        blocks = [b for b in op2.block_list if b.name.upper() in ("PVT", "PVT0", "PVTS")]
+    if not blocks:
+        return {}
+
+    from pyNastran.op2.op2 import OP2
+    helper = OP2(debug=False)
+    _seek_read_op2_blocks(helper, op2.path, blocks, read_mode=1)
+    return helper.params
+
+
 # Dispatcher map connecting table names to their specialized reader functions
 TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
+    # PARAM cards (non-mmapped via pyNastran OP2._read_pvto_4)
+    "PVT": read_params,
+    "PVT0": read_params,
+    "PVTS": read_params,
     # Optimization responses and convergence history
     "R1TABRG": read_r1tabrg,
     "HISADD": read_hisadd,

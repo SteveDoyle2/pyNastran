@@ -1,0 +1,183 @@
+name: Deploy Test
+
+on:
+  # Same push/PR dedupe pattern as main.yml: skip same-repo PRs since push covers them.
+  push:
+    paths-ignore:
+      - '*.md'
+      - '*.rst'
+  pull_request:
+    branches: [main]
+  schedule:
+    # Daily at 01:00 UTC (offset from main.yml at 00:00 UTC)
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  deploy_test:
+    name: Python 3.11 / ${{ matrix.label }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest Python 3.11-compatible versions (manylinux x86_64 cp311 / py3 wheels)
+        # satisfying pyproject.toml constraints, layered incrementally and installed
+        # with `pip install -e . --no-deps` after removing all pyNastran/**/dev folders.
+        #
+        # Pin rationale (aligned with constraints_oldest.txt):
+        #  - cpylog==1.6.0      : oldest allowed by pyproject.toml ('cpylog>=1.6.0,<=1.7.0')
+        #  - numpy==1.25.1      : oldest allowed by pyproject.toml ('numpy>1.25,<3')
+        #  - scipy==1.12.0      : oldest allowed by pyproject.toml ('scipy>=1.12.0,<3')
+        #  - matplotlib==3.6.1  : oldest allowed by pyproject.toml ('matplotlib>3.6,<4') with cp311 wheels
+        #  - h5py==3.8.0        : first release with cp311 wheels
+        #  - tables==3.8.0      : first PyTables release with cp311 wheels
+        #  - vtk==9.4.0         : oldest the GUI supports (base_utils.py raises on <9.4)
+        #  - PyQt5==5.15.8      : first manylinux_2_17 wheel after Python 3.11 (<5.15.12)
+        #  - qtpy==2.3.0        : first release after Python 3.11
+        #  - python-docx==1.0.0 : first py3 wheel supporting Python 3.11 (0.8.11 broke on 3.10+)
+        #  - imageio==2.25.0    : Jan 2023 release (same era as PyQt5 5.15.8 / h5py 3.8 / tables 3.8)
+        #  - pillow==9.2.0      : constrained via constraints_oldest.txt (first with cp311 wheels)
+        include:
+          - label: 'minimal (cpylog + numpy)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1'
+            test-script: 'pyNastran/all_tests_no_scipy.py'
+            absent: 'scipy matplotlib h5py tables vtk qtpy PyQt5'
+            gui: false
+
+          - label: 'core (numpy + scipy)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0'
+            test-script: 'pyNastran/all_tests_no_gui.py'
+            absent: 'matplotlib h5py tables vtk qtpy PyQt5'
+            gui: false
+
+          - label: 'plotting (scipy + matplotlib)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1'
+            test-script: 'pyNastran/all_tests_no_gui.py'
+            absent: 'h5py tables vtk qtpy PyQt5'
+            gui: false
+
+          - label: 'hdf5-h5py (scipy + h5py)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 h5py==3.8.0'
+            test-script: 'pyNastran/all_tests_no_gui.py'
+            absent: 'matplotlib tables vtk qtpy PyQt5'
+            gui: false
+
+          - label: 'hdf5-pytables (matplotlib + pytables)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1 tables==3.8.0'
+            test-script: 'pyNastran/all_tests_no_gui.py'
+            absent: 'h5py vtk qtpy PyQt5'
+            gui: false
+
+          - label: 'gui-pyqt5 (pytables + vtk + pyqt5 + qtpy + docx + imageio)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1 tables==3.8.0 vtk==9.4.0 PyQt5==5.15.8 qtpy==2.3.0 python-docx==1.0.0 imageio==2.25.0'
+            test-script: 'pyNastran/all_tests.py'
+            absent: ''
+            gui: true
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          architecture: x64
+
+      - name: Prepare release tree (remove dev folders and tag HEAD like a release)
+        run: |
+          echo "Removing dev folders under pyNastran/:"
+          find pyNastran -type d -name dev -prune -print -exec rm -rf {} +
+          remaining=$(find pyNastran -type d -name dev)
+          if [ -n "$remaining" ]; then
+            echo "ERROR: dev folders still present: $remaining"
+            exit 1
+          fi
+          # Mirror python-publish.yml: a release is a clean git tag on HEAD
+          # (no '.dev' in pyNastran.__version__, so pyNastran.DEV is False).
+          git config user.name "deploy-test"
+          git config user.email "deploy-test@local"
+          git add -A
+          git diff --cached --quiet || git commit -m "Remove dev folders for deploy test"
+          if ! git describe --tags --exact-match --match '*[0-9]*' HEAD >/dev/null 2>&1; then
+            git tag v1.5.0rc99
+          fi
+          git describe --tags --long --dirty --match '*[0-9]*'
+
+      - name: Build and verify release wheel (like python-publish.yml)
+        run: |
+          # Build in a throwaway venv so build/twine don't pollute the minimal test environment.
+          python -m venv /tmp/build-venv
+          /tmp/build-venv/bin/python -m pip install --upgrade pip build twine
+          /tmp/build-venv/bin/python -m build --wheel --sdist .
+          /tmp/build-venv/bin/twine check dist/*
+          /tmp/build-venv/bin/python -c "
+          import glob, zipfile
+          wheels = glob.glob('dist/*.whl')
+          assert len(wheels) == 1, wheels
+          with zipfile.ZipFile(wheels[0]) as zf:
+              dev_files = [n for n in zf.namelist() if '/dev/' in n]
+              assert not dev_files, f'dev files in wheel: {dev_files[:10]}'
+          print('Verified wheel:', wheels[0])
+          "
+          rm -rf /tmp/build-venv
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install oldest pinned dependencies and pyNastran (--no-deps)
+        env:
+          PACKAGES: ${{ matrix.packages }}
+          ABSENT: ${{ matrix.absent }}
+        run: |
+          python -m pip install -c constraints_oldest.txt ${PACKAGES}
+          python -m pip install -e . --no-deps
+          python -c "
+          import importlib.util, os, pyNastran
+          print('pyNastran.__version__ =', pyNastran.__version__, 'DEV =', pyNastran.DEV)
+          assert not pyNastran.DEV, f'expected release version (DEV=False), got {pyNastran.__version__!r}'
+          assert importlib.util.find_spec('pyNastran.dev') is None, 'pyNastran.dev should not exist'
+          for mod in os.environ.get('ABSENT', '').split():
+              assert importlib.util.find_spec(mod) is None, f'{mod} should not be installed'
+          "
+
+      - name: Install GUI system libraries
+        if: matrix.gui
+        run: |
+          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -print -delete
+          for i in 1 2 3; do
+            sudo apt-get update && break
+            [ "$i" = 3 ] && exit 1
+            sleep 20
+          done
+          sudo apt-get install -y xvfb xauth libegl1 libgl1 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 \
+            libxcb-xkb1 libx11-xcb1 libxrender1 libxi6 libxkbcommon-x11-0
+
+      - name: List dependencies
+        run: python -m pip list
+
+      - name: Run non-GUI tests
+        if: ${{ !matrix.gui }}
+        run: python -u -X faulthandler ${{ matrix.test-script }}
+
+      - name: Run GUI and non-GUI tests
+        if: matrix.gui
+        env:
+          QT_API: pyqt5
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          QT_QPA_PLATFORM: xcb
+          PYTHONFAULTHANDLER: '1'
+        run: >-
+          xvfb-run --auto-servernum
+          --server-args="-screen 0 1280x1024x24 -nolisten tcp -maxclients 1024"
+          python -u -X faulthandler ${{ matrix.test-script }}

@@ -43,8 +43,11 @@ from pyNastran.gui.test.all_tests_no_gui import *
 #     import pyNastran.gui.gui
 # import pyNastran.gui.gui
 
-import pyNastran.dev
-from pyNastran.dev.tools.all_tests import *
+from pyNastran import DEV
+
+if DEV:
+    import pyNastran.dev
+    from pyNastran.dev.tools.all_tests import *
 if IS_TABLES:
     from pyNastran.bdfv.test.all_tests import *
     try:
@@ -52,7 +55,7 @@ if IS_TABLES:
         IS_SCIPY = True
     except ImportError:
         IS_SCIPY = False
-    if IS_SCIPY:
+    if IS_SCIPY and DEV:
         # the vectorized solver is built on scipy.sparse/scipy.linalg
         from pyNastran.dev.solverv.all_tests import *
 

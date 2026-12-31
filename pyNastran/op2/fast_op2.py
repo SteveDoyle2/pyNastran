@@ -3,6 +3,8 @@
 Re-exports the core components from pyNastran.op2.fast for convenience.
 """
 from pyNastran.op2.fast import (
+    DEFAULT_SKIP_TABLES,
+    GEOMETRY_TABLES,
     BoltResultsTable,
     ComplexEigenvalues,
     DataBlock,
@@ -29,6 +31,8 @@ from pyNastran.op2.fast import (
 )
 
 __all__ = [
+    "DEFAULT_SKIP_TABLES",
+    "GEOMETRY_TABLES",
     "FastOP2",
     "FastOP2Results",
     "FastOP2Error",

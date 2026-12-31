@@ -13,9 +13,12 @@ from unittest.mock import MagicMock
 import numpy as np
 from cpylog import SimpleLogger
 
+import pyNastran
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.op2_geom import OP2Geom
-from pyNastran.op2.op2_interface.op2_directory import _BinaryScanner
+IS_DEV = pyNastran.DEV
+if IS_DEV:  # pragma: no cover
+    from pyNastran.op2.dev.op2_directory import _BinaryScanner
 from pyNastran.op2.op2_interface.op2_dispatch import dispatch_unregistered_block
 from pyNastran.op2.op2_interface.read_matrix import _cast_matrix_mat
 from pyNastran.op2.op2_interface.read_optimization import read_hisadd, _read_r1tabrg
@@ -146,6 +149,7 @@ class TestCoreOP2ReaderFixes(unittest.TestCase):
         op2.op2_reader.read_xcasecc()
         self.assertEqual(op2.f.read(4), b'NEXT')
 
+    @unittest.skipIf(not IS_DEV, 'requires pyNastran.op2.dev.op2_directory')
     def test_op2_directory_empty_subtable(self) -> None:
         rec1 = struct.pack('<4i', 10, 20, 30, 40)
         rec3 = struct.pack('<3i', 50, 60, 70)

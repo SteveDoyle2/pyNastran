@@ -19,6 +19,8 @@ try:
 except ModuleNotFoundError:
     IS_TABLES = False
 
+from pyNastran import DEV
+
 
 if IS_MATPLOTLIB:
     from pyNastran.gui.matplotlib_backend import matplotlib_backend
@@ -47,7 +49,7 @@ if IS_SCIPY:
 from pyNastran.bdfv.gui_plugins.test_loads_plugin import *
 from pyNastran.bdfv.gui_plugins.test_mass_plugin import *
 
-if IS_TABLES:
+if IS_TABLES and DEV:
     from pyNastran.dev.h5.test.test_h5 import *
 
 

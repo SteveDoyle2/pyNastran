@@ -7,8 +7,12 @@ from pathlib import Path
 import unittest
 
 import numpy as np
-from pyNastran.op2.op2 import OP2, OP2Directory, get_op2_directory
+import pyNastran
+from pyNastran.op2.op2 import OP2
 from pyNastran.op2.op2_interface.op2_scalar import MATRIX_TABLES, RESULT_TABLES
+IS_DEV = pyNastran.DEV
+if IS_DEV:  # pragma: no cover
+    from pyNastran.op2.dev.op2_directory import OP2Directory, get_op2_directory
 
 
 PYYETI_TESTS = Path(r'C:\work\code\other\pyyeti\pyyeti\tests')
@@ -24,6 +28,7 @@ def _dense(matrix_obj) -> np.ndarray:
 class TestOP2DirectoryAndSuperelementTables(unittest.TestCase):
     """Verify fast OP2 directory, SE/DRM readers, 64-bit DR tables, and dispatch."""
 
+    @unittest.skipIf(not IS_DEV, 'requires pyNastran.op2.dev.op2_directory')
     def test_directory_endian_and_word_size(self) -> None:
         cases = [
             ('nastran_op2_data/single_le.op2', '<', 4, 4),
@@ -43,6 +48,7 @@ class TestOP2DirectoryAndSuperelementTables(unittest.TestCase):
             self.assertTrue(np.all(directory.starts < directory.stops))
             self.assertTrue(np.array_equal(directory.stops[:-1], directory.starts[1:]))
 
+    @unittest.skipIf(not IS_DEV, 'requires pyNastran.op2.dev.op2_directory')
     def test_directory_filtering_and_duplicates(self) -> None:
         directory = get_op2_directory(PYYETI_TESTS / 'nas2cam_extseout/assemble.op2')
         self.assertIn('KHH', directory)

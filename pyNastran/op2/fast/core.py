@@ -4,7 +4,7 @@ from __future__ import annotations
 import mmap
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Iterator, Optional, Union
+from typing import TYPE_CHECKING, Any, BinaryIO, Iterable, Iterator, Optional, Union
 
 import numpy as np
 
@@ -23,7 +23,7 @@ from pyNastran.op2.fast.geom import (
     read_pshell,
 )
 from pyNastran.op2.fast.matrix import is_matrix, read_matrix, to_pyNastran_matrix
-from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
+from pyNastran.op2.fast.mmap_io import DataBlock, FastOP2Error, LogicalRecord, MmapIO
 from pyNastran.op2.fast.tables import (
     TABLE_DISPATCHERS,
     BoltResultsTable,
@@ -62,6 +62,7 @@ from pyNastran.op2.fast.tables import (
     read_grid_point_weight,
     read_hisadd,
     read_kinetic_energy,
+    read_params,
     read_r1tabrg,
     read_strain_energy,
     read_unit_kinetic_energy,
@@ -71,6 +72,39 @@ if TYPE_CHECKING:
     from pyNastran.op2.result_objects.matrix import Matrix
 
 
+DEFAULT_SKIP_TABLES: frozenset[str] = frozenset({
+    "CASECC",
+    "XCASECC",
+    "ICASE",
+    "IBULK",
+    "GPL",
+    "GPLS",
+    "EQEXIN",
+    "EQEXINS",
+    "CSTM",
+    "CSTMS",
+    "FRL",
+})
+
+GEOMETRY_TABLES: frozenset[str] = frozenset({
+    "GEOM1", "GEOM2", "GEOM3", "GEOM4",
+    "GEOM1S", "GEOM2S", "GEOM3S", "GEOM4S",
+    "GEOM1N", "GEOM2N", "GEOM3N", "GEOM4N",
+    "GEOM1OLD", "GEOM2OLD", "GEOM3OLD", "GEOM4OLD",
+    "GEOM1ATV", "GEOM2ATV",
+    "GEOM1X", "GEOM2X", "GEOM4X",
+    "EPT", "EPTS", "EPTOLD", "EPTATV",
+    "MPT", "MPTS",
+    "EDT", "EDTS",
+    "EDOM",
+    "CONTACT", "CONTACTS",
+    "DIT", "DITS",
+    "DYNAMIC", "DYNAMICS",
+    "AXIC",
+    "VIEWTB",
+})
+
+
 class FastOP2:
     """Memory-mapped high-performance Nastran OP2 reader (32-bit and 64-bit).
 
@@ -78,13 +112,40 @@ class FastOP2:
     ----------
     path : str or Path
         Path to the binary OP2 file.
+    subcases : int, list[int], or set[int], optional
+        Optional subcase filter.
+    include_results : list[str], optional
+        Optional result types to include.
+    exclude_results : list[str], optional
+        Optional result types/tables to exclude.
+    load_geometry : bool, default=False
+        If True, returns a :class:`FastOP2Geom` (a ``BDF`` subclass) with full
+        geometry loaded. The ``BDF`` import is gated so ``load_geometry=False``
+        does not import ``pyNastran.bdf``.
+    skip_tables : Iterable[str], optional
+        Table names ignored by :meth:`unsupported_blocks` / :meth:`check_blocks`.
+        Defaults to :data:`DEFAULT_SKIP_TABLES`
+        (``CASECC, XCASECC, ICASE, IBULK, GPL, EQEXIN, CSTM, FRL``).
     """
+
+    def __new__(cls, path: Union[str, Path, os.PathLike],
+                subcases: Optional[Union[int, list[int], set[int]]] = None,
+                include_results: Optional[list[str]] = None,
+                exclude_results: Optional[list[str]] = None,
+                load_geometry: bool = False,
+                skip_tables: Optional[Iterable[str]] = None,
+                **kwargs: Any) -> "FastOP2":
+        if cls is FastOP2 and load_geometry:
+            from pyNastran.op2.fast.geom_bdf import FastOP2Geom
+            return super().__new__(FastOP2Geom)
+        return super().__new__(cls)
 
     def __init__(self, path: Union[str, Path, os.PathLike],
                  subcases: Optional[Union[int, list[int], set[int]]] = None,
                  include_results: Optional[list[str]] = None,
                  exclude_results: Optional[list[str]] = None,
-                 load_geometry: bool = False):
+                 load_geometry: bool = False,
+                 skip_tables: Optional[Iterable[str]] = None):
         self.path = Path(path)
         if not self.path.exists():
             raise FileNotFoundError(f"OP2 file not found: {self.path}")
@@ -99,11 +160,16 @@ class FastOP2:
         self.include_results = set(include_results) if include_results else None
         self.exclude_results = set(exclude_results) if exclude_results else None
         self.load_geometry = load_geometry
+        if skip_tables is None:
+            self.skip_tables: set[str] = set(DEFAULT_SKIP_TABLES)
+        else:
+            self.skip_tables = {str(s).upper() for s in skip_tables}
 
         self._nodes_cache: Optional[dict[int, np.ndarray]] = None
         self._elements_cache: Optional[dict[int, ElementTopology]] = None
         self._coords_cache: Optional[dict[int, CoordSystem]] = None
         self._properties_cache: Optional[dict[int, Any]] = None
+        self._params_cache: Optional[dict[str, Any]] = None
         self._op2_results_proxy: Optional[FastOP2Results] = None
 
         self._fh: Optional[BinaryIO] = open(self.path, "rb")
@@ -150,9 +216,59 @@ class FastOP2:
 
     # ------------------------------------------------------------------ Container Protocol
     @property
+    def is_geometry(self) -> bool:
+        """Returns False for FastOP2 (True for FastOP2Geom)."""
+        return False
+
+    @property
     def block_names(self) -> list[str]:
         """Returns the list of indexed data block names in the file."""
         return [b.name for b in self.block_list]
+
+    def unsupported_blocks(self, skip_tables: Optional[Iterable[str]] = None) -> list[str]:
+        """Returns unique block names in ``block_list`` that FastOP2 cannot decode.
+
+        A block is considered supported if it is registered in
+        :data:`TABLE_DISPATCHERS`, is a GINO matrix, is a geometry table in
+        :data:`GEOMETRY_TABLES`, is listed in ``skip_tables`` (defaults to
+        ``self.skip_tables``), or is excluded via ``exclude_results``.
+        """
+        effective_skip = (
+            self.skip_tables
+            if skip_tables is None
+            else {str(s).upper() for s in skip_tables}
+        )
+        excluded = (
+            {str(s).upper() for s in self.exclude_results}
+            if self.exclude_results
+            else set()
+        )
+        seen: set[str] = set()
+        unsupported: list[str] = []
+        for blk in self.block_list:
+            name = blk.name
+            if name in seen:
+                continue
+            seen.add(name)
+            uname = name.upper()
+            if (
+                name in TABLE_DISPATCHERS
+                or uname in GEOMETRY_TABLES
+                or uname in effective_skip
+                or uname in excluded
+                or self.is_matrix(name)
+            ):
+                continue
+            unsupported.append(name)
+        return unsupported
+
+    def check_blocks(self, skip_tables: Optional[Iterable[str]] = None) -> None:
+        """Raises :class:`FastOP2Error` if any non-skipped block is unsupported."""
+        unsupported = self.unsupported_blocks(skip_tables=skip_tables)
+        if unsupported:
+            raise FastOP2Error(
+                f"{self.path.name}: unsupported OP2 data block(s): {unsupported}"
+            )
 
     def __contains__(self, name: str) -> bool:
         return name in self.blocks
@@ -363,6 +479,10 @@ class FastOP2:
         """Reads SOL 200 optimization iteration history and convergence data (HISADD)."""
         return read_hisadd(self, table_name=table_name)
 
+    def read_params(self, table_name: Optional[str] = None) -> dict[str, Any]:
+        """Reads PARAM cards (PVT / PVT0 / PVTS) using pyNastran's OP2 reader (non-mmapped)."""
+        return read_params(self, table_name=table_name)
+
     def read_table(self, table_name: str) -> Any:
         """Dispatches to the appropriate specialized reader function for a table."""
         if table_name in TABLE_DISPATCHERS:
@@ -538,6 +658,13 @@ class FastOP2:
     def pcomp(self) -> dict[int, CompositeProperty]:
         """Returns dictionary of PCOMP properties {pid: CompositeProperty} from EPT/EPTS."""
         return read_pcomp(self)
+
+    @property
+    def params(self) -> dict[str, Any]:
+        """Returns dictionary of PARAM cards {name: PARAM} from PVT / PVT0 / PVTS (non-mmapped)."""
+        if self._params_cache is None:
+            self._params_cache = read_params(self)
+        return self._params_cache
 
     @property
     def optimization_responses(self) -> Optional[OptimizationResponsesTable]:

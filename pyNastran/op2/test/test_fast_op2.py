@@ -767,7 +767,7 @@ class TestFastOP2(unittest.TestCase):
                 self.assertEqual(len(elem6.node_ids), 4)
 
     def test_read_op2_method_parameter(self):
-        """Verify read_op2 method parameter ('mmap', 'auto', 'legacy')."""
+        """Verify read_op2 method parameter ('mmap', 'auto', 'full')."""
         elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
         if elem_path.exists():
             m1 = read_op2(elem_path, method="mmap")
@@ -780,7 +780,7 @@ class TestFastOP2(unittest.TestCase):
             self.assertIn(1, m2.displacements)
             m2.close()
 
-            m3 = read_op2(elem_path, method="legacy")
+            m3 = read_op2(elem_path, method="full")
             self.assertNotIsInstance(m3, FastOP2)
             self.assertIn(1, m3.displacements)
 
@@ -1349,16 +1349,13 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
                 self._assert_close(self, fast.data, ref.data, fname)
 
     def test_read_op2_default_and_invalid_method(self):
-        """Default read_op2 returns classic OP2; invalid method raises ValueError; vectorized uses op2v."""
+        """Default read_op2 returns classic OP2; invalid method raises ValueError."""
         from pyNastran.op2.op2 import OP2
         path = self._model("solid_bending", "solid_bending.op2")
 
         default_model = read_op2(path, debug=False)
         self.assertIsInstance(default_model, OP2)
         self.assertNotIsInstance(default_model, FastOP2)
-
-        vec_model = read_op2(path, debug=False, method="vectorized")
-        self.assertIsInstance(vec_model, OP2)
 
         with self.assertRaises(ValueError):
             read_op2(path, debug=False, method="not_a_real_method")
@@ -1500,6 +1497,150 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
             np.testing.assert_array_equal(ft.layer_ids, rc.element_layer[:, 1])
             np.testing.assert_allclose(ft.steps, rc._times, rtol=1e-6)
             np.testing.assert_allclose(ft.data[:, :, 1:], rc.data, rtol=1e-6)
+
+    def test_load_geometry_false_does_not_import_bdf(self):
+        """Gated BDF import: load_geometry=False must not import pyNastran.bdf.bdf or op2_geom."""
+        import subprocess
+        import sys
+
+        path = self._model("solid_bending", "solid_bending.op2")
+        code = (
+            "import sys\n"
+            "from pyNastran.op2.op2 import read_op2\n"
+            f"m = read_op2(r'{path}', method='fast', load_geometry=False, debug=False)\n"
+            "assert m.is_geometry is False\n"
+            "_ = m.displacements\n"
+            "m.close()\n"
+            "for mod in ('pyNastran.bdf.bdf', 'pyNastran.op2.op2_geom', 'pyNastran.op2.fast.geom_bdf'):\n"
+            "    assert mod not in sys.modules, f'unexpectedly imported {mod}'\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_load_geometry_fast_op2_geom_matches_op2_geom(self):
+        """load_geometry=True returns FastOP2Geom(BDF, FastOP2) matching OP2Geom geometry."""
+        from pyNastran.bdf.bdf import BDF
+        from pyNastran.op2.fast.geom_bdf import FastOP2Geom
+
+        for rel in (
+            ("solid_bending", "solid_bending.op2"),
+            ("elements", "static_elements.op2"),
+        ):
+            path = self._model(*rel)
+            ref = read_op2(path, load_geometry=True, method="full", debug=False)
+
+            fast = read_op2(path, load_geometry=True, method="fast", debug=False)
+            try:
+                self.assertIsInstance(fast, FastOP2Geom)
+                self.assertIsInstance(fast, BDF)
+                self.assertIsInstance(fast, FastOP2)
+                self.assertTrue(fast.is_geometry)
+
+                self.assertEqual(set(fast.nodes.keys()), set(ref.nodes.keys()))
+                self.assertEqual(set(fast.elements.keys()), set(ref.elements.keys()))
+                self.assertEqual(set(fast.properties.keys()), set(ref.properties.keys()))
+                self.assertEqual(set(fast.materials.keys()), set(ref.materials.keys()))
+                self.assertEqual(set(fast.coords.keys()), set(ref.coords.keys()))
+                self.assertEqual(set(fast.params.keys()), set(ref.params.keys()))
+
+                # Verify cross-referencing populated *_ref attributes
+                first_elem = next(iter(fast.elements.values()))
+                self.assertIsNotNone(first_elem.nodes_ref)
+
+                # Verify lazy FastOP2 result access still works on FastOP2Geom
+                self.assertIn(1, fast.displacements)
+            finally:
+                fast.close()
+
+            # Direct FastOP2(..., load_geometry=True) also returns FastOP2Geom
+            with FastOP2(path, load_geometry=True) as direct:
+                self.assertIsInstance(direct, FastOP2Geom)
+                self.assertEqual(set(direct.nodes.keys()), set(ref.nodes.keys()))
+                self.assertEqual(set(direct.elements.keys()), set(ref.elements.keys()))
+
+            # method='auto' with load_geometry=True stays on FastOP2Geom for supported models
+            auto_m = read_op2(path, load_geometry=True, method="auto", debug=False)
+            try:
+                self.assertIsInstance(auto_m, FastOP2Geom)
+                self.assertEqual(set(auto_m.nodes.keys()), set(ref.nodes.keys()))
+            finally:
+                auto_m.close()
+
+    def test_read_params_non_mmapped(self):
+        """FastOP2 reads PVT/PVT0 PARAM cards using pyNastran's routine without mmap."""
+        gpsc1_op2 = PKG_PATH / "op2" / "test" / "matrices" / "gpsc1.op2"
+        for path in (
+            gpsc1_op2,
+            self._model("elements", "static_elements.op2"),
+        ):
+            ref = read_op2(path, debug=False)
+            with FastOP2(path) as op2:
+                self.assertFalse(op2.is_geometry)
+                params = op2.params
+                self.assertGreater(len(params), 0)
+                self.assertEqual(set(params.keys()), set(ref.params.keys()))
+                for key, ref_param in ref.params.items():
+                    self.assertEqual(params[key].values, ref_param.values)
+                # Dict dispatch op2['PVT0'] returns the same PARAMs
+                if "PVT0" in op2:
+                    self.assertEqual(set(op2["PVT0"].keys()), set(ref.params.keys()))
+
+    def test_block_list_checking_and_skip_tables(self):
+        """Verify unsupported_blocks(), check_blocks(), skip_tables control, and method='auto' fallback."""
+        from pyNastran.op2.fast_op2 import DEFAULT_SKIP_TABLES, FastOP2Error
+        from pyNastran.op2.op2 import OP2
+
+        for expected in ("CASECC", "XCASECC", "ICASE", "IBULK", "GPL", "EQEXIN", "CSTM", "FRL"):
+            self.assertIn(expected, DEFAULT_SKIP_TABLES)
+        self.assertNotIn("XSOP2DIR", DEFAULT_SKIP_TABLES)
+
+        # solid_bending.op2: all blocks supported
+        sb_path = self._model("solid_bending", "solid_bending.op2")
+        with FastOP2(sb_path) as op2:
+            self.assertEqual(op2.unsupported_blocks(), [])
+            op2.check_blocks()
+
+        # gpsc1.op2: MRGGT and UEXPT are not in TABLE_DISPATCHERS or DEFAULT_SKIP_TABLES
+        gpsc1_op2 = PKG_PATH / "op2" / "test" / "matrices" / "gpsc1.op2"
+        with FastOP2(gpsc1_op2) as op2:
+            self.assertEqual(op2.unsupported_blocks(), ["MRGGT", "UEXPT"])
+            with self.assertRaises(FastOP2Error):
+                op2.check_blocks()
+            # User can override skip_tables to allow them
+            self.assertEqual(
+                op2.unsupported_blocks(skip_tables=set(DEFAULT_SKIP_TABLES) | {"MRGGT", "UEXPT"}),
+                [],
+            )
+
+        # method='auto' falls back to full OP2 on gpsc1.op2 by default
+        auto_fallback = read_op2(gpsc1_op2, method="auto", debug=False)
+        self.assertIsInstance(auto_fallback, OP2)
+        self.assertNotIsInstance(auto_fallback, FastOP2)
+
+        # Passing custom skip_tables lets method='auto' stay on FastOP2
+        auto_fast = read_op2(
+            gpsc1_op2,
+            method="auto",
+            skip_tables=list(DEFAULT_SKIP_TABLES) + ["MRGGT", "UEXPT"],
+            debug=False,
+        )
+        try:
+            self.assertIsInstance(auto_fast, FastOP2)
+        finally:
+            auto_fast.close()
+
+        # Passing skip_tables=[] on static_elements.op2 forces fallback (CASECC / EQEXINS not skipped)
+        se_path = self._model("elements", "static_elements.op2")
+        with FastOP2(se_path, skip_tables=[]) as op2:
+            self.assertEqual(op2.unsupported_blocks(), ["CASECC", "EQEXINS"])
+        auto_strict = read_op2(se_path, method="auto", skip_tables=[], debug=False)
+        self.assertIsInstance(auto_strict, OP2)
+        self.assertNotIsInstance(auto_strict, FastOP2)
 
 
 if __name__ == "__main__":
