@@ -131,14 +131,23 @@ def _load_h5_eigc(model: BDF, group: Group) -> None:
             ljs = regioni['LJ'].tolist()
             nejs = regioni['NEJ'].tolist()
             ndjs = regioni['NDJ'].tolist()
-        model.add_eigc(
-            sid, method, float(row['E']),
-            nd1 if nd1 != 0 else None,
-            norm=norm if norm else 'MAX',
-            grid=int(row['G']), component=int(row['C']),
-            alphaAjs=alpha_a, omegaAjs=omega_a,
-            alphaBjs=alpha_b, omegaBjs=omega_b,
-            LJs=ljs, NEJs=nejs, NDJs=ndjs)
+        if method == 'ISRR':
+            model.add_eigc(
+                sid, method, float(row['E']),
+                nd1 if nd1 != 0 else None,
+                norm=norm if norm else 'MAX',
+                grid=int(row['G']), component=int(row['C']),
+                shift_r1=alpha_a, shift_i1=omega_a,
+                isrr_flag=nejs, nd1=ndjs)
+        else:
+            model.add_eigc(
+                sid, method, float(row['E']),
+                nd1 if nd1 != 0 else None,
+                norm=norm if norm else 'MAX',
+                grid=int(row['G']), component=int(row['C']),
+                alphaAjs=alpha_a, omegaAjs=omega_a,
+                alphaBjs=alpha_b, omegaBjs=omega_b,
+                LJs=ljs, NEJs=nejs, NDJs=ndjs)
 
 
 _FREQ3_TYPE_MAP = {

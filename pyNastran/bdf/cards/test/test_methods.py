@@ -272,6 +272,101 @@ class TestMethods(unittest.TestCase):
         eigc = model.cMethods[40]
         str(eigc)
 
+    def test_eigc_all_methods_and_edge_cases(self):
+        """tests EIGC across INV (multi-row), CLAN, ISRR, HESS, DET, IRAM, ARNO, and NORM=POINT/MAX"""
+        model = BDF(debug=False)
+
+        # Multi-row INV (regression for 9 + 7*irow + 5 indexing bug)
+        model.add_card_lines([
+            'EIGC    10      INV     MAX                     1.E-4',
+            '        -10.0   0.0     10.0    30.0    10.0    2       4',
+            '        -10.0   30.0    10.0    80.0    12.0    3       5',
+        ], 'EIGC')
+        e10 = model.cMethods[10]
+        assert e10.NEJs == [2, 3], e10.NEJs
+        assert e10.NDJs == [4, 5], e10.NDJs
+        assert e10.LJs == [10.0, 12.0], e10.LJs
+
+        # CLAN: no continuation line
+        model.add_card_lines(['EIGC,11,CLAN,MAX,,,,4'], 'EIGC')
+        assert model.cMethods[11].neigenvalues == 4
+
+        # CLAN: blank NDj with ND0 on parent line
+        model.add_card_lines([
+            'EIGC    12      CLAN    MAX                     1.E-8   4',
+            '        0.0     10.0',
+        ], 'EIGC')
+        assert model.cMethods[12].NJIs == [None]
+
+        # CLAN: integer MBLKSZ/IBLKSZ and float KSTEPS (Nastran IFP accepts int or float)
+        model.add_card_lines([
+            'EIGC    13      CLAN    MAX                     1.E-8',
+            '        0.0     10.0    10      3       6.0             4',
+        ], 'EIGC')
+        e13 = model.cMethods[13]
+        assert e13.mblkszs == [10] and e13.iblkszs == [3] and e13.ksteps == [6.0]
+
+        # CLAN: omegaAjs only (alphaAjs=None) via add_eigc
+        e14 = model.add_eigc(14, 'CLAN', omegaAjs=[1000.], NJIs=[20])
+        assert e14.alphaAjs == [0.0] and e14.omegaAjs == [1000.]
+
+        # ISRR: no continuation line
+        model.add_card_lines(['EIGC,20,ISRR,MAX,,,,4'], 'EIGC')
+        assert model.cMethods[20].shift_r1 == []
+
+        # ISRR: blank ND1 with ND0 on parent line
+        model.add_card_lines([
+            'EIGC    21      ISRR    MAX                     1.E-8   4',
+            '        0.0     0.0                             0',
+        ], 'EIGC')
+        assert model.cMethods[21].nd1 == [None]
+
+        # ISRR: multi-row
+        model.add_card_lines([
+            'EIGC    22      ISRR    MAX                     1.E-8',
+            '        0.0     0.0                             0       2',
+            '        0.0     50.0                            1       3',
+        ], 'EIGC')
+        e22 = model.cMethods[22]
+        assert e22.shift_i1 == [0.0, 50.0] and e22.isrr_flag == [0, 1] and e22.nd1 == [2, 3]
+
+        # IRAM & ARNO & DET
+        model.add_card_lines(['EIGC,30,IRAM,MAX,,,,4'], 'EIGC')
+        model.add_card_lines(['EIGC,31,ARNO,MAX,,,,4'], 'EIGC')
+        model.add_card_lines([
+            'EIGC    32      DET     MAX                     1.E-4',
+            '        -10.0   0.0     10.0    30.0    10.0    2       4',
+        ], 'EIGC')
+
+        # NORM='POINT' (int component from card, str component cast to int in add_eigc)
+        model.add_card_lines(['EIGC,40,HESS,POINT,2,1,,4'], 'EIGC')
+        e40 = model.cMethods[40]
+        assert e40.G == 2 and e40.C == 1 and isinstance(e40.C, int)
+
+        e41 = model.add_eigc(41, 'HESS', neigenvalues=4, norm='POINT', grid=2, component='3')
+        assert e41.C == 3 and isinstance(e41.C, int)
+
+        # NORM='MAX' ignores non-blank G, C on input card
+        model.add_card_lines(['EIGC,42,HESS,MAX,2,1,,4'], 'EIGC')
+        e42 = model.cMethods[42]
+        assert e42.G == 0 and e42.C == 0
+
+        model.pop_parse_errors()
+        model.validate()
+        save_load_deck(model, run_test_bdf=False)
+
+        # Invalid NORM='POINT' components (blank, 0, -1, 7) must raise SyntaxError
+        for bad_line in [
+            'EIGC,50,HESS,POINT,100,,,4',
+            'EIGC,51,HESS,POINT,100,0,,4',
+            'EIGC,52,HESS,POINT,100,-1,,4',
+            'EIGC,53,HESS,POINT,2,7,,4',
+        ]:
+            bad_model = BDF(debug=False)
+            bad_model.set_error_storage(nparse_errors=0, stop_on_parsing_error=True)
+            with self.assertRaises(SyntaxError, msg=f'expected SyntaxError for {bad_line}'):
+                bad_model.add_card_lines([bad_line], 'EIGC')
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

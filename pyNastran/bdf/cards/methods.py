@@ -17,7 +17,8 @@ from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double, double_or_blank, string, string_or_blank,
-    parse_components, components_or_blank, integer_double_string_or_blank, blank,
+    parse_components, components_or_blank, integer_double_or_blank,
+    integer_double_string_or_blank, blank,
     interpret_value)
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
@@ -171,7 +172,7 @@ class EIGC(Method):
     +------+---------+---------+---------+---------+---------+---------+-----+
     |   1  |    2    |    3    |    4    |    5    |    6    |   7     |  8  |
     +======+=========+=========+=========+=========+=========+=========+=====+
-    |      | SHIFTRj | SHIFTIj | MBLKSZj | IBLKSZj | KSTEPSj |   NDj   |     |
+    |      | SHIFTRj | SHIFTIj | MBLKSZj | IBLKSZj | KSTEPSj |         | NDj |
     +------+---------+---------+---------+---------+---------+---------+-----+
 
     ``iterative Schur-Rayleigh-Ritz``
@@ -199,8 +200,8 @@ class EIGC(Method):
                     shift_r1=None, shift_i1=None, isrr_flag=None, nd1=None)
 
     def __init__(self, sid: int, method: str,
-                 epsilon: float | None,
-                 neigenvalues: int,
+                 epsilon: float | None=None,
+                 neigenvalues: int | None=None,
                  grid: int=0, component: int=0,
                  norm: str='MAX', # common
                  mblkszs=None, iblkszs=None, ksteps=None, NJIs=None, # CLAN
@@ -297,9 +298,15 @@ class EIGC(Method):
             self.G = grid
 
             #: Component number. Required only if NORM='POINT' and G is a
-            #: geometric grid point. (1<Integer<6)
+            #: geometric grid point. (1 <= Integer <= 6)
+            if isinstance(component, str) and component.strip().isdigit():
+                component = int(component.strip())
             self.C = component
         else:
+            if grid is None:
+                grid = 0
+            if component is None:
+                component = 0
             assert grid == 0, grid
             assert component == 0, component
 
@@ -324,14 +331,26 @@ class EIGC(Method):
             ksteps = []
         if NJIs is None:
             NJIs = []
-        if method == 'CLAN' and alphaAjs:
+        if alphaAjs is None:
+            alphaAjs = []
+        if omegaAjs is None:
+            omegaAjs = []
+        if alphaBjs is None:
+            alphaBjs = []
+        if omegaBjs is None:
+            omegaBjs = []
+        nshift = max(len(alphaAjs), len(omegaAjs))
+        if method == 'CLAN' and nshift > 0 and not alphaBjs:
             # one CLAN line per shift; missing MBLKSZ/IBLKSZ/KSTEPS get the
             # reader defaults (7, 2, 5), so only the shifts and NJi are needed
-            nshift = len(alphaAjs)
+            alphaAjs = list(alphaAjs) + [0.0] * (nshift - len(alphaAjs))
+            omegaAjs = list(omegaAjs) + [0.0] * (nshift - len(omegaAjs))
             mblkszs = list(mblkszs) + [7.0] * (nshift - len(mblkszs))
             iblkszs = list(iblkszs) + [2.0] * (nshift - len(iblkszs))
             ksteps = list(ksteps) + [5] * (nshift - len(ksteps))
-            if len(NJIs) != nshift:
+            if len(NJIs) == 0 and neigenvalues is not None:
+                NJIs = [None] * nshift
+            elif len(NJIs) != nshift:
                 raise ValueError(f'EIGC CLAN needs one NJIs value per shift; '
                                  f'alphaAjs={alphaAjs} NJIs={NJIs}')
 
@@ -341,10 +360,6 @@ class EIGC(Method):
         self.NJIs = NJIs
 
         # HESS
-        if alphaBjs is None:
-            alphaBjs = []
-        if omegaBjs is None:
-            omegaBjs = []
         self.alphaBjs = alphaBjs
         self.omegaBjs = omegaBjs
 
@@ -358,25 +373,24 @@ class EIGC(Method):
             NDJs = []
         self.NDJs = NDJs
 
-        if alphaAjs is None:
-            alphaAjs = []
-        if omegaAjs is None:
-            omegaAjs = []
         self.alphaAjs = alphaAjs
         self.omegaAjs = omegaAjs
 
         #----------
         # ISRR
-        self.shift_r1 = shift_r1
-        self.shift_i1 = shift_i1
-        self.isrr_flag = isrr_flag
-        self.nd1 = nd1
+        self.shift_r1 = [] if shift_r1 is None else shift_r1
+        self.shift_i1 = [] if shift_i1 is None else shift_i1
+        self.isrr_flag = [] if isrr_flag is None else isrr_flag
+        self.nd1 = [] if nd1 is None else nd1
 
     def validate(self):
         assert self.norm in ['MAX', 'POINT'], 'norm=%r' % self.norm
+        if self.norm == 'POINT':
+            assert isinstance(self.G, int) and self.G > 0, f'G={self.G!r} must be an integer > 0 for NORM=POINT'
+            assert isinstance(self.C, int) and 1 <= self.C <= 6, f'C={self.C!r} must be an integer in 1..6 for NORM=POINT'
         nalpha_a = len(self.alphaAjs)
         assert nalpha_a == len(self.omegaAjs), 'alphaAjs=%s omegaAj=%s' % (self.alphaAjs, self.omegaAjs)
-        if self.method in ['HESS', 'INV']:
+        if self.method in ['HESS', 'INV', 'DET']:
             nalpha_b = len(self.alphaBjs)
             assert nalpha_a == nalpha_b, 'alphaAjs=%s alphaBj=%s' % (self.alphaAjs, self.alphaBjs)
             #assert nalpha_a == len(self.omegaBjs), 'alphaAjs=%s omegaBjs=%s' % (self.alphaAjs, self.omegaBjs)
@@ -397,8 +411,13 @@ class EIGC(Method):
                 assert nalpha_a == len(self.iblkszs)
                 assert nalpha_a == len(self.ksteps)
                 assert nalpha_a == len(self.NJIs)
+        elif self.method == 'ISRR':
+            nshift = len(self.shift_r1)
+            assert nshift == len(self.shift_i1), f'shift_r1={self.shift_r1} shift_i1={self.shift_i1}'
+            assert nshift == len(self.isrr_flag), f'shift_r1={self.shift_r1} isrr_flag={self.isrr_flag}'
+            assert nshift == len(self.nd1), f'shift_r1={self.shift_r1} nd1={self.nd1}'
         for kstep in self.ksteps:
-            assert isinstance(kstep, int), self.ksteps
+            assert isinstance(kstep, (int, float)), self.ksteps
 
     @classmethod
     def add_card(cls, card: BDFCard, comment: str=''):
@@ -421,12 +440,18 @@ class EIGC(Method):
         norm = string_or_blank(card, 3, 'norm', 'MAX')
         if norm == 'POINT':
             grid = integer(card, 4, 'G')
-            component = parse_components(card, 5, 'C')
+            component = integer(card, 5, 'C')
+            if not (1 <= component <= 6):
+                raise SyntaxError(
+                    f'C = {component!r} (field #5) on EIGC card must be an integer in 1..6.\n'
+                    f'card={card}'
+                )
         else:
+            # Nastran ignores G and C when NORM='MAX'
+            integer_or_blank(card, 4, 'G')
+            integer_or_blank(card, 5, 'C')
             grid = 0
             component = 0
-            blank(card, 4, 'G')
-            blank(card, 5, 'C')
 
         epsilon = double_or_blank(card, 6, 'epsilon')
         neigenvalues = integer_double_string_or_blank(card, 7, 'ND0/neigenvalues')
@@ -455,10 +480,10 @@ class EIGC(Method):
         #-------HESS--------------
 
         #-------ISRR--------------
-        shift_r1 = 0.0
-        shift_i1 = 0.0
-        isrr_flag = 0
-        nd1 = None
+        shift_r1 = []
+        shift_i1 = []
+        isrr_flag = []
+        nd1 = []
         #-------ISRR--------------
         nfields = len(fields)
         nrows = nfields // 8
@@ -478,6 +503,10 @@ class EIGC(Method):
                 nrows, method, card)
         elif method == 'ISRR':
             shift_r1, shift_i1, isrr_flag, nd1 = _load_isrr(nrows, card)
+        elif method in ['IRAM', 'ARNO']:
+            if nrows > 0:
+                alphaAjs, omegaAjs, alphaBjs, omegaBjs, LJs, NEJs, NDJs = _load_hess_inv(
+                    nrows, method, card)
         else:
             raise RuntimeError(f'invalid EIGC method...method={method!r}')
         #assert card.nfields() < 8, 'card = %s' % card
@@ -546,15 +575,19 @@ class EIGC(Method):
                     list_fields += [alphaA, omegaA, mblksz, iblksz,
                                     kstep, None, Nj, None]
         elif self.method == 'ISRR':
-            assert self.shift_r1 is not None, self.get_stats()
-            assert len(self.shift_r1) > 0, self.get_stats()
             for shift_r1i, shift_i1i, isrr_flagi, nd1i in zip(
                 self.shift_r1, self.shift_i1, self.isrr_flag, self.nd1):
                 list_fields += [shift_r1i, shift_i1i, None, None, None, isrr_flagi, nd1i, None]
 
+        elif self.method in {'IRAM', 'ARNO'}:
+            for (alphaA, omegaA, alphaB, omegaB, Lj, NEj, NDj) in zip(
+                    self.alphaAjs, self.omegaAjs, self.alphaBjs, self.omegaBjs,
+                    self.LJs, self.NEJs, self.NDJs):
+                list_fields += [alphaA, omegaA, alphaB, omegaB, Lj, NEj, NDj, None]
+
         else:
             raise RuntimeError(f'invalid EIGC method.  method={self.method!r} '
-                               'expected=[HESS, INV, DET, CLAN, ISRR]')
+                               'expected=[HESS, INV, DET, CLAN, ISRR, IRAM, ARNO]')
         return list_fields
 
     def repr_method(self):
@@ -1346,7 +1379,7 @@ def _load_isrr(nrows, card):
         #3
         #4
         isrr_flagi = integer_or_blank(card, i + 5, 'ISRR_FLAG', default=0)
-        nd1i = integer(card, i + 6, 'ND1')
+        nd1i = integer_or_blank(card, i + 6, 'ND1')
         shift_r1.append(shift_r1i)
         shift_i1.append(shift_i1i)
         isrr_flag.append(isrr_flagi)
@@ -1396,12 +1429,12 @@ def _load_clan(nrows, card):
             assert is_nej in [False, None], is_nej
             is_nej = False
             # ALPHAAJ OMEGAAJ MBLKSZ IBLKSZ KSTEPS blank NJi
-            mblock_size = double_or_blank(card, i + 2, 'mblock' + str(irow), default=7)
+            mblock_size = integer_double_or_blank(card, i + 2, 'mblock' + str(irow), default=7.0)
 
-            # iblkszs is an integer, but entered as a float...
-            iblock_size = double_or_blank(card, i + 3, 'iblksz' + str(irow), default=2.0)
-            kstep = integer_or_blank(card, i + 4, 'kstep' + str(irow), default=5)
-            nji = integer(card, i + 6, 'NJI' + str(irow))
+            # iblkszs is an integer, but Nastran IFP accepts int or float
+            iblock_size = integer_double_or_blank(card, i + 3, 'iblksz' + str(irow), default=2.0)
+            kstep = integer_double_or_blank(card, i + 4, 'kstep' + str(irow), default=5)
+            nji = integer_or_blank(card, i + 6, 'NJI' + str(irow))
 
             mblkszs.append(mblock_size)
             iblkszs.append(iblock_size)
@@ -1433,12 +1466,12 @@ def _load_hess_inv(nrows, method, card):
     NEJs = []
     NDJs = []
     for irow in range(nrows):
-        NEj = integer_or_blank(card, 9 + 7 * irow + 5, 'NE%s' % str(irow), 0)
+        i = 9 + 8 * irow
+        NEj = integer_or_blank(card, i + 5, 'NE%s' % str(irow), 0)
         NDJ_default = None
         if method == 'INV':
             NDJ_default = 3 * NEj
 
-        i = 9 + 8 * irow
         alphaAjs.append(
             double_or_blank(card, i, 'alphaA' + str(irow), alpha_omega_default))
         omegaAjs.append(

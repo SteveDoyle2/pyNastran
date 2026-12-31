@@ -1815,6 +1815,12 @@ class OP2_Scalar(OP2Common, FortranFormat):
                             # not printable ASCII text, so it's a double (all 8 bytes);
                             # e.g., PARAM,K6ROT,100. -> 00 00 00 00 00 00 59 40
                             value, = Struct(self._endian + b'd').unpack(slot)
+                except Exception as error:
+                    self.log.error(
+                        f'failed to parse PARAM {key!r} (flag={flag}, size={self.size}, '
+                        f'slot={slot!r}): {error}')
+                    i += 5
+                    continue
                 values = [value]
 
                 if isinstance(value, str):

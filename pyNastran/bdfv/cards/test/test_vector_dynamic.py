@@ -1085,5 +1085,27 @@ TABLED1, 29, LINEAR, LINEAR
         #   o Scaled by 50.0 and applied as a pressure to the quadrilateral
         #     element face defined by Grids 63, 64, 88, and 91.
 
+    def test_eigc(self):
+        """tests EIGC via bdfv.add_eigc and card reading"""
+        model = BDF(debug=False)
+        e1 = model.add_eigc(7, 'CLAN', alphaAjs=[0.0], omegaAjs=[1000.], NJIs=[20])
+        assert e1.mblkszs == [7.0] and e1.iblkszs == [2.0] and e1.ksteps == [5]
+
+        e2 = model.add_eigc(8, 'HESS', neigenvalues=4, norm='POINT', grid=2, component='2')
+        assert e2.G == 2 and e2.C == 2 and isinstance(e2.C, int)
+
+        model.add_card_lines([
+            'EIGC    10      INV     MAX                     1.E-4',
+            '        -10.0   0.0     10.0    30.0    10.0    2       4',
+            '        -10.0   30.0    10.0    80.0    12.0    3       5',
+        ], 'EIGC')
+        assert model.cMethods[10].NEJs == [2, 3]
+
+        model.add_card_lines(['EIGC,20,ISRR,MAX,,,,4'], 'EIGC')
+        model.add_card_lines(['EIGC,30,IRAM,MAX,,,,4'], 'EIGC')
+
+        model.validate()
+        save_load_deck(model)
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

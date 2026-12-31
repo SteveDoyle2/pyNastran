@@ -7602,9 +7602,10 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         self._add_methods.add_method_object(method)
         return method
 
-    def add_eigc(self, sid, method, epsilon, neigenvalues,
-                 norm: str='MAX',  # common
+    def add_eigc(self, sid: int, method: str,
+                 epsilon: float | None=None, neigenvalues: int | None=None,
                  grid: int=0, component: int=0,  # norm=POINT only
+                 norm: str='MAX',  # common
                  mblkszs=None, iblkszs=None, ksteps=None, NJIs=None,
                  alphaAjs=None, omegaAjs=None,
                  alphaBjs=None, omegaBjs=None,
