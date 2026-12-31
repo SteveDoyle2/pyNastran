@@ -309,6 +309,14 @@ class TestMethods(unittest.TestCase):
         # CLAN: omegaAjs only (alphaAjs=None) via add_eigc
         e14 = model.add_eigc(14, 'CLAN', omegaAjs=[1000.], NJIs=[20])
         assert e14.alphaAjs == [0.0] and e14.omegaAjs == [1000.]
+        assert e14.raw_fields() == [
+            'EIGC', 14, 'CLAN', 'MAX', 0, 0, None, None, None,
+            0.0, 1000.0, 7.0, 2.0, 5, None, 20, None,
+        ], e14.raw_fields()
+        assert e14.repr_fields() == [
+            'EIGC', 14, 'CLAN', 'MAX', None, None, None, None, None,
+            None, 1000.0, None, None, None, None, 20, None,
+        ], e14.repr_fields()
 
         # ISRR: no continuation line
         model.add_card_lines(['EIGC,20,ISRR,MAX,,,,4'], 'EIGC')

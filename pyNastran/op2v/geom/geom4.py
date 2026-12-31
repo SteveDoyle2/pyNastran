@@ -16,6 +16,9 @@ from pyNastran.bdf.cards.bdf_sets import (
 from pyNastran.op2.errors import MixedVersionCard
 from pyNastran.op2.op2_interface.op2_reader import mapfmt
 from pyNastran.op2.tables.geom.geom_common import GeomCommon
+from pyNastran.op2.tables.geom.geom4 import (
+    _get_rbe3_um, get_minus_2_index, check_component,
+)
 #from pyNastran.bdf.cards.loads.loads import SPCD
 #from pyNastran.bdf.cards.constraints import (
     #SUPORT1, SUPORT,
@@ -1849,38 +1852,6 @@ def read_rbe3s_from_idata_fdata(op2: OP2Geom, idata, fdata) -> list[RBE3]:
         #print('--------------------------------------')
     return rbe3s
 
-def _get_rbe3_um(i: int, unused_j, idata, unused_fdata):
-    """helper for ``read_rbe3s_from_idata_fdata``"""
-    gmi = []
-    cmi = []
-    if idata[i] == -2:
-        i += 1
-    if idata[i] != -3:
-        # gm/cm
-        #print('idata[i+6]*', idata[i+6])
-        #print('idata[i+7]*', idata[i+7])
-        #print('end = ', idata[i+6:j+1].tolist())
-
-        while idata[i] != -3:
-            gm = idata[i]
-            cm = idata[i+1]
-            #print('  gm=%s cm=%s' % (gm, cm))
-            gmi.append(gm)
-            cmi.append(cm)
-            i += 2
-
-    if idata[i] == -3:
-        i += 1
-    return i, gmi, cmi
-
-def get_minus_2_index(idata) -> int:
-    """helper for ``get_minus_2_index``"""
-    #print('idata =', idata)
-    i = np.where((idata == -2) | (idata == -3))[0]
-    if len(i) == 0:
-        return len(idata)
-    return i[0]
-
 def fill_rbe3_wt_comp_gijs(i: int, j: int,
                            idata, fdata) -> tuple[int, list[float], list[int], list[int]]:
     """helper for ``read_rbe3s_from_idata_fdata``"""
@@ -2034,22 +2005,3 @@ def _read_spcadd_mpcadd(model, card_name: str, datai: bytes):
         else:  # pragma: no cover
             raise NotImplementedError(card_name)
     model.increase_card_count(card_name, count_num=count_num)
-
-def check_component(component: int, msg: str) -> None:
-    scomponent = str(component)
-    sorted_components = list(set(scomponent))
-    ssorted_components = ''.join(sorted_components)
-    if component in [11, 22, 33, 44, 66]:
-        # 11 : C:\Users\sdoyle\Dropbox\move_tpl\ifct23.op2
-        # 22 : C:\Users\sdoyle\Dropbox\move_tpl\ifcpi44.op2
-        # 33 : C:\Users\sdoyle\Dropbox\move_tpl\ifcq11.op2
-        # 44 : C:\Users\sdoyle\Dropbox\move_tpl\pshp54.op2
-        # 66 : C:\Users\sdoyle\Dropbox\move_tpl\ifsh12p.op2
-        pass
-    else:
-        msg2 = msg + 'scomponent=%r sorted_components=%r' % (scomponent, ssorted_components)
-        assert len(scomponent) == len(ssorted_components), msg2
-    for componenti in scomponent:
-        # 8 : C:\Users\sdoyle\Dropbox\move_tpl\beamp13.op2
-        # 9 : C:\Users\sdoyle\Dropbox\move_tpl\ifcq11r.op2
-        assert componenti in '0123456789', msg

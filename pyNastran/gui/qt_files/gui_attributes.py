@@ -48,12 +48,9 @@ from pyNastran.gui.menus.goto_id import GoToIdObject
 from pyNastran.gui.menus.model_check.model_check import ModelCheckObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
-IS_PATH_PROBE = False
 if IS_MATPLOTLIB:
     from pyNastran.gui.menus.cutting_plane.shear_moment_torque_object import ShearMomentTorqueObject
-    from pyNastran.gui.menus.path_probe.path_probe_object import PathProbeObject
     IS_SHEAR_MOMENT_TORQUE = True
-    IS_PATH_PROBE = True
 if IS_MATPLOTLIB and DEV:
     from pyNastran.gui.menus.cutting_plane.cutting_plane_object import CuttingPlaneObject
     IS_CUTTING_PLANE = True
@@ -168,8 +165,6 @@ class GuiAttributes:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
             self.shear_moment_torque_obj = ShearMomentTorqueObject(self)
-        if IS_PATH_PROBE:
-            self.path_probe_obj = PathProbeObject(self)
 
         self.edit_geometry_properties_obj = EditGeometryPropertiesObject(self)
         self.geometry_obj = GeometryObject(self)
@@ -381,6 +376,13 @@ class GuiAttributes:
         None if it isn't loaded
         """
         return self.modules.get('contact_display')
+
+    @property
+    def path_probe_obj(self):
+        """
+        the Path Probe plugin (``PathProbeObject``); None if it isn't loaded
+        """
+        return self.modules.get('path_probe')
 
     @property
     def geometry_properties(self):
@@ -1422,7 +1424,7 @@ class GuiAttributes:
             else:
                 name = input_filename
             self.name = name
-            #form = inputs['format'].lower()
+            form = formats[i].lower()
             #if is_geom_results:
             #    is_failed = self.on_load_geometry_and_results(
             #        infile_name=input_filename, name=name, geometry_format=form,
@@ -1442,7 +1444,8 @@ class GuiAttributes:
         post_script = inputs['postscript']
         if post_script is not None:
             self.on_run_script(post_script)
-        self.on_reset_camera()
+        if not any(f.lower() == 'pynas' for f in formats):
+            self.on_reset_camera()
         #self.log.debug('debug')
         #self.log.info('info')
         #self.log.warning('warning')

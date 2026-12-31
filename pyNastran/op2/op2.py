@@ -894,28 +894,6 @@ class OP2(OP2_Scalar, OP2Writer):
                     self.log.error(f'build_dataframe is broken for {class_name}')
                     raise
 
-    def read_h5(hdf5_filename: PathLike, combine: bool=True):
-        """
-        Loads an MSC-style h5 file into an OP2 object
-
-        Parameters
-        ----------
-        hdf5_filename : str
-            the path to the an hdf5 file
-        combine : bool; default=True
-            runs the combine routine
-
-        """
-        check_path(hdf5_filename, 'hdf5_filename')
-        self.op2_filename = hdf5_filename
-
-        self.log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
-        debug = False
-        from tables import File
-        with File(hdf5_filename, 'r') as h5_file:
-            load_op2_from_hdf5_file(self, h5_file, self.log, debug=debug)
-        self.combine_results(combine=combine)
-
     def load_hdf5_filename(self, hdf5_filename: PathLike,
                            combine: bool=True) -> None:
         """
@@ -930,23 +908,26 @@ class OP2(OP2_Scalar, OP2Writer):
 
         """
         check_path(hdf5_filename, 'hdf5_filename')
-        from pyNastran.op2.op2_interface.hdf5_interface import load_op2_from_hdf5_file
         from pyNastran.utils import h5_tables
         self.op2_filename = hdf5_filename
 
         self.log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
-        debug = False
-        with h5_tables.File(hdf5_filename, 'r') as h5_file:
-            load_op2_from_hdf5_file(self, h5_file, self.log, debug=debug)
+        with h5_tables.File(hdf5_filename, 'r') as hdf5_file:
+            self.load_hdf5_file(hdf5_file, combine)
         self.combine_results(combine=combine)
 
-    def read_h5(self, h5_filename: H5File,
+    def read_h5(self, hdf5_filename: H5File,
                 nastran_format: str='msc',
                 combine: bool=True) -> None:
         """doesn't support geometry - need a new h5 reader that goes to the OG-BDF class"""
+        check_path(hdf5_filename, 'hdf5_filename')
+        self.op2_filename = hdf5_filename
+
+        self.log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
+
         assert nastran_format == 'msc', 'this function is currently intended only for msc'
         from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_result
-        read_h5_result(self, h5_filename, root_path='/')
+        read_h5_result(self, hdf5_filename, root_path='/')
 
     def load_hdf5_file(self, h5_file: H5File, combine: bool=True) -> None:
         """
@@ -1712,7 +1693,8 @@ def read_op2(op2_filename: Optional[PathLike]=None,
              skip_undefined_matrices: bool=True,
              mode: Optional[str]=None,
              encoding: Optional[str]=None,
-             method: Optional[str]=None) -> Any:
+             method: str='full',
+             skip_tables: Optional[list[str]]=None) -> Any:
     """
     Creates the OP2 object without calling the OP2 class.
 
@@ -1750,12 +1732,15 @@ def read_op2(op2_filename: Optional[PathLike]=None,
         {nx, msc, autodesk, optistruct}
     encoding : str
         the unicode encoding (default=None; system default)
-    method : str; default=None
+    method : str; default='full'
         The reader implementation to use:
-        - 'legacy' / None: Classic pyNastran OP2 reader (default)
-        - 'mmap': High-performance memory-mapped reader (FastOP2)
-        - 'auto': Attempts FastOP2 first; transparently falls back to legacy reader on unsupported formats
-        - 'vectorized': Vectorized reader (pyNastran.op2v)
+        - 'full': Standard pyNastran OP2 reader (loads entire OP2 into RAM; default)
+        - 'mmap' / 'fast': High-performance memory-mapped reader (FastOP2 / FastOP2Geom)
+        - 'auto': Attempts FastOP2 first; checks block list and transparently falls back
+          to full OP2 reader on unsupported blocks or formats
+    skip_tables : list[str] / set[str]; default=None
+        Table names ignored when FastOP2 checks ``block_list`` for unsupported tables.
+        Defaults to ``CASECC, XCASECC, ICASE, IBULK, GPL, EQEXIN, CSTM, FRL``.
 
     Returns
     -------
@@ -1774,7 +1759,7 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     assert isinstance(skip_undefined_matrices, bool), skip_undefined_matrices
 
     # Determine reader method
-    if method is None:
+    if method == 'full':
         if mode == 'fast':
             method = 'mmap'
             mode = None
@@ -1782,47 +1767,61 @@ def read_op2(op2_filename: Optional[PathLike]=None,
             method = 'auto'
             mode = None
 
-    valid_methods = (None, 'legacy', 'mmap', 'fast', 'auto', 'vectorized')
+    valid_methods = ('full', 'mmap', 'fast', 'auto')
     if method not in valid_methods:
         raise ValueError(f"Invalid method={method!r}; expected one of {valid_methods}")
 
     if method in ('mmap', 'fast'):
+        if load_geometry:
+            from pyNastran.op2.fast.geom_bdf import read_fast_op2_geom
+            return read_fast_op2_geom(
+                op2_filename, subcases=subcases,
+                include_results=include_results,
+                exclude_results=exclude_results,
+                skip_tables=skip_tables,
+                validate=True, xref=True,
+                debug=debug, log=log, mode=mode, encoding=encoding,
+            )
         from pyNastran.op2.fast_op2 import FastOP2
-        return FastOP2(op2_filename, subcases=subcases,
-                       include_results=include_results,
-                       exclude_results=exclude_results,
-                       load_geometry=load_geometry)
+        return FastOP2(
+            op2_filename, subcases=subcases,
+            include_results=include_results,
+            exclude_results=exclude_results,
+            load_geometry=False,
+            skip_tables=skip_tables,
+        )
 
     if method == 'auto':
+        fast_model = None
         try:
+            if build_dataframe:
+                raise NotImplementedError('build_dataframe=True requires full OP2 reader')
+            if load_geometry:
+                from pyNastran.op2.fast.geom_bdf import read_fast_op2_geom
+                return read_fast_op2_geom(
+                    op2_filename, subcases=subcases,
+                    include_results=include_results,
+                    exclude_results=exclude_results,
+                    skip_tables=skip_tables,
+                    validate=True, xref=True,
+                    debug=debug, log=log, mode=mode, encoding=encoding,
+                    check_blocks=True,
+                )
             from pyNastran.op2.fast_op2 import FastOP2
-            return FastOP2(op2_filename, subcases=subcases,
-                           include_results=include_results,
-                           exclude_results=exclude_results,
-                           load_geometry=load_geometry)
+            fast_model = FastOP2(
+                op2_filename, subcases=subcases,
+                include_results=include_results,
+                exclude_results=exclude_results,
+                load_geometry=False,
+                skip_tables=skip_tables,
+            )
+            fast_model.check_blocks()
+            return fast_model
         except Exception as e:
+            if fast_model is not None:
+                fast_model.close()
             if log is not None:
-                log.info(f"FastOP2 bypassed, falling back to legacy OP2 reader: {e}")
-
-    if method == 'vectorized':
-        if load_geometry:
-            from pyNastran.op2v.op2_geom import read_op2_geom as read_op2_geom_v
-            return read_op2_geom_v(
-                op2_filename=op2_filename, combine=combine, subcases=subcases,
-                exclude_results=exclude_results, include_results=include_results,
-                validate=True, xref=True,
-                build_dataframe=build_dataframe,
-                skip_undefined_matrices=skip_undefined_matrices,
-                mode=mode or 'msc', log=log, debug=debug, encoding=encoding)
-        from pyNastran.op2v.op2_geom import OP2 as OP2Vectorized
-        model = OP2Vectorized(log=log, debug=debug, mode=mode)
-        model.set_subcases(subcases)
-        model.include_exclude_results(exclude_results=exclude_results,
-                                      include_results=include_results)
-        model.read_op2(op2_filename=op2_filename, build_dataframe=build_dataframe,
-                       skip_undefined_matrices=skip_undefined_matrices, combine=combine,
-                       encoding=encoding)
-        return model
+                log.info(f"FastOP2 bypassed, falling back to full OP2 reader: {e}")
 
     if load_geometry:
         from pyNastran.op2.op2_geom import read_op2_geom

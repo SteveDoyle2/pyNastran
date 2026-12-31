@@ -281,20 +281,30 @@ def _append_card_arrays(card: Any,
     if card.n == 0:
         for attr, arr in arrays.items():
             setattr(card, attr, arr)
-        if hasattr(card, 'ifile'):
-            card.ifile = np.zeros(n_new, dtype='int32')
+        if hasattr(card, 'ifile_iline'):
+            card.ifile_iline = np.column_stack([
+                np.zeros(n_new, dtype='int32'),
+                np.full(n_new, -1, dtype='int32'),
+            ])
         card.n = n_new
     else:
         for attr, arr in arrays.items():
             old = getattr(card, attr)
             merged = np.concatenate([old, arr], axis=0)
             setattr(card, attr, merged)
-        if hasattr(card, 'ifile'):
-            old_ifile = card.ifile
-            if old_ifile is not None and len(old_ifile) == card.n:
-                card.ifile = np.hstack([old_ifile, np.zeros(n_new, dtype=old_ifile.dtype)])
+        if hasattr(card, 'ifile_iline'):
+            old_ifile_iline = card.ifile_iline
+            new_ifile_iline = np.column_stack([
+                np.zeros(n_new, dtype='int32'),
+                np.full(n_new, -1, dtype='int32'),
+            ])
+            if old_ifile_iline is not None and len(old_ifile_iline) == card.n:
+                card.ifile_iline = np.vstack([old_ifile_iline, new_ifile_iline])
             else:
-                card.ifile = np.zeros(card.n + n_new, dtype='int32')
+                card.ifile_iline = np.column_stack([
+                    np.zeros(card.n + n_new, dtype='int32'),
+                    np.full(card.n + n_new, -1, dtype='int32'),
+                ])
         card.n += n_new
     if hasattr(card, '_is_sorted'):
         card._is_sorted = False

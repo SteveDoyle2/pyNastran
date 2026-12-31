@@ -330,11 +330,48 @@ def get_pressure_fringe(model: BDF | BDFv, load_id: int,
     return pressure
 
 
+def get_coord_ids(model: BDF | BDFv) -> list[int]:
+    """Gets the sorted list of coordinate system ids in the model (always includes 0)."""
+    if isinstance(model, BDF):
+        cids = {0} | {int(cid) for cid in model.coords}
+    else:
+        coord = getattr(model, 'coord', None)
+        if coord is not None and coord.n > 0:
+            cids = {0} | {int(cid) for cid in coord.coord_id}
+        else:
+            cids = {0}
+    return sorted(cids)
+
+
+def get_coord_origin_beta(model: BDF | BDFv, coord_id: int) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the origin (3,) in basic coordinates and rotation matrix beta (3, 3)
+    mapping basic vectors to local rectangular axes (``v_local = beta @ v_basic``).
+    """
+    if coord_id == 0:
+        return np.zeros(3, dtype='float64'), np.eye(3, dtype='float64')
+    if isinstance(model, BDF):
+        if coord_id not in model.coords:
+            raise KeyError(f'coord_id={coord_id} not found in model.coords')
+        coord = model.coords[coord_id]
+        origin = np.asarray(coord.origin, dtype='float64')
+        beta = np.asarray(coord.beta(), dtype='float64')
+        return origin, beta
+    coord = model.coord
+    if coord_id not in coord.coord_id:
+        raise KeyError(f'coord_id={coord_id} not found in model.coord')
+    sliced = coord.slice_card_by_id([coord_id])
+    origin = np.asarray(sliced.origin[0], dtype='float64')
+    beta = np.asarray(sliced.T[0], dtype='float64')
+    return origin, beta
+
+
 def get_load_resultant(model: BDF | BDFv, load_id: int,
                        p0: Optional[np.ndarray]=None,
-                       include_grav: bool=False) -> np.ndarray:
+                       include_grav: bool=False,
+                       coord_id: int=0) -> np.ndarray:
     """
-    Gets the total [Fx, Fy, Fz, Mx, My, Mz] about ``p0`` (default basic origin).
+    Gets the total [Fx, Fy, Fz, Mx, My, Mz] about ``p0`` in coordinate system ``coord_id``.
 
     Parameters
     ----------
@@ -343,18 +380,26 @@ def get_load_resultant(model: BDF | BDFv, load_id: int,
     load_id : int
         the static load set id
     p0 : (3, ) float ndarray; default=None -> [0, 0, 0]
-        the moment summation reference point in basic coordinates
+        the moment summation reference point in ``coord_id`` coordinates
     include_grav : bool; default=False
         include GRAV loads in the summation
+    coord_id : int; default=0
+        coordinate system id for ``p0`` and the output resultant (0 = basic)
     """
-    p0_arr = np.zeros(3, dtype='float64') if p0 is None else np.asarray(p0, dtype='float64')
+    p0_local = np.zeros(3, dtype='float64') if p0 is None else np.asarray(p0, dtype='float64')
+    origin, beta = get_coord_origin_beta(model, coord_id)
+    p0_basic = origin + beta.T @ p0_local if coord_id != 0 else p0_local
     if isinstance(model, BDF):
         forces, moments = sum_forces_moments_bdf(
-            model, p0_arr, load_id, include_grav=include_grav)
-        return np.hstack([forces, moments])
-    loads_by_load_id, unused_loads_by_subcase_id = sum_forces_moments_bdfv(
-        model, p0_arr, include_grav=include_grav)
-    return loads_by_load_id[load_id]
+            model, p0_basic, load_id, include_grav=include_grav)
+        resultant = np.hstack([forces, moments])
+    else:
+        loads_by_load_id, unused_loads_by_subcase_id = sum_forces_moments_bdfv(
+            model, p0_basic, include_grav=include_grav)
+        resultant = np.asarray(loads_by_load_id[load_id], dtype='float64')
+    if coord_id != 0:
+        resultant = np.hstack([beta @ resultant[:3], beta @ resultant[3:]])
+    return resultant
 
 
 class LoadsWindow(QDialog):
@@ -370,11 +415,14 @@ class LoadsWindow(QDialog):
         self.resultant: Optional[np.ndarray] = None
 
         self.load_combo = QComboBox(self)
+        self.coord_combo = QComboBox(self)
         self.ref_point_edit = QLineEdit('0, 0, 0', self)
         self.ref_point_edit.setToolTip(
-            'Reference point (x, y, z) in basic coordinates for moment summation')
+            'Reference point (x, y, z) in the selected coordinate system for moment summation')
         self.arrows_checkbox = QCheckBox('Arrows', self)
         self.arrows_checkbox.setChecked(True)
+        self.labels_checkbox = QCheckBox('Labels', self)
+        self.labels_checkbox.setChecked(False)
         self.pressure_checkbox = QCheckBox('Pressure Fringe', self)
         self.pressure_checkbox.setChecked(True)
         self.grav_checkbox = QCheckBox('GRAV in Total', self)
@@ -386,11 +434,15 @@ class LoadsWindow(QDialog):
         load_row = QHBoxLayout()
         load_row.addWidget(QLabel('Load Set:', self))
         load_row.addWidget(self.load_combo, stretch=1)
+        coord_row = QHBoxLayout()
+        coord_row.addWidget(QLabel('Coord:', self))
+        coord_row.addWidget(self.coord_combo, stretch=1)
         ref_row = QHBoxLayout()
         ref_row.addWidget(QLabel('Ref Point:', self))
         ref_row.addWidget(self.ref_point_edit, stretch=1)
         checks = QHBoxLayout()
-        for checkbox in (self.arrows_checkbox, self.pressure_checkbox, self.grav_checkbox):
+        for checkbox in (self.arrows_checkbox, self.labels_checkbox,
+                         self.pressure_checkbox, self.grav_checkbox):
             checks.addWidget(checkbox)
         buttons = QHBoxLayout()
         buttons.addStretch()
@@ -398,6 +450,7 @@ class LoadsWindow(QDialog):
             buttons.addWidget(button)
         vbox = QVBoxLayout(self)
         vbox.addLayout(load_row)
+        vbox.addLayout(coord_row)
         vbox.addLayout(ref_row)
         vbox.addLayout(checks)
         vbox.addWidget(QLabel('Total:', self))
@@ -416,7 +469,7 @@ class LoadsWindow(QDialog):
         return model
 
     def update_load_sets(self) -> None:
-        """refills the load sets from the loaded model"""
+        """refills the load sets and coordinate systems from the loaded model"""
         self.load_sets = get_load_sets(self.model)
         self.load_combo.clear()
         for load_id, subcase_ids in self.load_sets.items():
@@ -424,6 +477,28 @@ class LoadsWindow(QDialog):
             if subcase_ids:
                 text += f" (subcase {', '.join(str(subcase_id) for subcase_id in subcase_ids)})"
             self.load_combo.addItem(text, load_id)
+
+        current_cid = self.coord_combo.currentData()
+        self.coord_combo.clear()
+        for cid in get_coord_ids(self.model):
+            label = '0 (Basic)' if cid == 0 else str(cid)
+            self.coord_combo.addItem(label, cid)
+        if current_cid is not None:
+            idx = self.coord_combo.findData(current_cid)
+            if idx >= 0:
+                self.coord_combo.setCurrentIndex(idx)
+
+    def get_coord_id(self) -> int:
+        """the selected coordinate system id (0 -> Basic)"""
+        cid = self.coord_combo.currentData()
+        return 0 if cid is None else int(cid)
+
+    def set_coord_id(self, coord_id: int) -> None:
+        """selects a coordinate system"""
+        index = self.coord_combo.findData(coord_id)
+        if index < 0:
+            raise ValueError(f'coord_id={coord_id} is not a coordinate system in the model')
+        self.coord_combo.setCurrentIndex(index)
 
     def set_load_id(self, load_id: int) -> None:
         """selects a load set"""
@@ -446,10 +521,14 @@ class LoadsWindow(QDialog):
             return False
 
         model = self.model
+        coord_id = self.get_coord_id()
         self.on_clear()
         if self.arrows_checkbox.isChecked():
             arrows = get_load_arrows(model, load_id)
             if arrows:
+                if not self.labels_checkbox.isChecked():
+                    arrows = [{k: v for k, v in arrow.items() if k != 'label'}
+                              for arrow in arrows]
                 draw_load_arrows(gui, arrows, name=LOADS_HIGHLIGHT_NAME)
         if self.pressure_checkbox.isChecked():
             pressure = get_pressure_fringe(model, load_id, np.asarray(gui.element_ids))
@@ -459,7 +538,8 @@ class LoadsWindow(QDialog):
                 gui.cycle_results(self.icase)
         try:
             self.resultant = get_load_resultant(
-                model, load_id, p0=p0, include_grav=self.grav_checkbox.isChecked())
+                model, load_id, p0=p0, include_grav=self.grav_checkbox.isChecked(),
+                coord_id=coord_id)
         except (NotImplementedError, RuntimeError, KeyError) as error:
             self.resultant = None
             self.total_label.setText(f'  cannot sum the loads: {error}')
@@ -468,7 +548,7 @@ class LoadsWindow(QDialog):
             force, moment = self.resultant[:3], self.resultant[3:]
             self.total_label.setText(f'  F = {_vector_str(force)}\n  M = {_vector_str(moment)}')
             gui.log_info(
-                f'load_id={load_id} (about {_vector_str(p0)}): '
+                f'load_id={load_id} (cid={coord_id}, about {_vector_str(p0)}): '
                 f'F={_vector_str(force)} M={_vector_str(moment)}')
         self.load_id = load_id
         return True
@@ -515,7 +595,9 @@ class LoadsPlugin(Module):
 
     def show_loads(self, load_id: int, arrows: bool=True, pressure: bool=True,
                    include_grav: bool=False,
-                   p0: Optional[list[float]]=None) -> dict[str, Any]:
+                   p0: Optional[list[float]]=None,
+                   coord_id: int=0,
+                   labels: bool=False) -> dict[str, Any]:
         """Shows a static load set and returns its resultant force and moment."""
         model = get_nastran_model(self.gui)
         if model is None:
@@ -524,7 +606,9 @@ class LoadsPlugin(Module):
             self.window = self.add_window(LoadsWindow(self.gui))
         self.window.update_load_sets()
         self.window.set_load_id(load_id)
+        self.window.set_coord_id(coord_id)
         self.window.arrows_checkbox.setChecked(arrows)
+        self.window.labels_checkbox.setChecked(labels)
         self.window.pressure_checkbox.setChecked(pressure)
         self.window.grav_checkbox.setChecked(include_grav)
         if p0 is not None:
@@ -534,6 +618,7 @@ class LoadsPlugin(Module):
         self.window.on_show()
         return {
             'load_id': load_id,
+            'coord_id': coord_id,
             'icase': self.window.icase,
             'resultant': None if self.window.resultant is None else self.window.resultant.tolist(),
         }

@@ -53,7 +53,11 @@ class TestStage2Integration(unittest.TestCase):
         self.assertIn('export_3d', self.gui.actions)
         self.assertIn('show_ruler', self.gui.actions)
         self.assertTrue(hasattr(self.gui, 'path_probe_obj'))
+        self.assertIsNotNone(self.gui.path_probe_obj)
+        self.assertIn('path_probe', self.gui.modules)
         self.assertIn('path_probe', self.gui.actions)
+        self.assertIn(self.gui.actions['path_probe'], self.gui.menu_tools.actions())
+        self.assertNotIn(self.gui.actions['path_probe'], self.gui.menu_view.actions())
 
     def test_save_views_stage2_all_together_and_restore(self) -> None:
         """save_views combines ruler, section_cuts, path_probes, and export_3d and restores state."""

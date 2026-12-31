@@ -150,9 +150,13 @@ def load_h5_coord(model: BDF, group: Group):
         raise RuntimeError(name)
     #x = 1
 
+from pyNastran.bdfv.cards.base_card import make_ifile_iline
+
+
 def coord_save(self: COORD, coord_id, coord_type, icoord,
                ref_coord_id, nodes, e1, e2, e3):
     ncoord = len(coord_id)
+    self.ifile_iline = make_ifile_iline(ncoord)
     self.coord_id = coord_id
     self.coord_type = coord_type
     self.is_resolved = (coord_id == 0)

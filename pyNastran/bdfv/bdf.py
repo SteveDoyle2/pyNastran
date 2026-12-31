@@ -1835,10 +1835,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                         #print('full_comment = ', full_comment)
                     if old_card_name in dict_cards and use_dict:
                         cards_dict[old_card_name].append([_prep_comment(full_comment),
-                                                          card_lines, ifile_iline])
+                                                          card_lines, card_ilines[0]])
                     else:
                         cards_list.append([old_card_name, _prep_comment(full_comment),
-                                           card_lines, card_ilines[-1]])
+                                           card_lines, card_ilines[0]])
 
                     card_count[old_card_name] += 1
                     card_lines = []
@@ -1899,10 +1899,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 #print('backup_comment + full_comment = ', backup_comment + full_comment)
             if old_card_name in dict_cards:
                 cards_dict[old_card_name].append([_prep_comment(
-                    backup_comment + full_comment), card_lines, ifile_iline])
+                    backup_comment + full_comment), card_lines, card_ilines[0]])
             else:
                 cards_list.append([old_card_name, _prep_comment(
-                    backup_comment + full_comment), card_lines, card_ilines[-1]])
+                    backup_comment + full_comment), card_lines, card_ilines[0]])
             card_count[old_card_name] += 1
         self.echo = False
         return cards_list, cards_dict, card_count
@@ -1920,6 +1920,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         full_comment = ''
         card_lines = []
         old_card_name = None
+        old_ifile_iline = None
         backup_comment = ''
         nlines = len(bulk_data_lines)
         allow_tabs = self.allow_tabs
@@ -1963,7 +1964,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                                       old_card_name + full_comment + ''.join(card_lines))
 
                     # old dictionary version
-                    cards_dict[old_card_name].append([full_comment, card_lines, ifile_iline])
+                    cards_dict[old_card_name].append([full_comment, card_lines, old_ifile_iline])
 
                     # new list version
                     #cards.append([old_card_name, full_comment, card_lines, ifile_iline])
@@ -1977,6 +1978,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                         self.echo = True
                     elif old_card_name == 'ECHOOFF':
                         self.echo = False
+                old_ifile_iline = ifile_iline
                 old_card_name = card_name.rstrip(' *')
                 if old_card_name == 'ENDDATA':
                     self.card_count['ENDDATA'] = 1
@@ -2020,7 +2022,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # old dictionary version
             cards_dict[old_card_name].append(
-                [backup_comment + full_comment, card_lines, ifile_iline])
+                [backup_comment + full_comment, card_lines, old_ifile_iline])
 
             # new list version
             #cards.append([old_card_name, backup_comment + full_comment, card_lines])
@@ -3181,37 +3183,37 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             self.log.info(f'    rejecting card_name = {card_name}')
 
     def _prepare_cord1r(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> int:
+                        ifile: int, comment: str='', iline: int=-1) -> int:
         """adds a CORD1R"""
-        out = self.coord.add_cord1r_bdf(card_obj, icard=0, ifile=ifile, comment=comment)
+        out = self.coord.add_cord1r_bdf(card_obj, icard=0, ifile=ifile, iline=iline, comment=comment)
         if card_obj.field(5):
-            out = self.coord.add_cord1r_bdf(card_obj, icard=1, ifile=ifile, comment=comment)
+            out = self.coord.add_cord1r_bdf(card_obj, icard=1, ifile=ifile, iline=iline, comment=comment)
         assert isinstance(out, int), (out, card_obj)
         return out
     def _prepare_cord1c(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> int:
+                        ifile: int, comment: str='', iline: int=-1) -> int:
         """adds a CORD1C"""
-        out = self.coord.add_cord1c_bdf(card_obj, icard=0, ifile=ifile, comment=comment)
+        out = self.coord.add_cord1c_bdf(card_obj, icard=0, ifile=ifile, iline=iline, comment=comment)
         if card_obj.field(5):
-            out = self.coord.add_cord1c_bdf(card_obj, icard=1, ifile=ifile, comment=comment)
+            out = self.coord.add_cord1c_bdf(card_obj, icard=1, ifile=ifile, iline=iline, comment=comment)
         assert isinstance(out, int), (out, card_obj)
         return out
     def _prepare_cord1s(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> int:
+                        ifile: int, comment: str='', iline: int=-1) -> int:
         """adds a CORD1S"""
-        out = self.coord.add_cord1s_bdf(card_obj, icard=0, ifile=ifile, comment=comment)
+        out = self.coord.add_cord1s_bdf(card_obj, icard=0, ifile=ifile, iline=iline, comment=comment)
         if card_obj.field(5):
-            out = self.coord.add_cord1s_bdf(card_obj, icard=1, ifile=ifile, comment=comment)
+            out = self.coord.add_cord1s_bdf(card_obj, icard=1, ifile=ifile, iline=iline, comment=comment)
         assert isinstance(out, int), (out, card_obj)
         return out
 
     def _prepare_card(self, cls, unused_card: list[str], card_obj: BDFCard,
-                      ifile: int, comment: str='') -> None:
+                      ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a card and  calls the add_card method"""
         #try:
         #    i = cls.add_card(card_obj, comment=comment)
         #except TypeError:
-        i = cls.add_card(card_obj, ifile=ifile, comment=comment)
+        i = cls.add_card(card_obj, ifile=ifile, iline=iline, comment=comment)
         if cls.type == 'PDAMP':
             assert isinstance(i, list), (i, cls)
         else:
@@ -3220,63 +3222,70 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
     def _prepare_card_by_method(self, func: Callable,
                                 unused_card: list[str],
-                                card_obj: BDFCard, ifile: int, comment: str='') -> None:
+                                card_obj: BDFCard, ifile: int, comment: str='',
+                                iline: int=-1) -> None:
         """adds a card, but doesn't call the add_card method"""
-        i = func(card_obj, ifile=ifile, comment=comment)
+        i = func(card_obj, ifile=ifile, iline=iline, comment=comment)
         assert isinstance(i, int), (i, card_obj)
         return i
 
     def _prepare_grdset(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> None:
+                        ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a GRDSET"""
         assert isinstance(ifile, integer_types), ifile
         assert self.grdset is None, self.grdset
         grdset = GRDSET.add_card(card_obj, ifile=ifile, comment=comment)
+        grdset.ifile_iline = (ifile, iline)
         self.grdset = grdset
         return self.grdset
     def _prepare_baror(self, unused_card: list[str], card_obj: BDFCard,
-                       ifile: int, comment: str='') -> None:
+                       ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a BAROR"""
         assert isinstance(ifile, integer_types), ifile
         assert self.baror is None, self.baror
         self.baror = BAROR.add_card(self, card_obj, ifile, comment=comment)
+        self.baror.ifile_iline = (ifile, iline)
         return self.baror
     def _prepare_beamor(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> None:
+                        ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a BEAMOR"""
         assert isinstance(ifile, integer_types), ifile
         assert self.beamor is None, self.beamor
         self.beamor = BEAMOR.add_card(card_obj, ifile, comment=comment)
+        self.beamor.ifile_iline = (ifile, iline)
         return self.beamor
     def _prepare_bdyor(self, unused_card: list[str], card_obj: BDFCard,
-                       ifile: int, comment: str='') -> None:
+                       ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a BYDOR"""
         assert isinstance(ifile, integer_types), ifile
         assert self.bdyor is None, self.bdyor
         self.bdyor = BDYOR.add_card(card_obj, ifile, comment=comment)
+        self.bdyor.ifile_iline = (ifile, iline)
         return self.bdyor
 
     def _prepare_tempax(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> None:
+                        ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a TEMPAX"""
         assert isinstance(ifile, integer_types), ifile
         tempaxs = [TEMPAX.add_card(card_obj, 0, ifile, comment=comment)]
         if card_obj.field(5):
             tempaxs.append(TEMPAX.add_card(card_obj, 1, ifile, comment=''))
         for tempax in tempaxs:
+            tempax.ifile_iline = (ifile, iline)
             self._add_methods.add_load_object(tempax)
         return tempaxs
 
     def _prepare_dequatn(self, unused_card: list[str], card_obj: BDFCard,
-                         ifile: int, comment: str='') -> None:
+                         ifile: int, comment: str='', iline: int=-1) -> None:
         """adds a DEQATN"""
         assert isinstance(ifile, integer_types), ifile
         deqatn = DEQATN.add_card(card_obj, ifile=ifile, comment=comment)
+        deqatn.ifile_iline = (ifile, iline)
         self._add_methods.add_deqatn_object(deqatn)
         return deqatn
 
     def _prepare_dti(self, unused_card_name, card_obj,
-                     ifile: int, comment: str='') -> DTI:
+                     ifile: int, comment: str='', iline: int=-1) -> DTI:
         """adds a DTI"""
         assert isinstance(ifile, integer_types), ifile
         name = string(card_obj, 1, 'name')
@@ -3284,11 +3293,13 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             dti = DTI_UNITS.add_card(card_obj, comment=comment)
         else:
             dti = DTI.add_card(card_obj, comment=comment)
+        dti.ifile = ifile
+        dti.ifile_iline = (ifile, iline)
         self._add_methods.add_dti_object(dti)
         return dti
 
     def _prepare_dmig(self, unused_card: list[str], card_obj: BDFCard,
-                      ifile: int, comment: str='') -> DMIG:
+                      ifile: int, comment: str='', iline: int=-1) -> DMIG:
         """adds a DMIG"""
         assert isinstance(ifile, integer_types), ifile
         name = string(card_obj, 1, 'name')
@@ -3297,6 +3308,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         if name == 'UACCEL':  # special DMIG card
             if field2 == 0:
                 dmig = DMIG_UACCEL.add_card(card_obj, comment=comment)
+                dmig.ifile = ifile
+                dmig.ifile_iline = (ifile, iline)
                 self._add_methods.add_dmig_object(dmig)
             else:
                 dmig = -1
@@ -3305,6 +3318,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             field2 = integer_or_string(card_obj, 2, 'flag')
             if field2 == 0:
                 dmig = DMIG.add_card(card_obj, comment=comment)
+                dmig.ifile = ifile
+                dmig.ifile_iline = (ifile, iline)
                 self._add_methods.add_dmig_object(dmig)
             else:
                 dmig = -1
@@ -3313,12 +3328,14 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
     def _prepare_dmix(self, class_obj, add_method: Callable,
                       card_obj,
-                      ifile: int, comment: str='') -> DMI | DMIJ | DMIJI | DMIK:
+                      ifile: int, comment: str='', iline: int=-1) -> DMI | DMIJ | DMIJI | DMIK:
         """adds a DMI, DMIJ, DMIJI, or DMIK"""
         assert isinstance(ifile, integer_types), ifile
         field2 = integer(card_obj, 2, 'flag')
         if field2 == 0:
             dmix = class_obj.add_card(card_obj, comment=comment)
+            dmix.ifile = ifile
+            dmix.ifile_iline = (ifile, iline)
             add_method(dmix)
         else:
             dmix = -1
@@ -3327,35 +3344,35 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         return dmix
 
     def _prepare_dmiax(self, unused_card: list[str], card_obj: BDFCard,
-                       ifile: int, comment: str='') -> DMIAX:
+                       ifile: int, comment: str='', iline: int=-1) -> DMIAX:
         """adds a DMIAX"""
         assert isinstance(ifile, integer_types), ifile
-        return self._prepare_dmix(DMIAX, self._add_methods.add_dmiax_object, card_obj,ifile,  comment=comment)
+        return self._prepare_dmix(DMIAX, self._add_methods.add_dmiax_object, card_obj, ifile, comment=comment, iline=iline)
 
     def _prepare_dmi(self, unused_card: list[str], card_obj: BDFCard,
-                     ifile: int, comment: str='') -> DMI:
+                     ifile: int, comment: str='', iline: int=-1) -> DMI:
         """adds a DMI"""
         assert isinstance(ifile, integer_types), ifile
-        return self._prepare_dmix(DMI, self._add_methods.add_dmi_object, card_obj, ifile, comment=comment)
+        return self._prepare_dmix(DMI, self._add_methods.add_dmi_object, card_obj, ifile, comment=comment, iline=iline)
 
     def _prepare_dmij(self, unused_card: list[str], card_obj: BDFCard,
-                      ifile: int, comment: str='') -> DMIJ:
+                      ifile: int, comment: str='', iline: int=-1) -> DMIJ:
         """adds a DMIJ"""
         assert isinstance(ifile, integer_types), ifile
-        return self._prepare_dmix(DMIJ, self._add_methods.add_dmij_object, card_obj, ifile, comment=comment)
+        return self._prepare_dmix(DMIJ, self._add_methods.add_dmij_object, card_obj, ifile, comment=comment, iline=iline)
 
     def _prepare_dmik(self, unused_card: list[str], card_obj: BDFCard,
-                      ifile: int, comment: str='') -> DMIK:
+                      ifile: int, comment: str='', iline: int=-1) -> DMIK:
         """adds a DMIK"""
         assert isinstance(ifile, integer_types), ifile
         return self._prepare_dmix(DMIK, self._add_methods.add_dmik_object,
-                                  card_obj, ifile, comment=comment)
+                                  card_obj, ifile, comment=comment, iline=iline)
 
     def _prepare_dmiji(self, unused_card: list[str], card_obj: BDFCard,
-                       ifile: int, comment: str='') -> DMIJI:
+                       ifile: int, comment: str='', iline: int=-1) -> DMIJI:
         """adds a DMIJI"""
         assert isinstance(ifile, integer_types), ifile
-        return self._prepare_dmix(DMIJI, self._add_methods.add_dmiji_object, card_obj, ifile, comment=comment)
+        return self._prepare_dmix(DMIJI, self._add_methods.add_dmiji_object, card_obj, ifile, comment=comment, iline=iline)
 
     # def _prepare_ringfl(self, unused_card: list[str], card_obj: BDFCard,
     #                     ifile: int, comment: str='') -> None:
@@ -3371,19 +3388,21 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
     #     return rings
 
     def add_card_ifile(self, ifile: int, card_lines: list[str], card_name: str,
-                       comment: str='', is_list: bool=True, has_none: bool=True) -> Any:
+                       comment: str='', is_list: bool=True, has_none: bool=True,
+                       iline: int=-1) -> Any:
         """Same as ``add_card`` except it has an ifile parameter"""
         assert isinstance(ifile, (int, np.int32)), 'ifile=%s type=%s' % (ifile, type(ifile))
         card_name = card_name.upper()
         card_obj, unused_card = self.create_card_object(
             card_lines, card_name,
             is_list=is_list, has_none=has_none)
-        self._add_card_helper_ifile(ifile, card_obj, card_name, card_name, comment)
+        self._add_card_helper_ifile(ifile, card_obj, card_name, card_name, comment, iline=iline)
         return card_obj
 
     def add_card(self, card_lines: list[str], card_name: str,
                  comment: str='', ifile: Optional[int]=None,
-                 is_list: bool=True, has_none: bool=True) -> Any:
+                 is_list: bool=True, has_none: bool=True,
+                 iline: int=-1) -> Any:
         """
         Adds a card object to the BDF object.
 
@@ -3457,19 +3476,22 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             card_lines, card_name,
             is_list=is_list, has_none=has_none)
         self._add_card_helper(card_obj, card_name, card_name, ifile,
-                              comment=comment)
+                              comment=comment, iline=iline)
         return card_obj
 
     def add_card_lax(self, card_lines: list[str], card_name: str,
-                     comment: str='', ifile=None, is_list: bool=True, has_none: bool=True) -> Any:
+                     comment: str='', ifile=None, is_list: bool=True, has_none: bool=True,
+                     iline: int=-1) -> Any:
         """see ``add_card``"""
+        if ifile is None:
+            ifile = 0
         card_name: str = card_name.upper()
         #if card_name not in self.card_count:
         card_obj, unused_card = self.create_card_object(
             card_lines, card_name,
             is_list=is_list, has_none=has_none)
         self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
-                                  comment=comment)
+                                  comment=comment, iline=iline)
         return card_obj
 
     def add_card_fields(self, card_lines: list[str], card_name: str,
@@ -3585,7 +3607,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         #    xyz_cid0 = xyz_cid0[isort, :]
         return xyz_cid0
 
-    def _add_card_helper_ifile(self, ifile, card_obj, card, card_name, comment=''):
+    def _add_card_helper_ifile(self, ifile, card_obj, card, card_name, comment='', iline: int=-1):
         """See ``_add_card_helper``"""
         if card_name == 'ECHOON':
             self.echo = True
@@ -3606,6 +3628,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             try:
                 class_instance = card_class.add_card(card_obj, comment=comment)
                 class_instance.ifile = ifile
+                class_instance.ifile_iline = (ifile, iline)
                 add_card_function(class_instance)
             except TypeError:
                 # this should never be turned on, but is useful for testing
@@ -3628,7 +3651,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #self.log.debug(card_name)
             add_card_function = self._card_parser_prepare[card_name]
             try:
-                obj = add_card_function(card, card_obj, comment=comment)
+                obj = add_card_function(card, card_obj, ifile=ifile, iline=iline, comment=comment)
             except (SyntaxError, AssertionError, KeyError, ValueError) as exception:
                 #raise
                 self._iparse_errors += 1
@@ -3646,18 +3669,21 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 raise RuntimeError(f'_prepare_{card_name.lower()} needs to implement obj')
             elif isinstance(obj, list):
                 for obji in obj:
-                    obji.ifile = ifile
-            elif obj == -1:
+                    if hasattr(obji, 'ifile'):
+                        obji.ifile = ifile
+                        obji.ifile_iline = (ifile, iline)
+            elif isinstance(obj, integer_types):
                 pass
             else:
                 obj.ifile = ifile
+                obj.ifile_iline = (ifile, iline)
 
         else:
             self.reject_cards.append(card_obj)
 
     def _add_card_helper_lax(self, card_obj: BDFCard, card: list[str],
                              card_name: str, ifile: int,
-                             comment: str='') -> None:
+                             comment: str='', iline: int=-1) -> None:
         # if card_name not in ['GRID', 'CQUAD4', 'CTRIA3']:
         #     print(card_obj)
 
@@ -3679,22 +3705,20 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             card_class, add_card_function = self._card_parser[card_name]
             add_card = getattr(card_class, 'add_card_lax') if hasattr(card_class, 'add_card_lax') else getattr(card_class, 'add_card')
             class_instance = add_card(card_obj, comment=comment)
-            # if hasattr(card_class, 'add_card_lax'):
-            #     class_instance = card_class.add_card_lax(card_obj, comment=comment)
-            # else:
-            #     class_instance = card_class.add_card(card_obj, comment=comment)
+            class_instance.ifile = ifile
+            class_instance.ifile_iline = (ifile, iline)
             add_card_function(class_instance)
 
         elif card_name in self._card_parser_prepare:
             add_card_function = self._card_parser_prepare[card_name]
-            add_card_function(card, card_obj, comment=comment)
+            add_card_function(card, card_obj, ifile=ifile, iline=iline, comment=comment)
         else:
             #raise RuntimeError(card_obj)
             self.reject_cards.append(card_obj)
 
     def _add_card_helper(self, card_obj: BDFCard, card: list[str],
                          card_name: str, ifile: int,
-                         comment: str='') -> None:
+                         comment: str='', iline: int=-1) -> None:
         """
         Adds a card object to the BDF object.
 
@@ -3731,10 +3755,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 else getattr(card_class, 'add_card'))
             try:
                 class_instance = add_card(card_obj, comment=comment)
-                # if not self.is_strict_card_parser and hasattr(card_class, 'add_card_lax'):
-                #     class_instance = card_class.add_card_lax(card_obj, comment=comment)
-                # else:
-                #     class_instance = card_class.add_card(card_obj, comment=comment)
+                class_instance.ifile = ifile
+                class_instance.ifile_iline = (ifile, iline)
                 card_idi = add_card_function(class_instance)
                 if card_name not in OBJ_CARDS and card_name not in self.zaero.card_names:  # pragma: no cover
                     if not isinstance(card_idi, int):
@@ -3768,7 +3790,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         elif card_name in self._card_parser_prepare:
             add_card_function = self._card_parser_prepare[card_name]
             try:
-                add_card_function(card, card_obj, ifile=ifile, comment=comment)
+                add_card_function(card, card_obj, ifile=ifile, iline=iline, comment=comment)
             except (SyntaxError, AssertionError, KeyError, ValueError) as exception:
                 raise
                 # WARNING: Don't catch RuntimeErrors or a massive memory leak can occur
@@ -4356,14 +4378,14 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     self.reject_lines.append([_format_comment(comment)] + card_lines)
             elif (card_name in DMIG_FAST_CARDS and
                   not self.echo and not self._is_dynamic_syntax):
-                for comment, card_lines, (ifile, unused_iline) in cards:
+                for comment, card_lines, (ifile, iline) in cards:
                     if not try_defer_dmig_raw(self, card_name, card_lines, comment):
                         self.add_card(card_lines, card_name, comment=comment, ifile=ifile,
-                                      is_list=False, has_none=False)
+                                      iline=iline, is_list=False, has_none=False)
             else:
-                for comment, card_lines, (ifile, unused_iline) in cards:
+                for comment, card_lines, (ifile, iline) in cards:
                     card_idi = self.add_card(card_lines, card_name, comment=comment, ifile=ifile,
-                                             is_list=False, has_none=False)
+                                             iline=iline, is_list=False, has_none=False)
 
     def _parse_cards_list(self, cards_list: list[str], strict: bool=True):
         """parses the cards that are in list format"""
@@ -4373,7 +4395,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         save_file_structure = self.save_file_structure
         if save_file_structure:
             for icard, card in enumerate(cards_list):
-                card_name, comment, card_lines, (ifile, unused_iline) = card
+                card_name, comment, card_lines, (ifile, iline) = card
                 if card_name is None:
                     msg = f'card_name = {card_name!r}\n'
                     msg += f'card_lines = {card_lines}'
@@ -4393,7 +4415,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     check_replicated_cards(replicated_cards)
                     for replicated_card in replicated_cards:
                         self.add_card_ifile(ifile, replicated_card, replicated_card[0],
-                                            comment=comment, is_list=True, has_none=True)
+                                            comment=comment, is_list=True, has_none=True,
+                                            iline=iline)
                     continue
 
                 if self.is_reject(card_name):  # pragma: no cover
@@ -4402,7 +4425,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     #self.reject_card_lines(card_name, card_lines, comment)
                 else:
                     self.add_card_ifile(ifile, card_lines, card_name, comment=comment,
-                                        is_list=False, has_none=False)
+                                        is_list=False, has_none=False, iline=iline)
 
         else:
             dmig_fast = (
@@ -4410,8 +4433,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 if not self._is_dynamic_syntax else frozenset()
             )
             for icard, card in enumerate(cards_list):
-                card_name, comment, card_lines, (ifile, unused_iline) = card
-                #print(unused_iline, card_lines[0])
+                card_name, comment, card_lines, (ifile, iline) = card
+                #print(iline, card_lines[0])
                 if card_name is None:
                     msg = f'card_name = {card_name!r}\n'
                     msg += f'card_lines = {card_lines}'
@@ -4433,7 +4456,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     check_replicated_cards(replicated_cards)
                     for replicated_card in replicated_cards:
                         add_card(replicated_card, replicated_card[0], comment=comment,
-                                 is_list=True, has_none=True)
+                                 ifile=ifile, iline=iline, is_list=True, has_none=True)
                     continue
 
                 if self.is_reject(card_name):
@@ -4447,7 +4470,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                         raise
                 else:
                     add_card(card_lines, card_name, comment=comment, ifile=ifile,
-                             is_list=False, has_none=False)
+                             iline=iline, is_list=False, has_none=False)
 
     #def _is_case_control_deck(self, line):
         #line_upper = line.upper().strip()

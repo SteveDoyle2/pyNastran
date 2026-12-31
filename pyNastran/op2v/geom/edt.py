@@ -18,6 +18,7 @@ from pyNastran.op2.errors import DoubleCardError
 from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block, reshape_bytes_block_size
 from pyNastran.bdf.cards.elements.acoustic import ACMODL
 from pyNastran.op2.op2_interface.utils import reshape_bytes_block_strip
+from pyNastran.op2.tables.geom.edt import _expand_vals, _read_group_elem_prop_nids
 from .utils import get_minus1_start_end
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2v.op2_geom import OP2Geom
@@ -2674,50 +2675,3 @@ class EDT:
             str(aefact)
             #n += ntotal
         return len(data)
-
-
-def _expand_vals(grids):
-    grids2 = []
-    for val in grids:
-        #> 0 for ID
-        #= 0 for THRU
-        #= -6 for BY
-        #= -7 for ALL
-        if val > 0:
-            pass
-        elif val == 0:
-            val = 'THRU'
-        elif val == -6:
-            val = 'BY'
-        elif val == -7:
-            val = 'ALL'
-        else:
-            raise NotImplementedError(f'val={val} data={grids}')
-        grids2.append(val)
-    return grids2
-
-
-def _read_group_elem_prop_nids(ints, i, n, size) -> tuple[int, int, Any]:
-    """helper for _read_group"""
-    i += 1
-    n += size
-
-    # grids
-    #iminus1 = minus1[minus1_count] # + 1
-    #print(ints[iminus1:])
-    #grids = ints[i+1:iminus1].tolist()
-    #print('ints[i:]', ints[i:])
-    assert ints[i:][0] > 0 or ints[i:][0] == -7, ints[i:]
-    for j, nj in enumerate(ints[i:]):
-        if nj == -1:
-            break
-    grids = ints[i:i+j].tolist()
-    grids2 = _expand_vals(grids)
-    assert 'THRU' != grids2[0]
-    assert 'BY' != grids2[0]
-
-    # the ids and the -1
-    nstop = len(grids) + 1
-    i += nstop
-    n += nstop * size
-    return i, n, grids2

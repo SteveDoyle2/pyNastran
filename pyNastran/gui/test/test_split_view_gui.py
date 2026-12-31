@@ -476,6 +476,38 @@ class TestSplitViewGui(unittest.TestCase):
 
         mgr.finalize()
 
+    def test_split_view_result_switch_fits_scalar_bar_immediately(self):
+        """
+        Switching results in a split-view pane with a large legend_text_size
+        must immediately refit the compact scalar bar font sizes before the
+        next repaint (no oversized text until focus/repaint).
+        """
+        bdf_path = os.path.join(PKG_PATH, '..', 'models', 'solid_bending', 'solid_bending.bdf')
+        gui = create_headless_gui(800, 600, default_settings=True)
+        gui.settings.set_legend_text_size(32, render=False)
+        gui.on_load_geometry(bdf_path, geometry_format='nastran')
+        gui.set_split_view('4')
+        gui.split_view_manager.set_active_view(3)
+        sb = gui.scalar_bar
+        gui.vtk_interactor.GetRenderWindow().Render()
+
+        # Pick the result with the longest title (e.g., 'Max Interior Angle')
+        icase_long = max(
+            gui.result_cases,
+            key=lambda ic: len(gui.result_cases[ic][0].get_legend_title(*gui.result_cases[ic][1])),
+        )
+        gui.cycle_results(icase_long)
+        label_fs = sb.scalar_bar.GetLabelTextProperty().GetFontSize()
+        title_fs = sb.scalar_bar.GetTitleTextProperty().GetFontSize()
+        self.assertLess(label_fs, 32)
+        self.assertLess(title_fs, 32)
+
+        # A subsequent render must not need to change the already-fitted sizes
+        gui.vtk_interactor.GetRenderWindow().Render()
+        self.assertEqual(sb.scalar_bar.GetLabelTextProperty().GetFontSize(), label_fs)
+        self.assertEqual(sb.scalar_bar.GetTitleTextProperty().GetFontSize(), title_fs)
+        gui.split_view_manager.finalize()
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

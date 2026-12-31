@@ -50,6 +50,7 @@ INPUT_FORMAT_TO_EXTENSION = {
     'vtk': ['.vtk', '.vtu'],
     'fld': ['.fld'],
     'fluent': ['.vrt', '.cel', '.daten'],
+    'pynas': ['.pynas'],
     #'abaqus': ['.inp'],
     #'plot3d': ['.p3d', '.p3da'],
 
@@ -163,7 +164,7 @@ def determine_input_output_formats(log: SimpleLogger,
     exts2 = []
     for filename in filenames:
         try:
-            ext = os.path.splitext(filename)[1]
+            ext = os.path.splitext(filename)[1].lower()
             exts2.append(ext)
             filenames2.append(filename)
         except TypeError:
@@ -223,7 +224,7 @@ def determine_format(input_filename: str,
             #'plot3d',
             'surf', 'lawgs', 'shabp', 'avus', 'fast', 'abaqus',
             'usm3d', 'bedge', 'su2', 'tetgen',
-            'avl', 'vtk',
+            'avl', 'vtk', 'pynas',
         ]
         if DEV:
             allowed_formats.extend(['degen_geom', 'obj', 'vrml', 'h5nastran', 'nastran2'])
@@ -624,7 +625,7 @@ def _validate_format(input_formats: list[str]) -> None:
         #'plot3d',
         'surf', 'lawgs', 'degen_geom', 'shabp', 'avus', 'fast', 'abaqus',
         'usm3d', 'bedge', 'su2', 'tetgen',
-        'avl', 'vtk',
+        'avl', 'vtk', 'pynas',
         None,  # I think None is for the null case
     ]
 

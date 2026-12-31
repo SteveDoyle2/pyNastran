@@ -39,6 +39,34 @@ if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
 
 
+def _read_op2_geom(op2_geom_cls: type[OP2Geom],
+                   op2_filename: Optional[PathLike]=None,
+                   combine: bool=True,
+                   subcases: Optional[list[int]]=None,
+                   exclude_results: Optional[list[str]]=None,
+                   include_results: Optional[list[str]]=None,
+                   validate: bool=True, xref: bool=True,
+                   build_dataframe: bool=False, skip_undefined_matrices: bool=True,
+                   mode: str='msc', log: SimpleLogger=None, debug: bool=True,
+                   debug_file: Optional[PathLike]=None,
+                   encoding: Optional[str]=None,
+                   stop_on_unparsed_geom_card: bool=False):
+    model = op2_geom_cls(log=log, debug=debug, debug_file=debug_file, mode=mode)
+    model.stop_on_unparsed_geom_card = stop_on_unparsed_geom_card
+    model.set_subcases(subcases)
+    model.include_exclude_results(exclude_results=exclude_results,
+                                  include_results=include_results)
+
+    model.read_op2(op2_filename=op2_filename, build_dataframe=build_dataframe,
+                   skip_undefined_matrices=skip_undefined_matrices, combine=combine,
+                   encoding=encoding)
+    if validate:
+        model.validate()
+    if xref:
+        model.cross_reference()
+    return model
+
+
 def read_op2_geom(op2_filename: Optional[PathLike]=None,
                   combine: bool=True,
                   subcases: Optional[list[int]]=None,
@@ -95,20 +123,16 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
                does not have so many methods
 
     """
-    model = OP2Geom(log=log, debug=debug, debug_file=debug_file, mode=mode)
-    model.stop_on_unparsed_geom_card = stop_on_unparsed_geom_card
-    model.set_subcases(subcases)
-    model.include_exclude_results(exclude_results=exclude_results,
-                                  include_results=include_results)
-
-    model.read_op2(op2_filename=op2_filename, build_dataframe=build_dataframe,
-                   skip_undefined_matrices=skip_undefined_matrices, combine=combine,
-                   encoding=encoding)
-    if validate:
-        model.validate()
-    if xref:
-        model.cross_reference()
-    return model
+    return _read_op2_geom(
+        OP2Geom,
+        op2_filename=op2_filename, combine=combine, subcases=subcases,
+        exclude_results=exclude_results, include_results=include_results,
+        validate=validate, xref=xref,
+        build_dataframe=build_dataframe,
+        skip_undefined_matrices=skip_undefined_matrices,
+        mode=mode, log=log, debug=debug, debug_file=debug_file,
+        encoding=encoding,
+        stop_on_unparsed_geom_card=stop_on_unparsed_geom_card)
 
 
 class OP2GeomCommon(OP2, GeomCommon):
@@ -139,19 +163,7 @@ class OP2GeomCommon(OP2, GeomCommon):
         """
         #self.big_properties = {}
         self.big_materials = {}
-        self.reader_geom2 = GEOM2(self)
-        self.reader_geom1 = GEOM1(self)
-        self.reader_geom3 = GEOM3(self)
-        self.reader_geom4 = GEOM4(self)
-
-        self.reader_ept = EPT(self)
-        self.reader_mpt = MPT(self)
-        self.reader_edt = EDT(self)
-        self.reader_edom = EDOM(self)
-        self.reader_contact = CONTACT(self)
-        self.reader_dit = DIT(self)
-        self.reader_dynamic = DYNAMICS(self)
-        self.reader_axic = AXIC(self)
+        self._init_geom_readers()
 
         OP2.__init__(self, debug=debug, log=log, debug_file=debug_file,
                      mode=mode, revision=revision)
@@ -172,6 +184,46 @@ class OP2GeomCommon(OP2, GeomCommon):
             #(10500, 105, 14) : ['???', self._read_fake],
             #(10500, 105, 14) : ['???', self._read_fake],
         }
+
+    def _init_geom_readers(self) -> None:
+        self.reader_geom2 = GEOM2(self)
+        self.reader_geom1 = GEOM1(self)
+        self.reader_geom3 = GEOM3(self)
+        self.reader_geom4 = GEOM4(self)
+
+        self.reader_ept = EPT(self)
+        self.reader_mpt = MPT(self)
+        self.reader_edt = EDT(self)
+        self.reader_edom = EDOM(self)
+        self.reader_contact = CONTACT(self)
+        self.reader_dit = DIT(self)
+        self.reader_dynamic = DYNAMICS(self)
+        self.reader_axic = AXIC(self)
+
+    @property
+    def is_geometry(self) -> bool:
+        return True
+
+    def gpdt_to_nodes(self):
+        """converts the GPDT & EQEXIN tables to node ids"""
+        eqexin = self.op2_results.eqexin
+        gpdt = self.op2_results.gpdt
+        msg = ''
+        if eqexin is None:
+            msg += 'eqexin is None; '
+        if gpdt is None:
+            msg += 'gpdt is None'
+            return
+        if msg:
+            self.log.error('Cannot convert EQEXIN/GPDT to nodes because %s' % msg.rstrip('; '))
+            return
+
+        nid_cp_cd_ps = gpdt.nid_cp_cd_ps
+        xyz = gpdt.xyz
+        nids = eqexin.nid
+        for nid, nid_cp_cd_psi, xyzi in zip(nids, nid_cp_cd_ps, xyz):
+            _nid, cp, cd, ps = nid_cp_cd_psi
+            self.add_grid(nid, xyzi, cp=cp, cd=cd, ps=ps, seid=0, comment='')
 
     def _read_view_hexa(self, data, n):
         """
@@ -216,8 +268,9 @@ class OP2GeomCommon(OP2, GeomCommon):
     def _get_table_mapper(self):
         table_mapper = OP2._get_table_mapper(self)
 
-        table_mapper[b'CONTACT'] = [self.reader_contact.read_contact_4, self.reader_contact.read_contact_4]
-        table_mapper[b'CONTACTS'] = [self.reader_contact.read_contact_4, self.reader_contact.read_contact_4]
+        if self.reader_contact is not None:
+            table_mapper[b'CONTACT'] = [self.reader_contact.read_contact_4, self.reader_contact.read_contact_4]
+            table_mapper[b'CONTACTS'] = [self.reader_contact.read_contact_4, self.reader_contact.read_contact_4]
         table_mapper[b'VIEWTB'] = [self._read_viewtb_4, self._read_viewtb_4]
         table_mapper[b'EDT'] = [self.reader_edt.read_edt_4, self.reader_edt.read_edt_4]
         table_mapper[b'EDTS'] = [self.reader_edt.read_edt_4, self.reader_edt.read_edt_4]
@@ -260,7 +313,8 @@ class OP2GeomCommon(OP2, GeomCommon):
         table_mapper[b'DYNAMIC'] = [self.reader_dynamic.read_dynamics_4, self.reader_dynamic.read_dynamics_4]
         table_mapper[b'DYNAMICS'] = [self.reader_dynamic.read_dynamics_4, self.reader_dynamic.read_dynamics_4]
 
-        table_mapper[b'AXIC'] = [self.reader_axic.read_axic_4, self.reader_axic.read_axic_4]
+        if self.reader_axic is not None:
+            table_mapper[b'AXIC'] = [self.reader_axic.read_axic_4, self.reader_axic.read_axic_4]
 
         # table objects (e.g. TABLED1)
         table_mapper[b'DIT'] = [self.reader_dit.read_dit_4, self.reader_dit.read_dit_4]
@@ -316,10 +370,6 @@ class OP2Geom(BDF, OP2GeomCommon):
                                debug=debug, log=log, debug_file=debug_file,
                                mode=mode, revision=revision)
 
-    @property
-    def is_geometry(self) -> bool:
-        return True
-
     def read_op2(self, op2_filename: Optional[str | PurePath]=None, combine: bool=True,
                  build_dataframe: Optional[bool]=False,
                  skip_undefined_matrices: bool=False,
@@ -331,27 +381,6 @@ class OP2Geom(BDF, OP2GeomCommon):
                      encoding=encoding)
         if len(self.nodes) == 0:
             self.gpdt_to_nodes()
-
-    def gpdt_to_nodes(self):
-        """converts the GPDT & EQEXIN tables to node ids"""
-        eqexin = self.op2_results.eqexin
-        gpdt = self.op2_results.gpdt
-        msg = ''
-        if eqexin is None:
-            msg += 'eqexin is None; '
-        if gpdt is None:
-            msg += 'gpdt is None'
-            return
-        if msg:
-            self.log.error('Cannot convert EQEXIN/GPDT to nodes because %s' % msg.rstrip('; '))
-            return
-
-        nid_cp_cd_ps = gpdt.nid_cp_cd_ps
-        xyz = gpdt.xyz
-        nids = eqexin.nid
-        for nid, nid_cp_cd_psi, xyzi in zip(nids, nid_cp_cd_ps, xyz):
-            _nid, cp, cd, ps = nid_cp_cd_psi
-            self.add_grid(nid, xyzi, cp=cp, cd=cd, ps=ps, seid=0, comment='')
 
     def __getstate__(self):
         """clears out a few variables in order to pickle the object"""
@@ -411,9 +440,12 @@ class OP2Geom(BDF, OP2GeomCommon):
         BDF.export_hdf5_file(self, hdf5_file)
 
 
-def bdf_to_op2_geom(model: BDF, validate: bool=True) -> OP2Geom:
+def bdf_to_op2_geom(model: BDF, validate: bool=True,
+                    op2_geom_cls: Optional[type[OP2Geom]]=None) -> OP2Geom:
     """converts a BDF() -> OP2Geom()"""
-    if isinstance(model, OP2Geom):
+    if op2_geom_cls is None:
+        op2_geom_cls = OP2Geom
+    if isinstance(model, op2_geom_cls):
         return model
 
     assert model is not None
@@ -422,9 +454,9 @@ def bdf_to_op2_geom(model: BDF, validate: bool=True) -> OP2Geom:
     debug = model.debug
     if debug is None:
         debug = True
-    op2_geom_model = OP2Geom(make_geom=True, debug=debug, log=model.log,
-                             debug_file=None,
-                             mode='msc')
+    op2_geom_model = op2_geom_cls(make_geom=True, debug=debug, log=model.log,
+                                  debug_file=None,
+                                  mode='msc')
 
     # apply data from our 2 models to the new model
     _properties = model._properties
@@ -444,9 +476,11 @@ def bdf_to_op2_geom(model: BDF, validate: bool=True) -> OP2Geom:
     return op2_geom_model
 
 def attach_op2_results_to_bdf(bdf_model: BDF, op2_model: Optional[OP2]=None,
-                              validate: bool=True) -> OP2Geom:
+                              validate: bool=True,
+                              op2_geom_cls: Optional[type[OP2Geom]]=None) -> OP2Geom:
     """We're up-converting a BDF and an OP2 result into an OP2Geom object."""
-    op2_geom_model = bdf_to_op2_geom(bdf_model, validate=validate)
+    op2_geom_model = bdf_to_op2_geom(bdf_model, validate=validate,
+                                     op2_geom_cls=op2_geom_cls)
     if op2_model is None:
         return op2_geom_model
 

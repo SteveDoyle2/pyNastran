@@ -95,7 +95,19 @@ class TestNastranPlugins(unittest.TestCase):
                     self.assertIsNotNone(window)
                     self.assertEqual(window.load_sets, {1: [], 3: [2], 4: [], 10: [1]})
                     window.set_load_id(10)
+                    # Labels are off by default so pressing Show doesn't clutter the scene
+                    self.assertFalse(window.labels_checkbox.isChecked())
                     self.assertTrue(window.on_show())
+                    from pyNastran.bdfv.gui_plugins.loads_plugin import LOADS_HIGHLIGHT_NAME
+                    actors_no_labels = gui.mark_actions.highlights[LOADS_HIGHLIGHT_NAME]
+                    # 2 arrows (force + moment), 0 label actors
+                    self.assertEqual(len(actors_no_labels), 2)
+                    # Enabling Labels adds the 2 label actors
+                    window.labels_checkbox.setChecked(True)
+                    self.assertTrue(window.on_show())
+                    actors_with_labels = gui.mark_actions.highlights[LOADS_HIGHLIGHT_NAME]
+                    self.assertEqual(len(actors_with_labels), 4)
+                    window.labels_checkbox.setChecked(False)
 
                     # cid=1: x1 = z, y1 = x, z1 = y (basic)
                     force_basic = 2.0 * 10. * np.array([0., 0., 1.])
@@ -137,6 +149,20 @@ class TestNastranPlugins(unittest.TestCase):
                     script_res = gui.modules['show_loads'].show_loads(10, p0=[1.0, 0.0, 0.0])
                     np.testing.assert_allclose(
                         script_res['resultant'], np.hstack([forces_p0, moments_p0]), atol=1e-10)
+
+                    # Coordinate system support (cid=1: x1=z, y1=x, z1=y in basic, origin=[0,0,0])
+                    beta1 = model0.coords[1].beta()
+                    origin1 = model0.coords[1].origin
+                    p0_local = np.array([0.0, 1.0, 0.0])  # -> [1, 0, 0] in basic
+                    p0_basic_1 = origin1 + beta1.T @ p0_local
+                    f1_b, m1_b = sum_forces_moments(model0, p0_basic_1, 10)
+                    expected_cid1 = np.hstack([beta1 @ f1_b, beta1 @ m1_b])
+                    script_cid1 = gui.modules['show_loads'].show_loads(
+                        10, p0=p0_local.tolist(), coord_id=1)
+                    self.assertEqual(script_cid1['coord_id'], 1)
+                    np.testing.assert_allclose(
+                        script_cid1['resultant'], expected_cid1, atol=1e-10)
+
                     gui.modules['show_loads'].clear_loads()
                     window.close()
 
@@ -211,6 +237,33 @@ class TestNastranPlugins(unittest.TestCase):
                         scope='All Elements', breakdown_by='Element Type')
                     np.testing.assert_allclose(script_mass['mass'], mass0, rtol=1e-10)
                     self.assertIn('breakdown', script_mass)
+
+                    # Coordinate system support (cid=1)
+                    beta1 = model0.coords[1].beta()
+                    origin1 = model0.coords[1].origin
+                    ixx, iyy, izz, ixy, ixz, iyz = inertia0
+                    j_basic = np.array([
+                        [ixx, -ixy, -ixz],
+                        [-ixy, iyy, -iyz],
+                        [-ixz, -iyz, izz],
+                    ])
+                    j_loc = beta1 @ j_basic @ beta1.T
+                    expected_i1 = np.array([
+                        j_loc[0, 0], j_loc[1, 1], j_loc[2, 2],
+                        -j_loc[0, 1], -j_loc[0, 2], -j_loc[1, 2],
+                    ])
+                    expected_cg1 = beta1 @ (cg0 - origin1)
+                    script_mass_cid1 = gui.modules['mass_properties'].mass_properties(
+                        scope='All Elements', breakdown_by='Element Type', coord_id=1)
+                    self.assertEqual(script_mass_cid1['coord_id'], 1)
+                    np.testing.assert_allclose(script_mass_cid1['mass'], mass0, rtol=1e-10)
+                    np.testing.assert_allclose(script_mass_cid1['cg'], expected_cg1, rtol=1e-10, atol=1e-12)
+                    np.testing.assert_allclose(script_mass_cid1['inertia'], expected_i1, rtol=1e-10, atol=1e-12)
+                    # Breakdown CGs are also transformed to cid=1
+                    for row_b, row_1 in zip(script_mass['breakdown'], script_mass_cid1['breakdown']):
+                        np.testing.assert_allclose(
+                            row_1['cg'], beta1 @ (np.asarray(row_b['cg']) - origin1),
+                            rtol=1e-10, atol=1e-12)
 
                     self.assertEqual(
                         get_mass_summary(window.model, np.array([], dtype='int64'))[0], 0.0)

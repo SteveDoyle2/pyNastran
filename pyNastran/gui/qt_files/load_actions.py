@@ -29,6 +29,11 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
     from pyNastran.gui.qt_files.tool_actions import ToolActions
 IS_TESTING = 'test' in sys.argv[0]
+try:
+    import tables as _tables  # noqa: F401
+    IS_TABLES = True
+except ImportError:  # pragma: no cover
+    IS_TABLES = False
 
 
 class LoadActions(BaseGui):
@@ -85,6 +90,12 @@ class LoadActions(BaseGui):
         if is_model and not geometry_format:
             self.gui.log_error('a model object needs a geometry_format (e.g., nastran)')
             return True
+        if not is_model and infile_name is not None:
+            infile_str = os.fspath(infile_name)
+            if ((geometry_format is not None and geometry_format.lower() == 'pynas')
+                    or infile_str.lower().endswith('.pynas')):
+                return self._load_pynas_from_geometry(
+                    infile_str, plot=plot, stop_on_failure=stop_on_failure)
         # what the log / window title show
         display_name = (f'<{type(infile_name).__name__} object>' if is_model
                         else infile_name)
@@ -100,6 +111,11 @@ class LoadActions(BaseGui):
         gui = self.gui
         has_results = False
         infile_name, load_function, filter_index, formats, geometry_format2 = out
+        if (not is_model and infile_name is not None
+                and ((geometry_format2 and geometry_format2.lower() == 'pynas')
+                     or os.fspath(infile_name).lower().endswith('.pynas'))):
+            return self._load_pynas_from_geometry(
+                os.fspath(infile_name), plot=plot, stop_on_failure=stop_on_failure)
         if load_function is not None:
             if not is_model and not os.path.exists(infile_name) and geometry_format:
                 msg = f'input file={infile_name!r} does not exist'
@@ -196,6 +212,8 @@ class LoadActions(BaseGui):
                 return True
             #self.vtk_panel.Update()
             gui.rend.ResetCamera()
+            if plot and getattr(gui, 'vtk_interactor', None) is not None:
+                gui.vtk_interactor.Render()
 
         # the model has been loaded, so we enable load_results
         if filter_index >= 0:
@@ -231,6 +249,27 @@ class LoadActions(BaseGui):
                 infile_name, geometry_format_out, main_str))
         is_failed = False
         return is_failed
+
+    def _load_pynas_from_geometry(self, infile_name: str,
+                                  plot: bool=True,
+                                  stop_on_failure: bool=False) -> bool:
+        """Dispatches a ``.pynas`` session file from ``on_load_geometry``."""
+        gui = self.gui
+        if not os.path.exists(infile_name):
+            msg = f'input file={infile_name!r} does not exist'
+            gui.log_error(msg)
+            gui.log_error(print_bad_path(infile_name))
+            return True
+        self._set_last_dir(infile_name)
+        try:
+            loaded = gui.on_load_pynas(infile_name, plot=plot)
+        except Exception:
+            msg = traceback.format_exc()
+            gui.log_error(msg)
+            if stop_on_failure or gui.dev:
+                raise
+            return True
+        return not bool(loaded)
 
     def _set_last_dir(self, infile_name: str) -> None:
         """
@@ -322,6 +361,12 @@ class LoadActions(BaseGui):
                     has_results_list.append(False)
                 else:
                     has_results_list.append(True)
+
+            if IS_TABLES:
+                formats.append('pynas')
+                wildcard_list.append('pyNastranGUI Session (*.pynas)')
+                load_functions.append(None)
+                has_results_list.append(False)
 
             # the list of formats that will be selectable in some odd syntax
             # that pyqt uses

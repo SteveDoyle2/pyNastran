@@ -34,6 +34,9 @@ plugin_name_to_path = [
     # CFD tools (Module.formats = ('cart3d', 'fluent'))
     ('cfd_regions', os.path.join(PLUGIN_DIR, '..', 'menus', 'cfd_regions', 'cfd_regions_object.py'),
      'CfdRegionsObject'),
+    # General tools (Module.formats = ())
+    ('path_probe', os.path.join(PLUGIN_DIR, '..', 'menus', 'path_probe', 'path_probe_object.py'),
+     'PathProbeObject'),
     #('auto_wireframe', os.path.join(PLUGIN_DIR, 'auto_wireframe.py'), 'AutoWireframe'),
     #('rfs_viewer', os.path.join(PLUGIN_DIR, 'rfs', 'rfs_viewer.py'), 'RFSViewer'),
     #'aero_panels'

@@ -6,7 +6,7 @@ from typing import Any, Optional, Sequence, TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.gui.qt_files.base_gui import BaseGui
+from pyNastran.gui.plugins.module import Module
 from pyNastran.gui.menus.path_probe.path_probe import PathProbeWindow
 from pyNastran.gui.utils.path_probe import (
     create_hover_marker_actor,
@@ -20,8 +20,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
 
-class PathProbeObject(BaseGui):
+class PathProbeObject(Module):
     """Controller for the interactive Path Probe dialog and temporary 3D VTK actors."""
+    formats: tuple[str, ...] = ()
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)
@@ -30,6 +31,15 @@ class PathProbeObject(BaseGui):
         self.path_actors: list[vtkProp] = []
         self.hover_actor: Optional[vtkActor] = None
         self.last_result: Optional[dict[str, Any]] = None
+
+    def get_tools_checkables(self):
+        """Returns the Tools menu entry for Path Probe."""
+        tools = [
+            ('path_probe', 'Path Probe...', '', None,
+             'Probe results along a 2D or 3D surface path',
+             self.set_path_probe_menu),
+        ]
+        return tools, {}
 
     def set_font_size(self, font_size: int) -> None:
         """Updates the font size for the open Path Probe dialog."""

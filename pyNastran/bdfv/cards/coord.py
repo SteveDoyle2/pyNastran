@@ -31,7 +31,7 @@ from pyNastran.bdf.cards.coordinate_systems import (
 # ------------------------------------------------------------------------------
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check, save_ifile_comment,
-    make_idim, hslice_by_idim,
+    make_idim, hslice_by_idim, make_ifile_iline,
 )
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
@@ -59,6 +59,7 @@ class COORD(VectorizedBaseCard):
         self.cards2: list = []
         self.comment: dict[Any, str] = {}
         self._comment_list: dict[Any, list[str]] = {}
+        self.ifile_iline = make_ifile_iline(1, 0, -1)
         self.coord_type = np.array(['R'], dtype='|U1')
         self.icoord = np.array([2], dtype='int8')
         self.is_resolved = np.array([True], dtype='bool')
@@ -285,7 +286,8 @@ class COORD(VectorizedBaseCard):
         self.n += 1
         return self.n - 1
 
-    def add_cord1r_bdf(self, card: BDFCard, icard: int, ifile: int, comment: str='') -> int:
+    def add_cord1r_bdf(self, card: BDFCard, icard: int, ifile: int, comment: str='',
+                       iline: int=-1) -> int:
         """
         Creates the CORD1R card, which defines a rectangular coordinate
         system using 3 GRIDs.
@@ -295,13 +297,13 @@ class COORD(VectorizedBaseCard):
         grid_origin = integer(card, 2 + ncoord, 'g1')
         grid_zaxis = integer(card, 3 + ncoord, 'g2')
         grid_xzplane = integer(card, 4 + ncoord, 'g3')
-        cardi = (1, 'R', cid), (grid_origin, grid_zaxis, grid_xzplane), ifile, comment
+        cardi = (1, 'R', cid), (grid_origin, grid_zaxis, grid_xzplane), (ifile, iline), comment
         self.cards1.append(cardi)
         self.n += 1
         return self.n - 1
 
     def add_cord1c_bdf(self, card: BDFCard, icard: int,
-                       ifile: int, comment: str='') -> int:
+                       ifile: int, comment: str='', iline: int=-1) -> int:
         """
         Creates the CORD1C card, which defines a rectangular coordinate
         system using 3 GRIDs.
@@ -311,13 +313,13 @@ class COORD(VectorizedBaseCard):
         grid_origin = integer(card, 2 + ncoord, 'g1')
         grid_zaxis = integer(card, 3 + ncoord, 'g2')
         grid_xzplane = integer(card, 4 + ncoord, 'g3')
-        cardi = (1, 'C', cid), (grid_origin, grid_zaxis, grid_xzplane), ifile, comment
+        cardi = (1, 'C', cid), (grid_origin, grid_zaxis, grid_xzplane), (ifile, iline), comment
         self.cards1.append(cardi)
         self.n += 1
         return self.n - 1
 
     def add_cord1s_bdf(self, card: BDFCard, icard: int,
-                       ifile: int, comment: str='') -> int:
+                       ifile: int, comment: str='', iline: int=-1) -> int:
         """
         Creates the CORD1S card, which defines a rectangular coordinate
         system using 3 GRIDs.
@@ -327,7 +329,7 @@ class COORD(VectorizedBaseCard):
         grid_origin = integer(card, 2 + ncoord, 'g1')
         grid_zaxis = integer(card, 3 + ncoord, 'g2')
         grid_xzplane = integer(card, 4 + ncoord, 'g3')
-        cardi = (1, 'S', cid), (grid_origin, grid_zaxis, grid_xzplane), ifile, comment
+        cardi = (1, 'S', cid), (grid_origin, grid_zaxis, grid_xzplane), (ifile, iline), comment
         self.cards1.append(cardi)
         self.n += 1
         return self.n - 1
@@ -431,23 +433,23 @@ class COORD(VectorizedBaseCard):
         self.n += 1
         return self.n - 1
 
-    def add_cord2r_bdf(self, card: BDFCard, ifile: int, comment: str='') -> int:
+    def add_cord2r_bdf(self, card: BDFCard, ifile: int, comment: str='', iline: int=-1) -> int:
         cid, rid, origin, zaxis, xzplane = _parse_cord2x(self.model, card, 'CORD2R')
-        cardi = (2, 'R', cid), (rid, origin, zaxis, xzplane), ifile, comment
+        cardi = (2, 'R', cid), (rid, origin, zaxis, xzplane), (ifile, iline), comment
         self.cards2.append(cardi)
         self.n += 1
         return self.n - 1
 
-    def add_cord2c_bdf(self, card: BDFCard, ifile: int, comment: str='') -> int:
+    def add_cord2c_bdf(self, card: BDFCard, ifile: int, comment: str='', iline: int=-1) -> int:
         cid, rid, origin, zaxis, xzplane = _parse_cord2x(self.model, card, 'CORD2C')
-        cardi = (2, 'C', cid), (rid, origin, zaxis, xzplane), ifile, comment
+        cardi = (2, 'C', cid), (rid, origin, zaxis, xzplane), (ifile, iline), comment
         self.cards2.append(cardi)
         self.n += 1
         return self.n - 1
 
-    def add_cord2s_bdf(self, card: BDFCard, ifile: int, comment: str='') -> int:
+    def add_cord2s_bdf(self, card: BDFCard, ifile: int, comment: str='', iline: int=-1) -> int:
         cid, rid, origin, zaxis, xzplane = _parse_cord2x(self.model, card, 'CORD2S')
-        cardi = (2, 'S', cid), (rid, origin, zaxis, xzplane), ifile, comment
+        cardi = (2, 'S', cid), (rid, origin, zaxis, xzplane), (ifile, iline), comment
         self.cards2.append(cardi)
         self.n += 1
         return self.n - 1
@@ -462,6 +464,7 @@ class COORD(VectorizedBaseCard):
         i0 = len(self.icoord)
         idtype = self.model.idtype
         self.coord_type = np.hstack([self.coord_type, np.zeros(ncoords, dtype='|U1')])
+        self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
         self.icoord = np.hstack([self.icoord, np.zeros(ncoords, dtype='int8')])
         self.nodes = np.vstack([self.nodes, np.full((ncoords, 3), -1, dtype=idtype)])
         self.coord_id = np.hstack([self.coord_id, np.full(ncoords, -1, dtype='int32')])
@@ -482,6 +485,7 @@ class COORD(VectorizedBaseCard):
         icard = i0
         for card in self.cards1:
             (icoord, coord_type, cid), (g1, g2, g3), ifilei, comment = card
+            self.ifile_iline[icard, :] = ifilei if isinstance(ifilei, tuple) else (ifilei, -1)
             self.coord_id[icard] = cid
             self.icoord[icard] = icoord
             self.coord_type[icard] = coord_type
@@ -490,6 +494,7 @@ class COORD(VectorizedBaseCard):
             icard += 1
         for card in self.cards2:
             (icoord, coord_type, cid), (rid, origin, zaxis, xzplane), ifilei, comment = card
+            self.ifile_iline[icard, :] = ifilei if isinstance(ifilei, tuple) else (ifilei, -1)
             self.coord_id[icard] = cid
             self.icoord[icard] = icoord
             self.coord_type[icard] = coord_type
@@ -516,6 +521,7 @@ class COORD(VectorizedBaseCard):
         nodes = np.asarray(nodes, dtype=idtype).reshape(ncoords, 3)
         null = np.full((ncoords, 3), np.nan, dtype='float64')
         self.coord_type = np.hstack([self.coord_type, np.full(ncoords, coord_type, dtype='|U1')])
+        self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
         self.icoord = np.hstack([self.icoord, np.ones(ncoords, dtype='int8')])
         self.nodes = np.vstack([self.nodes, nodes])
         self.coord_id = np.hstack([self.coord_id, coord_id])
@@ -552,6 +558,7 @@ class COORD(VectorizedBaseCard):
         e3 = np.asarray(e3, dtype='float64').reshape(ncoords, 3)
         null = np.full((ncoords, 3), np.nan, dtype='float64')
         self.coord_type = np.hstack([self.coord_type, np.full(ncoords, coord_type, dtype='|U1')])
+        self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
         self.icoord = np.hstack([self.icoord, np.full(ncoords, 2, dtype='int8')])
         self.nodes = np.vstack([self.nodes, np.full((ncoords, 3), -1, dtype=idtype)])
         self.coord_id = np.hstack([self.coord_id, coord_id])
@@ -594,6 +601,7 @@ class COORD(VectorizedBaseCard):
         i0 = len(self.icoord)
         idtype = self.model.idtype
         if dn:
+            self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
             self.coord_type = np.hstack([self.coord_type, np.zeros(ncoords, dtype='|U1')])
             self.icoord = np.hstack([self.icoord, np.zeros(ncoords, dtype='int8')])
 
@@ -623,6 +631,7 @@ class COORD(VectorizedBaseCard):
             assert self.T.shape == (ncoords_actual, 3, 3), self.T.shape
             del ncoords_actual
         else:
+            self.ifile_iline = make_ifile_iline(ncoords)
             self.coord_type = np.zeros(ncoords, dtype='|U1')
             self.icoord = np.zeros(ncoords, dtype='int8')
 
@@ -653,6 +662,7 @@ class COORD(VectorizedBaseCard):
             (grid_origin, grid_zaxis, grid_xzplane) = cardi
             assert icoord == 1, icoord
 
+            self.ifile_iline[icard, :] = ifilei if isinstance(ifilei, tuple) else (ifilei, -1)
             self.coord_id[icard] = cid
             self.icoord[icard] = icoord
             self.coord_type[icard] = coord_type
@@ -665,12 +675,13 @@ class COORD(VectorizedBaseCard):
 
         icard = i0 + len(self.cards1)
         for card in self.cards2:
-            (icoord, coord_type, cid), cardi, ifile, comment = card
+            (icoord, coord_type, cid), cardi, ifilei, comment = card
             #print((icoord, coord_type, cid))
 
             assert icoord == 2, icoord
             rid, origin, zaxis, xzplane = cardi
 
+            self.ifile_iline[icard, :] = ifilei if isinstance(ifilei, tuple) else (ifilei, -1)
             self.coord_id[icard] = cid
             self.icoord[icard] = icoord
             self.coord_type[icard] = coord_type

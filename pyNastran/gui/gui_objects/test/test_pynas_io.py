@@ -501,6 +501,129 @@ class TestPynasIO(unittest.TestCase):
                              'CentroidalNodalGuiResult'):
                 self.assertIn(expected, seen_classes)
 
+    def test_pynas_recent_cli_drag_drop_and_load_menu(self):
+        from unittest import mock
+        from qtpy.QtCore import QMimeData, QUrl
+        from pyNastran.gui.arg_handling import (
+            determine_format, determine_input_output_formats, get_inputs)
+
+        models_dir = os.path.abspath(os.path.join(os.path.dirname(pyNastran.__file__), '..', 'models'))
+        bdf_path = os.path.join(models_dir, 'elements', 'static_elements.bdf')
+
+        gui = create_headless_gui(default_settings=True)
+        gui.on_load_geometry(bdf_path, geometry_format='nastranv')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1) Save & SaveAs add .pynas to File -> Recent menu
+            pynas1 = os.path.join(tmpdir, 'first.pynas')
+            pynas2 = os.path.join(tmpdir, 'second.pynas')
+            gui.on_save_pynas(pynas1)
+            self.assertEqual(gui.settings.recent_files[0], (os.path.abspath(pynas1).lower() if os.name == 'nt' else os.path.abspath(pynas1), 'pynas'))
+            self.assertEqual(gui.actions['file1'].text(), gui.settings.recent_files[0][0])
+
+            gui.on_save_pynas_as(pynas2)
+            expected2 = os.path.abspath(pynas2).lower() if os.name == 'nt' else os.path.abspath(pynas2)
+            self.assertEqual(gui.settings.recent_files[0], (expected2, 'pynas'))
+            self.assertEqual(gui.actions['file1'].text(), expected2)
+
+            # 2) Triggering File -> Recent action loads the .pynas
+            gui.pynas_filename = None
+            gui.actions['file1'].trigger()
+            self.assertEqual(os.path.normcase(gui.pynas_filename), os.path.normcase(pynas2))
+            self.assertGreater(gui.nnodes, 0)
+
+            # 3) CLI parsing recognizes .pynas
+            self.assertEqual(determine_format(pynas2), 'pynas')
+            self.assertEqual(
+                determine_input_output_formats(gui.log, [pynas2], allowed_formats=gui.fmt_order),
+                ['pynas'])
+            inputs = get_inputs(argv=['pyNastranGUI', pynas2])
+            self.assertEqual(inputs['format'], ['pynas'])
+            self.assertEqual(inputs['input'], [pynas2])
+
+            # Loading .pynas via startup inputs preserves saved camera
+            cam = gui.rend.GetActiveCamera()
+            saved_pos = (12.0, 34.0, 56.0)
+            cam.SetPosition(*saved_pos)
+            gui.on_save_pynas(pynas2)
+
+            gui_cli = create_headless_gui(default_settings=True)
+            gui_cli.load_batch_inputs({
+                'format': ['pynas'],
+                'input': [pynas2],
+                'output': [],
+                'geomscript': None,
+                'postscript': None,
+                'user_points': None,
+                'user_geom': None,
+            })
+            self.assertEqual(os.path.normcase(gui_cli.pynas_filename), os.path.normcase(pynas2))
+            self.assertTrue(np.allclose(gui_cli.rend.GetActiveCamera().GetPosition(), saved_pos, atol=1e-6))
+
+            # 4) Drag-and-drop loads .pynas
+            gui_drop = create_headless_gui(default_settings=True)
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(pynas1)])
+            fake_event = mock.Mock()
+            fake_event.mimeData.return_value = mime
+            gui_drop.dropEvent(fake_event)
+            self.assertEqual(os.path.normcase(gui_drop.pynas_filename), os.path.normcase(pynas1))
+            self.assertGreater(gui_drop.nnodes, 0)
+
+            # 5) Load Geometry menu includes .pynas wildcard and loads .pynas
+            gui_load = create_headless_gui(default_settings=True)
+            seen_wildcards = []
+            def fake_dialog(wildcard, title):
+                seen_wildcards.append(wildcard)
+                return 'pyNastranGUI Session (*.pynas)', pynas1
+            with mock.patch.object(gui_load.load_actions, 'create_load_file_dialog', side_effect=fake_dialog):
+                is_failed = gui_load.on_load_geometry()
+            self.assertFalse(is_failed)
+            self.assertIn('pyNastranGUI Session (*.pynas)', seen_wildcards[0])
+            self.assertEqual(os.path.normcase(gui_load.pynas_filename), os.path.normcase(pynas1))
+            self.assertGreater(gui_load.nnodes, 0)
+
+    def test_recent_reload_fits_camera_and_single_r_zoom(self):
+        models_dir = os.path.abspath(os.path.join(os.path.dirname(pyNastran.__file__), '..', 'models'))
+        bdf_path = os.path.join(models_dir, 'elements', 'static_elements.bdf')
+
+        gui = create_headless_gui(default_settings=True)
+        gui.on_load_geometry(bdf_path, geometry_format='nastranv')
+
+        # Coordinate axes must not inflate ResetCamera bounds
+        self.assertGreater(len(gui.axes), 0)
+        for axes in gui.axes.values():
+            self.assertFalse(axes.GetUseBounds())
+
+        # Record fitted camera distance / parallel scale
+        cam = gui.rend.GetActiveCamera()
+        gui.rend.ResetCamera()
+        gui.vtk_interactor.Render()
+        fitted_dist = cam.GetDistance()
+        fitted_scale = cam.GetParallelScale()
+
+        # Zoom way out so screen-scaled axes become huge, then press 'r' once
+        cam.Zoom(0.01)
+        gui.vtk_interactor.Render()
+        if cam.GetParallelProjection():
+            self.assertGreater(cam.GetParallelScale(), fitted_scale * 10.0)
+        else:
+            self.assertGreater(cam.GetDistance(), fitted_dist * 10.0)
+
+        gui.rend.ResetCamera()
+        gui.vtk_interactor.Render()
+        dist_after_one = cam.GetDistance()
+        scale_after_one = cam.GetParallelScale()
+        self.assertAlmostEqual(dist_after_one, fitted_dist, delta=fitted_dist * 1e-4)
+        self.assertAlmostEqual(scale_after_one, fitted_scale, delta=fitted_scale * 1e-4)
+
+        # Zoom way out again and reload via File -> Recent -> should fit immediately
+        cam.Zoom(0.01)
+        gui.vtk_interactor.Render()
+        gui.actions['file1'].trigger()
+        self.assertAlmostEqual(cam.GetDistance(), fitted_dist, delta=fitted_dist * 1e-4)
+        self.assertAlmostEqual(cam.GetParallelScale(), fitted_scale, delta=fitted_scale * 1e-4)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

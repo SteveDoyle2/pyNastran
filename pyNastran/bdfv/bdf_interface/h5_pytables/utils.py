@@ -84,11 +84,19 @@ def add_optional_h5_columns(h5_dict: dict[str, Any],
     if write_ifile:
         h5_dict['IFILE'] = Int64Col(pos=pos)
         pos += 1
-        card_ifile = getattr(card, 'ifile', None)
-        if card_ifile is not None and len(card_ifile) == n:
-            ifile_arr = np.asarray(card_ifile, dtype='int64')
+        h5_dict['ILINE'] = Int64Col(pos=pos)
+        pos += 1
+        card_ifile_iline = getattr(card, 'ifile_iline', None)
+        if card_ifile_iline is not None and len(card_ifile_iline) == n:
+            ifile_arr = np.asarray(card_ifile_iline, dtype='int64')
         else:
-            ifile_arr = np.zeros(n, dtype='int64')
+            card_ifile = getattr(card, 'ifile', None)
+            ifile_arr = np.empty((n, 2), dtype='int64')
+            if card_ifile is not None and len(card_ifile) == n:
+                ifile_arr[:, 0] = np.asarray(card_ifile, dtype='int64')
+            else:
+                ifile_arr[:, 0] = 0
+            ifile_arr[:, 1] = -1
 
     if write_comments:
         comment_dict = getattr(card, 'comment', None) or {}
@@ -105,18 +113,28 @@ def add_optional_h5_columns(h5_dict: dict[str, Any],
 def fill_optional_h5_columns(arr: np.ndarray,
                              ifile_arr: Any,
                              comments_bytes: Any) -> None:
-    """Populates optional ``IFILE`` and ``COMMENT`` columns on a structured array."""
+    """Populates optional ``IFILE``, ``ILINE``, and ``COMMENT`` columns on a structured array."""
     if ifile_arr is not None:
-        arr['IFILE'] = ifile_arr
+        if ifile_arr.ndim == 2:
+            arr['IFILE'] = ifile_arr[:, 0]
+            if arr.dtype.names and 'ILINE' in arr.dtype.names:
+                arr['ILINE'] = ifile_arr[:, 1]
+        else:
+            arr['IFILE'] = ifile_arr
     if comments_bytes is not None:
         arr['COMMENT'] = comments_bytes
 
 
 def apply_optional_h5_columns(card: Any, ids: np.ndarray, data: np.ndarray) -> None:
-    """Restores optional ``IFILE`` and ``COMMENT`` columns from a loaded table."""
+    """Restores optional ``IFILE``, ``ILINE``, and ``COMMENT`` columns from a loaded table."""
     names = data.dtype.names or ()
     if 'IFILE' in names:
-        card.ifile = np.asarray(data['IFILE'], dtype='int32')
+        ifile = np.asarray(data['IFILE'], dtype='int32')
+        if 'ILINE' in names:
+            iline = np.asarray(data['ILINE'], dtype='int32')
+            card.ifile_iline = np.column_stack([ifile, iline])
+        else:
+            card.ifile = ifile
     if 'COMMENT' in names:
         comment_dict: dict[int, str] = {}
         for cid, raw in zip(ids, data['COMMENT']):

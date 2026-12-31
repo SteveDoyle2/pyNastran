@@ -25,6 +25,7 @@ from pyNastran.bdf.cards.properties.beam import pbeam_op2_data_to_init, pbeaml_o
 # PCOMPG, PBUSH1D, PBEAML, PBEAM3
 from pyNastran.op2.op2_interface.op2_reader import (
     mapfmt, reshape_bytes_block, reshape_bytes_block_size)
+from pyNastran.op2.tables.geom.ept import break_by_minus1
 from .utils import get_minus1_start_end, get_ints, get_ints_floats, get_ints_strings, get_ints_floats_strings
 from .geom2 import PID_CAP, MID_CAP, DoubleCardError
 if TYPE_CHECKING:  # pragma: no cover
@@ -3815,21 +3816,3 @@ def filter_large_material_ids(prop):
                            )
     #prop.slice_card_by_index(i)
     prop.__apply_slice__(prop, i)
-
-def break_by_minus1(idata):
-    """helper for ``read_nsm_nx``"""
-    i1 = 0
-    i = 0
-    i2 = None
-    packs = []
-    for idatai in idata:
-        #print('data[i:] = ', data[i:])
-        if idatai == -1:
-            i2 = i
-            packs.append((i1, i2))
-            i1 = i2 + 1
-            i += 1
-            continue
-        i += 1
-    #print(packs)
-    return packs

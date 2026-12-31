@@ -170,7 +170,13 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
     def dropEvent(self, event):
         filenames = [url.toLocalFile() for url in event.mimeData().urls()]
+        if not filenames:
+            return
         filename = filenames[0]
+        if filename.lower().endswith('.pynas'):
+            self.log.info(f'Dropped file: {filename}')
+            self.on_load_pynas(filename)
+            return
         format = ''
 
         # get format of primary file
@@ -533,8 +539,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         if hasattr(self, 'cutting_plane_obj'):
             tools.append(('cutting_plane', 'Cutting Plane...', 'cutting_plane.png', 'Create Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible))
-        if hasattr(self, 'path_probe_obj'):
-            tools.append(('path_probe', 'Path Probe...', '', 'Probe results along a 2D or 3D surface path', self.path_probe_obj.set_path_probe_menu, is_visible))
 
         if 'nastran' in self.fmt_order:
             tools += [
@@ -667,10 +671,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                            'create_groups_by_visible_result',
                            'create_groups_by_model_group']
 
-        path_probe = ['path_probe'] if hasattr(self, 'path_probe_obj') else []
         menu_view += [
             '', 'clipping', 'view', #'axis',
-        ] + path_probe
+        ]
         if self.html_logging:
             self.actions['log_dock_widget'] = self.log_dock_widget.toggleViewAction()
             self.actions['log_dock_widget'].setStatusTip("Show/Hide application log")

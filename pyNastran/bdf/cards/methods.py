@@ -12,6 +12,7 @@ All cards are Method objects.
 
 """
 from __future__ import annotations
+import math
 from typing import Any, TYPE_CHECKING
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.cards.base_card import BaseCard
@@ -198,6 +199,43 @@ class EIGC(Method):
                     NJIs=None, alphaAjs=None, omegaAjs=None, alphaBjs=None,
                     omegaBjs=None, LJs=None, NEJs=None, NDJs=None,
                     shift_r1=None, shift_i1=None, isrr_flag=None, nd1=None)
+
+    def _finalize_hdf5(self, encoding: str) -> None:
+        """hdf5 helper function"""
+        # hdf5_exporter skips lists of all Nones and stores None in mixed lists as nan
+        for attr in (
+            'alphaAjs', 'omegaAjs', 'alphaBjs', 'omegaBjs',
+            'LJs', 'NEJs', 'NDJs',
+            'mblkszs', 'iblkszs', 'ksteps', 'NJIs',
+            'shift_r1', 'shift_i1', 'isrr_flag', 'nd1',
+        ):
+            vals = getattr(self, attr)
+            if vals:
+                setattr(self, attr, [
+                    None if isinstance(val, float) and math.isnan(val) else val
+                    for val in vals
+                ])
+
+        if self.method == 'CLAN':
+            nalpha_a = len(self.alphaAjs)
+            if nalpha_a > 0:
+                if len(self.alphaBjs) == 0 and len(self.NJIs) == 0:
+                    self.NJIs = [None] * nalpha_a
+                elif len(self.alphaBjs) == nalpha_a:
+                    for attr in ('omegaBjs', 'LJs', 'NEJs', 'NDJs'):
+                        if len(getattr(self, attr)) == 0:
+                            setattr(self, attr, [None] * nalpha_a)
+        elif self.method == 'ISRR':
+            nshift = len(self.shift_r1)
+            if nshift > 0 and len(self.nd1) == 0:
+                self.nd1 = [None] * nshift
+        elif self.method in {'HESS', 'INV', 'DET', 'IRAM', 'ARNO'}:
+            attrs = ('alphaAjs', 'omegaAjs', 'alphaBjs', 'omegaBjs', 'LJs', 'NEJs', 'NDJs')
+            nrows = max(len(getattr(self, attr)) for attr in attrs)
+            if nrows > 0:
+                for attr in attrs:
+                    if len(getattr(self, attr)) == 0:
+                        setattr(self, attr, [None] * nrows)
 
     def __init__(self, sid: int, method: str,
                  epsilon: float | None=None,
@@ -525,16 +563,17 @@ class EIGC(Method):
     def cross_reference(self, model: BDF) -> None:
         pass
 
-    def raw_method(self):
+    def _method_fields(self, is_repr: bool) -> list[Any]:
         list_fields = []
         if self.method in {'HESS', 'INV', 'DET'}:
             for (alphaA, omegaA, alphaB, omegaB, Lj, NEj, NDj) in zip(
                     self.alphaAjs, self.omegaAjs, self.alphaBjs, self.omegaBjs,
                     self.LJs, self.NEJs, self.NDJs):
-                alphaA = set_blank_if_default(alphaA, 0.0)
-                omegaA = set_blank_if_default(omegaA, 0.0)
-                alphaB = set_blank_if_default(alphaB, 0.0)
-                omegaB = set_blank_if_default(omegaB, 0.0)
+                if is_repr:
+                    alphaA = set_blank_if_default(alphaA, 0.0)
+                    omegaA = set_blank_if_default(omegaA, 0.0)
+                    alphaB = set_blank_if_default(alphaB, 0.0)
+                    omegaB = set_blank_if_default(omegaB, 0.0)
                 list_fields += [alphaA, omegaA, alphaB, omegaB, Lj, NEj, NDj, None]
 
         elif self.method == 'CLAN':
@@ -566,11 +605,12 @@ class EIGC(Method):
                 for (alphaA, omegaA, mblksz, iblksz, kstep, Nj) in zip(
                         self.alphaAjs, self.omegaAjs, self.mblkszs, self.iblkszs,
                         self.ksteps, self.NJIs):
-                    alphaA = set_blank_if_default(alphaA, default=0.0)
-                    omegaA = set_blank_if_default(omegaA, default=0.0)
-                    mblksz = set_blank_if_default(mblksz, default=7)
-                    iblksz = set_blank_if_default(iblksz, default=2)
-                    kstep = set_blank_if_default(kstep, default=5)
+                    if is_repr:
+                        alphaA = set_blank_if_default(alphaA, default=0.0)
+                        omegaA = set_blank_if_default(omegaA, default=0.0)
+                        mblksz = set_blank_if_default(mblksz, default=7)
+                        iblksz = set_blank_if_default(iblksz, default=2)
+                        kstep = set_blank_if_default(kstep, default=5)
 
                     list_fields += [alphaA, omegaA, mblksz, iblksz,
                                     kstep, None, Nj, None]
@@ -590,15 +630,10 @@ class EIGC(Method):
                                'expected=[HESS, INV, DET, CLAN, ISRR, IRAM, ARNO]')
         return list_fields
 
-    def repr_method(self):
-        return self.raw_method()
-
     def raw_fields(self):
-        grid = set_blank_if_default(self.G, 0)
-        component = set_blank_if_default(self.C, 0)
-        list_fields = ['EIGC', self.sid, self.method, self.norm, grid, component,
+        list_fields = ['EIGC', self.sid, self.method, self.norm, self.G, self.C,
                        self.epsilon, self.neigenvalues, None]
-        list_fields += self.raw_method()
+        list_fields += self._method_fields(is_repr=False)
         return list_fields
 
     def repr_fields(self):
@@ -610,7 +645,7 @@ class EIGC(Method):
         component = set_blank_if_default(self.C, 0)
         list_fields = ['EIGC', self.sid, self.method, self.norm, grid, component,
                        epsilon, self.neigenvalues, None]
-        list_fields += self.repr_method()
+        list_fields += self._method_fields(is_repr=True)
         return list_fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
@@ -1451,7 +1486,7 @@ def _load_hess_inv(nrows, method, card):
     """loads inverse power"""
     alpha_omega_default = None
     LJ_default = None
-    if method == 'INV':
+    if method in {'INV', 'DET'}:
         alpha_omega_default = 0.0
         LJ_default = 1.0
 

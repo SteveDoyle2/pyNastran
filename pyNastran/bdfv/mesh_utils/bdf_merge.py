@@ -22,7 +22,7 @@ import numpy as np
 
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.bdfv.bdf import BDF
-from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
+from pyNastran.bdfv.cards.base_card import VectorizedBaseCard, make_ifile_iline
 from pyNastran.bdfv.mesh_utils.bdf_renumber import (
     bdf_renumber,
     get_renumber_starting_ids_from_model,
@@ -48,7 +48,7 @@ class DuplicateNodeError(RuntimeError):
 
 _SKIP_CARD_ATTRS = frozenset({
     'model', 'cards', 'cards1', 'cards2',
-    'comment', '_comment_list',
+    'comment', '_comment_list', '_pending_ifile_iline',
     'debug', 'write_default_fields',
     '_is_writing_comments', '_is_sorted', 'n',
 })
@@ -567,12 +567,12 @@ def _merge_vectorized_card(card1: VectorizedBaseCard,
         if isinstance(val2, np.ndarray):
             if val1 is None:
                 setattr(card1, key, val2.copy())
-            elif key == 'ifile':
+            elif key == 'ifile_iline':
                 if val1.size == 0 and val2.size == 0:
                     continue
-                a1 = val1 if val1.size > 0 else np.zeros(n1, dtype=val2.dtype)
-                a2 = val2 if val2.size > 0 else np.zeros(n2, dtype=val1.dtype)
-                setattr(card1, key, np.concatenate([a1, a2], axis=0))
+                a1 = val1 if val1.size > 0 else make_ifile_iline(n1)
+                a2 = val2 if val2.size > 0 else make_ifile_iline(n2)
+                setattr(card1, key, np.vstack([a1, a2]))
             else:
                 setattr(card1, key, _concat_ndarrays(val1, val2))
         elif isinstance(val2, list):
@@ -616,10 +616,10 @@ def _merge_coord(coord1, coord2) -> None:
         v2 = getattr(coord2, attr)[mask]
         setattr(coord1, attr, np.concatenate([v1, v2], axis=0))
 
-    if coord1.ifile.size > 0 or coord2.ifile.size > 0:
-        a1 = coord1.ifile if coord1.ifile.size > 0 else np.zeros(n1, dtype='int32')
-        a2 = coord2.ifile[mask] if coord2.ifile.size == coord2.n else np.zeros(n2_keep, dtype='int32')
-        coord1.ifile = np.concatenate([a1, a2], axis=0)
+    if coord1.ifile_iline.size > 0 or coord2.ifile_iline.size > 0:
+        a1 = coord1.ifile_iline if coord1.ifile_iline.size > 0 else make_ifile_iline(n1)
+        a2 = coord2.ifile_iline[mask] if len(coord2.ifile_iline) == coord2.n else make_ifile_iline(n2_keep)
+        coord1.ifile_iline = np.vstack([a1, a2])
 
     coord1.n = len(coord1.coord_id)
     coord1.cards1 = []

@@ -853,6 +853,7 @@ def create_annotation(gui: MainWindow,
     text_actor.SetInput(str(text))
     text_actor.PickableOff()
     text_actor.DragableOff()
+    text_actor.UseBoundsOff()
     #text_actor.SetPickable(False)
 
     #text_actor.SetPosition(actor.GetPosition())

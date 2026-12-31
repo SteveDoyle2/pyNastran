@@ -154,9 +154,114 @@ def _record_comment(obj: Any, raw_key: Any, comment: str) -> None:
         obj.comment[key] = old_comment + comment
 
 
-def _store_add_card_comment(add_card: Callable) -> Callable:
+def make_ifile_iline(n: int, ifile: int=0, iline: int=-1) -> np.ndarray:
+    """Creates an ``(n, 2)`` int32 ``ifile_iline`` array."""
+    out = np.empty((n, 2), dtype='int32')
+    out[:, 0] = ifile
+    out[:, 1] = iline
+    return out
+
+
+def normalize_ifile_iline_array(ifile_iline: Any) -> np.ndarray:
+    """Normalizes a 1D ``(n,)`` ifile array or 2D ``(n, 2)`` array to ``(n, 2)`` int32."""
+    arr = np.asarray(ifile_iline, dtype='int32')
+    if arr.ndim == 2:
+        assert arr.shape[1] == 2, arr.shape
+        return arr
+    if arr.ndim == 1:
+        out = np.empty((len(arr), 2), dtype='int32')
+        out[:, 0] = arr
+        out[:, 1] = -1
+        return out
+    raise ValueError(f'Expected 1D or (n, 2) ifile_iline array, got shape={arr.shape}')
+
+
+def _extract_ifile_iline(args: tuple, kwargs: dict,
+                         ifile_pos: Optional[int]=None) -> tuple[int, int, tuple, dict]:
     """
-    Wraps ``add_card`` so every card keeps its comment in ``self.comment``.
+    Extracts ``(ifile, iline)`` from call arguments and strips ``iline`` / ``ifile_iline``
+    from ``kwargs`` so wrapped card methods keep their existing signatures.
+    """
+    kwargs = dict(kwargs)
+    iline = kwargs.pop('iline', None)
+    ifile_iline = kwargs.pop('ifile_iline', None)
+    args_list = list(args)
+
+    if ifile_iline is not None:
+        if isinstance(ifile_iline, (int, np.integer)):
+            ifile_val = int(ifile_iline)
+            iline_val = -1 if iline is None else int(iline)
+        else:
+            ifile_val, iline_val = int(ifile_iline[0]), int(ifile_iline[1])
+        if ifile_pos is not None and len(args_list) > ifile_pos:
+            args_list[ifile_pos] = ifile_val
+        elif 'ifile' in kwargs or ifile_pos is not None:
+            kwargs['ifile'] = ifile_val
+        return ifile_val, iline_val, tuple(args_list), kwargs
+
+    raw_ifile = None
+    if 'ifile' in kwargs:
+        raw_ifile = kwargs['ifile']
+    elif ifile_pos is not None and len(args_list) > ifile_pos:
+        raw_ifile = args_list[ifile_pos]
+
+    if raw_ifile is None:
+        ifile_val = 0
+        iline_val = -1 if iline is None else int(iline)
+    elif isinstance(raw_ifile, (int, np.integer)):
+        ifile_val = int(raw_ifile)
+        iline_val = -1 if iline is None else int(iline)
+    else:
+        ifile_val, iline_val = int(raw_ifile[0]), int(raw_ifile[1])
+        if iline is not None:
+            iline_val = int(iline)
+        if 'ifile' in kwargs:
+            kwargs['ifile'] = ifile_val
+        elif ifile_pos is not None and len(args_list) > ifile_pos:
+            args_list[ifile_pos] = ifile_val
+
+    return ifile_val, iline_val, tuple(args_list), kwargs
+
+
+def _apply_ifile_to_card(card_obj: Any, ifile: Any) -> None:
+    """Applies ``ifile`` or ``ifile_iline`` onto ``card_obj.ifile_iline``, consuming pending ilines."""
+    arr = np.asarray(ifile, dtype='int32')
+    pending = getattr(card_obj, '_pending_ifile_iline', None)
+    if arr.ndim == 2 and arr.shape[1] == 2:
+        card_obj.ifile_iline = arr
+        if pending is not None:
+            pending.clear()
+        return
+    if arr.ndim > 1:
+        # Handle legacy cards that used np.stack([self.ifile, ifile]) instead of np.hstack
+        arr = arr.ravel()
+
+    n_total = len(arr)
+    existing = getattr(card_obj, 'ifile_iline', None)
+    if pending:
+        n_pending = len(pending)
+        if n_pending == n_total:
+            out = np.asarray(pending, dtype='int32')
+            out[:, 0] = arr
+            card_obj.ifile_iline = out
+            pending.clear()
+            return
+        if existing is not None and len(existing) + n_pending == n_total:
+            new_pairs = np.asarray(pending, dtype='int32')
+            out = np.vstack([existing, new_pairs]) if len(existing) else new_pairs
+            out[:, 0] = arr
+            card_obj.ifile_iline = out
+            pending.clear()
+            return
+        pending.clear()
+
+    card_obj.ifile_iline = normalize_ifile_iline_array(arr)
+
+
+def _store_add_card_comment(add_card: Callable, ifile_pos: Optional[int]=0) -> Callable:
+    """
+    Wraps ``add_card`` so every card keeps its comment in ``self.comment`` and
+    tracks ``(ifile, iline)`` in ``self._pending_ifile_iline``.
 
     Notes
     -----
@@ -167,8 +272,20 @@ def _store_add_card_comment(add_card: Callable) -> Callable:
     """
     @wraps(add_card)
     def wrapper(self, card, *args, **kwargs):
+        ifile_val, iline_val, args, kwargs = _extract_ifile_iline(
+            args, kwargs, ifile_pos=ifile_pos)
+        pending = getattr(self, '_pending_ifile_iline', None)
+        if pending is None:
+            pending = self._pending_ifile_iline = []
+        n_before = self.n
+        p_before = len(pending)
         out = add_card(self, card, *args, **kwargs)
-        comment = kwargs.get('comment', args[1] if len(args) > 1 else '')
+        n_added = self.n - n_before
+        if n_added > 0:
+            if len(pending) > p_before:
+                del pending[p_before:]
+            pending.extend([(ifile_val, iline_val)] * n_added)
+        comment = kwargs.get('comment', args[1] if len(args) > 1 and isinstance(args[1], str) else '')
         if hasattr(card, 'field'):
             raw_key = card.field(1)
         elif isinstance(card, (list, tuple)) and card and isinstance(card[0], str):
@@ -184,16 +301,46 @@ def _store_add_card_comment(add_card: Callable) -> Callable:
 def _store_add_comment(add: Callable) -> Callable:
     """
     Wraps ``add`` (and custom ID-first ``add_*`` methods) so the ``comment``
-    keyword is kept in ``self.comment``, keyed by the first argument.
+    keyword is kept in ``self.comment`` (keyed by the first argument) and
+    ``(ifile, iline)`` is tracked in ``self._pending_ifile_iline``.
 
     See ``_store_add_card_comment``.
     """
     @wraps(add)
     def wrapper(self, *args, **kwargs):
+        ifile_val, iline_val, args, kwargs = _extract_ifile_iline(
+            args, kwargs, ifile_pos=None)
+        pending = getattr(self, '_pending_ifile_iline', None)
+        if pending is None:
+            pending = self._pending_ifile_iline = []
+        n_before = self.n
+        p_before = len(pending)
         out = add(self, *args, **kwargs)
+        n_added = self.n - n_before
+        if n_added > 0:
+            if len(pending) > p_before:
+                del pending[p_before:]
+            pending.extend([(ifile_val, iline_val)] * n_added)
         comment = kwargs.get('comment', '')
         if args:
             _record_comment(self, args[0], comment)
+        return out
+    return wrapper
+
+
+def _wrap_apply_slice(apply_slice: Callable) -> Callable:
+    """Wraps ``__apply_slice__`` so ``ifile_iline`` is always sliced and preserved."""
+    @wraps(apply_slice)
+    def wrapper(self, new_obj, i):
+        ifile_iline = getattr(self, 'ifile_iline', None)
+        sliced = None
+        if ifile_iline is not None and len(ifile_iline) > 0:
+            n_ids = len(self._ids) if hasattr(self, '_id_name') and hasattr(self, self._id_name) else self.n
+            if len(ifile_iline) == n_ids:
+                sliced = ifile_iline[i]
+        out = apply_slice(self, new_obj, i)
+        if sliced is not None:
+            new_obj.ifile_iline = sliced
         return out
     return wrapper
 
@@ -373,7 +520,9 @@ def _get_card_id(line: str) -> Optional[int | float | str]:
     return _normalize_comment_key(field1)
 
 
-_CUSTOM_ADD_CARD_METHODS = ('add_card', 'add_card2')
+_CUSTOM_ADD_CARD_METHODS = (
+    'add_card', 'add_card2', 'add_set_card', 'add_set1_card',
+)
 _CUSTOM_ADD_METHODS = ('add', 'add_nx', 'add_mooney', 'add_beam_type_1', 'add_beam_type_2')
 
 
@@ -383,14 +532,16 @@ class VectorizedBaseCard:
     _writes_own_comments = False
 
     def __init_subclass__(cls, **kwargs) -> None:
-        """keeps the card comments (see ``_store_add_card_comment``, ``_store_add_comment`` and ``_write_file_with_comments``)"""
+        """keeps card comments, tracks ``ifile_iline``, and slices ``ifile_iline``"""
         super().__init_subclass__(**kwargs)
         for meth_name in _CUSTOM_ADD_CARD_METHODS:
             if meth_name in cls.__dict__ and callable(cls.__dict__[meth_name]):
-                setattr(cls, meth_name, _store_add_card_comment(cls.__dict__[meth_name]))
+                setattr(cls, meth_name, _store_add_card_comment(cls.__dict__[meth_name], ifile_pos=0))
         for meth_name in _CUSTOM_ADD_METHODS:
             if meth_name in cls.__dict__ and callable(cls.__dict__[meth_name]):
                 setattr(cls, meth_name, _store_add_comment(cls.__dict__[meth_name]))
+        if '__apply_slice__' in cls.__dict__ and callable(cls.__dict__['__apply_slice__']):
+            cls.__apply_slice__ = _wrap_apply_slice(cls.__dict__['__apply_slice__'])
         if 'write_file' in cls.__dict__ and callable(cls.__dict__['write_file']):
             cls.write_file = _write_file_with_comments(cls.__dict__['write_file'])
     def __init__(self, model: BDF):
@@ -398,10 +549,11 @@ class VectorizedBaseCard:
         self.cards: list[tuple] = []
         self.comment: dict[Any, str] = {}
         self._comment_list: dict[Any, list[str]] = {}
+        self._pending_ifile_iline: list[tuple[int, int]] = []
         self.debug = False
         self.write_default_fields = True
         self.id = np.array([], dtype='int32')
-        self.ifile = np.array([], dtype='int32')
+        self.ifile_iline = np.zeros((0, 2), dtype='int32')
         # True while write_file writes the comments (see _write_file_with_comments)
         self._is_writing_comments = False
         #self.n = 0
@@ -410,6 +562,20 @@ class VectorizedBaseCard:
         #else:
             #self.n = 0
         assert self.n >= 0
+
+    @property
+    def ifile(self) -> np.ndarray:
+        """File index (column 0 of ``ifile_iline``)."""
+        return self.ifile_iline[:, 0]
+
+    @ifile.setter
+    def ifile(self, value: np.ndarray) -> None:
+        _apply_ifile_to_card(self, value)
+
+    @property
+    def iline(self) -> np.ndarray:
+        """Line index (column 1 of ``ifile_iline``; -1 for programmatically added cards)."""
+        return self.ifile_iline[:, 1]
 
     def __len__(self) -> int:
         return self.n
@@ -424,6 +590,8 @@ class VectorizedBaseCard:
             self.cards = []
             self.comment = {}
             self._comment_list = {}
+            self._pending_ifile_iline = []
+            self.ifile_iline = np.zeros((0, 2), dtype='int32')
             return func(self)
         return wrapper
 
@@ -1519,4 +1687,7 @@ def save_ifile_comment(self, ifile, comment):
         #print(f'comment = {comment!r}')
         #print(f'self.comment = {self.comment!r}')
         self.comment.update(comment)
-    self.ifile = ifile
+    _apply_ifile_to_card(self, ifile)
+
+
+save_ifile_iline_comment = save_ifile_comment

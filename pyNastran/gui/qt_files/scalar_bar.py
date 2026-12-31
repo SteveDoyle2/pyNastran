@@ -131,6 +131,8 @@ class ScalarBar:
         # put the scalar bar at the right side
         self.scalar_bar.SetOrientationToVertical()
         self._set_geometry()
+        if self.compact_mode:
+            self._fit_to_viewport()
         self.update_range_swatches()
 
         prop_title = vtkTextProperty()
@@ -214,6 +216,8 @@ class ScalarBar:
         self.is_horizontal = is_horizontal
         self.settings.is_horizontal_scalar_bar = is_horizontal
         self._set_geometry()
+        if self.compact_mode:
+            self._fit_to_viewport()
         self.update_range_swatches()
 
     def set_compact_mode(self, compact: bool) -> None:
@@ -426,6 +430,8 @@ class ScalarBar:
         background.SetColor(*settings.legend_background_color)
         background.SetOpacity(BACKGROUND_OPACITY)
         self._set_geometry()
+        if self.compact_mode:
+            self._fit_to_viewport()
         self.update_range_swatches()
 
     def update_title(self, title: str) -> None:
@@ -491,6 +497,7 @@ class ScalarBar:
         """
         text_size = None if not text_size else int(text_size)
         self.text_size = text_size
+        self._last_fit_state = None
         scalar_bar = self.scalar_bar
         if text_size is None:
             scalar_bar.UnconstrainedFontSizeOff()
@@ -501,6 +508,8 @@ class ScalarBar:
             scalar_bar.GetLabelTextProperty().SetFontSize(label_size)
             scalar_bar.GetTitleTextProperty().SetFontSize(title_size)
             scalar_bar.GetAnnotationTextProperty().SetFontSize(label_size)
+        if self.compact_mode and magnify == 1:
+            self._fit_to_viewport()
         scalar_bar.Modified()
 
     def update(self, title: str,
@@ -580,6 +589,9 @@ class ScalarBar:
         self.update_lookup_table()
 
         self.set_visibility(is_shown)
+        if self.compact_mode:
+            self._last_fit_state = None
+            self._fit_to_viewport()
         self.scalar_bar.Modified()
 
     def set_nan_color(self, color: tuple[float, float, float], opacity: float=1.0) -> None:
@@ -863,6 +875,8 @@ class ScalarBar:
         self.update_lookup_table()
         if has_swatches != had_swatches:
             self._set_geometry()
+        if self.compact_mode:
+            self._fit_to_viewport()
         self.update_range_swatches()
         scalar_bar.Modified()
 

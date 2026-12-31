@@ -57,7 +57,11 @@ from pyNastran.gui.plugins.module import Module
 from pyNastran.bdfv.mesh_utils.mass_properties import (
     mass_properties as mass_properties_bdfv,
 )
-from pyNastran.bdfv.gui_plugins.loads_plugin import get_nastran_model
+from pyNastran.bdfv.gui_plugins.loads_plugin import (
+    get_nastran_model,
+    get_coord_ids,
+    get_coord_origin_beta,
+)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
     from pyNastran.bdfv.bdf import BDF as BDFv
@@ -201,9 +205,28 @@ def _get_mass_summary_bdf(model: BDF, element_ids: Optional[np.ndarray]=None,
     return mass_total, cg_arr, inertia_arr, int(nelements)
 
 
+def _transform_inertia_to_local(inertia: np.ndarray, beta: np.ndarray) -> np.ndarray:
+    """
+    Rotates [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] (with Ixy = +sum(m*dx*dy)) from basic
+    into the local frame defined by ``beta`` (``v_local = beta @ v_basic``).
+    """
+    ixx, iyy, izz, ixy, ixz, iyz = inertia
+    tensor = np.array([
+        [ixx, -ixy, -ixz],
+        [-ixy, iyy, -iyz],
+        [-ixz, -iyz, izz],
+    ], dtype='float64')
+    rot = beta @ tensor @ beta.T
+    return np.array([
+        rot[0, 0], rot[1, 1], rot[2, 2],
+        -rot[0, 1], -rot[0, 2], -rot[1, 2],
+    ], dtype='float64')
+
+
 def get_mass_summary(model: BDF | BDFv, element_ids: Optional[np.ndarray]=None,
                      nsm_id: int=0,
                      include_nodal_masses: bool=False,
+                     coord_id: int=0,
                      ) -> tuple[float, np.ndarray, np.ndarray, int]:
     """
     Gets the total mass properties of a set of elements.
@@ -218,18 +241,21 @@ def get_mass_summary(model: BDF | BDFv, element_ids: Optional[np.ndarray]=None,
         optional NSM / NSMADD set id (0 -> no NSM)
     include_nodal_masses : bool; default=False
         when ``element_ids`` is given, also include point masses at their nodes
+    coord_id : int; default=0
+        coordinate system id for CG and inertia output (0 = basic)
 
     Returns
     -------
     mass : float
         the total mass
     cg : (3, ) float ndarray
-        the center of gravity (NaN if the mass is 0)
+        the center of gravity in ``coord_id`` (NaN if the mass is 0)
     inertia : (6, ) float ndarray
-        [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] about the cg (Ixy = sum(m*dx*dy))
+        [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] about the cg in ``coord_id`` (Ixy = sum(m*dx*dy))
     nelements : int
         the number of elements with mass properties
     """
+    origin, beta = get_coord_origin_beta(model, coord_id)
     if element_ids is not None:
         element_ids = np.asarray(element_ids)
         if len(element_ids) == 0:
@@ -238,17 +264,25 @@ def get_mass_summary(model: BDF | BDFv, element_ids: Optional[np.ndarray]=None,
             element_ids = expand_with_nodal_masses(model, element_ids)
 
     if isinstance(model, BDF):
-        return _get_mass_summary_bdf(model, element_ids=element_ids, nsm_id=nsm_id)
-
-    eids, mass, cg, inertia = mass_properties_bdfv(
-        model, nsm_id=nsm_id, element_id=element_ids, inertia_reference='cg')
-    is_element = (eids >= 0)
-    mass_total = float(mass.sum())
-    if mass_total == 0.0:
-        cg_total = np.full(3, np.nan)
+        mass_total, cg_total, inertia_total, nelements = _get_mass_summary_bdf(
+            model, element_ids=element_ids, nsm_id=nsm_id)
     else:
-        cg_total = (mass[:, np.newaxis] * cg).sum(axis=0) / mass_total
-    return mass_total, cg_total, inertia.sum(axis=0), int(is_element.sum())
+        eids, mass, cg, inertia = mass_properties_bdfv(
+            model, nsm_id=nsm_id, element_id=element_ids, inertia_reference='cg')
+        is_element = (eids >= 0)
+        mass_total = float(mass.sum())
+        if mass_total == 0.0:
+            cg_total = np.full(3, np.nan)
+        else:
+            cg_total = (mass[:, np.newaxis] * cg).sum(axis=0) / mass_total
+        inertia_total = inertia.sum(axis=0)
+        nelements = int(is_element.sum())
+
+    if coord_id != 0:
+        if np.all(np.isfinite(cg_total)):
+            cg_total = beta @ (cg_total - origin)
+        inertia_total = _transform_inertia_to_local(inertia_total, beta)
+    return mass_total, cg_total, inertia_total, nelements
 
 
 def _element_group_key_bdf(model: BDF, elem: Any, mode: str) -> str:
@@ -403,6 +437,7 @@ def get_mass_breakdown(model: BDF | BDFv, mode: str='Property (PID)',
                        element_ids: Optional[np.ndarray]=None,
                        nsm_id: int=0,
                        include_nodal_masses: bool=False,
+                       coord_id: int=0,
                        ) -> list[dict[str, Any]]:
     """
     Gets mass and CG broken down by Property (PID), Material (MID), or
@@ -413,6 +448,7 @@ def get_mass_breakdown(model: BDF | BDFv, mode: str='Property (PID)',
     rows : list[dict]
         each dict has keys 'label', 'mass', 'percent', 'cg', 'nelements', 'element_ids'
     """
+    origin, beta = get_coord_origin_beta(model, coord_id)
     if element_ids is not None:
         element_ids = np.asarray(element_ids)
         if len(element_ids) == 0:
@@ -428,6 +464,8 @@ def get_mass_breakdown(model: BDF | BDFv, mode: str='Property (PID)',
     total_mass = sum(row['mass'] for row in rows)
     for row in rows:
         row['percent'] = (100.0 * row['mass'] / total_mass) if total_mass != 0.0 else 0.0
+        if coord_id != 0 and np.all(np.isfinite(row['cg'])):
+            row['cg'] = beta @ (row['cg'] - origin)
     rows.sort(key=lambda row: row['mass'], reverse=True)
     return rows
 
@@ -445,6 +483,7 @@ class MassWindow(QDialog):
 
         self.scope_combo = QComboBox(self)
         self.nsm_combo = QComboBox(self)
+        self.coord_combo = QComboBox(self)
         self.nodal_mass_checkbox = QCheckBox('Include nodal masses', self)
         self.target_mass_edit = QLineEdit('', self)
         self.target_mass_edit.setPlaceholderText('optional')
@@ -497,6 +536,9 @@ class MassWindow(QDialog):
         nsm_row = QHBoxLayout()
         nsm_row.addWidget(QLabel('NSM Set:', self))
         nsm_row.addWidget(self.nsm_combo, stretch=1)
+        coord_row = QHBoxLayout()
+        coord_row.addWidget(QLabel('Coord:', self))
+        coord_row.addWidget(self.coord_combo, stretch=1)
         options_row = QHBoxLayout()
         options_row.addWidget(self.nodal_mass_checkbox)
         options_row.addWidget(QLabel('Target Mass:', self))
@@ -510,6 +552,7 @@ class MassWindow(QDialog):
         vbox = QVBoxLayout(self)
         vbox.addLayout(scope_row)
         vbox.addLayout(nsm_row)
+        vbox.addLayout(coord_row)
         vbox.addLayout(options_row)
         vbox.addWidget(self.tabs, stretch=1)
         vbox.addLayout(buttons)
@@ -548,6 +591,16 @@ class MassWindow(QDialog):
             if idx >= 0:
                 self.nsm_combo.setCurrentIndex(idx)
 
+        current_cid = self.coord_combo.currentData()
+        self.coord_combo.clear()
+        for cid in get_coord_ids(self.model):
+            label = '0 (Basic)' if cid == 0 else str(cid)
+            self.coord_combo.addItem(label, cid)
+        if current_cid is not None:
+            idx = self.coord_combo.findData(current_cid)
+            if idx >= 0:
+                self.coord_combo.setCurrentIndex(idx)
+
     def get_element_ids(self) -> Optional[np.ndarray]:
         """the selected elements (None -> all)"""
         gui = self.gui
@@ -564,15 +617,28 @@ class MassWindow(QDialog):
         nsm_id = self.nsm_combo.currentData()
         return 0 if nsm_id is None else int(nsm_id)
 
+    def get_coord_id(self) -> int:
+        """the selected coordinate system id (0 -> Basic)"""
+        cid = self.coord_combo.currentData()
+        return 0 if cid is None else int(cid)
+
+    def set_coord_id(self, coord_id: int) -> None:
+        """selects a coordinate system"""
+        index = self.coord_combo.findData(coord_id)
+        if index < 0:
+            raise ValueError(f'unknown coord_id={coord_id}')
+        self.coord_combo.setCurrentIndex(index)
+
     def on_calculate(self) -> tuple[float, np.ndarray, np.ndarray, int]:
         """calculates and fills the summary and breakdown tables"""
         gui = self.gui
         element_ids = self.get_element_ids()
         nsm_id = self.get_nsm_id()
+        coord_id = self.get_coord_id()
         include_nodal = self.nodal_mass_checkbox.isChecked()
         mass, cg, inertia, nelements = get_mass_summary(
             self.model, element_ids=element_ids, nsm_id=nsm_id,
-            include_nodal_masses=include_nodal)
+            include_nodal_masses=include_nodal, coord_id=coord_id)
         self.summary = (mass, cg, inertia, nelements)
         values = [mass, *cg, *inertia]
         for irow, value in enumerate(values):
@@ -593,7 +659,8 @@ class MassWindow(QDialog):
             self.target_label.setText('')
 
         self.on_update_breakdown()
-        gui.log_info(f'mass properties ({self.scope_combo.currentText()}): mass={mass:.6g} '
+        gui.log_info(f'mass properties ({self.scope_combo.currentText()}, cid={coord_id}): '
+                     f'mass={mass:.6g} '
                      f'cg={np.array2string(cg, precision=6)} '
                      f'I(cg)={np.array2string(inertia, precision=6)}')
         return self.summary
@@ -607,7 +674,8 @@ class MassWindow(QDialog):
             self.model, mode=mode,
             element_ids=self.get_element_ids(),
             nsm_id=self.get_nsm_id(),
-            include_nodal_masses=self.nodal_mass_checkbox.isChecked())
+            include_nodal_masses=self.nodal_mass_checkbox.isChecked(),
+            coord_id=self.get_coord_id())
 
         self.breakdown_table.setSortingEnabled(False)
         self.breakdown_table.setRowCount(len(self.breakdown_rows))
@@ -687,7 +755,8 @@ class MassPlugin(Module):
 
     def mass_properties(self, scope: str=ALL_ELEMENTS, nsm_id: int=0,
                         include_nodal_masses: bool=False,
-                        breakdown_by: Optional[str]=None) -> dict[str, Any]:
+                        breakdown_by: Optional[str]=None,
+                        coord_id: int=0) -> dict[str, Any]:
         """Computes mass, CG, inertia, and optional breakdown for the loaded model."""
         model = get_nastran_model(self.gui)
         if model is None:
@@ -702,6 +771,7 @@ class MassPlugin(Module):
         if idx < 0:
             raise ValueError(f'unknown nsm_id={nsm_id}')
         self.window.nsm_combo.setCurrentIndex(idx)
+        self.window.set_coord_id(coord_id)
         self.window.nodal_mass_checkbox.setChecked(include_nodal_masses)
         if breakdown_by is not None:
             if breakdown_by not in BREAKDOWN_MODES:
@@ -711,6 +781,7 @@ class MassPlugin(Module):
         result: dict[str, Any] = {
             'scope': scope,
             'nsm_id': nsm_id,
+            'coord_id': coord_id,
             'mass': mass,
             'cg': cg.tolist(),
             'inertia': inertia.tolist(),

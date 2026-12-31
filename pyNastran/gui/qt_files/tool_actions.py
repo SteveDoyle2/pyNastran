@@ -205,6 +205,7 @@ class ToolActions:
             axes = vtkAxesActor()
             axes.DragableOff()
             axes.PickableOff()
+            axes.UseBoundsOff()
 
         transform = make_vtk_transform(origin, matrix_3x3)
         _set_base_axes(axes, transform, coord_type, label,
@@ -770,6 +771,8 @@ class ToolActions:
         from pyNastran.gui.gui_objects.pynas_io import write_pynas
         write_pynas(gui, out_str)
         gui.pynas_filename = out_str
+        if hasattr(gui, 'load_actions'):
+            gui.load_actions._add_recent_file(out_str, 'pynas')
         gui.log_info(f'Saved session to {out_str!r}')
         gui.log_command(f'self.on_save_pynas({out_str!r})')
         return out_str
@@ -809,6 +812,14 @@ class ToolActions:
 
         from pyNastran.gui.gui_objects.pynas_io import load_pynas
         load_pynas(gui, in_str, plot=plot)
+        if hasattr(gui, 'menu_tools'):
+            gui.update_tools_menu()
+        if hasattr(gui, 'window_title'):
+            gui.window_title = f'{gui.format or "pynas"} - {in_str}'
+        if hasattr(gui, 'update_menu_bar'):
+            gui.update_menu_bar()
+        if hasattr(gui, 'load_actions'):
+            gui.load_actions._add_recent_file(in_str, 'pynas')
         gui.log_info(f'Loaded session from {in_str!r}')
         gui.log_command(f'self.on_load_pynas({in_str!r})')
         return in_str

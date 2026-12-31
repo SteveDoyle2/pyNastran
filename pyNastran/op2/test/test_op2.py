@@ -161,7 +161,9 @@ def run_op2(op2_filename: PathLike, make_geom: bool=False, combine: bool=True,
             is_testing: bool=False,
             slice_nodes=None,
             slice_elements=None,
-            name: str='') -> tuple[OP2, bool]:
+            name: str='',
+            op2_geom_cls: Optional[type[OP2Geom]]=None,
+            run_geom_check: bool=True) -> tuple[OP2, bool]:
     """
     Runs an OP2
 
@@ -269,7 +271,9 @@ def run_op2(op2_filename: PathLike, make_geom: bool=False, combine: bool=True,
     else:
         sort_methods = is_sort2
 
-    assert '.op2' in str(op2_filename).lower(), f'op2_filename={op2_filename} is not an OP2'
+    op2_filename_str = str(op2_filename)
+    _base, ext = os.path.splitext(op2_filename_str.lower())
+    assert '.op2' in op2_filename_str.lower() or ext == '.h5', f'op2_filename={op2_filename} is not an OP2'
     is_passed = False
 
     fname_base = os.path.splitext(op2_filename)[0]
@@ -292,9 +296,10 @@ def run_op2(op2_filename: PathLike, make_geom: bool=False, combine: bool=True,
     #print('debug_file = %r' % debug_file, os.getcwd())
 
     if make_geom:
-        op2 = OP2Geom(debug=debug, log=log)
-        op2_nv = OP2Geom(debug=debug, log=log, debug_file=debug_file)
-        op2_bdf = OP2Geom(debug=debug, log=log)
+        geom_cls = OP2Geom if op2_geom_cls is None else op2_geom_cls
+        op2 = geom_cls(debug=debug, log=log)
+        op2_nv = geom_cls(debug=debug, log=log, debug_file=debug_file)
+        op2_bdf = geom_cls(debug=debug, log=log)
         set_versions([op2, op2_nv, op2_bdf],
                      is_nx, is_optistruct, is_autodesk,
                      post=post, is_testing=is_testing)
@@ -347,7 +352,20 @@ def run_op2(op2_filename: PathLike, make_geom: bool=False, combine: bool=True,
         #op2.read_bdf(op2.bdf_filename, includeDir=None, xref=False)
         if compare:
             op2_nv.read_op2(op2_filename, combine=combine)
-        op2.read_op2(op2_filename, combine=combine)
+            if hasattr(op2_nv, 'setup'):
+                if not hasattr(op2_nv, 'idtype'):
+                    op2_nv.idtype = 'int64'
+                    op2_nv.fdtype = 'float64'
+                op2_nv.setup(run_geom_check=run_geom_check)
+        if ext == '.h5':
+            op2.read_h5(op2_filename)
+        else:
+            op2.read_op2(op2_filename, combine=combine)
+        if hasattr(op2, 'setup'):
+            if not hasattr(op2, 'idtype'):
+                op2.idtype = 'int64'
+                op2.fdtype = 'float64'
+            op2.setup(run_geom_check=run_geom_check)
         #if not make_geom:  # TODO: enable this...
             #op2.save()
 
@@ -751,7 +769,7 @@ def loadtxt_if_data(filename) -> Optional[np.ndarray]:
     ids = np.loadtxt(filename, dtype='int32')
     return ids
 
-def main(argv=None, show_args: bool=True) -> None:
+def main(argv=None, show_args: bool=True, run_op2_func=run_op2) -> None:
     """the interface for test_op2"""
     if argv is None:  # pragma: no cover
         argv = sys.argv
@@ -774,7 +792,7 @@ def main(argv=None, show_args: bool=True) -> None:
         import cProfile
         prof = cProfile.Profile()
         prof.runcall(
-            run_op2,
+            run_op2_func,
             data['OP2_FILENAME'],
             make_geom=data['geometry'],
             combine=not data['nocombine'],
@@ -813,7 +831,7 @@ def main(argv=None, show_args: bool=True) -> None:
         stats.strip_dirs()
         stats.print_stats(40)
     else:
-        run_op2(
+        run_op2_func(
             data['OP2_FILENAME'],
             make_geom=data['geometry'],
             combine=not data['nocombine'],

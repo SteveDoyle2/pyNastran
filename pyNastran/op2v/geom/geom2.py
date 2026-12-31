@@ -38,7 +38,7 @@ from pyNastran.bdfv.cards.elements.rod import CROD, CTUBE, CONROD
 #from pyNastran.bdf.cards.elements.acoustic import CHACAB, CHACBR, CAABSF
 from pyNastran.op2.errors import MixedVersionCard
 from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block_size
-#from pyNastran.op2.tables.geom.geom4 import RBE3
+from pyNastran.op2.tables.geom.geom2 import get_minus_4_index
 from .utils import get_ints_floats, get_ints
 
 from pyNastran.op2.errors import DoubleCardError, EmptyCardError
@@ -5850,14 +5850,6 @@ def convert_theta_to_mcid(theta: np.ndarray):
     mcid[itheta] = -1
     theta[imcid] = np.nan
     return theta, mcid
-
-def get_minus_4_index(idata):
-    """helper for ``get_minus_4_index``"""
-    #print('idata =', idata)
-    i = np.where((idata == -4) | (idata == -3))[0]
-    if len(i) == 0:
-        return len(idata)
-    return i[0]
 
 
 def filter_large_property_ids(elem):
