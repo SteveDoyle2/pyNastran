@@ -823,6 +823,61 @@ class TestReadWrite(unittest.TestCase):
         #pth2 = get_include_filename(log, [pth], include_dir='', is_windows=False)
         #print(pth2)
 
+    def test_system_control_parsing(self):
+        """tests parsing of system cells and DMAP alters without crashing"""
+        from pyNastran.bdf.bdf_interface.utils import parse_system_control_lines
+        bdf_text = (
+            "INIT MASTER(S)\n"
+            "NASTRAN SYSTEM(187)='cat', SYSTEM(1)=53, SYSTEM(3)=4.0 $ inline comment\n"
+            "NASTRAN SYSTEM(442)=-1,\n"
+            "        PARALLEL=8, FEMAO=YES\n"
+            "ASSIGN OUTPUT4='kt.op4', UNIT=25, UNFORMATTED\n"
+            "SOL 145\n"
+            "COMPILE FLUTTER,SOUIN=MSCSOU,LIST,NOREF\n"
+            "ALTER 'DO WHILE ( FLOOP>=0 )' $\n"
+            "MATPRN MHH,BHH,KHH// $\n"
+            "ENDALTER\n"
+            "MALTER 'MALTER:(KGG, BGG)' $\n"
+            "OUTPUT2 KGG//-3/-12/KGG// $\n"
+            "CEND\n"
+            "BEGIN BULK\n"
+            "GRID,1,,0.,0.,0.\n"
+            "ENDDATA\n"
+        )
+        model = BDF(debug=False)
+        model.read_bdf(StringIO(bdf_text), xref=False)
+
+        self.assertEqual(model.system_codes, {
+            187: 'cat',
+            1: 53,
+            3: 4.0,
+            442: -1,
+            'PARALLEL': 8,
+            'FEMAO': 'YES',
+        })
+        self.assertIn('FLUTTER', model.system_dmap)
+        self.assertEqual(len(model.system_dmap['FLUTTER']), 4)
+        self.assertIn('MALTER:(KGG, BGG)', model.system_dmap)
+        self.assertEqual(len(model.system_dmap['MALTER:(KGG, BGG)']), 2)
+
+        # verify get_bdf_stats works and default writing is preserved
+        stats = model.get_bdf_stats(return_type='string')
+        self.assertIsInstance(stats, str)
+        out = StringIO()
+        model.write_bdf(out, close=False)
+        written = out.getvalue()
+        self.assertIn("NASTRAN SYSTEM(187)='cat'", written)
+        self.assertIn("COMPILE FLUTTER,SOUIN=MSCSOU,LIST,NOREF", written)
+        self.assertIn("ENDALTER", written)
+
+        # malformed / garbage inputs must never crash
+        codes, dmap = parse_system_control_lines(
+            ["NASTRAN === ???", "NASTRAN SYSTEM(bad)=1, SYSTEM(2)=unterminated'", None, 123],
+            ["COMPILE", "ALTER", "ENDALTER", "MALTER ''", "CEND"],
+        )
+        self.assertIsInstance(codes, dict)
+        self.assertIsInstance(dmap, dict)
+
 def set_path_keys(paths: dict[str, Path]) -> None:
     """sets environment variables"""
     for key, path in paths.items():

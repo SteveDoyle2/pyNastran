@@ -102,6 +102,8 @@ COMMON_LIST_CARDS = [
 COMMON_KEYS = [
     'superelement_models', 'log',
     'system_command_lines',
+    'system_codes',
+    'system_dmap',
     'executive_control_lines',
     'case_control_deck',
     'punch', 'dumplines',

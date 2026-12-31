@@ -692,6 +692,8 @@ class BDFAttributes:
 
         #: list of Nastran SYSTEM commands
         self.system_command_lines: list[str] = []
+        self.system_codes: dict[int | str, int | float | str] = {}
+        self.system_dmap: dict[str, list[str]] = {}
 
         #: list of execive control deck lines
         self.executive_control_lines: list[str] = []

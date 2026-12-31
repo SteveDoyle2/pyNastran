@@ -35,7 +35,7 @@ from .utils import parse_patran_syntax
 from .bdf_interface.add_methods import _get_add_tag
 from .bdf_interface.utils import (
     _parse_pynastran_header, to_fields, to_fields_and_wipe, to_fields_line0, wrap_free_field_lines,
-    parse_executive_control_deck,
+    parse_executive_control_deck, parse_system_control_lines,
     fill_dmigs, DMIG_FAST_CARDS, try_defer_dmig_raw,
     _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
@@ -1539,6 +1539,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         self.system_command_lines = system_lines
         self.executive_control_lines = executive_control_lines
         self.case_control_lines = case_control_lines
+        self.system_codes, self.system_dmap = parse_system_control_lines(
+            system_lines, executive_control_lines, log=self.log)
 
         sol, method, sol_iline, app = parse_executive_control_deck(executive_control_lines)
         self.app = app
@@ -5026,6 +5028,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         self.system_command_lines = system_lines
         self.executive_control_lines = executive_control_lines
         self.case_control_lines = case_control_lines
+        self.system_codes, self.system_dmap = parse_system_control_lines(
+            system_lines, executive_control_lines, log=self.log)
 
         sol, method, sol_iline, app = parse_executive_control_deck(executive_control_lines)
         self.app = app

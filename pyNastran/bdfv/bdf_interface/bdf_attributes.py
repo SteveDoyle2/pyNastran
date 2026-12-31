@@ -885,6 +885,8 @@ class BDFAttributes:
         self.seload = SELOAD(self)
 
         self.system_command_lines: list[str] = []
+        self.system_codes: dict[int | str, int | float | str] = {}
+        self.system_dmap: dict[str, list[str]] = {}
         self.executive_control_lines: list[str] = []
         self.superelement_models = {}
 

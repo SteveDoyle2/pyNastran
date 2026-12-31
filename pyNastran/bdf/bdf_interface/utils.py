@@ -5,6 +5,7 @@ Defines various utilities for BDF parsing including:
 """
 from __future__ import annotations
 import os
+import re
 from io import StringIO
 import warnings
 from collections import defaultdict
@@ -871,6 +872,243 @@ def parse_executive_control_deck(
             app = sline[1]
             assert app in {'HEAT', 'DISP', 'COUPLED', 'DISPLACEMENT', 'DMAP'}, f'uline={uline!r}'
     return sol, method, sol_iline, app
+
+
+_NASTRAN_KV_RE = re.compile(
+    r"([A-Za-z_]\w*(?:\s*\(\s*\d+\s*\))?)\s*=\s*('[^']*'|\"[^\"]*\"|\([^)]*\)|[^\s,]+)"
+)
+_SYSTEM_CELL_RE = re.compile(r'^(?:SYSTEM|SYS)\s*\(\s*(\d+)\s*\)$', re.IGNORECASE)
+_NON_DMAP_KEYWORDS = (
+    'ID ', 'TIME ', 'DIAG ', 'APP ', 'GEOMCHECK ', 'COMPILER ', 'ECHO ',
+    'NASTRAN ', 'ASSIGN ', 'INIT ', 'ACQUIRE ', 'CONNECT ', 'INCLUDE ',
+)
+
+
+def _strip_nastran_comment(line: str) -> str:
+    """Strips a trailing '$' comment while respecting single/double quotes."""
+    in_single = False
+    in_double = False
+    for i, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == '$' and not in_single and not in_double:
+            return line[:i]
+    return line
+
+
+def _cast_system_value(val: str) -> int | float | str:
+    """Casts a Nastran system cell value to int, float, or str without crashing."""
+    sval = val.strip()
+    if len(sval) >= 2 and sval[0] == sval[-1] and sval[0] in ("'", '"'):
+        return sval[1:-1]
+    try:
+        return int(sval)
+    except ValueError:
+        pass
+    try:
+        return float(sval)
+    except ValueError:
+        pass
+    if 'D' in sval or 'd' in sval:
+        try:
+            return float(sval.replace('D', 'E').replace('d', 'e'))
+        except ValueError:
+            pass
+    return sval
+
+
+def _parse_nastran_statement(text: str, system_codes: dict[int | str, int | float | str]) -> None:
+    """Parses key=value pairs from a NASTRAN statement body into system_codes."""
+    for match in _NASTRAN_KV_RE.finditer(text):
+        raw_key = match.group(1).strip()
+        raw_val = match.group(2).strip()
+        cell_match = _SYSTEM_CELL_RE.match(raw_key)
+        if cell_match:
+            key: int | str = int(cell_match.group(1))
+        else:
+            key = raw_key.upper()
+        system_codes[key] = _cast_system_value(raw_val)
+
+
+def parse_system_control_lines(
+        system_command_lines: list[str],
+        executive_control_lines: Optional[list[str]]=None,
+        log: Any=None,
+        ) -> tuple[dict[int | str, int | float | str], dict[str, list[str]]]:
+    """
+    Best-effort parser for Nastran system control and executive control lines
+    to extract system cells/flags and DMAP alters. Guaranteed not to crash.
+
+    Parameters
+    ----------
+    system_command_lines : list[str]
+        The Nastran system / file management lines.
+    executive_control_lines : list[str], optional
+        The executive control deck lines (where COMPILE/ALTER/MALTER blocks
+        typically reside).
+    log : SimpleLogger, optional
+        Logger for reporting non-fatal parse warnings.
+
+    Returns
+    -------
+    system_codes : dict[int | str, int | float | str]
+        Parsed system cells (int keys for ``SYSTEM(n)`` / ``SYS(n)``) and
+        named NASTRAN flags (uppercase str keys, e.g., ``'PARALLEL'``).
+    system_dmap : dict[str, list[str]]
+        Parsed DMAP/alter blocks keyed by module name (e.g., ``'FLUTTER'``).
+
+    """
+    system_codes: dict[int | str, int | float | str] = {}
+    system_dmap: dict[str, list[str]] = {}
+    try:
+        all_lines: list[str] = []
+        if system_command_lines:
+            all_lines.extend(system_command_lines)
+        if executive_control_lines:
+            all_lines.extend(executive_control_lines)
+
+        # 1. Parse NASTRAN system cell / keyword statements (including comma continuations)
+        in_nastran_cont = False
+        nastran_buf = ''
+        for raw_line in all_lines:
+            if not isinstance(raw_line, str):
+                continue
+            try:
+                code_line = _strip_nastran_comment(raw_line).strip()
+                if not code_line:
+                    continue
+                uline = code_line.upper()
+                if in_nastran_cont:
+                    nastran_buf += ' ' + code_line
+                    if not code_line.endswith(','):
+                        _parse_nastran_statement(nastran_buf, system_codes)
+                        nastran_buf = ''
+                        in_nastran_cont = False
+                elif uline.startswith('NASTRAN ') or uline.startswith('NASTRAN\t'):
+                    body = code_line[7:].strip()
+                    if body.endswith(','):
+                        nastran_buf = body
+                        in_nastran_cont = True
+                    else:
+                        _parse_nastran_statement(body, system_codes)
+            except Exception as exc:  # pragma: no cover
+                if log is not None:
+                    log.warning(f'Failed parsing NASTRAN system line {raw_line!r}: {exc}')
+                nastran_buf = ''
+                in_nastran_cont = False
+
+        if in_nastran_cont and nastran_buf:
+            try:
+                _parse_nastran_statement(nastran_buf, system_codes)
+            except Exception as exc:  # pragma: no cover
+                if log is not None:
+                    log.warning(f'Failed parsing continued NASTRAN system line {nastran_buf!r}: {exc}')
+
+        # 2. Parse DMAP / ALTER / MALTER blocks
+        dmap_module: Optional[str] = None
+        dmap_lines: list[str] = []
+        in_alter = False
+        in_compile = False
+        compile_body_lines = 0
+
+        def _flush_dmap() -> None:
+            nonlocal dmap_module, dmap_lines, in_alter, in_compile, compile_body_lines
+            if dmap_module is not None and (in_alter or compile_body_lines > 0):
+                if dmap_module in system_dmap:
+                    system_dmap[dmap_module].extend(dmap_lines)
+                else:
+                    system_dmap[dmap_module] = list(dmap_lines)
+            dmap_module = None
+            dmap_lines = []
+            in_alter = False
+            in_compile = False
+            compile_body_lines = 0
+
+        for raw_line in all_lines:
+            if not isinstance(raw_line, str):
+                continue
+            try:
+                code_line = _strip_nastran_comment(raw_line).strip()
+                uline = code_line.upper()
+
+                if not uline:
+                    if in_alter or in_compile:
+                        dmap_lines.append(raw_line)
+                    continue
+
+                if uline.startswith(('COMPILE ', 'COMPILE,', 'COMPILE\t')) or uline == 'COMPILE':
+                    _flush_dmap()
+                    rest = code_line[7:].lstrip(' \t,')
+                    tokens = re.split(r'[\s,]+', rest, maxsplit=1)
+                    mod_name = tokens[0].upper() if tokens and tokens[0] else 'COMPILE'
+                    dmap_module = mod_name
+                    dmap_lines = [raw_line]
+                    in_compile = True
+                    in_alter = False
+                    compile_body_lines = 0
+
+                elif uline == 'ENDALTER' or uline.startswith(('ENDALTER ', 'ENDALTER,', 'ENDALTER\t')):
+                    if dmap_module is not None:
+                        dmap_lines.append(raw_line)
+                        in_alter = True
+                        _flush_dmap()
+
+                elif uline == 'ALTER' or uline.startswith(('ALTER ', 'ALTER,', 'ALTER\t')):
+                    if not in_compile and not in_alter:
+                        dmap_module = 'ALTER'
+                        dmap_lines = [raw_line]
+                    else:
+                        dmap_lines.append(raw_line)
+                    in_alter = True
+
+                elif uline == 'MALTER' or uline.startswith(('MALTER ', 'MALTER,', 'MALTER\t')):
+                    if in_alter:
+                        _flush_dmap()
+                    if dmap_module is None:
+                        rest = code_line[6:].strip()
+                        qmatch = re.search(r"'([^']*)'|\"([^\"]*)\"", rest)
+                        if qmatch:
+                            target = qmatch.group(1) if qmatch.group(1) is not None else qmatch.group(2)
+                            dmap_module = target.strip() or 'MALTER'
+                        else:
+                            tokens = re.split(r'[\s,]+', rest, maxsplit=1)
+                            dmap_module = tokens[0].upper() if tokens and tokens[0] else 'MALTER'
+                        dmap_lines = [raw_line]
+                    else:
+                        dmap_lines.append(raw_line)
+                    in_alter = True
+
+                elif (uline == 'CEND' or uline.startswith(('CEND ', 'CEND\t', 'SOL ', 'SOL\t', 'LINK ', 'LINK\t'))
+                      or uline == 'LINK'):
+                    if in_alter or in_compile:
+                        _flush_dmap()
+
+                elif in_alter:
+                    dmap_lines.append(raw_line)
+
+                elif in_compile:
+                    if uline.startswith(_NON_DMAP_KEYWORDS):
+                        dmap_module = None
+                        dmap_lines = []
+                        in_compile = False
+                        compile_body_lines = 0
+                    else:
+                        dmap_lines.append(raw_line)
+                        compile_body_lines += 1
+                        if uline == 'END' or uline.startswith(('END ', 'END\t')):
+                            _flush_dmap()
+            except Exception as exc:  # pragma: no cover
+                if log is not None:
+                    log.warning(f'Failed parsing DMAP line {raw_line!r}: {exc}')
+
+        _flush_dmap()
+    except Exception as exc:  # pragma: no cover
+        if log is not None:
+            log.warning(f'Failed parsing system control lines: {exc}')
+
+    return system_codes, system_dmap
 
 
 def _parse_pynastran_header(line: str) -> tuple[Optional[str], Optional[str]]:

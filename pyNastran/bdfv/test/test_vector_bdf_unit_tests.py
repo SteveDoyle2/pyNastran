@@ -736,6 +736,42 @@ class TestVectorComments(unittest.TestCase):
             self.assertEqual(model2.cpenta.n, 1)
             self.assertEqual(model2.chexa.n, 1)
 
+    def test_system_control_common_interface(self):
+        """tests common system_codes and system_dmap interface across BDF and BDFv"""
+        from pyNastran.bdf.bdf import BDF
+        bdf_text = (
+            "INIT MASTER(S)\n"
+            "NASTRAN SYSTEM(187)='cat', SYSTEM(1)=53, SYSTEM(3)=4.0, PARALLEL=8\n"
+            "SOL 145\n"
+            "COMPILE FLUTTER,SOUIN=MSCSOU,LIST,NOREF\n"
+            "ALTER 'DO WHILE ( FLOOP>=0 )' $\n"
+            "MATPRN MHH,BHH,KHH// $\n"
+            "ENDALTER\n"
+            "CEND\n"
+            "BEGIN BULK\n"
+            "GRID,1,,0.,0.,0.\n"
+            "ENDDATA\n"
+        )
+        model = BDF(debug=False)
+        model.read_bdf(StringIO(bdf_text), xref=False)
+
+        modelv = BDFv(debug=False)
+        modelv.read_bdf(StringIO(bdf_text), xref=False)
+
+        self.assertEqual(model.system_codes, modelv.system_codes)
+        self.assertEqual(model.system_dmap, modelv.system_dmap)
+        self.assertEqual(modelv.system_codes, {187: 'cat', 1: 53, 3: 4.0, 'PARALLEL': 8})
+        self.assertIn('FLUTTER', modelv.system_dmap)
+        self.assertEqual(len(modelv.system_dmap['FLUTTER']), 4)
+
+        # verify default writing is preserved
+        out = StringIO()
+        modelv.write_bdf(out, close=False)
+        written = out.getvalue()
+        self.assertIn("NASTRAN SYSTEM(187)='cat'", written)
+        self.assertIn("COMPILE FLUTTER,SOUIN=MSCSOU,LIST,NOREF", written)
+        self.assertIn("ENDALTER", written)
+
 
 def get_compare_model_vectorized(model, modelv):
     area = defaultdict(list)
