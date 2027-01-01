@@ -404,8 +404,8 @@ class TestPynasIO(unittest.TestCase):
                 if hasattr(o2, 'coords'):
                     self.assertIn(0, o2.coords)
 
-            for expected in ('DisplacementResults2', 'ForceResults2', 'GridPointForceResult',
-                             'CompositeStrainStressResults2', 'SimpleTableResults',
+            for expected in ('DisplacementResults', 'ForceResults', 'GridPointForceResult',
+                             'CompositeStrainStressResults', 'SimpleTableResults',
                              'PlateForceTableResults'):
                 self.assertIn(expected, seen_classes)
 
@@ -443,7 +443,7 @@ class TestPynasIO(unittest.TestCase):
             self.assertEqual(l_warns, [])
             self.assertEqual(len(gui2.result_cases), len(gui.result_cases))
 
-            for expected in ('DisplacementResults2', 'ForceResults2', 'LayeredTableResults',
+            for expected in ('DisplacementResults', 'ForceResults', 'LayeredTableResults',
                              'SimpleTableResults', 'PlateForceTableResults'):
                 self.assertIn(expected, phased_icases)
 
@@ -461,7 +461,7 @@ class TestPynasIO(unittest.TestCase):
                 f1 = o1.get_fringe_result(i1, r1)
                 f2 = o2.get_fringe_result(i2, r2)
                 self.assertTrue(np.allclose(f1, f2, equal_nan=True))
-                if type(o1).__name__ in ('DisplacementResults2', 'ForceResults2'):
+                if type(o1).__name__ in ('DisplacementResults', 'ForceResults'):
                     _, v1 = o1.get_vector_result(i1, r1)
                     _, v2 = o2.get_vector_result(i2, r2)
                     self.assertTrue(np.allclose(v1, v2, equal_nan=True))
@@ -497,7 +497,7 @@ class TestPynasIO(unittest.TestCase):
                 if f1 is not None:
                     self.assertTrue(np.allclose(f1, f2, equal_nan=True))
 
-            for expected in ('PlateStrainStressResults2', 'SolidStrainStressResults2',
+            for expected in ('PlateStrainStressResults', 'SolidStrainStressResults',
                              'CentroidalNodalGuiResult'):
                 self.assertIn(expected, seen_classes)
 

@@ -574,7 +574,7 @@ def _load_h5_pbush1d(prop: PBUSH1D,
     shock_equation = np.zeros((ncards, 4), dtype='int32')
 
     #GENER TYPE IDT IDC IDTDU IDCDU IDTDV IDCDV
-    gener_equation = [id_tg, id_cg, id_tdu2, id_cdu2, id_tdv2, id_cdv2]
+    gener_equation = np.column_stack([id_tg, id_cg, id_tdu2, id_cdu2, id_tdv2, id_cdv2])
     prop._save(property_id, k, c, sa, se, mass,
                spring_type, spring_table, spring_equation,
                damper_type, damper_table, damper_equation,

@@ -36,17 +36,31 @@ Scripting::
 
 """
 from __future__ import annotations
+import copy
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 
 from pyNastran.gui.qt_files.base_gui import BaseGui
-from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.gui_objects.gui_result import GuiResult, VectorGuiResult
+from pyNastran.gui.gui_objects.face_result import FaceResult
+from pyNastran.op2.tools.results import (
+    DispForceVectorResults,
+    DisplacementResults,
+    ForceResults,
+    PlateStrainStressResults,
+    SolidStrainStressResults,
+    CompositeStrainStressResults,
+)
+from pyNastran.gui.gui_objects.displacements import (
+    VectorTable, DisplacementResults as LegacyDisplacementResults,
+    ForceTableResults, ElementalTableResults)
 from pyNastran.gui.menus.calculator.calculator_utils import (
-    RESULT_REGEX, ResultAlias, VariableResolver, check_variable_name,
+    RESULT_REGEX, ResultAlias, ResultSpec, VariableResolver, check_variable_name,
     filter_settings, finalize_result, get_input_names, parse_expression,
     settings_to_str, suggest_variable_name)
 from pyNastran.gui.menus.calculator.calculator import CalculatorWindow
+from pyNastran.utils.mathematics import get_abs_max
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
@@ -309,7 +323,7 @@ class CalculatorObject(BaseGui):
         return str(label)
 
     #---------------------------------------------------------------------------
-    def get_base_variable(self, name: str) -> tuple[Any, Optional[str]]:
+    def get_base_variable(self, name: str) -> tuple[Any, Optional[str], Optional[ResultSpec]]:
         """
         Gets a result alias, a result with its default settings (r<icase>),
         or a model variable (x, y, z, nid, eid, pid, mid).
@@ -317,16 +331,20 @@ class CalculatorObject(BaseGui):
         Returns
         -------
         value : np.ndarray
-            the fringe of a result (the magnitude for a vector result)
+            the underlying result array (1D scalar for GuiResult/model
+            variables/explicit-settings aliases, or the full vector/table
+            array for non-GuiResult objects)
         location : str
             'node', 'centroid'
+        spec : ResultSpec
+            type/shape/compatibility metadata for combining like results
 
         Raises
         ------
         KeyError
             unknown name
         ValueError
-            the case has no fringe (e.g., a normal result)
+            the case has no usable data (e.g., a normal result)
         """
         gui: MainWindow = self.gui
         if name in self.aliases:
@@ -338,11 +356,14 @@ class CalculatorObject(BaseGui):
 
         if name in ('x', 'y', 'z'):
             xyz = gui.xyz_cid0
-            return xyz[:, 'xyz'.index(name)].astype('float64'), 'node'
+            arr = xyz[:, 'xyz'.index(name)].astype('float64')
+            return arr, 'node', ResultSpec(kind='GuiResult', location='node', shape=arr.shape)
         if name == 'nid':
-            return np.asarray(gui.node_ids), 'node'
+            arr = np.asarray(gui.node_ids)
+            return arr, 'node', ResultSpec(kind='GuiResult', location='node', shape=arr.shape)
         if name == 'eid':
-            return np.asarray(gui.element_ids), 'centroid'
+            arr = np.asarray(gui.element_ids)
+            return arr, 'centroid', ResultSpec(kind='GuiResult', location='centroid', shape=arr.shape)
         if name in ('pid', 'mid'):
             result_name = 'PropertyID' if name == 'pid' else 'MaterialID'
             try:
@@ -350,34 +371,47 @@ class CalculatorObject(BaseGui):
             except RuntimeError:
                 # the format has no property/material ids (e.g., stl)
                 raise ValueError(f'{name}: the model has no {result_name} result') from None
-            return np.asarray(values, dtype='float64'), 'centroid'
+            arr = np.asarray(values, dtype='float64')
+            return arr, 'centroid', ResultSpec(kind='GuiResult', location='centroid', shape=arr.shape)
         raise KeyError(name)
 
     def _read_result(self, icase: int, settings: dict[str, Any],
-                     label: str) -> tuple[np.ndarray, str]:
+                     label: str) -> tuple[np.ndarray, str, ResultSpec]:
         """
-        Reads a result's fringe with sidebar settings.
+        Reads a result's array and compatibility specification.
+
+        When explicit sidebar ``settings`` are provided on an alias, the
+        reduced 1D scalar fringe is read with those settings (producing a
+        ``GuiResult`` spec).  Otherwise, non-``GuiResult`` objects expose
+        their native vector/table/layer array and a matching ``ResultSpec``
+        so only like results with the same shape can be combined.
 
         Notes
         -----
-        The settings are stored on the result object (shared by several
+        Sidebar settings are stored on the result object (shared by several
         cases), so callers must restore the active case (see ``_run``).
         """
         gui: MainWindow = self.gui
         if icase not in gui.result_cases:
             raise ValueError(f'{label}: icase={icase} is not a result case')
         obj, (i, resname) = gui.result_cases[icase]
-        _set_sidebar_args(obj, i, resname, filter_settings(obj, i, resname, settings))
-        try:
-            fringe = obj.get_fringe_result(i, resname)
-        except NotImplementedError as error:
-            # e.g., complex results without a fringe
-            raise ValueError(f'{label}: icase={icase} has no fringe ({error})') from None
-        if fringe is None:
-            raise ValueError(f'{label}: icase={icase} ({resname!r}) has no fringe result')
-        location = obj.get_location(i, resname)
-        # copy: the object may reuse its fringe buffer for other settings
-        return np.array(fringe, copy=True), location
+        filtered = filter_settings(obj, i, resname, settings)
+
+        # Explicit sidebar settings intentionally extract a 1D scalar fringe
+        if filtered:
+            _set_sidebar_args(obj, i, resname, filtered)
+            try:
+                fringe = obj.get_fringe_result(i, resname)
+            except NotImplementedError as error:
+                raise ValueError(f'{label}: icase={icase} has no fringe ({error})') from None
+            if fringe is None:
+                raise ValueError(f'{label}: icase={icase} ({resname!r}) has no fringe result')
+            location = obj.get_location(i, resname)
+            arr = np.array(fringe, copy=True)
+            spec = ResultSpec(kind='GuiResult', location=location, shape=arr.shape)
+            return arr, location, spec
+
+        return _read_native_result(obj, i, resname, icase, label)
 
     def _restore_active_case(self) -> None:
         """puts the sidebar settings back on the shown fringe result"""
@@ -406,16 +440,28 @@ class CalculatorObject(BaseGui):
         resolver = self._resolver(user_variables)
         return self._run(lambda: resolver.resolve(name))
 
+    def _evaluate_expression(self, expression: str,
+                             default_location: str='node'
+                             ) -> tuple[np.ndarray, str, Optional[ResultSpec]]:
+        """evaluates and finalizes an expression, returning (array, location, spec)"""
+        gui: MainWindow = self.gui
+        resolver = self._resolver()
+        value, location, spec = self._run(lambda: resolver.evaluate_with_spec(expression))
+        nnodes = len(gui.node_ids)
+        nelements = len(gui.element_ids)
+        array, location = finalize_result(
+            value, location, nnodes, nelements,
+            default_location=default_location, spec=spec)
+        if np.asarray(value).ndim == 0:
+            spec = None
+        return array, location, spec
+
     def preview(self, expression: str,
                 default_location: str='node') -> tuple[np.ndarray, str]:
         """evaluates an expression without adding a result"""
-        gui: MainWindow = self.gui
-        resolver = self._resolver()
-        value, location = self._run(lambda: resolver.evaluate(expression))
-        nnodes = len(gui.node_ids)
-        nelements = len(gui.element_ids)
-        return finalize_result(value, location, nnodes, nelements,
-                               default_location=default_location)
+        array, location, unused_spec = self._evaluate_expression(
+            expression, default_location=default_location)
+        return array, location
 
     def calculate(self, expression: str, name: str,
                   default_location: str='node',
@@ -446,21 +492,20 @@ class CalculatorObject(BaseGui):
         Raises
         ------
         ValueError
-            an invalid expression/name or the result is the wrong size
+            an invalid expression/name, incompatible result types/shapes,
+            or the result is the wrong size
         """
         gui: MainWindow = self.gui
         name = name.strip()
         if not name:
             raise ValueError('the result name is empty')
-        scalar, location = self.preview(expression, default_location=default_location)
-        if scalar.dtype.kind == 'f' and not np.isfinite(scalar).any():
+        array, location, spec = self._evaluate_expression(
+            expression, default_location=default_location)
+        if np.issubdtype(array.dtype, np.floating) and not np.isfinite(array).any():
             raise ValueError('the result is NaN/inf everywhere')
 
-        subcase_id = 0
-        res = GuiResult(subcase_id, name, name, location, scalar,
-                        data_format=data_format, colormap='',
-                        uname='Calculator')
-        icases = self._add_to_folder(name, res)
+        res, case_key = _build_result_object(name, array, location, spec, data_format)
+        icases = self._add_to_folder(name, res, case_key=case_key)
         icase = icases[0]
         self.expression = expression
         self.result_name = name
@@ -470,13 +515,16 @@ class CalculatorObject(BaseGui):
             gui.log_command(f'self.calculator_obj.calculate({expression!r}, {name!r})')
         return icase
 
-    def _add_to_folder(self, name: str, res: GuiResult) -> list[int]:
+    def _add_to_folder(self, name: str, res: Any,
+                       case_key: Optional[tuple[Any, Any]]=None) -> list[int]:
         """adds the result to the Calculator folder (created on first use)"""
         gui: MainWindow = self.gui
         form = gui.get_form()
         folder_exists = self._folder is not None and any(
             len(item) > 2 and item[0] == CALCULATOR_FOLDER and item[2] is self._folder for item in form)
         icases = gui.add_results([(CALCULATOR_FOLDER, [(name, res)])], update=False)
+        if case_key is not None:
+            gui.result_cases[icases[0]] = (res, case_key)
         if folder_exists:
             # move the new result into the existing folder
             new_folder = form.pop()
@@ -523,3 +571,440 @@ def _find_form_label(form: list, icase: int) -> Optional[str]:
             if found is not None:
                 return found
     return None
+
+
+def _ids_key(ids: np.ndarray) -> tuple[int, bytes]:
+    """hashable exact-match key for an ID/index array"""
+    arr = np.ascontiguousarray(ids)
+    return (arr.shape, arr.dtype.str, arr.tobytes())
+
+
+def _extract_stress_component(case: Any, itime: int, iresult: int | str,
+                              imax: int, imin: int, label: str) -> np.ndarray:
+    """extracts a single component column (or abs_principal) from an OP2 case"""
+    if isinstance(iresult, int):
+        return np.array(case.data[itime, :, iresult], copy=True)
+    if iresult == 'abs_principal':
+        omax = case.data[itime, :, imax]
+        omin = case.data[itime, :, imin]
+        return np.array(get_abs_max(omin, omax, dtype=omin.dtype), copy=True)
+    raise ValueError(f'{label}: unsupported stress/strain result key {iresult!r}')
+
+
+def _clone_case_single_time(case: Any, new_data: np.ndarray) -> Any:
+    """shallow-copies an OP2 case object and replaces its data with a 1-step array"""
+    new_case = copy.copy(case)
+    new_case.data = new_data
+    if hasattr(new_case, 'ntimes'):
+        new_case.ntimes = 1
+    if hasattr(new_case, '_times') and len(new_case._times) > 1:
+        new_case._times = new_case._times[:1]
+    return new_case
+
+
+def _read_native_result(obj: Any, i: Any, resname: Any,
+                        icase: int, label: str) -> tuple[np.ndarray, str, ResultSpec]:
+    """
+    Reads a result object's native data array and builds its ResultSpec so
+    that only like results with matching shapes and IDs can be combined.
+    """
+    from pyNastran.converters.nastran.gui.result_objects.energy_results import (
+        CentroidalNodalGuiResult)
+    from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
+        SimpleTableResults)
+    from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (
+        LayeredTableResults)
+
+    # Check specialized GuiResult subclasses before plain GuiResult
+    if isinstance(obj, VectorGuiResult):
+        arr = np.array(obj.vectors, copy=True)
+        spec = ResultSpec(
+            kind='VectorGuiResult',
+            location=obj.location,
+            shape=arr.shape,
+            compat_key=(obj._deflects,),
+            template=(obj, i, resname),
+        )
+        return arr, obj.location, spec
+
+    if isinstance(obj, FaceResult):
+        arr = np.array(obj.face_value, copy=True)
+        spec = ResultSpec(
+            kind='FaceResult',
+            location='centroid',
+            shape=arr.shape,
+            compat_key=(_ids_key(obj.element_index), _ids_key(obj.face_centroid)),
+            template=(obj, i, resname),
+        )
+        return arr, 'centroid', spec
+
+    if isinstance(obj, GuiResult):
+        _set_sidebar_args(obj, i, resname, {})
+        fringe = obj.get_fringe_result(i, resname)
+        if fringe is None:
+            raise ValueError(f'{label}: icase={icase} ({resname!r}) has no fringe result')
+        location = obj.get_location(i, resname)
+        arr = np.array(fringe, copy=True)
+        template = (obj, i, resname) if isinstance(obj, CentroidalNodalGuiResult) else None
+        spec = ResultSpec(
+            kind='GuiResult',
+            location=location,
+            shape=arr.shape,
+            template=template,
+        )
+        return arr, location, spec
+
+    if isinstance(obj, DispForceVectorResults):
+        t0 = obj.t123_offset
+        arr = np.array(obj.case.data[i, :, t0:t0 + 3], copy=True)
+        nids = obj.case.node_gridtype[:, 0]
+        spec = ResultSpec(
+            kind=type(obj).__name__,
+            location='node',
+            shape=arr.shape,
+            compat_key=(t0, obj.is_real, _ids_key(nids)),
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, 'node', spec
+
+    if isinstance(obj, VectorTable):
+        arr = np.array(obj.dxyz if obj.dim == 2 else obj.dxyz[i, :, :], copy=True)
+        spec = ResultSpec(
+            kind=type(obj).__name__,
+            location=obj.location,
+            shape=arr.shape,
+            compat_key=(obj.is_real,),
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, obj.location, spec
+
+    if isinstance(obj, SimpleTableResults):
+        itime, imethod, unused_header = resname
+        arr = np.array(obj.scalars[itime, :, imethod], copy=True)
+        spec = ResultSpec(
+            kind=type(obj).__name__,
+            location=obj.location,
+            shape=arr.shape,
+            compat_key=(obj.eid_max, obj.is_real, _ids_key(obj.eids)),
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, obj.location, spec
+
+    if isinstance(obj, LayeredTableResults):
+        itime, ilayer, imethod, unused_header = resname
+        arr = np.array(obj.scalars[itime, :, ilayer, imethod], copy=True)
+        spec = ResultSpec(
+            kind='LayeredTableResults',
+            location='centroid',
+            shape=arr.shape,
+            compat_key=(obj.eid_max, obj.is_real, _ids_key(obj.eids)),
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, 'centroid', spec
+
+    if isinstance(obj, PlateStrainStressResults):
+        itime, iresult, unused_header = resname
+        slices = [
+            _extract_stress_component(case, itime, iresult, imax=5, imin=6, label=label)
+            for case in obj.cases
+        ]
+        arr = np.concatenate(slices)
+        compat_key = (
+            obj.is_fiber_distance,
+            obj.is_real,
+            tuple((type(c).__name__, c.data.shape[1], _ids_key(c.element_node))
+                  for c in obj.cases),
+        )
+        spec = ResultSpec(
+            kind='PlateStrainStressResults',
+            location='centroid',
+            shape=arr.shape,
+            compat_key=compat_key,
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, 'centroid', spec
+
+    if isinstance(obj, SolidStrainStressResults):
+        itime, iresult, unused_header = resname
+        slices = [
+            _extract_stress_component(case, itime, iresult, imax=6, imin=8, label=label)
+            for case in obj.cases
+        ]
+        arr = np.concatenate(slices)
+        compat_key = (
+            obj.is_real,
+            tuple((type(c).__name__, c.data.shape[1], _ids_key(c.element_node))
+                  for c in obj.cases),
+        )
+        spec = ResultSpec(
+            kind='SolidStrainStressResults',
+            location='centroid',
+            shape=arr.shape,
+            compat_key=compat_key,
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, 'centroid', spec
+
+    if isinstance(obj, CompositeStrainStressResults):
+        itime, iresult, unused_header = resname
+        arr = _extract_stress_component(obj.case, itime, iresult, imax=6, imin=7, label=label)
+        compat_key = (
+            obj.is_real,
+            type(obj.case).__name__,
+            obj.case.data.shape[1],
+            _ids_key(obj.case.element_layer),
+        )
+        spec = ResultSpec(
+            kind='CompositeStrainStressResults',
+            location='centroid',
+            shape=arr.shape,
+            compat_key=compat_key,
+            is_complex=obj.is_complex,
+            template=(obj, i, resname),
+        )
+        return arr, 'centroid', spec
+
+    # Fallback for other GuiResultCommon subclasses: isolate by class name & shape
+    _set_sidebar_args(obj, i, resname, {})
+    try:
+        fringe = obj.get_fringe_result(i, resname)
+    except NotImplementedError as error:
+        raise ValueError(f'{label}: icase={icase} has no fringe ({error})') from None
+    if fringe is None:
+        raise ValueError(f'{label}: icase={icase} ({resname!r}) has no fringe result')
+    location = obj.get_location(i, resname)
+    arr = np.array(fringe, copy=True)
+    spec = ResultSpec(kind=type(obj).__name__, location=location, shape=arr.shape)
+    return arr, location, spec
+
+
+def _build_result_object(name: str, array: np.ndarray, location: str,
+                         spec: Optional[ResultSpec],
+                         data_format: Optional[str]
+                         ) -> tuple[Any, Optional[tuple[Any, Any]]]:
+    """
+    Constructs the GUI result object matching ``spec`` and returns
+    ``(result_obj, case_key)`` where ``case_key`` overrides the default
+    ``(subcase_id, name)`` tuple in ``gui.result_cases`` when needed.
+    """
+    subcase_id = 0
+    if spec is None or spec.template is None:
+        res = GuiResult(subcase_id, name, name, location, array,
+                        data_format=data_format, colormap='',
+                        uname='Calculator')
+        return res, None
+
+    from pyNastran.converters.nastran.gui.result_objects.energy_results import (
+        CentroidalNodalGuiResult)
+    from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
+        SimpleTableResults)
+    from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (
+        LayeredTableResults)
+
+    obj, unused_i, resname = spec.template
+
+    if isinstance(obj, CentroidalNodalGuiResult) and location == 'centroid':
+        res = CentroidalNodalGuiResult(
+            subcase_id, header=name, title=name, scalar=array,
+            element_id=obj.element_id, node_id=obj.node_id,
+            geometry=obj.geometry,
+            data_format=data_format or obj.data_format_default,
+            colormap=obj.colormap_default, uname='Calculator')
+        return res, None
+
+    if isinstance(obj, VectorGuiResult):
+        res = VectorGuiResult(
+            subcase_id, header=name, title=name, location=obj.location,
+            vectors=array, scalar=None, xyz=obj.xyz, deflects=obj._deflects,
+            data_format=data_format, colormap=obj.colormap_default,
+            uname='Calculator')
+        return res, None
+
+    if isinstance(obj, FaceResult):
+        res = FaceResult(
+            subcase_id, header=name, title=name, nelements=len(obj.scalar),
+            element_index=obj.element_index, face_xyz=obj.face_xyz,
+            face_nnodes=obj.face_nnodes, face_centroid=obj.face_centroid,
+            face_value=array.astype('float32'), face_vector=obj.face_vector,
+            face_outward=obj.face_outward,
+            data_format=data_format, uname='Calculator')
+        return res, None
+
+    if isinstance(obj, DisplacementResults):
+        ncols = obj.case.data.shape[2]
+        new_data = np.zeros((1, array.shape[0], ncols), dtype=array.dtype)
+        t0 = obj.t123_offset
+        new_data[0, :, t0:t0 + 3] = array
+        new_case = _clone_case_single_time(obj.case, new_data)
+        res = DisplacementResults(
+            subcase_id=subcase_id,
+            node_id=obj.node_id,
+            xyz=obj.xyz,
+            dxyz=new_case,
+            title=name,
+            t123_offset=t0,
+            dim_max=obj.dim_max,
+            data_format=data_format or obj.data_format,
+            colormap=obj.colormap_default,
+            uname='Calculator',
+            coords=obj.coords,
+        )
+        return res, (0, name)
+
+    if isinstance(obj, ForceResults):
+        ncols = obj.case.data.shape[2]
+        new_data = np.zeros((1, array.shape[0], ncols), dtype=array.dtype)
+        t0 = obj.t123_offset
+        new_data[0, :, t0:t0 + 3] = array
+        new_case = _clone_case_single_time(obj.case, new_data)
+        res = ForceResults(
+            subcase_id=subcase_id,
+            node_id=obj.node_id,
+            xyz=obj.xyz,
+            case=new_case,
+            title=name,
+            t123_offset=t0,
+            methods_txyz_rxyz=list(obj.methods_txyz_rxyz),
+            index_to_base_title_annotation=copy.deepcopy(obj.index_to_base_title_annotation),
+            dim_max=obj.dim_max,
+            data_format=data_format or obj.data_format,
+            colormap=obj.colormap_default,
+            uname='Calculator',
+            coords=obj.coords,
+        )
+        return res, (0, name)
+
+    if isinstance(obj, LegacyDisplacementResults):
+        fmt = data_format or (obj.data_formats_default[0] if obj.data_formats_default else '%g')
+        scale = obj.scales_default[0] if obj.scales_default else 1.0
+        res = LegacyDisplacementResults(
+            subcase_id, [name], [name], obj.xyz, array, None, [scale],
+            data_formats=[fmt], colormap=obj.colormap_default,
+            set_max_min=True, uname='Calculator')
+        return res, (0, name)
+
+    if isinstance(obj, ForceTableResults):
+        fmt = data_format or (obj.data_formats_default[0] if obj.data_formats_default else '%g')
+        scale = obj.scales_default[0] if obj.scales_default else 1.0
+        res = ForceTableResults(
+            subcase_id, [name], [name], array, None, [scale],
+            data_formats=[fmt], colormap=obj.colormap_default,
+            set_max_min=True, uname='Calculator')
+        return res, (0, name)
+
+    if isinstance(obj, ElementalTableResults):
+        fmt = data_format or (obj.data_formats_default[0] if obj.data_formats_default else '%g')
+        scale = obj.scales_default[0] if obj.scales_default else 1.0
+        res = ElementalTableResults(
+            subcase_id, [name], [name], array, None, [scale],
+            data_formats=[fmt], colormap=obj.colormap_default,
+            set_max_min=True, uname='Calculator')
+        return res, (0, name)
+
+    if isinstance(obj, SimpleTableResults):
+        fmt = data_format or (obj.data_formats[0] if obj.data_formats else '%g')
+        scalars_out = array[np.newaxis, :, np.newaxis]
+        res = SimpleTableResults(
+            subcase_id, [name], obj.eids, obj.eid_max, scalars_out, [name],
+            data_format=fmt, colormap=obj.colormap_default,
+            location=obj.location, uname='Calculator')
+        return res, (0, (0, 0, name))
+
+    if isinstance(obj, LayeredTableResults):
+        fmt = data_format or (obj.data_formats[0] if obj.data_formats else '%.3f')
+        scalars_out = array[np.newaxis, :, np.newaxis, np.newaxis]
+        res = LayeredTableResults(
+            subcase_id, [name], obj.eids, obj.eid_max, scalars_out, [name],
+            data_formats=[fmt], colormap=obj.colormap_default,
+            uname='Calculator')
+        return res, (0, (0, 0, 0, name))
+
+    if isinstance(obj, PlateStrainStressResults):
+        itime = resname[0]
+        iresult_out = 7  # non-transformable scalar/invariant slot
+        new_cases = []
+        offset = 0
+        for case in obj.cases:
+            nrows = case.data.shape[1]
+            new_data = np.zeros((1, nrows, case.data.shape[2]), dtype=array.dtype)
+            new_data[0, :, 0] = case.data[itime, :, 0]  # preserve fiber distance/curvature
+            new_data[0, :, iresult_out] = array[offset:offset + nrows]
+            offset += nrows
+            new_cases.append(_clone_case_single_time(case, new_data))
+        new_result = dict(obj.result)
+        new_result[iresult_out] = (name, name)
+        res = PlateStrainStressResults(
+            subcase_id=subcase_id,
+            model=obj.model,
+            node_id=obj.node_id,
+            element_id=obj.element_id,
+            cases=new_cases,
+            result=new_result,
+            title=name,
+            is_fiber_distance=obj.is_fiber_distance,
+            data_format=data_format or obj.data_format,
+            colormap=obj.colormap_default,
+            uname='Calculator',
+            geometry=obj.geometry,
+        )
+        return res, (0, (0, iresult_out, name))
+
+    if isinstance(obj, SolidStrainStressResults):
+        iresult_out = 9  # non-transformable scalar/invariant slot
+        new_cases = []
+        offset = 0
+        for case in obj.cases:
+            nrows = case.data.shape[1]
+            new_data = np.zeros((1, nrows, case.data.shape[2]), dtype=array.dtype)
+            new_data[0, :, iresult_out] = array[offset:offset + nrows]
+            offset += nrows
+            new_cases.append(_clone_case_single_time(case, new_data))
+        new_result_dict = dict(obj.result_dict)
+        new_result_dict[iresult_out] = (name, name)
+        res = SolidStrainStressResults(
+            subcase_id=subcase_id,
+            model=obj.model,
+            node_id=obj.node_id,
+            element_id=obj.element_id,
+            cases=new_cases,
+            result_dict=new_result_dict,
+            title=name,
+            data_format=data_format or obj.data_format,
+            colormap=obj.colormap_default,
+            uname='Calculator',
+            geometry=obj.geometry,
+        )
+        return res, (0, (0, iresult_out, name))
+
+    if isinstance(obj, CompositeStrainStressResults):
+        iresult_out = 8  # non-transformable scalar/invariant slot
+        nrows = obj.case.data.shape[1]
+        new_data = np.zeros((1, nrows, obj.case.data.shape[2]), dtype=array.dtype)
+        new_data[0, :, iresult_out] = array
+        new_case = _clone_case_single_time(obj.case, new_data)
+        new_result = dict(obj.result)
+        new_result[iresult_out] = name
+        res = CompositeStrainStressResults(
+            subcase_id=subcase_id,
+            model=obj.model,
+            element_id=obj.element_id,
+            case=new_case,
+            result=new_result,
+            title=name,
+            data_format=data_format or obj.data_format,
+            colormap=obj.colormap_default,
+            uname='Calculator',
+            geometry=obj.geometry,
+        )
+        return res, (0, (0, iresult_out, name))
+
+    res = GuiResult(subcase_id, name, name, location, array,
+                    data_format=data_format, colormap='',
+                    uname='Calculator')
+    return res, None

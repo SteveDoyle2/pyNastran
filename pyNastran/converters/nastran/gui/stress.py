@@ -23,13 +23,13 @@ from pyNastran.converters.nastran.gui.result_objects.simple_table_results import
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (
     LayeredTableResults)
 
-from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
-    PlateStrainStressResults2, plate_cases_to_iresult, _get_plates)
-from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
-    SolidStrainStressResults2, solid_cases_to_iresult)
+from pyNastran.op2.tools.results.plate_stress_results import (
+    PlateStrainStressResults, plate_cases_to_iresult, _get_plates)
+from pyNastran.op2.tools.results.solid_stress_results import (
+    SolidStrainStressResults, solid_cases_to_iresult)
 from pyNastran.op2.tools.nodal_averaging import get_plate_cases, get_solid_cases
-from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
-    CompositeStrainStressResults2, get_composite_methods, _composite_method_map)
+from pyNastran.op2.tools.results.composite_stress_results import (
+    CompositeStrainStressResults, get_composite_methods, _composite_method_map)
 from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMap, KeyMap
 
 if TYPE_CHECKING: # pragma: no cover
@@ -922,7 +922,7 @@ def get_plate_stress_strains2(cases: CasesDict,
                            plate_case.superelement_adaptivity_index,
                            plate_case.pval_step)
 
-    res = PlateStrainStressResults2(
+    res = PlateStrainStressResults(
         subcase_id, model,
         node_id, element_id,
         plate_cases, iresult_to_title_annotation_map, title,
@@ -1145,7 +1145,7 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
         return icase
 
     titleii = f'Composite Plate {word}'
-    res = CompositeStrainStressResults2(
+    res = CompositeStrainStressResults(
         subcase_id, model, eids,
         case, method_map, titleii,
         #dim_max=1.0,
@@ -1500,7 +1500,7 @@ def get_solid_stress_strains2(cases: CasesDict,
                            solid_case.superelement_adaptivity_index,
                            solid_case.pval_step)
 
-    res = SolidStrainStressResults2(
+    res = SolidStrainStressResults(
         subcase_id, model,
         node_id, element_id,
         solid_cases, iresult_to_title_annotation_map, title,

@@ -993,11 +993,8 @@ class MainWindow(GuiCommon):
         """
         Is the format enabled (Preferences "Formats" tab)?
 
-        nastran is always enabled.
         DEV formats default to the DEV flag; others default to enabled.
         """
-        if fmt == 'nastran':
-            return True
         return self.settings.format_enabled.get(fmt, is_format_enabled_by_default(fmt))
 
     def get_format_preferences(self) -> list[tuple[str, bool, bool]]:

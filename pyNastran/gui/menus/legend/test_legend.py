@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pyNastran
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
 from pyNastran.gui.headless import create_headless_gui
 from pyNastran.gui.menus.legend.qt_legend import LegendPropertiesWindow
 
@@ -217,7 +217,7 @@ class TestLegendDefaults(unittest.TestCase):
         # Mode solution (analysis_code=2): independent per mode
         mode_case = SimpleNamespace(data=data.copy(), node_gridtype=node_gridtype, analysis_code=2)
         mode_case.data[0, 1, 2] = 1.0
-        res_mode = DisplacementResults2(1, node_ids, xyz, mode_case, title='Eigenvector',
+        res_mode = DisplacementResults(1, node_ids, xyz, mode_case, title='Eigenvector',
                                         t123_offset=0, dim_max=10.0)
         self.assertFalse(res_mode.linked_scale_factor)
         res_mode.set_legend_title(0, 'Eigenvector', 'Mode 1 Title')
@@ -234,7 +234,7 @@ class TestLegendDefaults(unittest.TestCase):
         for acode in (5, 6):
             tr_case = SimpleNamespace(data=data.copy(), node_gridtype=node_gridtype,
                                       analysis_code=acode)
-            res_tr = DisplacementResults2(1, node_ids, xyz, tr_case, title='Displacement',
+            res_tr = DisplacementResults(1, node_ids, xyz, tr_case, title='Displacement',
                                           t123_offset=0, dim_max=10.0)
             self.assertTrue(res_tr.linked_scale_factor)
             # Default scale uses global max across all steps (2.0), even though step 0 is 0.0

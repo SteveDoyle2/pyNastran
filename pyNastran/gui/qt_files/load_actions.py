@@ -179,9 +179,15 @@ class LoadActions(BaseGui):
                 time0 = time_module.time()
                 #print(gui.format_class_map)
 
-                if geometry_format2 in gui.format_class_map:
+                if hasattr(gui, 'resolve_format_class'):
+                    found_cls, cls = gui.resolve_format_class(geometry_format2)
+                elif geometry_format2 in gui.format_class_map:
+                    found_cls, cls = True, gui.format_class_map[geometry_format2]
+                else:
+                    found_cls, cls = False, None
+
+                if found_cls:
                     # initialize the class
-                    cls = gui.format_class_map[geometry_format2]
                     if cls is None:
                         has_results = load_function(infile_name, name=name, plot=plot)  # self.last_dir,
                     else:

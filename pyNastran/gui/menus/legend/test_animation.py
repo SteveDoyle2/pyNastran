@@ -7,7 +7,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.menus.legend.animation import AnimationWindow, get_animation_flags
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
 from pyNastran.gui.utils.scene_animations import (
     TurntableAnimator, ClipSweepAnimator, ExplodeSweepAnimator)
 from pyNastran.converters.nastran.test_nastran_gui import NastranGUI, MODEL_PATH
@@ -85,7 +85,7 @@ class TestAnimationWindow(UsesQApplication):
 
         # pick Tx/Value on the "sidebar"
         obj, (itime, res_name) = gui.result_cases[icase_disp]
-        assert isinstance(obj, DisplacementResults2), obj
+        assert isinstance(obj, DisplacementResults), obj
         obj.set_sidebar_args(itime, res_name, methods_keys=[1], min_max_method='Value')
         window.update_case_options()
         assert window.disp_options_label.text() == 'Displacement T_X (Value, Static)'
@@ -143,7 +143,7 @@ class TestAnimationWindow(UsesQApplication):
         icase_real = 0  # NodeID
         icase_complex = next(
             icase for icase, (obj, (i, name)) in gui.result_cases.items()
-            if isinstance(obj, DisplacementResults2) and not obj.is_real)
+            if isinstance(obj, DisplacementResults) and not obj.is_real)
 
         data = _animation_data(icase_real, icase_real, icase_real)
         data['phase'] = None  # no deflection was shown

@@ -149,6 +149,7 @@ class ContactDisplayObject(Module):
     with ``gui.contact_display_obj`` (None if it isn't loaded).
     """
     formats = ('nastran', 'nastranv')
+    script_methods = ('list_pairs', 'show_contact_pairs', 'clear_display')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)
@@ -229,6 +230,40 @@ class ContactDisplayObject(Module):
 
     def clear_display(self) -> None:
         self.gui.mark_actions.clear_highlight(CONTACT_HIGHLIGHT_NAME)
+
+    def list_pairs(self) -> dict:
+        """Return the loaded contact (BCTSET) and glue (BGSET) pairs as JSON."""
+        rows = []
+        for pair in self.pairs:
+            nfaces = sum(len(self.regions[rid].faces)
+                         for rid in (pair.source_id, pair.target_id)
+                         if rid in self.regions)
+            rows.append({
+                'kind': pair.kind,
+                'set_id': int(pair.set_id),
+                'source_id': int(pair.source_id),
+                'target_id': int(pair.target_id),
+                'nfaces': int(nfaces),
+            })
+        return {
+            'npairs': len(rows),
+            'nregions': len(self.regions),
+            'pairs': rows,
+        }
+
+    def show_contact_pairs(self, set_ids: Optional[list[int]] = None,
+                           kind: str = '', opacity: float = 0.8,
+                           label: bool = False) -> dict:
+        """Draw source (blue) and target (red) contact/glue surfaces and return counts."""
+        pairs = list(self.pairs)
+        if set_ids is not None:
+            want = {int(s) for s in set_ids}
+            pairs = [p for p in pairs if p.set_id in want]
+        if kind:
+            k_low = kind.lower()
+            pairs = [p for p in pairs if p.kind.lower() == k_low]
+        nfaces = self.show_pairs(pairs, opacity=float(opacity), label=bool(label))
+        return {'npairs': len(pairs), 'nfaces': int(nfaces)}
 
     def show_menu(self) -> ContactDisplayWindow:
         """shows the Contact/Glue dialog (made on first use)"""

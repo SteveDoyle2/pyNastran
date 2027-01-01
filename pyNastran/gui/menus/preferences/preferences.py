@@ -1098,7 +1098,7 @@ class PreferencesWindow(PyDialog):
         return hbox
 
     def _create_format_widgets(self) -> None:
-        """one checkbox per format; nastran can't be disabled"""
+        """one checkbox per format"""
         self.formats_label = QLabel('Enabled Formats (applies to new loads):')
         self.format_checkboxes: dict[str, QCheckBox] = {}
         self._format_defaults: dict[str, bool] = {}
@@ -1148,10 +1148,6 @@ class PreferencesWindow(PyDialog):
             tooltip = f'Enables the {fmt} format'
             if not is_enabled_by_default:
                 tooltip += ' (disabled by default because it is a dev format)'
-            if fmt == 'nastran':
-                checkbox.setChecked(True)
-                checkbox.setEnabled(False)
-                tooltip = 'nastran is always enabled'
             checkbox.setToolTip(tooltip)
             self.format_checkboxes[fmt] = checkbox
             irow, icol = divmod(i, ncols)
@@ -1659,7 +1655,7 @@ class PreferencesWindow(PyDialog):
         set_pushbutton_color(self.annotation_color_edit, self.annotation_color_int)
         #set_pushbutton_color(self.shear_moment_torque_color_edit, self.shear_moment_torque_color_int)
         for fmt, checkbox in self.format_checkboxes.items():
-            checkbox.setChecked(self._format_defaults[fmt] or fmt == 'nastran')
+            checkbox.setChecked(self._format_defaults[fmt])
 
         # all the nastran flags default to True
         for key in NASTRAN_CHECKBOXES:

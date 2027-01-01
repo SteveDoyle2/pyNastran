@@ -7,8 +7,8 @@ import numpy as np
 import pyNastran
 from pyNastran.utils import PathLike
 from pyNastran.op2.op2_geom import read_op2_geom
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.op2.tools.results.solid_stress_results import SolidStrainStressResults
 
 #from pyNastran.bdfv.test.test_bdf import main as test_bdf
 #from pyNastran.op2v.test.test_op2 import main as test_op2
@@ -169,7 +169,7 @@ class TestGuiModels(unittest.TestCase):
         nid_cp_cd, xyz_cid0, xyz_cp, icd_transform, icp_transform = model.get_xyz_in_coord_array()
         node_id = nid_cp_cd[:, 0]
         assert xyz_cid0.shape == (72, 3), xyz_cid0.shape
-        disp = DisplacementResults2.add_from_displacements(
+        disp = DisplacementResults.add_from_displacements(
             model.displacements, subcase_id, node_id, xyz_cid0,
         )
         #disp.set_coords(model.coords)
@@ -193,7 +193,7 @@ class TestGuiModels(unittest.TestCase):
         #     subcase_id, model, node_id, element_id, cases,
         #     result_dict, title)
         assert len(model.op2_results.stress.ctetra_stress) > 0
-        stress = SolidStrainStressResults2.add_stress(
+        stress = SolidStrainStressResults.add_stress(
             subcase_id, model, model, element_id)
         #print(f'layer_indices={stress.layer_indices}')
         #print(f'min_max_method={stress.min_max_method!r}')
@@ -518,8 +518,8 @@ class TestGuiModels(unittest.TestCase):
         # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
         # before the QApplication exists
         from pyNastran.gui.headless import create_headless_gui, load_model
-        from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
-            PlateStrainStressResults2)
+        from pyNastran.op2.tools.results.plate_stress_results import (
+            PlateStrainStressResults)
 
         base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'
         gui = create_headless_gui(default_settings=True)
@@ -534,7 +534,7 @@ class TestGuiModels(unittest.TestCase):
                 method = res.methods[imethod]
                 if method in {'Max Principal', 'Min Principal'} and method not in beam_stress:
                     beam_stress[method] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
-            elif isinstance(res, PlateStrainStressResults2) and res.is_stress and isinstance(name, tuple):
+            elif isinstance(res, PlateStrainStressResults) and res.is_stress and isinstance(name, tuple):
                 iresult = name[1]
                 if iresult in {1, 2, 3} and iresult not in plate_stress:
                     plate_stress[iresult] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
@@ -629,3 +629,92 @@ ENDDATA
             # All node IDs and element IDs in the combined actor must be unique
             self.assertEqual(len(np.unique(gui2.node_ids)), 8)
             self.assertEqual(len(np.unique(gui2.element_ids)), 2)
+
+    def test_nastranv_aero_results(self):
+        """
+        Tests NastranV nastran_aero geometry + OP2 aero results (deflection,
+        aero_pressure, aero_force) using the shared aero_results logic.
+        """
+        import tempfile
+        from types import SimpleNamespace
+        from pyNastran.op2.op2 import OP2
+        from pyNastran.op2.tables.oug.oug_displacements import RealDisplacementArray
+
+        aero_deck = '''SOL 144
+CEND
+BEGIN BULK
+GRID, 1, 0, 0., 0., 0.
+GRID, 2, 0, 1., 0., 0.
+GRID, 3, 0, 2., 0., 0.
+GRID, 4, 0, 0., 1., 0.
+GRID, 5, 0, 1., 1., 0.
+GRID, 6, 0, 2., 1., 0.
+CQUAD4, 10, 1, 1, 2, 5, 4
+CQUAD4, 20, 1, 2, 3, 6, 5
+PSHELL, 1, 1, 0.1
+MAT1, 1, 3.e7, , 0.3, 0.1
+ENDDATA
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            bdf_path = os.path.join(tmp, 'aero_quad.bdf')
+            with open(bdf_path, 'w') as f:
+                f.write(aero_deck)
+
+            gui = NastranGUI(debug=False)
+            wdata = gui.get_nastran_aero_wildcard_geometry_results_functions()
+            self.assertEqual(wdata[0], 'nastran_aero')
+            gui.load_nastran_aero_geometry(bdf_path)
+            self.assertTrue(gui.aero_is_quad_mesh)
+            self.assertEqual(gui.nnodes, 6)
+            self.assertEqual(gui.nelements, 2)
+
+            # Build an OP2 with [structure(1), aero_nodes(6), aero_elements(2)] = 9 rows
+            op2 = OP2(debug=False)
+            op2.op2_filename = 'aero_quad.op2'
+            key = (1, 1, 1, 0, 0, '', '')
+            node_gridtype = np.array(
+                [[100, 1]] + [[1000 + i, 1] for i in range(6)] + [[2000 + i, 1] for i in range(2)],
+                dtype='int32')
+            disp_data = np.zeros((1, 9, 6), dtype='float32')
+            # aero nodal tz = [1, 2, 3, 4, 5, 6]
+            disp_data[0, 1:7, 2] = np.array([1., 2., 3., 4., 5., 6.], dtype='float32')
+            disp = RealDisplacementArray.add_static_case(
+                table_name='OUGV1', node_gridtype=node_gridtype, data=disp_data,
+                isubcase=1, is_sort1=True, subtitle='TRIM', label='LBL')
+            op2.displacements[key] = disp
+
+            # Aero pressure (Cp) and aero force (Fz, My) for the 2 quads (normal = +z)
+            op2.op2_results.trim.aero_pressure[key] = SimpleNamespace(
+                cp=np.array([0.5, -0.25], dtype='float64'),
+                subtitle='TRIM', label='LBL',
+            )
+            force_arr = np.zeros((2, 6), dtype='float64')
+            force_arr[0, 2] = 10.0  # elem 10 Fz
+            force_arr[1, 2] = 20.0  # elem 20 Fz
+            force_arr[0, 4] = 2.0   # elem 10 My
+            force_arr[1, 4] = 4.0   # elem 20 My
+            op2.op2_results.trim.aero_force[key] = SimpleNamespace(
+                force=force_arr, title='Aero Force',
+                subtitle='TRIM', label='LBL',
+            )
+
+            gui.load_op2_results(op2)
+            case_by_name = {name: (res, i) for res, (i, name) in gui.result_cases.values()}
+            for expected_name in ('Aero Deflection', 'Aero Cp', 'Aero Force - Fz',
+                                  'Aero Force - My', 'Aero Force', 'Aero Moment'):
+                self.assertIn(expected_name, case_by_name)
+
+            cp_res, cp_i = case_by_name['Aero Cp']
+            np.testing.assert_allclose(cp_res.get_fringe_result(cp_i, 'Aero Cp'), [0.5, -0.25])
+
+            fz_res, fz_i = case_by_name['Aero Force - Fz']
+            np.testing.assert_allclose(fz_res.get_fringe_result(fz_i, 'Aero Force - Fz'), [10.0, 20.0])
+
+            # Nodes 1,4 belong only to elem 10 (Fz=10); nodes 2,5 belong to both (avg=15);
+            # nodes 3,6 belong only to elem 20 (Fz=20)
+            force_res, force_i = case_by_name['Aero Force']
+            expected_nodal_fz = np.array([10.0, 15.0, 20.0, 10.0, 15.0, 20.0])
+            np.testing.assert_allclose(force_res.case.data[0, :, 2], expected_nodal_fz)
+
+            disp_res, disp_i = case_by_name['Aero Deflection']
+            np.testing.assert_allclose(disp_res.case.data[0, :, 2], [1., 2., 3., 4., 5., 6.])

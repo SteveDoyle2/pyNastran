@@ -98,9 +98,10 @@ class TestUserFormatsMenu(UsesQApplication):
     def test_format_preferences(self) -> None:
         """
         Tests the Preferences "Formats" tab (exact checks, no tolerances):
-         - every format in all_fmt_order has a checkbox; nastran can't be disabled
+         - every format in all_fmt_order has a checkbox; nastran can be disabled
          - DEV formats default to the DEV flag; others default to enabled
-         - disabling stl removes it from supported_formats; only overrides are stored
+         - disabling nastran/stl removes them from supported_formats; only overrides are stored
+         - nastran_aero resolves to the first enabled nastran/nastranv class
          - Reset Defaults restores the defaults
          - format_enabled round trips through the json settings file
          - Reload Formats adds a checkbox for a new user format and keeps
@@ -130,13 +131,24 @@ class TestUserFormatsMenu(UsesQApplication):
             data = gui.preferences_obj.get_preferences_data()
             window = PreferencesWindow(data, win_parent=gui)
             self.assertEqual(list(window.format_checkboxes), gui.all_fmt_order)
-            self.assertFalse(window.format_checkboxes['nastran'].isEnabled())
+            self.assertTrue(window.format_checkboxes['nastran'].isEnabled())
 
-            # disable stl; flip a dev format
+            from pyNastran.converters.nastran.gui.nastran_io import NastranIO
+            from pyNastran.bdfv.nastran_io3 import NastranV
+            self.assertEqual(gui.resolve_format_class('nastran_aero'), (True, NastranIO))
+
+            # disable nastran and stl; flip a dev format
+            window.format_checkboxes['nastran'].setChecked(False)
             window.format_checkboxes['stl'].setChecked(False)
             window.format_checkboxes['obj'].setChecked(not DEV)
             self.assertTrue(window.on_apply())
-            self.assertEqual(gui.settings.format_enabled, {'stl': False, 'obj': not DEV})
+            self.assertEqual(gui.settings.format_enabled,
+                             {'nastran': False, 'stl': False, 'obj': not DEV})
+            self.assertNotIn('nastran', gui.supported_formats)
+            self.assertNotIn('nastran', gui.fmt_order)
+            self.assertIn('nastran_aero', gui.supported_formats)
+            self.assertIn('nastranv', gui.supported_formats)
+            self.assertEqual(gui.resolve_format_class('nastran_aero'), (True, NastranV))
             self.assertNotIn('stl', gui.supported_formats)
             self.assertNotIn('stl', gui.fmt_order)
             self.assertEqual('obj' in gui.fmt_order, not DEV)
@@ -149,11 +161,13 @@ class TestUserFormatsMenu(UsesQApplication):
             qsettings.save_json()
             with open(qsettings._filename, 'r') as json_file:
                 self.assertEqual(json.load(json_file)['format_enabled'],
-                                 {'stl': False, 'obj': not DEV})
+                                 {'nastran': False, 'stl': False, 'obj': not DEV})
 
             window.on_reset_defaults()
             self.assertTrue(window.on_apply())
             self.assertEqual(gui.settings.format_enabled, {})
+            self.assertIn('nastran', gui.supported_formats)
+            self.assertEqual(gui.resolve_format_class('nastran_aero'), (True, NastranIO))
             self.assertIn('stl', gui.supported_formats)
 
             # Reload Formats: a new user format gets a checkbox;

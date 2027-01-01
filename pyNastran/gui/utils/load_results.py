@@ -22,8 +22,8 @@ from pyNastran.utils import PathLike
 from pyNastran.femutils.io import loadtxt_nice
 from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.gui_objects.displacements import DisplacementResults, ForceTableResults
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults as Op2DisplacementResults
+from pyNastran.op2.tools.results.force_results import ForceResults
 from pyNastran.converters.stl.stl import read_stl
 
 

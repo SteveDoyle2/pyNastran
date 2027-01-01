@@ -112,7 +112,7 @@ from pyNastran.gui.qt_files.colors import (
 from pyNastran.gui.errors import NoGeometry, NoSuperelements
 from pyNastran.gui.gui_objects.gui_result import GuiResult  # NormalResult
 #from pyNastran.gui.gui_objects.displacements import ElementalTableResults
-from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.op2.tools.results.force_results import ForceResults
 from pyNastran.gui.gui_objects.face_result import FaceResult
 
 
@@ -3040,7 +3040,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         }
                         force_case = Case2D(self.node_ids, fxyz)
                         force_case.node_gridtype[:, 0] = self.node_ids
-                        force_xyz_res2 = ForceResults2(
+                        force_xyz_res2 = ForceResults(
                             subcase_id,
                             self.node_ids, self.xyz_cid0,
                             force_case, title,
@@ -3049,7 +3049,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                             dim_max=1.0, data_format='%g',
                             is_variable_data_format=False,
                             nlabels=None, labelsize=None, ncolors=None, colormap='',
-                            set_max_min=False, uname='NastranGeometry-ForceResults2',
+                            set_max_min=False, uname='NastranGeometry-ForceResults',
                             coords=model.coords)
                         cases[icase] = (force_xyz_res2, (0, 'Force XYZ'))
                         form0.append(('Force XYZ', icase, []))
@@ -3072,7 +3072,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         methods_txyz_rxyz = ['Mx', 'My', 'Mz']
                         moment_case = Case2D(self.node_ids, mxyz)
                         moment_case.node_gridtype[:, 0] = self.node_ids
-                        moment_xyz_res2 = ForceResults2(
+                        moment_xyz_res2 = ForceResults(
                             subcase_id,
                             self.node_ids, self.xyz_cid0,
                             moment_case, title,
@@ -3102,7 +3102,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         #3: {'title': 'R_', 'corner': 'R_'},
                     }
                     methods_txyz_rxyz = ['Tx', 'Ty', 'Tz', 'Rx', 'Ry', 'Rz']
-                    enforced_txyz_res2 = ForceResults2(
+                    enforced_txyz_res2 = ForceResults(
                         subcase_id,
                         self.node_ids, self.xyz_cid0,
                         force_case, title,
@@ -3111,7 +3111,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         t123_offset=0, dim_max=1.0, data_format='%g',
                         is_variable_data_format=False,
                         nlabels=None, labelsize=None, ncolors=None, colormap='',
-                        set_max_min=False, uname='NastranGeometry-SPCD-TXYZ_ForceResults2',
+                        set_max_min=False, uname='NastranGeometry-SPCD-TXYZ_ForceResults',
                             coords=model.coords)
 
                     # enforced_rxyz_res2 = ForceResults2(

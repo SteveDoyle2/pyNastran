@@ -23,6 +23,7 @@ if TYPE_CHECKING:  # pragma: no cover
 class PathProbeObject(Module):
     """Controller for the interactive Path Probe dialog and temporary 3D VTK actors."""
     formats: tuple[str, ...] = ()
+    script_methods = ('run_probe', 'clear_path')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)

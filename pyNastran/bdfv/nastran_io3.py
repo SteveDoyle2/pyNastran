@@ -15,7 +15,7 @@ from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
 from pyNastran.gui.gui_objects.types import Formi, Form, Cases #, FormDict, HeaderDict, Case, Cases, KeysMap
 from pyNastran.gui.gui_objects.displacements import (
-    DisplacementResults, ForceTableResults, ElementalTableResults)
+    ForceTableResults, ElementalTableResults)
 
 from pyNastran.gui.utils.vtk.vtk_utils import (
     #create_vtk_cells_of_constant_element_type,
@@ -41,12 +41,14 @@ from .alt_actor_builder import (
     create_alt_conm2_grids, create_alt_rbe2_grids, create_alt_rbe3_grids,
     create_alt_spcs, create_alt_axes,
     create_monpnt, create_plotels, create_alt_zaero)
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.op2.tools.results.force_results import ForceResults
 from pyNastran.femutils.utils import ElementRowMap
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.converters.nastran.gui.results_helper import (
     NastranGuiResults, fill_op2_output)
+from pyNastran.converters.nastran.gui.aero_results import (
+    is_early_return_aero, load_nastran_results_aero)
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
 from pyNastran.converters.nastran.gui.element_groups import (
     type_title, get_bdfv_card_names,
@@ -95,6 +97,7 @@ class NastranV:
         self.bar_eids = {}
         self.bar_lines = {}
         self.include_mass_in_geometry = True
+        self.aero_is_quad_mesh = False
 
         # dictionary of filename to boolean (???)
         self.card_index = {}
@@ -125,6 +128,17 @@ class NastranV:
             'NastranV (*.bdf; *.dat; *.ecd; *.inp; *.h5; *.op2)', self.load_nastranv_geometry,
             #'NastranV (*.h5)', self.load_h5_results,
             'NastranV (*.op2)', self.load_op2_results,
+        )
+        return data
+
+    def get_nastran_aero_wildcard_geometry_results_functions(self) -> tuple:
+        """
+        gets the Nastran Aero wildcard loader used in the file load menu
+        """
+        data = (
+            'nastran_aero',
+            'NastranV Aero (*.bdf; *.dat; *.ecd; *.inp; *.h5; *.op2)', self.load_nastran_aero_geometry,
+            'NastranV Aero (*.op2)', self.load_op2_results,
         )
         return data
 
@@ -185,11 +199,21 @@ class NastranV:
             name, plot)
         gui._finish_results_io2(name, form, cases)
 
+    def load_nastran_aero_geometry(self, bdf_filename: PathLike,
+                                   name: str='main', plot: bool=True,
+                                   is_aero: bool=True,
+                                   mode: Optional[str]=None):
+        """loads aero geometry from a bdf/op2/h5 file"""
+        return self.load_nastranv_geometry(
+            bdf_filename, name=name, plot=plot, mode=mode, is_aero=is_aero)
+
     def load_nastranv_geometry(self, bdf_filename: PathLike,
                                name: str='main', plot: bool=True,
-                               mode: Optional[str]=None):
+                               mode: Optional[str]=None,
+                               is_aero: bool=False):
         """loads geometry from a bdf/op2/h5 file"""
         log = self.gui.log
+        self.aero_is_quad_mesh = is_aero
         if isinstance(bdf_filename, PathLike):
             bdf_filename_lower = str(bdf_filename).lower()
             if bdf_filename_lower.endswith('.op2'):
@@ -300,6 +324,14 @@ class NastranV:
         res_helper.eid_map = {eid: i for i, eid in enumerate(self.element_id.tolist())}
 
         op2_filename = getattr(model, 'op2_filename', None) or getattr(model, 'h5_filename', None) or 'results'
+        if is_early_return_aero(self, model):
+            icase = load_nastran_results_aero(
+                op2_filename, self.model, model, xyz_cid0,
+                cases, form, icase)
+            if self.save_results_model:
+                self.model = model
+            return icase
+
         form, icase = fill_op2_output(
             res_helper, op2_filename, cases, model, form, icase, log)
         self.result_geometry = res_helper.result_geometry
@@ -2078,7 +2110,7 @@ def _load_oug(model: OP2,
             #title1 = f'v2 {title1}'
 
             if deflects_str == 'disp':
-                nastran_res2 = DisplacementResults2(
+                nastran_res2 = DisplacementResults(
                     subcase_id, node_id, xyz_cid0, case,
                     title=res_name,
                     t123_offset=t123_offset,
@@ -2092,7 +2124,7 @@ def _load_oug(model: OP2,
                     3: {'title': 'M_', 'corner': 'M_'},
                 }
                 methods_txyz_rxyz = ['Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz']
-                nastran_res2 = ForceResults2(
+                nastran_res2 = ForceResults(
                     subcase_id, node_id, xyz_cid0, case,
                     title=res_name,
                     t123_offset=t123_offset,

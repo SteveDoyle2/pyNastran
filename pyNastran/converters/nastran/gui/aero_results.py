@@ -9,8 +9,8 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.gui.gui_objects.force_results import ForceResults2
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
+from pyNastran.op2.tools.results.force_results import ForceResults
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
 from .result_objects.displacement_reduced import DisplacementReduced
 from .result_objects.case2d import Case2D
 
@@ -26,8 +26,10 @@ def is_early_return_aero(self: NastranIO, model: OP2) -> bool:
 
     early_return_aero = False
     # for aero identification
-    nnode = len(self.node_ids)
-    nelement = len(self.element_ids)
+    node_ids = self.node_ids if hasattr(self, 'node_ids') else self.node_id
+    element_ids = self.element_ids if hasattr(self, 'element_ids') else self.element_id
+    nnode = len(node_ids)
+    nelement = len(element_ids)
 
     for key, case in model.displacements.items():
         ngrid = len(case.node_gridtype)
@@ -82,8 +84,14 @@ def load_nastran_results_aero(results_filename: PathLike,
 
     TODO: improve case tagging (e.g., mode=3; freq=10 Hz) in the lower-left corner
     """
-    aero_nids = np.array(list(model_aero.nodes), dtype='int32')
-    aero_eids = np.array(list(model_aero.elements), dtype='int32')
+    if hasattr(model_aero, 'nodes'):
+        aero_nids = np.array(list(model_aero.nodes), dtype='int32')
+        aero_eids = np.array(list(model_aero.elements), dtype='int32')
+    else:
+        aero_nids = np.asarray(model_aero.grid.node_id, dtype='int32')
+        elem_ids = [card.element_id for card in model_aero.element_cards if card.n > 0]
+        aero_eids = (np.concatenate(elem_ids).astype('int32', copy=False)
+                     if elem_ids else np.zeros(0, dtype='int32'))
 
     subcase_keys = list(results_model.displacements)
     trim_results = results_model.op2_results.trim
@@ -200,13 +208,31 @@ def load_nastran_results_aero(results_filename: PathLike,
                 nodal_force_dict[nid] = np.zeros(3)
                 nodal_moment_dict[nid] = np.zeros(3)
                 nnodes_dict[nid] = 0
-            for eid, forcei in zip(aero_eids, aero_force.force):
-                elem = model_aero.elements[eid]
-                element_normal = elem.Normal()
-                for nid in elem.nodes:
-                    nodal_force_dict[nid] += forcei[2] * element_normal  # Fz
-                    nodal_moment_dict[nid] += forcei[4] * element_normal  # My
-                    nnodes_dict[nid] += 1
+            if hasattr(model_aero, 'elements'):
+                for eid, forcei in zip(aero_eids, aero_force.force):
+                    elem = model_aero.elements[eid]
+                    element_normal = elem.Normal()
+                    for nid in elem.nodes:
+                        nodal_force_dict[nid] += forcei[2] * element_normal  # Fz
+                        nodal_moment_dict[nid] += forcei[4] * element_normal  # My
+                        nnodes_dict[nid] += 1
+            else:
+                eid_to_nodes_normal: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+                for card in model_aero.shell_element_cards:
+                    if card.n == 0:
+                        continue
+                    normals = card.normal()
+                    for eid, elem_nodes, element_normal in zip(card.element_id, card.nodes, normals):
+                        eid_to_nodes_normal[int(eid)] = (elem_nodes, element_normal)
+                for eid, forcei in zip(aero_eids, aero_force.force):
+                    elem_nodes, element_normal = eid_to_nodes_normal[int(eid)]
+                    for nid in elem_nodes:
+                        if nid <= 0:
+                            continue
+                        nid_int = int(nid)
+                        nodal_force_dict[nid_int] += forcei[2] * element_normal  # Fz
+                        nodal_moment_dict[nid_int] += forcei[4] * element_normal  # My
+                        nnodes_dict[nid_int] += 1
 
             naero_node = len(aero_nids)
             nodal_forces = np.zeros((naero_node, 3), dtype='float64')
@@ -229,7 +255,7 @@ def load_nastran_results_aero(results_filename: PathLike,
             index_to_base_title_annotation_moment = {
                 0: {'title': 'M_', 'corner': 'M_'},
             }
-            force_res = ForceResults2(
+            force_res = ForceResults(
                 subcase_id,
                 aero_nids, xyz_cid0,
                 force_case, aero_force.title,
@@ -238,8 +264,8 @@ def load_nastran_results_aero(results_filename: PathLike,
                 dim_max=1.0, data_format='%g',
                 is_variable_data_format=False,
                 nlabels=None, labelsize=None, ncolors=None, colormap='',
-                set_max_min=False, uname='NastranGeometry-ForceResults2')
-            moment_res = ForceResults2(
+                set_max_min=False, uname='NastranGeometry-ForceResults')
+            moment_res = ForceResults(
                 subcase_id,
                 aero_nids, xyz_cid0,
                 moment_case, aero_force.title,
@@ -248,7 +274,7 @@ def load_nastran_results_aero(results_filename: PathLike,
                 dim_max=1.0, data_format='%g',
                 is_variable_data_format=False,
                 nlabels=None, labelsize=None, ncolors=None, colormap='',
-                set_max_min=False, uname='NastranGeometry-ForceResults2')
+                set_max_min=False, uname='NastranGeometry-ForceResults')
             cases[icase] = (fz_res, (0, 'Aero Force - Fz'))
             cases[icase+1] = (my_res, (0, 'Aero Force - My'))
             cases[icase+2] = (force_res, (0, 'Aero Force'))
@@ -265,6 +291,7 @@ def load_nastran_results_aero(results_filename: PathLike,
     if len(results_form):
         form.append((results_filename, None, results_form))
         # form_results = (basename + '-Results', None, form_optimization)
+    return icase
 
 
 def _aero_deflection(displacements_dict: dict,
@@ -304,7 +331,17 @@ def _aero_deflection(displacements_dict: dict,
     log.debug(f'max_nid = {max_nid}')
 
     ntimes = disp_case.data.shape[0]
+    if len(all_nids) < nextra_nodes:
+        log.warning(
+            f'skipping aero {resname}: displacement table has {len(all_nids)} nodes, '
+            f'fewer than naero_nodes + naero_eids = {nextra_nodes}')
+        return icase
     node_gridtype = disp_case.node_gridtype[-nextra_nodes:-naero_eids, :].copy()
+    if node_gridtype.shape[0] != naero_nodes:
+        log.warning(
+            f'skipping aero {resname}: sliced {node_gridtype.shape[0]} rows, '
+            f'expected naero_nodes={naero_nodes}')
+        return icase
     node_gridtype[:, 0] = node_ids
     nodal_disp = disp_case.data[:, -nextra_nodes:-naero_eids, :]
     element_disp = disp_case.data[:, -naero_eids:, :]
@@ -316,7 +353,7 @@ def _aero_deflection(displacements_dict: dict,
     # ---------------------------------------------------------------------
 
     disp_case_aero = DisplacementReduced(disp_case, nodal_disp, node_gridtype)
-    deflection_res = DisplacementResults2(
+    deflection_res = DisplacementResults(
         subcase_id, node_ids, xyz_cid0, disp_case_aero,
         title=resname,
         t123_offset=0,

@@ -25,7 +25,10 @@ DEV_FORMATS = ('avus', 'degen_geom', 'obj', 'vrml')
 # fmt -> [(module, class_name), ...]; the first candidate that imports wins
 FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
     'nastran': [('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO')],
-    'nastran_aero': [('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO')],
+    'nastran_aero': [
+        ('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO'),
+        ('pyNastran.bdfv.nastran_io3', 'NastranV'),
+    ],
     'nastranv': [('pyNastran.bdfv.nastran_io3', 'NastranV')],
     'abaqus': [('pyNastran.converters.abaqus.abaqus_io', 'AbaqusIO')],
     'avl': [('pyNastran.converters.avl.avl_io', 'AVL_IO')],

@@ -988,7 +988,8 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
         for part in ("real", "imag"):
             f = getattr(tbl.data, part).astype(np.float64)
             r = getattr(ref.data, part).astype(np.float64)
-            tol = np.spacing(np.abs(r).astype(np.float32)).astype(np.float64)
+            with np.errstate(under="ignore"):
+                tol = np.spacing(np.abs(r).astype(np.float32)).astype(np.float64)
             self.assertTrue(bool(np.all(np.abs(f - r) <= tol)), part)
 
     @staticmethod
@@ -1036,7 +1037,8 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
                         continue
                     pos = np.clip(np.searchsorted(pool, vals), 1, pool.size - 1)
                     near = np.where(np.abs(vals - pool[pos - 1]) <= np.abs(vals - pool[pos]), pool[pos - 1], pool[pos])
-                    tol = np.maximum(np.spacing(np.abs(vals).astype(np.float32)), 1e-6 * np.abs(vals))
+                    with np.errstate(under="ignore"):
+                        tol = np.maximum(np.spacing(np.abs(vals).astype(np.float32)), 1e-6 * np.abs(vals))
                     tol = np.maximum(tol, 4e-7 * float(np.max(np.abs(vals))))
                     bad = np.abs(vals - near) > tol
                     if bad.any():
@@ -1239,7 +1241,8 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
                 for step in range(ref.data.shape[0]):
                     got = fast.data[step]
                     want = ref.data[step]
-                    tol = 1e-6 * np.abs(want) + np.spacing(np.abs(want).astype(np.float32))
+                    with np.errstate(under="ignore"):
+                        tol = 1e-6 * np.abs(want) + np.spacing(np.abs(want).astype(np.float32))
                     self.assertTrue(bool(np.all(np.abs(got - want) <= tol)), f"{fname} step {step}")
                     nsteps += 1
         self.assertEqual(nsteps, 20)

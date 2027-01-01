@@ -60,20 +60,23 @@ from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.gui.qt_files.gui_attributes import IS_CUTTING_PLANE
 
 from pyNastran.gui.gui_objects.face_result import FaceResult
-from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, GridPointForceResult
+from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
     ForceTableResults, ElementalTableResults)
 
-from pyNastran.gui.gui_objects.force_results import ForceResults2
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
+from pyNastran.op2.tools.results import (
+    GridPointForceResult,
+    ForceResults,
+    DisplacementResults,
+    CompositeStrainStressResults,
+    PlateStrainStressResults,
+    SolidStrainStressResults,
+)
 
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
     SimpleTableResults, PlateForceTableResults)
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
-from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults2
-from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults2
-from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
 
 RED_FLOAT = (1., 0., 0.)
 
@@ -89,7 +92,7 @@ def _check_coord_transforms(bdf_filename: str, op2_filename: str) -> tuple[int, 
     ninvariant = 0
     for res, (itime, res_name) in test.result_cases.values():
         unused_is_coord, transforms = res.has_coord_transform(itime, res_name)
-        if isinstance(res, (DisplacementResults2, ForceResults2)):
+        if isinstance(res, (DisplacementResults, ForceResults)):
             assert transforms == ['Global'] + coord_names, transforms
             res.set_sidebar_args(itime, res_name, transform='Global')
             fringe0, vector0 = res.get_fringe_vector_result(itime, res_name)
@@ -102,13 +105,13 @@ def _check_coord_transforms(bdf_filename: str, op2_filename: str) -> tuple[int, 
                 ntransformed += 1
             res.set_sidebar_args(itime, res_name, transform='Material')
             assert res.transform == 'Global', res.transform
-        elif isinstance(res, (PlateStrainStressResults2, SolidStrainStressResults2,
-                              PlateForceTableResults, CompositeStrainStressResults2)):
-            ncomposite += isinstance(res, CompositeStrainStressResults2)
-            if isinstance(res, (PlateStrainStressResults2, PlateForceTableResults)):
+        elif isinstance(res, (PlateStrainStressResults, SolidStrainStressResults,
+                              PlateForceTableResults, CompositeStrainStressResults)):
+            ncomposite += isinstance(res, CompositeStrainStressResults)
+            if isinstance(res, (PlateStrainStressResults, PlateForceTableResults)):
                 native = 'Element'
                 expected = ['Element', 'Material', 'Global'] + coord_names
-            elif isinstance(res, SolidStrainStressResults2):
+            elif isinstance(res, SolidStrainStressResults):
                 native = 'Material'
                 expected = ['Material', 'Element', 'Global'] + coord_names
             else:
@@ -256,7 +259,7 @@ class NastranGUI(FakeGUIMethods):
                 res.get_default_min_max(itime, res_name)
                 res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, (ForceResults2, DisplacementResults2)):
+            elif isinstance(res, (ForceResults, DisplacementResults)):
                 force_disp_flags = [
                     # transform, method_keys, nodal_combine
                     ('Global', None, ''),
@@ -286,7 +289,7 @@ class NastranGUI(FakeGUIMethods):
                     res.get_default_min_max(itime, res_name)
                     res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, CompositeStrainStressResults2):
+            elif isinstance(res, CompositeStrainStressResults):
                 composite_flags = [
                     # min_max_method, transform, method_keys, nodal_combine
                     ('Absolute Max', 'Material', None, ''),
@@ -317,7 +320,7 @@ class NastranGUI(FakeGUIMethods):
                     res.get_default_min_max(itime, res_name)
                     res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, PlateStrainStressResults2):
+            elif isinstance(res, PlateStrainStressResults):
                 plate_flags = [
                     # min_max_method, transform, method_keys, nodal_combine
                     ('Absolute Max', 'Material', None, 'Absolute Max'),
@@ -351,7 +354,7 @@ class NastranGUI(FakeGUIMethods):
                     res.get_default_min_max(itime, res_name)
                     res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, SolidStrainStressResults2):
+            elif isinstance(res, SolidStrainStressResults):
                 solid_flags = [
                     # min_max_method, transform, method_keys, nodal_combine
                     ('Absolute Max', 'Material', None, 'Absolute Max'),
@@ -434,9 +437,9 @@ class NastranGUI(FakeGUIMethods):
                 res.get_default_min_max(itime, res_name)
                 res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, (ForceResults2, DisplacementResults2)):
+            elif isinstance(res, (ForceResults, DisplacementResults)):
                 continue
-            elif isinstance(res, CompositeStrainStressResults2):
+            elif isinstance(res, CompositeStrainStressResults):
                 composite_flags = [
                     # min_max_method, transform, method_keys, nodal_combine
                     ('Absolute Max', 'Material', None, ''),
@@ -467,7 +470,7 @@ class NastranGUI(FakeGUIMethods):
                     # res.get_default_min_max(itime, res_name)
                     # res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, PlateStrainStressResults2):
+            elif isinstance(res, PlateStrainStressResults):
                 plate_flags = [
                     # min_max_method, transform, method_keys, nodal_combine
                     ('Absolute Max', 'Material', None, 'Absolute Max'),
@@ -503,7 +506,7 @@ class NastranGUI(FakeGUIMethods):
                     # res.get_default_min_max(itime, res_name)
                     # res.get_imin_imax(itime, res_name)
 
-            elif isinstance(res, SolidStrainStressResults2):
+            elif isinstance(res, SolidStrainStressResults):
                 solid_flags = [
                     # min_max_method, transform, method_keys, nodal_combine
                     ('Absolute Max', 'Material', None, 'Absolute Max'),
@@ -785,7 +788,7 @@ class TestNastranGUI(unittest.TestCase):
             if 'Global' not in transforms:
                 continue
             assert 'Coord 100' in transforms and 'Coord 101' in transforms, transforms
-            if isinstance(res, (DisplacementResults2, ForceResults2)):
+            if isinstance(res, (DisplacementResults, ForceResults)):
                 res.set_sidebar_args(itime, res_name, transform='Global')
                 fringe0, vector0 = res.get_fringe_vector_result(itime, res_name)
                 res.set_sidebar_args(itime, res_name, transform='Coord 100')
@@ -1268,7 +1271,7 @@ class TestNastranGUI(unittest.TestCase):
 
         icase_disp = 10   # Displacement T_XYZ
         obj, (itime, res_name) = test.result_cases[icase_disp]
-        assert isinstance(obj, DisplacementResults2), obj
+        assert isinstance(obj, DisplacementResults), obj
         derivations = obj.has_derivation_transform(itime, res_name)[1]['derivation']
         min_max_method = derivations[-1]
         obj.set_sidebar_args(itime, res_name, methods_keys=[1],

@@ -24,12 +24,12 @@ from pyNastran.op2.tools.test_averaging_domains import (
 )
 from pyNastran.converters.nastran.gui.result_objects.energy_results import (
     CentroidalNodalGuiResult)
-from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
-    PlateStrainStressResults2, plate_cases_to_iresult)
-from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
-    SolidStrainStressResults2, solid_cases_to_iresult)
-from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
-    CompositeStrainStressResults2)
+from pyNastran.op2.tools.results.plate_stress_results import (
+    PlateStrainStressResults, plate_cases_to_iresult)
+from pyNastran.op2.tools.results.solid_stress_results import (
+    SolidStrainStressResults, solid_cases_to_iresult)
+from pyNastran.op2.tools.results.composite_stress_results import (
+    CompositeStrainStressResults)
 
 
 def _make_three_quad_ugrid() -> tuple[vtkUnstructuredGrid, np.ndarray, np.ndarray]:
@@ -78,7 +78,7 @@ class TestSplitMesh(unittest.TestCase):
         # Map plate stress onto By Material split mesh and check cell corner scalars
         case = _make_plate_stress_case({1: 100.0, 2: 200.0, 3: 500.0})
         iresult_map, is_fiber, _, _ = plate_cases_to_iresult([case], is_stress=True)
-        res = PlateStrainStressResults2(
+        res = PlateStrainStressResults(
             1, model, nids, eids, [case], iresult_map, 'Plate Stress',
             is_fiber, geometry=geom)
         res.set_sidebar_args(0, (0, 1, ''), min_max_method='Mean',
@@ -140,7 +140,7 @@ class TestSplitMesh(unittest.TestCase):
         smodel, scase = _make_solid_stress_case()
         sgeom = ResultGeometry.from_bdf(smodel)
         sdict, _, _ = solid_cases_to_iresult([scase], is_stress=True)
-        sres = SolidStrainStressResults2(
+        sres = SolidStrainStressResults(
             1, smodel, sgeom.node_id, sgeom.element_id, [scase], sdict,
             'Solid Stress', geometry=sgeom)
         sres.set_sidebar_args(0, (0, 0, ''), methods_keys=[1],
@@ -155,7 +155,7 @@ class TestSplitMesh(unittest.TestCase):
         cmodel = _make_three_quad_bdf()
         cgeom = ResultGeometry.from_bdf(cmodel)
         ccase = _make_composite_stress_case({1: 50.0, 2: 150.0, 3: 450.0})
-        cres = CompositeStrainStressResults2(
+        cres = CompositeStrainStressResults(
             1, cmodel, cgeom.element_id, ccase, {0: 'o11'}, 'Composite Stress',
             geometry=cgeom)
         cres.set_sidebar_args(0, (0, 0, ''), min_max_method='Mean',

@@ -73,6 +73,7 @@ class CfdRegionsObject(Module):
     All arrays are in vtk cell order and in the GUI's (scaled) length units.
     """
     formats = ('cart3d', 'fluent')
+    script_methods = ('list_regions', 'set_visible_regions', 'sum_region_loads')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)
@@ -494,6 +495,40 @@ class CfdRegionsObject(Module):
         f, m = self.force, self.moment
         return (f'Fx={f[0]:.6g} Fy={f[1]:.6g} Fz={f[2]:.6g}\n'
                 f'Mx={m[0]:.6g} My={m[1]:.6g} Mz={m[2]:.6g}')
+
+    def list_regions(self) -> dict:
+        """Return loaded CFD region ids, visible regions, and available pressures."""
+        return {
+            'is_active': bool(self.is_active),
+            'region_ids': [int(r) for r in self.region_ids.tolist()],
+            'visible_regions': [int(r) for r in self.visible_regions.tolist()],
+            'pressures': list(self.pressures),
+            'pressure_kinds': dict(self.pressure_kinds),
+        }
+
+    def sum_region_loads(self, xyz_sum=(0.0, 0.0, 0.0),
+                         pressure_name: str = '',
+                         scale: float = 1.0,
+                         scale_units: str = '',
+                         show_point: bool = True,
+                         region_ids=None,
+                         rotation_axis: str = '',
+                         rotation_angle: Optional[float] = None) -> dict:
+        """Sum forces and moments over CFD regions and return a JSON-friendly dict."""
+        force, moment = self.sum_loads(
+            xyz_sum, pressure_name=pressure_name, scale=scale,
+            scale_units=scale_units, show_point=show_point,
+            region_ids=region_ids, rotation_axis=rotation_axis,
+            rotation_angle=rotation_angle)
+        return {
+            'xyz_sum': [float(v) for v in self.xyz_sum],
+            'force': [float(v) for v in force],
+            'moment': [float(v) for v in moment],
+            'rotation_axis': self.rotation_axis,
+            'rotation_angle': float(self.rotation_angle),
+            'force_rotated': [float(v) for v in self.force_rotated],
+            'moment_rotated': [float(v) for v in self.moment_rotated],
+        }
 
 
 if __name__ == '__main__':  # pragma: no cover

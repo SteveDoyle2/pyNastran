@@ -229,11 +229,26 @@ def declutter_labels(
     label_actors = [a for a in actors
                     if hasattr(a, 'SetDisplayOffset') and hasattr(a, 'GetPosition')
                     and hasattr(a, 'GetInput')]
-    if len(label_actors) <= 1:
-        return [base_offset] * len(label_actors)
+    if not label_actors:
+        return []
     rend = getattr(gui, 'rend', None)
     if rend is None:
         return [base_offset] * len(label_actors)
+
+    # Nudge billboard anchor slightly toward the camera so labels on shell/solid
+    # faces are not clipped by the depth buffer behind their own element.
+    cam = rend.GetActiveCamera()
+    if cam is not None:
+        cam_pos = np.asarray(cam.GetPosition(), dtype='float64')
+        for actor in label_actors:
+            pos = np.asarray(actor.GetPosition(), dtype='float64')
+            vec = cam_pos - pos
+            dist = float(np.linalg.norm(vec))
+            if dist > 1e-12:
+                actor.SetPosition(*(pos + 0.04 * vec).tolist())
+    if len(label_actors) <= 1:
+        label_actors[0].SetDisplayOffset(*base_offset)
+        return [base_offset]
 
     screen_xy = np.zeros((len(label_actors), 2), dtype='float64')
     box_sizes: list[tuple[float, float]] = []

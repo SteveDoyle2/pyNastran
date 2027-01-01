@@ -1059,16 +1059,36 @@ def _build_legend_html(legend: dict[str, Any]) -> str:
 
     ticks = legend.get('ticks', [])
     ticks_html = ''.join(f'<span>{html.escape(t)}</span>' for t in ticks)
+    vmin_attr = ''
+    vmax_attr = ''
+    if ticks:
+        try:
+            vmax_val = float(ticks[0])
+            vmin_val = float(ticks[-1])
+            vmin_attr = f' data-vmin="{vmin_val:.8g}"'
+            vmax_attr = f' data-vmax="{vmax_val:.8g}"'
+        except (ValueError, TypeError):
+            pass
 
     return (
-        f'<div id="legend" class="legend">'
-        f'<div class="legend-title">{title_esc}</div>'
+        f'<div id="legend" class="legend"{vmin_attr}{vmax_attr}>'
+        f'<div class="legend-header" id="legend-drag" title="Drag to move legend">'
+        f'<span class="legend-title">{title_esc}</span>'
+        f'<span class="legend-controls">'
+        f'<button type="button" id="legend-dec" title="Smaller text">A−</button>'
+        f'<button type="button" id="legend-inc" title="Larger text">A+</button>'
+        f'<button type="button" id="legend-collapse" title="Collapse / expand">−</button>'
+        f'</span>'
+        f'</div>'
+        f'<div class="legend-content" id="legend-content">'
         f'{above_html}'
         f'<div class="legend-body">'
-        f'<div class="legend-bar" style="background:{gradient_css}"></div>'
+        f'<div class="legend-bar" id="legend-bar" style="background:{gradient_css}"></div>'
         f'<div class="legend-ticks">{ticks_html}</div>'
         f'</div>'
+        f'<div class="legend-hover" id="legend-hover">Hover bar for value</div>'
         f'{below_html}'
+        f'</div>'
         f'</div>'
     )
 
@@ -1225,15 +1245,22 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:-apple-system,Blink
 .info-badge{position:fixed;bottom:12px;left:12px;z-index:10;background:rgba(20,24,32,0.78);color:#e2e8f0;padding:6px 10px;border-radius:6px;font-size:12px;border:1px solid rgba(255,255,255,0.14);pointer-events:none}
 .info-badge .info-title{font-weight:600;color:#fff;margin-bottom:2px}
 .info-badge .info-sub{font-size:11px;opacity:0.85}
-.legend{position:fixed;top:50%;right:16px;transform:translateY(-50%);z-index:10;background:rgba(20,24,32,0.78);backdrop-filter:blur(6px);color:#f0f4f8;padding:12px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);min-width:110px;max-height:82vh;display:flex;flex-direction:column;gap:8px}
-.legend-title{font-size:13px;font-weight:600;text-align:center;white-space:pre-wrap;line-height:1.25}
-.legend-body{display:flex;align-items:stretch;gap:8px;height:240px}
-.legend-bar{width:20px;border-radius:3px;border:1px solid rgba(255,255,255,0.25);flex-shrink:0}
-.legend-ticks{display:flex;flex-direction:column;justify-content:space-between;font-size:11px;font-variant-numeric:tabular-nums;line-height:1}
-.range-row,.cat-row{display:flex;align-items:center;gap:6px;font-size:11px}
-.range-swatch,.cat-swatch{width:16px;height:12px;border-radius:2px;border:1px solid rgba(255,255,255,0.3);flex-shrink:0}
-.cat-list{display:flex;flex-direction:column;gap:5px;overflow-y:auto;max-height:60vh}
-.help-hint{position:fixed;bottom:12px;right:12px;z-index:10;background:rgba(20,24,32,0.65);color:#cbd5e0;padding:4px 8px;border-radius:5px;font-size:11px;pointer-events:none}
+.legend{position:fixed;top:50%;right:16px;transform:translateY(-50%);z-index:12;background:rgba(20,24,32,0.86);backdrop-filter:blur(6px);color:#f0f4f8;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);min-width:165px;max-height:85vh;display:flex;flex-direction:column;gap:8px;box-shadow:0 6px 20px rgba(0,0,0,0.35);font-size:13px}
+.legend-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;cursor:move}
+.legend-title{font-size:1.15em;font-weight:600;text-align:left;white-space:pre-wrap;line-height:1.25}
+.legend-controls{display:flex;gap:3px;flex-shrink:0}
+.legend-controls button{background:rgba(255,255,255,0.12);color:#f0f4f8;border:1px solid rgba(255,255,255,0.2);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;line-height:1.2}
+.legend-controls button:hover{background:rgba(255,255,255,0.26)}
+.legend-content{display:flex;flex-direction:column;gap:8px}
+.legend.collapsed .legend-content{display:none}
+.legend-body{display:flex;align-items:stretch;gap:10px;height:300px}
+.legend-bar{width:26px;border-radius:4px;border:1px solid rgba(255,255,255,0.3);flex-shrink:0;cursor:crosshair}
+.legend-ticks{display:flex;flex-direction:column;justify-content:space-between;font-size:1em;font-weight:500;font-variant-numeric:tabular-nums;line-height:1.1}
+.legend-hover{font-size:0.9em;color:#90cdf4;text-align:center;font-variant-numeric:tabular-nums;min-height:1.2em}
+.range-row,.cat-row{display:flex;align-items:center;gap:6px;font-size:0.95em}
+.range-swatch,.cat-swatch{width:18px;height:13px;border-radius:2px;border:1px solid rgba(255,255,255,0.3);flex-shrink:0}
+.cat-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:60vh}
+.help-hint{position:fixed;bottom:12px;right:12px;z-index:10;background:rgba(20,24,32,0.72);color:#cbd5e0;padding:5px 10px;border-radius:5px;font-size:12px;pointer-events:none}
 </style>
 </head>
 <body>
@@ -1244,6 +1271,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:-apple-system,Blink
   <button id="btn-light" title="Toggle Shaded / Flat lighting (L)">Shaded</button>
   <button id="btn-bg" title="Toggle Dark / Light background (B)">Dark BG</button>
   <button id="btn-proj" title="Toggle Perspective / Orthographic (P)">Perspective</button>
+  <button id="btn-legend" title="Show / Hide legend (C)">Legend</button>
 </div>
 <div class="info-badge">
   <div class="info-title">__TITLE__</div>
@@ -1668,6 +1696,88 @@ function render(){
     gl.drawArrays(gl.LINES, 0, DATA.nEdgeVerts);
   }
 }
+
+// Interactive legend: toggle, drag, collapse, font size, colorbar hover readout
+(function initLegend(){
+  const leg = document.getElementById("legend");
+  const btnLeg = document.getElementById("btn-legend");
+  if(!leg){
+    if(btnLeg) btnLeg.style.display = "none";
+    return;
+  }
+  function syncLegBtn(){
+    if(btnLeg) btnLeg.classList.toggle("active", leg.style.display !== "none");
+  }
+  if(btnLeg){
+    btnLeg.addEventListener("click", ()=>{
+      leg.style.display = (leg.style.display === "none") ? "" : "none";
+      syncLegBtn();
+    });
+    syncLegBtn();
+  }
+  window.addEventListener("keydown", (e)=>{
+    if(e.key === "c" || e.key === "C"){
+      leg.style.display = (leg.style.display === "none") ? "" : "none";
+      syncLegBtn();
+    }
+  });
+  const btnCol = document.getElementById("legend-collapse");
+  if(btnCol){
+    btnCol.addEventListener("click", (e)=>{
+      e.stopPropagation();
+      const collapsed = leg.classList.toggle("collapsed");
+      btnCol.textContent = collapsed ? "+" : "−";
+    });
+  }
+  let fontSize = 13;
+  const btnDec = document.getElementById("legend-dec");
+  const btnInc = document.getElementById("legend-inc");
+  if(btnDec) btnDec.addEventListener("click", (e)=>{ e.stopPropagation(); fontSize = Math.max(10, fontSize - 2); leg.style.fontSize = fontSize + "px"; });
+  if(btnInc) btnInc.addEventListener("click", (e)=>{ e.stopPropagation(); fontSize = Math.min(24, fontSize + 2); leg.style.fontSize = fontSize + "px"; });
+
+  // Dragging by header
+  const dragHandle = document.getElementById("legend-drag");
+  if(dragHandle){
+    let dragging = false, ox = 0, oy = 0;
+    dragHandle.addEventListener("pointerdown", (e)=>{
+      if(e.target.tagName === "BUTTON") return;
+      dragging = true;
+      const r = leg.getBoundingClientRect();
+      leg.style.left = r.left + "px";
+      leg.style.top = r.top + "px";
+      leg.style.right = "auto";
+      leg.style.transform = "none";
+      ox = e.clientX - r.left;
+      oy = e.clientY - r.top;
+      dragHandle.setPointerCapture(e.pointerId);
+    });
+    dragHandle.addEventListener("pointermove", (e)=>{
+      if(!dragging) return;
+      const x = Math.max(4, Math.min(window.innerWidth - leg.offsetWidth - 4, e.clientX - ox));
+      const y = Math.max(4, Math.min(window.innerHeight - leg.offsetHeight - 4, e.clientY - oy));
+      leg.style.left = x + "px";
+      leg.style.top = y + "px";
+    });
+    dragHandle.addEventListener("pointerup", ()=>{ dragging = false; });
+  }
+
+  // Hover value readout on colorbar
+  const bar = document.getElementById("legend-bar");
+  const hoverEl = document.getElementById("legend-hover");
+  const vmin = parseFloat(leg.dataset.vmin);
+  const vmax = parseFloat(leg.dataset.vmax);
+  if(bar && hoverEl && isFinite(vmin) && isFinite(vmax)){
+    bar.addEventListener("pointermove", (e)=>{
+      const r = bar.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, 1.0 - (e.clientY - r.top) / Math.max(1, r.height)));
+      const val = vmin + frac * (vmax - vmin);
+      hoverEl.textContent = "Value: " + val.toPrecision(4);
+    });
+    bar.addEventListener("pointerleave", ()=>{
+      hoverEl.textContent = "Hover bar for value";
+    });
+  }
+})();
 
 resetCamera();
 render();

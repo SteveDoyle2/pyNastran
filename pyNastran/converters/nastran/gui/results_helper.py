@@ -22,7 +22,7 @@ from pyNastran.op2.result_objects.stress_object import (
     get_plate_stress_strain, get_solid_stress_strain
 )
 from pyNastran.op2.tools.result_transforms import ResultGeometry
-from pyNastran.gui.gui_objects.gui_result import GridPointForceResult
+from pyNastran.op2.tools.results.result_common import GridPointForceResult
 from pyNastran.gui.gui_objects.types import Form, FormDict, HeaderDict, Case, Cases
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
 from pyNastran.op2.tables.oef_forces.oef_force_objects import RealCBarForceArray
@@ -43,8 +43,8 @@ from .force import (
     get_spring_force, get_rod_force, get_bar_force, get_beam_force,
     get_bush_force, get_shear_force, get_plate_force,
 )
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.op2.tools.results.force_results import ForceResults
 
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger
@@ -1564,7 +1564,7 @@ def _fill_nastran_ith_displacement(result, resname: str,
         3: {'title': 'M_', 'corner': 'M_'},
     }
     if deflects:
-        nastran_res2 = DisplacementResults2(
+        nastran_res2 = DisplacementResults(
             subcase_idi, node_ids, xyz_cid0, case,
             title=resname,
             t123_offset=t123_offset,
@@ -1596,7 +1596,7 @@ def _fill_nastran_ith_displacement(result, resname: str,
         dim_max = 1.0
 
         methods_txyz_rxyz = ['Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz']
-        nastran_res2 = ForceResults2(
+        nastran_res2 = ForceResults(
             subcase_idi, node_ids, xyz_cid0, case,
             title=resname,
             t123_offset=t123_offset,

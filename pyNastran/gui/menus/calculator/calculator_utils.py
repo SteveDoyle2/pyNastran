@@ -467,6 +467,71 @@ def combine_locations(locations: dict[str, Optional[str]]) -> Optional[str]:
     return None
 
 
+@dataclass(frozen=True)
+class ResultSpec:
+    """
+    Describes the type, location, shape, and compatibility key of a result
+    array in a calculator expression.
+
+    Two non-scalar results may be combined only if they have the same
+    ``kind``, ``location``, ``shape``, and ``compat_key``.  Pure scalars
+    have ``spec=None`` and may be combined with any result.
+    """
+    kind: str
+    location: Optional[str]
+    shape: tuple[int, ...]
+    compat_key: tuple[Any, ...] = ()
+    is_complex: bool = False
+    template: Any = field(default=None, repr=False, compare=False)
+
+
+def combine_result_specs(specs: dict[str, Optional[ResultSpec]]) -> Optional[ResultSpec]:
+    """
+    Checks that all non-scalar inputs in an expression are compatible
+    (like result types with the same location, shape, and structural IDs).
+
+    Parameters
+    ----------
+    specs : dict[name] = ResultSpec | None
+        None denotes a pure scalar/constant (compatible with any result).
+
+    Returns
+    -------
+    spec : ResultSpec | None
+        the combined result specification, or None if all inputs are scalars
+
+    Raises
+    ------
+    ValueError
+        incompatible result types, mixed locations, mismatched shapes, or
+        mismatched structural keys (e.g., different node/element sets or
+        vector offsets)
+    """
+    non_scalar = [(name, spec) for name, spec in specs.items() if spec is not None]
+    if not non_scalar:
+        return None
+    first_name, first = non_scalar[0]
+    for name, spec in non_scalar[1:]:
+        if spec.kind != first.kind:
+            raise ValueError(
+                f'cannot combine incompatible result types: '
+                f'{first_name!r} ({first.kind}) and {name!r} ({spec.kind})')
+        if spec.location != first.location:
+            raise ValueError(
+                f'nodal and elemental values may not be mixed: '
+                f'{first_name!r} ({first.location}) and {name!r} ({spec.location})')
+        if spec.shape != first.shape:
+            raise ValueError(
+                f'cannot combine results with different shapes: '
+                f'{first_name!r} {first.shape} and {name!r} {spec.shape}')
+        if spec.compat_key != first.compat_key:
+            raise ValueError(
+                f'cannot combine incompatible {first.kind} results: '
+                f'{first_name!r} and {name!r} have mismatched components, '
+                'types, or node/element IDs')
+    return first
+
+
 class VariableResolver:
     """
     Resolves the inputs of an expression: results, model variables and
@@ -474,23 +539,27 @@ class VariableResolver:
 
     Parameters
     ----------
-    get_base_variable : Callable[[str], (value, location)]
-        returns a result (r12) or model variable (x, y, z, nid, eid, pid, mid) and
-        its location ('node'/'centroid'); raises KeyError if it's unknown
+    get_base_variable : Callable[[str], (value, location) | (value, location, spec)]
+        returns a result (r12) or model variable (x, y, z, nid, eid, pid, mid),
+        its location ('node'/'centroid'), and optionally its ResultSpec;
+        raises KeyError if it's unknown
     user_variables : dict[name] = expression
         the user variables
     """
-    def __init__(self, get_base_variable: Callable[[str], tuple[Any, Optional[str]]],
+    def __init__(self, get_base_variable: Callable[[str], tuple[Any, ...]],
                  user_variables: dict[str, str]):
         self.get_base_variable = get_base_variable
         self.user_variables = user_variables
         self.values: dict[str, Any] = {}
         self.locations: dict[str, Optional[str]] = {}
+        self.specs: dict[str, Optional[ResultSpec]] = {}
 
-    def resolve(self, name: str, stack: tuple[str, ...]=()) -> tuple[Any, Optional[str]]:
-        """gets the (value, location) of a name"""
+    def resolve_with_spec(self, name: str,
+                          stack: tuple[str, ...]=()
+                          ) -> tuple[Any, Optional[str], Optional[ResultSpec]]:
+        """gets the (value, location, spec) of a name"""
         if name in self.values:
-            return self.values[name], self.locations[name]
+            return self.values[name], self.locations[name], self.specs[name]
         if name in stack:
             cycle = ' -> '.join(stack[stack.index(name):] + (name,))
             raise ValueError(f'circular variable definition: {cycle}')
@@ -498,28 +567,46 @@ class VariableResolver:
         if name in self.user_variables:
             expression = self.user_variables[name]
             try:
-                value, location = self.evaluate(expression, stack + (name,))
+                value, location, spec = self.evaluate_with_spec(expression, stack + (name,))
             except ValueError as error:
                 raise ValueError(f'variable {name!r}: {error}') from None
         else:
             try:
-                value, location = self.get_base_variable(name)
+                result = self.get_base_variable(name)
             except KeyError:
                 raise ValueError(f'{name!r} is not defined; use r<icase>, x, y, z, nid, '
                                  'eid, or a user variable') from None
+            if len(result) == 3:
+                value, location, spec = result
+            else:
+                value, location = result
+                array = np.asarray(value)
+                if location is not None and array.ndim > 0:
+                    spec = ResultSpec(kind='GuiResult', location=location, shape=array.shape)
+                else:
+                    spec = None
         self.values[name] = value
         self.locations[name] = location
+        self.specs[name] = spec
+        return value, location, spec
+
+    def resolve(self, name: str, stack: tuple[str, ...]=()) -> tuple[Any, Optional[str]]:
+        """gets the (value, location) of a name"""
+        value, location, unused_spec = self.resolve_with_spec(name, stack)
         return value, location
 
-    def evaluate(self, expression: str,
-                 stack: tuple[str, ...]=()) -> tuple[Any, Optional[str]]:
-        """evaluates an expression; returns (value, location)"""
+    def evaluate_with_spec(self, expression: str,
+                           stack: tuple[str, ...]=()
+                           ) -> tuple[Any, Optional[str], Optional[ResultSpec]]:
+        """evaluates an expression; returns (value, location, spec)"""
         tree = parse_expression(expression)
         names = get_input_names(tree)
         variables: dict[str, Any] = {}
         locations: dict[str, Optional[str]] = {}
+        specs: dict[str, Optional[ResultSpec]] = {}
         for name in names:
-            variables[name], locations[name] = self.resolve(name, stack)
+            variables[name], locations[name], specs[name] = self.resolve_with_spec(name, stack)
+        spec = combine_result_specs(specs)
         location = combine_locations(locations)
         try:
             value = evaluate_tree(tree, variables)
@@ -528,12 +615,28 @@ class VariableResolver:
             hints = _format_operator_hints(tree)
             suffix = f' ({hints})' if hints else ''
             raise ValueError(f'{type(error).__name__}: {error}{suffix}') from None
+        array = np.asarray(value)
+        if array.ndim == 0:
+            # scalar reductions (e.g., max(r1)) produce a pure scalar
+            spec = None
+            location = None
+        elif spec is not None and array.shape != spec.shape:
+            raise ValueError(
+                f'the result has shape={array.shape}; expected {spec.shape} '
+                f'for a {spec.kind} result')
+        return value, location, spec
+
+    def evaluate(self, expression: str,
+                 stack: tuple[str, ...]=()) -> tuple[Any, Optional[str]]:
+        """evaluates an expression; returns (value, location)"""
+        value, location, unused_spec = self.evaluate_with_spec(expression, stack)
         return value, location
 
 
 def finalize_result(value: Any, location: Optional[str],
                     nnodes: int, nelements: int,
-                    default_location: str='node') -> tuple[np.ndarray, str]:
+                    default_location: str='node',
+                    spec: Optional[ResultSpec]=None) -> tuple[np.ndarray, str]:
     """
     Converts an evaluated value into a GUI result array.
 
@@ -547,23 +650,42 @@ def finalize_result(value: Any, location: Optional[str],
         the model size
     default_location : str; default='node'
         the location to use when location is None
+    spec : ResultSpec | None; default=None
+        the result specification when evaluating non-GuiResult objects
 
     Returns
     -------
-    scalar : (n, ) ndarray
-        float64 (bool -> int32)
+    array : ndarray
+        float64 (bool -> int32, int -> int64 for GuiResult; float64/complex128
+        for non-GuiResult objects)
     location : str
         'node', 'centroid'
 
     Raises
     ------
     ValueError
-        a complex result (use abs/real/imag/angle) or the wrong size
+        a complex result (use abs/real/imag/angle) or the wrong size/shape
     """
     if location is None:
-        location = default_location
-    nvalues = nnodes if location == 'node' else nelements
+        location = spec.location if (spec is not None and spec.location is not None) else default_location
     array = np.asarray(value)
+
+    if spec is not None and spec.kind != 'GuiResult' and array.ndim > 0:
+        if np.iscomplexobj(array):
+            if not spec.is_complex:
+                raise ValueError('the result is complex; use abs(), real(), imag() or angle()')
+            array = array.astype('complex128')
+        elif array.dtype.kind in 'biuf':
+            array = array.astype('float64')
+        else:
+            raise ValueError(f'the result has an unsupported dtype={array.dtype}')
+        if array.shape != spec.shape:
+            raise ValueError(
+                f'the result has shape={array.shape}; expected {spec.shape} '
+                f'for a {spec.kind} result')
+        return array, location
+
+    nvalues = nnodes if location == 'node' else nelements
     if np.iscomplexobj(array):
         raise ValueError('the result is complex; use abs(), real(), imag() or angle()')
     if array.dtype.kind == 'b':

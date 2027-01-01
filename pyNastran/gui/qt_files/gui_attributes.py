@@ -1102,6 +1102,32 @@ class GuiAttributes:
         #msg2 += msg
         self.setWindowTitle(msg)
 
+    def resolve_format_class(self, fmt: str,
+                             fmt_order: Optional[list[str]]=None) -> tuple[bool, Any]:
+        """
+        Resolves the format class for ``fmt``.
+
+        For ``nastran_aero`` (unless explicitly overridden in user formats),
+        grabs the first available ``nastran`` / ``nastranv`` class, preferring
+        formats that are enabled in ``fmt_order`` before falling back to
+        ``('nastran', 'nastranv')``.
+        """
+        format_class_map = self.format_class_map
+        if fmt == 'nastran_aero' and fmt not in getattr(format_class_map, 'overrides', {}):
+            order = fmt_order if fmt_order is not None else (self.supported_formats or self.fmt_order)
+            candidates = [f for f in order if f in ('nastran', 'nastranv')]
+            for fallback in ('nastran', 'nastranv'):
+                if fallback not in candidates:
+                    candidates.append(fallback)
+            for candidate in candidates:
+                if candidate in format_class_map:
+                    cls = format_class_map[candidate]
+                    if cls is None or hasattr(cls, 'get_nastran_aero_wildcard_geometry_results_functions'):
+                        return True, cls
+        if fmt in format_class_map:
+            return True, format_class_map[fmt]
+        return False, None
+
     def build_fmts(self, fmt_order: list[str], stop_on_failure: bool=False) -> None:
         """populates the formats that will be supported"""
         fmts: list[Format] = []
@@ -1111,8 +1137,8 @@ class GuiAttributes:
         for fmt in fmt_order:
             geom_results_funcs = f'get_{fmt}_wildcard_geometry_results_functions'
 
-            if fmt in self.format_class_map:
-                cls = self.format_class_map[fmt]
+            found, cls = self.resolve_format_class(fmt, fmt_order=fmt_order)
+            if found:
                 if cls is None:
                     # nastran_aero
                     data = getattr(self, geom_results_funcs)()
@@ -1130,6 +1156,7 @@ class GuiAttributes:
                         print('***', msg)
                     else:
                         self.log_error(msg)
+                continue
             _add_fmt(self.supported_formats, fmts, fmt, geom_results_funcs, data)
 
         if len(fmts) == 0:

@@ -15,10 +15,11 @@ from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.headless import create_headless_gui, load_model, load_results
 from pyNastran.gui.menus.load_combination.load_combination import (
     FACTOR, HEADERS, NAME, SOURCE,
-    CombinationSpec, GeneratedCase, combine_into_gui, default_file_names,
-    default_title, expand_factors, get_file_labels, parse_equation,
-    read_combinations_csv, read_combinations_json, read_static_subcases,
-    validate_file_name, write_combinations_csv, write_combinations_json)
+    CombinationSpec, GeneratedCase, combine_gui_subcases, combine_into_gui,
+    default_file_names, default_title, expand_factors, extract_loaded_subcases,
+    get_file_labels, parse_equation, read_combinations_csv,
+    read_combinations_json, read_static_subcases, validate_file_name,
+    write_combinations_csv, write_combinations_json)
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models', 'sol_101_elements')
@@ -214,9 +215,23 @@ class TestLoadCombination(unittest.TestCase):
                 self.assertTrue(window.on_combine())
                 self.assertGreater(len(gui.result_cases), ncases2)
                 self.assertEqual(window.generated[4].title, '1*wing:sc1 + 2*file1:sc1')
-                combined = combine_into_gui(gui, window.models, window.generated[4].factors, 5)
-                disp = _get_result(combined.displacements, 5).data
-                np.testing.assert_allclose(disp, 3. * disp0, rtol=1e-5, atol=1e-12)
+                added5 = combine_gui_subcases(
+                    gui, window.loaded_subcases, window.generated[4].factors, 5)
+                self.assertGreater(len(added5), 0)
+                disp_objs5 = [gui.result_cases[ic][0] for ic in added5
+                              if type(gui.result_cases[ic][0]).__name__ == 'DisplacementResults']
+                self.assertTrue(disp_objs5)
+                np.testing.assert_allclose(disp_objs5[0].case.data, 3. * disp0, rtol=1e-5, atol=1e-12)
+                plate_objs5 = [gui.result_cases[ic][0] for ic in added5
+                               if type(gui.result_cases[ic][0]).__name__ == 'PlateStrainStressResults'
+                               and gui.result_cases[ic][0].is_stress]
+                self.assertTrue(plate_objs5)
+                cquad4_case5 = [c for c in plate_objs5[0].cases
+                                if c.element_type in (33, 144)][0]
+                for icol in [1, 5, 7]:
+                    np.testing.assert_allclose(cquad4_case5.data[..., icol], 3. * stress0[..., icol],
+                                               rtol=1e-5, atol=1e-3)
+                np.testing.assert_allclose(cquad4_case5.data[..., 4], stress0[..., 4], atol=1e-3)
 
                 # save CSV and JSON from the dialog
                 csv_path = os.path.join(dirname, 'saved.csv')
@@ -256,17 +271,140 @@ class TestLoadCombination(unittest.TestCase):
                 self.assertEqual(window.generated[11].factors, {(LABEL, 1): 4.0})
 
                 # mismatched results (a node is missing) are an error, not NaN
-                disp2 = window.models[LABEL2].displacements[1]
+                sc2_entries = window.loaded_subcases[(LABEL2, 1)].entries
+                disp_icase2 = next(ic for path, ic in sc2_entries.items()
+                                   if 'Displacement' in path[-1])
+                disp2 = gui.result_cases[disp_icase2][0].case
                 disp2.data = disp2.data[:, :-1, :]
                 disp2.node_gridtype = disp2.node_gridtype[:-1, :]
-                with self.assertRaisesRegex(ValueError, 'mismatched results: displacements'):
-                    combine_into_gui(gui, window.models, {(LABEL, 1): 1.0, (LABEL2, 1): 1.0}, 12)
+                with self.assertRaisesRegex(ValueError, 'mismatched results:'):
+                    combine_gui_subcases(
+                        gui, window.loaded_subcases, {(LABEL, 1): 1.0, (LABEL2, 1): 1.0}, 12)
                 window.set_equation('wing:sc1 + file1:sc1')
                 ncases3 = len(gui.result_cases)
                 self.assertFalse(window.on_combine())
                 self.assertEqual(len(gui.result_cases), ncases3)
                 self.assertNotIn(window.subcase_spin.value(), window.generated)
             window.close()
+
+    def test_no_disk_reparse_and_h5_nod(self):
+        """
+        Verifies that LoadCombinationWindow uses already-loaded GUI objects
+        (never re-reading files from disk) and natively supports .op2, .h5,
+        and Patran .nod files.
+        """
+        base = read_op2(OP2_FILENAME, combine=True, build_dataframe=False, debug=None)
+        disp0 = base.displacements[1].data
+        stress0 = base.op2_results.stress.cquad4_stress[1].data
+
+        # 1. OP2: delete the file from disk BEFORE opening Load Case Combination
+        with tempfile.TemporaryDirectory() as dirname:
+            tmp_op2 = os.path.join(dirname, 'ephemeral.op2')
+            shutil.copyfile(OP2_FILENAME, tmp_op2)
+            gui = create_headless_gui(400, 300, default_settings=True)
+            load_model(gui, BDF_FILENAME, tmp_op2, input_format='nastran')
+            os.remove(tmp_op2)
+            self.assertFalse(os.path.exists(tmp_op2))
+
+            window = gui.modules['load_combination'].set_menu()
+            self.assertIsNotNone(window)
+            self.assertEqual(list(window.subcases), [('ephemeral.op2', 1)])
+            window.set_equation('2.5*sc1')
+            ncases0 = len(gui.result_cases)
+            self.assertTrue(window.on_combine())
+            added = sorted(set(gui.result_cases) - set(range(ncases0)))
+            disp_objs = [gui.result_cases[ic][0] for ic in added
+                         if type(gui.result_cases[ic][0]).__name__ == 'DisplacementResults']
+            self.assertTrue(disp_objs)
+            np.testing.assert_allclose(disp_objs[0].case.data, 2.5 * disp0, rtol=1e-5, atol=1e-12)
+            window.close()
+
+        # 2. H5: load real Nastran .h5 (nastranv geometry+results), delete from disk, and combine
+        h5_src = os.path.join(MODEL_PATH, 'static_solid_shell_bar.h5')
+        if os.path.exists(h5_src):
+            with tempfile.TemporaryDirectory() as dirname:
+                h5_filename = os.path.join(dirname, 'model_results.h5')
+                shutil.copyfile(h5_src, h5_filename)
+                gui = create_headless_gui(400, 300, default_settings=True)
+                load_model(gui, h5_filename, None, input_format='nastranv')
+                os.remove(h5_filename)  # also prove .h5 is not re-read
+
+                window = gui.modules['load_combination'].set_menu()
+                self.assertIsNotNone(window)
+                self.assertEqual(list(window.subcases), [('model_results.h5', 1)])
+                h5_plate_icase = next(
+                    ic for ic in window.loaded_subcases[('model_results.h5', 1)].entries.values()
+                    if type(gui.result_cases[ic][0]).__name__ == 'PlateStrainStressResults'
+                    and gui.result_cases[ic][0].is_stress)
+                h5_cquad4_0 = [c for c in gui.result_cases[h5_plate_icase][0].cases
+                               if c.element_type in (33, 144)][0].data.copy()
+                window.set_equation('3*sc1')
+                ncases0 = len(gui.result_cases)
+                self.assertTrue(window.on_combine())
+                added = sorted(set(gui.result_cases) - set(range(ncases0)))
+                disp_objs = [gui.result_cases[ic][0] for ic in added
+                             if type(gui.result_cases[ic][0]).__name__ == 'DisplacementResults']
+                self.assertTrue(disp_objs)
+                np.testing.assert_allclose(disp_objs[0].case.data, 3. * disp0, rtol=1e-4, atol=1e-12)
+                plate_objs = [gui.result_cases[ic][0] for ic in added
+                              if type(gui.result_cases[ic][0]).__name__ == 'PlateStrainStressResults'
+                              and gui.result_cases[ic][0].is_stress]
+                self.assertTrue(plate_objs)
+                cquad4_case = [c for c in plate_objs[0].cases
+                               if c.element_type in (33, 144)][0]
+                for icol in [1, 2, 3]:
+                    np.testing.assert_allclose(cquad4_case.data[..., icol], 3. * h5_cquad4_0[..., icol],
+                                               rtol=1e-4, atol=1e-2)
+                self.assertTrue(np.all(np.isfinite(cquad4_case.data[..., 5])))
+                self.assertTrue(np.all(np.isfinite(cquad4_case.data[..., 7])))
+                window.close()
+
+        # 3. Patran .nod: load two .nod files and combine them
+        with tempfile.TemporaryDirectory() as dirname:
+            gui = create_headless_gui(400, 300, default_settings=True)
+            load_model(gui, BDF_FILENAME, None, input_format='nastran')
+            nids = gui.node_ids
+            nod1 = os.path.join(dirname, 'case1.nod')
+            nod2 = os.path.join(dirname, 'case2.nod')
+            _write_patran_nod(nod1, nids, lambda k: (float(k + 1), 10.0))
+            _write_patran_nod(nod2, nids, lambda k: (2.0, float(k + 1)))
+            load_results(gui, nod1)
+            load_results(gui, nod2)
+
+            window = gui.modules['load_combination'].set_menu()
+            self.assertIsNotNone(window)
+            self.assertEqual(list(window.subcases), [('case1.nod', 1), ('case2.nod', 1)])
+            window.set_equation('1.5*file1:sc1 - 0.5*file2:sc1')
+            ncases0 = len(gui.result_cases)
+            self.assertTrue(window.on_combine())
+            added = sorted(set(gui.result_cases) - set(range(ncases0)))
+            self.assertEqual(len(added), 2)
+            col0 = gui.result_cases[added[0]][0].scalar
+            col1 = gui.result_cases[added[1]][0].scalar
+            expected0 = 1.5 * np.arange(1, len(nids) + 1, dtype='float64') - 0.5 * 2.0
+            expected1 = 1.5 * 10.0 - 0.5 * np.arange(1, len(nids) + 1, dtype='float64')
+            np.testing.assert_allclose(col0, expected0, rtol=1e-5, atol=1e-6)
+            np.testing.assert_allclose(col1, expected1, rtol=1e-5, atol=1e-6)
+            window.close()
+
+
+def _write_patran_nod(filename: str, nids: np.ndarray, values_fn) -> None:
+    """Writes a minimal 2-column Patran .nod file and companion .res_tmpl."""
+    base = os.path.splitext(filename)[0]
+    with open(base + '.res_tmpl', 'w', encoding='ascii') as tmpl:
+        tmpl.write('KEYLOC = 0\n\n')
+        tmpl.write('TYPE = scalar\nCOLUMN = 1\nPRI = Field\nSEC = Col1\n\n')
+        tmpl.write('TYPE = scalar\nCOLUMN = 2\nPRI = Field\nSEC = Col2\n\n')
+        tmpl.write('TYPE = END\n')
+    nnodes = len(nids)
+    with open(filename, 'w', encoding='ascii') as fobj:
+        fobj.write('Patran NOD test\n')
+        fobj.write(f'{nnodes:8d}       0 0.000000E+00       0       2\n')
+        fobj.write('Subtitle 1\n')
+        fobj.write('Subtitle 2\n')
+        for k, nid in enumerate(nids):
+            v0, v1 = values_fn(k)
+            fobj.write(f'{int(nid):8d}{v0:13.6E}{v1:13.6E}\n')
 
 
 def _get_result(res_dict: dict, subcase_id: int):

@@ -45,12 +45,13 @@ Factors are driven purely by the ``Equation`` box (e.g. ``10*sc1`` or
 dragged and dropped onto the dialog, loaded, or saved from the dialog.
 """
 from __future__ import annotations
+import copy
 import csv
 import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Iterable, Optional, TYPE_CHECKING
+from typing import Any, Iterable, Optional, TYPE_CHECKING
 
 import numpy as np
 from qtpy.QtCore import Qt
@@ -59,8 +60,26 @@ from qtpy.QtWidgets import (
     QTableWidget, QTableWidgetItem, QGridLayout, QHBoxLayout, QVBoxLayout,
     QHeaderView)
 
+from pyNastran.femutils.utils import ElementRowMap, is_monotonic
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.tools.solution_combination import multi_combine
+from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.op2.tools.results import (
+    GridPointForceResult,
+    DisplacementResults,
+    ForceResults,
+    PlateStrainStressResults,
+    SolidStrainStressResults,
+    CompositeStrainStressResults,
+)
+from pyNastran.gui.gui_objects.displacements import (
+    DisplacementResults as LegacyDisplacementResults, ForceTableResults)
+from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
+    SimpleTableResults, PlateForceTableResults)
+from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (
+    LayeredTableResults)
+from pyNastran.converters.nastran.gui.result_objects.energy_results import (
+    CentroidalNodalGuiResult)
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.main_window import MainWindow
@@ -68,6 +87,12 @@ if TYPE_CHECKING:  # pragma: no cover
 #: tables that aren't results (combine() skips most of these too)
 SKIP_TABLES = {'gpdt', 'bgpdt', 'eqexin', 'grid_point_weight', 'psds',
                'monitor1', 'monitor3', 'cstm', 'params', 'eigenvalues'}
+#: top-level sidebar folders that are not load-case result files
+SKIP_FORM_FOLDERS = {'Geometry', 'Model', 'Calculator'}
+#: supported result file extensions
+RESULTS_EXTENSIONS = ('.op2', '.h5', '.nod', '.neu')
+#: pattern for 'Subcase <id>; <subtitle>' sidebar folders
+_SUBCASE_RE = re.compile(r'^Subcase\s+(\d+)(?:\s*;\s*(.*))?$')
 #: the source (File / Equation) of a combination is 'Generated <subcase_id>'
 GENERATED = 'Generated'
 #: reserved short name for generated subcases
@@ -111,12 +136,29 @@ class CombinationSpec:
     equation: str
 
 
+@dataclass
+class LoadedSubcase:
+    """a real, static subcase already loaded in the GUI (from op2, h5, nod, ...)"""
+    #: file label (e.g. 'wing.op2', 'wing.op2 (2)', 'results.h5', 'case1.nod')
+    source: str
+    #: integer subcase id (1 for single-case files like .nod)
+    subcase_id: int
+    #: subtitle / description shown in the dialog
+    title: str
+    #: the sidebar form subtree under this subcase
+    form_tree: list
+    #: relative sidebar path -> icase in gui.result_cases
+    entries: dict[tuple[str, ...], int]
+    #: full filename if known, else the label
+    filename: str = ''
+
+
 def get_results_filenames(gui: MainWindow) -> list[str]:
-    """the loaded OP2s: an OP2 geometry file, then the results files (load order)"""
+    """the loaded result files: an OP2/H5 geometry file, then the results files (load order)"""
     filenames = []
     abs_filenames = set()
     for filename in [gui.infile_name, *gui.results_filenames, gui.out_filename]:
-        if not (isinstance(filename, str) and filename.lower().endswith('.op2')):
+        if not (isinstance(filename, str) and filename.lower().endswith(RESULTS_EXTENSIONS)):
             continue
         abs_filename = os.path.normcase(os.path.abspath(filename))
         if abs_filename not in abs_filenames:
@@ -657,6 +699,720 @@ def check_matching_results(models: dict[str, OP2], factors: dict[RowKey, float])
                     f'nodes/elements than {name0}')
 
 
+def _collect_form_entries(tree: list,
+                          prefix: tuple[str, ...]=()) -> dict[tuple[str, ...], int]:
+    """Collects ``{relative_path: icase}`` for all leaf cases in a sidebar form subtree."""
+    entries: dict[tuple[str, ...], int] = {}
+    for item in tree:
+        label, icase, children = item[0], item[1], item[2]
+        path = prefix + (str(label),)
+        if icase is not None:
+            entries[path] = int(icase)
+        elif children:
+            entries.update(_collect_form_entries(children, path))
+    return entries
+
+
+def _is_static_real_subcase(result_cases: dict[int, Any],
+                            entries: dict[tuple[str, ...], int]) -> bool:
+    """Returns True if every result in ``entries`` is real and static (single-step)."""
+    if not entries:
+        return False
+    seen_ids: set[int] = set()
+    for icase in entries.values():
+        if icase not in result_cases:
+            continue
+        obj, _key = result_cases[icase]
+        obj_id = id(obj)
+        if obj_id in seen_ids:
+            continue
+        seen_ids.add(obj_id)
+
+        if getattr(obj, 'is_complex', False):
+            return False
+
+        # OP2-backed single-case objects (DisplacementResults2, ForceResults2, CompositeStrainStressResults2)
+        case = getattr(obj, 'case', None)
+        if case is not None:
+            analysis_code = getattr(case, 'analysis_code', None)
+            if analysis_code is not None and analysis_code != 1:
+                return False
+            data = getattr(case, 'data', None)
+            if isinstance(data, np.ndarray) and (np.iscomplexobj(data) or data.shape[0] != 1):
+                return False
+
+        # OP2-backed multi-case objects (PlateStrainStressResults2, SolidStrainStressResults2)
+        cases_list = getattr(obj, 'cases', None)
+        if isinstance(cases_list, list) and cases_list:
+            for casei in cases_list:
+                analysis_code = getattr(casei, 'analysis_code', None)
+                if analysis_code is not None and analysis_code != 1:
+                    return False
+                data = getattr(casei, 'data', None)
+                if isinstance(data, np.ndarray) and (np.iscomplexobj(data) or data.shape[0] != 1):
+                    return False
+
+        # GridPointForceResult
+        gpf = getattr(obj, 'gpforce_array', None)
+        if gpf is not None:
+            analysis_code = getattr(gpf, 'analysis_code', None)
+            if analysis_code is not None and analysis_code != 1:
+                return False
+            data = getattr(gpf, 'data', None)
+            if isinstance(data, np.ndarray) and (np.iscomplexobj(data) or data.shape[0] != 1):
+                return False
+
+        # SimpleTableResults / PlateForceTableResults / LayeredTableResults
+        scalars = getattr(obj, 'scalars', None)
+        if isinstance(scalars, np.ndarray):
+            if np.iscomplexobj(scalars) or (scalars.ndim >= 3 and scalars.shape[0] != 1):
+                return False
+
+        # GuiResult / CentroidalNodalGuiResult
+        if isinstance(obj, GuiResult):
+            if obj.scalar is None or np.iscomplexobj(obj.scalar):
+                return False
+    return True
+
+
+def _unique_label(base: str, used: set[str]) -> str:
+    """Disambiguates duplicate basenames like ``get_file_labels``: 'a.op2', 'a.op2 (2)', ..."""
+    label = base
+    i = 2
+    while label in used:
+        label = f'{base} ({i})'
+        i += 1
+    used.add(label)
+    return label
+
+
+def extract_loaded_subcases(gui: MainWindow) -> tuple[dict[str, str], dict[RowKey, LoadedSubcase]]:
+    """
+    Discovers all real, static subcases already loaded in the GUI from
+    ``gui.get_form()``, ``gui.result_cases``, and ``gui.results_filenames``
+    without re-reading any files from disk.
+
+    Works natively for ``.op2``, ``.h5``, ``.nod``, ``.neu``, and in-memory
+    ``OP2`` objects because they all populate the same GUI result objects.
+
+    Returns
+    -------
+    file_paths : dict[str, str]
+        file label -> full path (or label if loaded in-memory)
+    loaded : dict[RowKey, LoadedSubcase]
+        ``(file_label, subcase_id) -> LoadedSubcase``
+    """
+    form = gui.get_form()
+    result_cases = gui.result_cases
+    # Map normalized basename -> queue of loaded full paths (in load order)
+    paths_by_base: dict[str, list[str]] = {}
+    for fname in get_results_filenames(gui):
+        base_key = os.path.normcase(os.path.basename(fname))
+        paths_by_base.setdefault(base_key, []).append(fname)
+
+    file_paths: dict[str, str] = {}
+    loaded: dict[RowKey, LoadedSubcase] = {}
+    used_labels: set[str] = set()
+
+    for top_item in form:
+        if len(top_item) < 3:
+            continue
+        folder_name, folder_icase, children = top_item[0], top_item[1], top_item[2]
+        if folder_icase is not None or not children:
+            continue
+        folder_str = str(folder_name)
+        if folder_str in SKIP_FORM_FOLDERS or folder_str.startswith(f'{GENERATED} '):
+            continue
+
+        is_results_folder = folder_str.endswith('-Results')
+        base_raw = folder_str[:-len('-Results')] if is_results_folder else os.path.basename(folder_str)
+        base_key = os.path.normcase(base_raw)
+        path_queue = paths_by_base.get(base_key)
+        if path_queue:
+            filepath = path_queue.pop(0)
+        elif is_results_folder and base_key in {'results', 'op2'}:
+            # e.g., nastranv H5 loader didn't set model.h5_filename -> folder is 'results-Results'
+            fallback_queue = next((q for q in paths_by_base.values() if q), None)
+            if fallback_queue:
+                filepath = fallback_queue.pop(0)
+                base_raw = os.path.basename(filepath)
+            else:
+                filepath = folder_str
+        else:
+            filepath = folder_str
+
+        if is_results_folder:
+            subcase_items: list[tuple[int, str, list, dict[tuple[str, ...], int]]] = []
+            for child in children:
+                if len(child) < 3 or child[1] is not None or not child[2]:
+                    continue
+                match = _SUBCASE_RE.match(str(child[0]).strip())
+                if not match:
+                    continue
+                subcase_id = int(match.group(1))
+                subtitle = (match.group(2) or '').strip()
+                entries = _collect_form_entries(child[2])
+                if _is_static_real_subcase(result_cases, entries):
+                    subcase_items.append((subcase_id, subtitle, child[2], entries))
+            if not subcase_items:
+                continue
+            label = _unique_label(base_raw, used_labels)
+            file_paths[label] = filepath
+            for subcase_id, subtitle, child_tree, entries in subcase_items:
+                loaded[(label, subcase_id)] = LoadedSubcase(
+                    source=label,
+                    subcase_id=subcase_id,
+                    title=subtitle,
+                    form_tree=child_tree,
+                    entries=entries,
+                    filename=filepath,
+                )
+        else:
+            # Direct result folder (e.g., Patran .nod or custom nodal/elemental results)
+            entries = _collect_form_entries(children)
+            if not _is_static_real_subcase(result_cases, entries):
+                continue
+            label = _unique_label(base_raw, used_labels)
+            file_paths[label] = filepath
+            loaded[(label, 1)] = LoadedSubcase(
+                source=label,
+                subcase_id=1,
+                title='',
+                form_tree=children,
+                entries=entries,
+                filename=filepath,
+            )
+
+    return file_paths, loaded
+
+
+def _check_matching_op2_table(table_label: str, name0: str, case0: Any,
+                              name: str, case: Any) -> None:
+    """Checks that two OP2 result tables have matching shape and row IDs."""
+    if type(case) is not type(case0):
+        raise ValueError(
+            f'mismatched results: {table_label} of {name} has type={type(case).__name__}; '
+            f'{name0} has type={type(case0).__name__}')
+    if hasattr(case0, 'linear_combination_from_tables'):
+        return
+    data0 = getattr(case0, 'data', None)
+    data = getattr(case, 'data', None)
+    if isinstance(data0, np.ndarray) and isinstance(data, np.ndarray):
+        if data.shape != data0.shape:
+            raise ValueError(
+                f'mismatched results: {table_label} of {name} has shape={data.shape}; '
+                f'{name0} has shape={data0.shape}')
+    ids0 = next((getattr(case0, attr) for attr in ROW_ID_NAMES
+                 if isinstance(getattr(case0, attr, None), np.ndarray)), None)
+    if ids0 is not None:
+        ids = next((getattr(case, attr) for attr in ROW_ID_NAMES
+                    if isinstance(getattr(case, attr, None), np.ndarray)), None)
+        if ids is None or not np.array_equal(ids, ids0):
+            raise ValueError(
+                f'mismatched results: {table_label} of {name} has different '
+                f'nodes/elements than {name0}')
+
+
+def _validate_gui_objects_match(path_str: str, names: list[str], objs: list[Any]) -> None:
+    """Checks that corresponding GUI result objects across subcases can be combined."""
+    obj0 = objs[0]
+    name0 = names[0]
+    for name, obj in zip(names[1:], objs[1:]):
+        if type(obj) is not type(obj0):
+            raise ValueError(
+                f'mismatched results: {path_str} of {name} has type={type(obj).__name__}; '
+                f'{name0} has type={type(obj0).__name__}')
+        if isinstance(obj0, (DisplacementResults, ForceResults)):
+            if obj.t123_offset != obj0.t123_offset:
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has t123_offset={obj.t123_offset}; '
+                    f'{name0} has t123_offset={obj0.t123_offset}')
+            _check_matching_op2_table(path_str, name0, obj0.case, name, obj.case)
+        elif isinstance(obj0, (PlateStrainStressResults, SolidStrainStressResults)):
+            if len(obj.cases) != len(obj0.cases):
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has {len(obj.cases)} element tables; '
+                    f'{name0} has {len(obj0.cases)}')
+            for case0, casei in zip(obj0.cases, obj.cases):
+                _check_matching_op2_table(path_str, name0, case0, name, casei)
+        elif isinstance(obj0, CompositeStrainStressResults):
+            _check_matching_op2_table(path_str, name0, obj0.case, name, obj.case)
+        elif isinstance(obj0, GridPointForceResult):
+            _check_matching_op2_table(path_str, name0, obj0.gpforce_array, name, obj.gpforce_array)
+        elif isinstance(obj0, (PlateForceTableResults, SimpleTableResults, LayeredTableResults)):
+            if obj.scalars.shape != obj0.scalars.shape:
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has shape={obj.scalars.shape}; '
+                    f'{name0} has shape={obj0.scalars.shape}')
+            if not np.array_equal(obj.eids, obj0.eids):
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has different '
+                    f'nodes/elements than {name0}')
+            if list(obj.methods) != list(obj0.methods):
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has different methods than {name0}')
+        elif isinstance(obj0, CentroidalNodalGuiResult):
+            if obj.scalar.shape != obj0.scalar.shape:
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has shape={obj.scalar.shape}; '
+                    f'{name0} has shape={obj0.scalar.shape}')
+            if not np.array_equal(obj.element_id, obj0.element_id):
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has different '
+                    f'nodes/elements than {name0}')
+        elif isinstance(obj0, GuiResult):
+            if obj.location != obj0.location:
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has location={obj.location!r}; '
+                    f'{name0} has location={obj0.location!r}')
+            if obj.scalar.shape != obj0.scalar.shape:
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has shape={obj.scalar.shape}; '
+                    f'{name0} has shape={obj0.scalar.shape}')
+        elif isinstance(obj0, (LegacyDisplacementResults, ForceTableResults)):
+            if obj.dxyz.shape != obj0.dxyz.shape:
+                raise ValueError(
+                    f'mismatched results: {path_str} of {name} has shape={obj.dxyz.shape}; '
+                    f'{name0} has shape={obj0.dxyz.shape}')
+
+
+def check_matching_gui_subcases(gui: MainWindow,
+                                loaded_subcases: dict[RowKey, LoadedSubcase],
+                                factors: dict[RowKey, float]) -> None:
+    """
+    Checks that the already-loaded GUI results of the selected subcases can be
+    linearly combined without re-reading files from disk.
+    """
+    keys = list(factors)
+    key0 = keys[0]
+    subcase0 = loaded_subcases[key0]
+    names = [f'{source} subcase {sc}' for source, sc in keys]
+    name0 = names[0]
+    result_cases = gui.result_cases
+
+    checked_obj_ids: set[int] = set()
+    for path, icase0 in subcase0.entries.items():
+        path_str = '/'.join(path)
+        obj0 = result_cases[icase0][0]
+        objs = [obj0]
+        for key, name in zip(keys[1:], names[1:]):
+            subcasei = loaded_subcases[key]
+            if path not in subcasei.entries:
+                raise ValueError(
+                    f'mismatched results: {path_str} is in {name0}, but not {name}')
+            objs.append(result_cases[subcasei.entries[path]][0])
+        if id(obj0) in checked_obj_ids:
+            continue
+        checked_obj_ids.add(id(obj0))
+        _validate_gui_objects_match(path_str, names, objs)
+
+
+def _combine_op2_table(cases: list[Any], factors_list: list[float],
+                       title: str,
+                       combined_cases: dict[int, Any]) -> Any:
+    """Linearly combines OP2 table objects and recomputes derived components."""
+    base_id = id(cases[0])
+    if base_id in combined_cases:
+        return combined_cases[base_id]
+    case_new = copy.deepcopy(cases[0])
+    case_new.subtitle = title
+    case_new.label = title
+    if hasattr(case_new, 'linear_combination_from_tables'):
+        case_new.linear_combination_from_tables(cases, factors_list, update=False)
+    else:
+        case_new.linear_combination(0.0, update=False)
+        for casei, factor in zip(cases, factors_list):
+            case_new.linear_combination(factor, casei.data, update=False)
+    if hasattr(case_new, 'update_data_components'):
+        case_new.update_data_components()
+    combined_cases[base_id] = case_new
+    return case_new
+
+
+def _element_rows_for(element_id: np.ndarray) -> Optional[ElementRowMap]:
+    """Returns an ElementRowMap when element_id is unsorted (nastranv), else None."""
+    if len(element_id) == 0 or is_monotonic(element_id, is_strict=True):
+        return None
+    return ElementRowMap(element_id)
+
+
+def _combine_gui_object(objs: list[Any], factors_list: list[float],
+                        subcase_id: int, title: str,
+                        combined_cases: dict[int, Any]) -> Any:
+    """Builds a new GUI result object of the same type from linearly combined inputs."""
+    base = objs[0]
+
+    if isinstance(base, DisplacementResults):
+        case_new = _combine_op2_table(
+            [o.case for o in objs], factors_list, title, combined_cases)
+        return DisplacementResults(
+            subcase_id,
+            base.node_id,
+            base.xyz,
+            case_new,
+            title=base._title,
+            t123_offset=base.t123_offset,
+            dim_max=base.dim_max,
+            data_format=base.data_format_default,
+            is_variable_data_format=base.is_variable_data_format,
+            nlabels=base.nlabels,
+            labelsize=base.labelsize,
+            ncolors=base.ncolors,
+            colormap=base.colormap_default,
+            set_max_min=False,
+            linked_scale_factor=base.linked_scale_factor,
+            uname=base.uname,
+            coords=base.coords,
+        )
+
+    if isinstance(base, ForceResults):
+        case_new = _combine_op2_table(
+            [o.case for o in objs], factors_list, title, combined_cases)
+        return ForceResults(
+            subcase_id,
+            base.node_id,
+            base.xyz,
+            case_new,
+            title=base._title,
+            t123_offset=base.t123_offset,
+            methods_txyz_rxyz=list(base.methods_txyz_rxyz),
+            index_to_base_title_annotation=copy.deepcopy(base.index_to_base_title_annotation),
+            dim_max=base.dim_max,
+            data_format=base.data_format_default,
+            is_variable_data_format=base.is_variable_data_format,
+            nlabels=base.nlabels,
+            labelsize=base.labelsize,
+            ncolors=base.ncolors,
+            colormap=base.colormap_default,
+            set_max_min=False,
+            uname=base.uname,
+            coords=base.coords,
+        )
+
+    if isinstance(base, PlateStrainStressResults):
+        new_cases = [
+            _combine_op2_table([o.cases[j] for o in objs], factors_list, title, combined_cases)
+            for j in range(len(base.cases))
+        ]
+        return PlateStrainStressResults(
+            subcase_id,
+            base.model,
+            base.node_id,
+            base.element_id,
+            new_cases,
+            copy.deepcopy(base.result),
+            title='',
+            is_fiber_distance=base.is_fiber_distance,
+            data_format=base.data_format_default,
+            is_variable_data_format=base.is_variable_data_format,
+            nlabels=base.nlabels,
+            labelsize=base.labelsize,
+            ncolors=base.ncolors,
+            colormap=base.colormap_default,
+            set_max_min=False,
+            uname=base.uname,
+            geometry=base.geometry,
+            element_rows=_element_rows_for(base.element_id),
+        )
+
+    if isinstance(base, SolidStrainStressResults):
+        new_cases = [
+            _combine_op2_table([o.cases[j] for o in objs], factors_list, title, combined_cases)
+            for j in range(len(base.cases))
+        ]
+        return SolidStrainStressResults(
+            subcase_id,
+            base.model,
+            base.node_id,
+            base.element_id,
+            new_cases,
+            copy.deepcopy(base.result_dict),
+            title='',
+            data_format=base.data_format_default,
+            is_variable_data_format=base.is_variable_data_format,
+            nlabels=base.nlabels,
+            labelsize=base.labelsize,
+            ncolors=base.ncolors,
+            colormap=base.colormap_default,
+            set_max_min=False,
+            uname=base.uname,
+            geometry=base.geometry,
+            element_rows=_element_rows_for(base.element_id),
+        )
+
+    if isinstance(base, CompositeStrainStressResults):
+        new_case = _combine_op2_table(
+            [o.case for o in objs], factors_list, title, combined_cases)
+        return CompositeStrainStressResults(
+            subcase_id,
+            base.model,
+            base.element_id,
+            new_case,
+            copy.deepcopy(base.result),
+            title='',
+            data_format=base.data_format_default,
+            is_variable_data_format=base.is_variable_data_format,
+            nlabels=base.nlabels,
+            labelsize=base.labelsize,
+            ncolors=base.ncolors,
+            colormap=base.colormap_default,
+            set_max_min=False,
+            uname=base.uname,
+            geometry=base.geometry,
+            element_rows=_element_rows_for(base.element_id),
+        )
+
+    if isinstance(base, GridPointForceResult):
+        new_gpf = _combine_op2_table(
+            [o.gpforce_array for o in objs], factors_list, title, combined_cases)
+        return GridPointForceResult(
+            subcase_id, base.header, base.title, new_gpf, base.nnodes, uname=base.uname)
+
+    if isinstance(base, PlateForceTableResults):
+        new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_scalars += factor * obj.scalars
+        new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
+        data_format = base.data_formats_default[0] if base.data_formats_default else '%g'
+        new_obj = PlateForceTableResults(
+            subcase_id,
+            list(base.headers_default),
+            base.eids.copy(),
+            base.eid_max,
+            new_scalars,
+            list(base.methods),
+            base.element_id.copy(),
+            base.element_ncorner.copy(),
+            geometry=base.geometry,
+            data_format=data_format,
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            location=base.location,
+            set_max_min=False,
+            uname=base.uname,
+        )
+        new_obj.finalize()
+        return new_obj
+
+    if isinstance(base, SimpleTableResults):
+        new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_scalars += factor * obj.scalars
+        new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
+        data_format = base.data_formats_default[0] if base.data_formats_default else '%g'
+        new_obj = SimpleTableResults(
+            subcase_id,
+            list(base.headers_default),
+            base.eids.copy(),
+            base.eid_max,
+            new_scalars,
+            list(base.methods),
+            data_format=data_format,
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            location=base.location,
+            set_max_min=False,
+            uname=base.uname,
+        )
+        new_obj.finalize()
+        return new_obj
+
+    if isinstance(base, LayeredTableResults):
+        new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_scalars += factor * obj.scalars
+        new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
+        new_obj = LayeredTableResults(
+            subcase_id,
+            list(base.headers_default),
+            base.eids.copy(),
+            base.eid_max,
+            new_scalars,
+            list(base.methods),
+            data_formats=list(base.data_formats_default) if base.data_formats_default else None,
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            set_max_min=False,
+            uname=base.uname,
+        )
+        new_obj.finalize()
+        return new_obj
+
+    if isinstance(base, CentroidalNodalGuiResult):
+        new_scalar = np.zeros(base.scalar.shape, dtype=np.result_type(base.scalar.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_scalar += factor * obj.scalar
+        new_scalar = new_scalar.astype(base.scalar.dtype, copy=False)
+        return CentroidalNodalGuiResult(
+            subcase_id,
+            base._base_header,
+            base.title_default,
+            new_scalar,
+            base.element_id.copy(),
+            node_id=base.node_id.copy(),
+            geometry=base.geometry,
+            data_format=base.data_format_default,
+            mask_value=getattr(base, 'mask_value', None),
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            uname=base.uname,
+        )
+
+    if isinstance(base, GuiResult):
+        new_scalar = np.zeros(base.scalar.shape, dtype=np.result_type(base.scalar.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_scalar += factor * obj.scalar
+        new_scalar = new_scalar.astype(base.scalar.dtype, copy=False)
+        return GuiResult(
+            subcase_id,
+            base.header,
+            base.title_default,
+            base.location,
+            new_scalar,
+            mask_value=getattr(base, 'mask_value', None),
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            data_format=base.data_format_default,
+            uname=base.uname,
+        )
+
+    if isinstance(base, LegacyDisplacementResults):
+        new_dxyz = np.zeros(base.dxyz.shape, dtype=np.result_type(base.dxyz.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_dxyz += factor * obj.dxyz
+        return LegacyDisplacementResults(
+            subcase_id,
+            list(base.titles_default),
+            list(base.headers_default),
+            base.xyz,
+            new_dxyz,
+            scalar=None,
+            scales=list(base.scales_default),
+            data_formats=list(base.data_formats_default),
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            set_max_min=True,
+            uname=base.uname,
+        )
+
+    if isinstance(base, ForceTableResults):
+        new_dxyz = np.zeros(base.dxyz.shape, dtype=np.result_type(base.dxyz.dtype, np.float64))
+        for obj, factor in zip(objs, factors_list):
+            new_dxyz += factor * obj.dxyz
+        return ForceTableResults(
+            subcase_id,
+            list(base.titles_default),
+            list(base.headers_default),
+            new_dxyz,
+            scalar=None,
+            scales=list(base.scales_default),
+            data_formats=list(base.data_formats_default),
+            nlabels=base.nlabels_default,
+            labelsize=base.labelsize_default,
+            ncolors=base.ncolors_default,
+            colormap=base.colormap_default,
+            set_max_min=True,
+            uname=base.uname,
+        )
+
+    raise ValueError(f'unsupported result object type for combination: {type(base).__name__}')
+
+
+def combine_gui_subcases(gui: MainWindow,
+                         loaded_subcases: dict[RowKey, LoadedSubcase],
+                         factors: dict[RowKey, float],
+                         subcase_id: int,
+                         title: str='') -> list[int]:
+    """
+    Combines already-loaded static GUI subcases (from ``.op2``, ``.h5``,
+    ``.nod``, ``.neu``, or in-memory ``OP2``s) without re-reading files from
+    disk, and appends the combined subcase to the GUI sidebar.
+
+    Returns
+    -------
+    added_icases : list[int]
+        the newly registered ``icase`` ids in ``gui.result_cases``
+    """
+    factors = {(str(source), int(isubcase)): float(value)
+               for (source, isubcase), value in factors.items() if value != 0.0}
+    if not factors:
+        raise ValueError('no subcases with a nonzero factor were selected')
+    for key in factors:
+        if key not in loaded_subcases:
+            raise ValueError(
+                f'{key!r} is not a loaded static subcase; expected one of {list(loaded_subcases)}')
+    used_ids = {sc_id for _src, sc_id in loaded_subcases}
+    if subcase_id in used_ids:
+        raise ValueError(f'subcase_id={subcase_id} is already loaded')
+    if not title:
+        nfiles = len({src for src, _sc in loaded_subcases})
+        title = default_title(factors, nfiles=nfiles)
+
+    check_matching_gui_subcases(gui, loaded_subcases, factors)
+
+    keys = list(factors)
+    factors_list = [factors[k] for k in keys]
+    subcase0 = loaded_subcases[keys[0]]
+    result_cases = gui.result_cases
+
+    combined_objs: dict[int, Any] = {}
+    combined_cases: dict[int, Any] = {}
+    added_icases: list[int] = []
+    next_icase = max(max(result_cases, default=-1) + 1, len(gui.case_keys))
+
+    def _build_tree(tree: list, prefix: tuple[str, ...]=()) -> list:
+        nonlocal next_icase
+        new_tree = []
+        for item in tree:
+            label, icase0, children = item[0], item[1], item[2]
+            path = prefix + (str(label),)
+            if icase0 is not None:
+                obj0, case_key0 = result_cases[int(icase0)]
+                obj0_id = id(obj0)
+                if obj0_id not in combined_objs:
+                    objs = [result_cases[loaded_subcases[k].entries[path]][0] for k in keys]
+                    combined_objs[obj0_id] = _combine_gui_object(
+                        objs, factors_list, subcase_id, title, combined_cases)
+                new_obj = combined_objs[obj0_id]
+                new_icase = next_icase
+                next_icase += 1
+                gui.case_keys.append(new_icase)
+                result_cases[new_icase] = (new_obj, copy.deepcopy(case_key0))
+                gui.label_actors[new_icase] = []
+                gui.label_ids[new_icase] = set()
+                gui.ncases += 1
+                added_icases.append(new_icase)
+                new_tree.append((label, new_icase, []))
+            elif children:
+                sub = _build_tree(children, path)
+                if sub:
+                    new_tree.append((label, None, sub))
+        return new_tree
+
+    new_form_tree = _build_tree(subcase0.form_tree)
+    subcase_header = f'Subcase {subcase_id}; {title}'.rstrip('; ')
+    top_label = f'{GENERATED} {subcase_id}: {title}-Results'
+    form = gui.get_form()
+    form.append((top_label, None, [(subcase_header, None, new_form_tree)]))
+    gui.isubcase_name_map[subcase_id] = [title, title]
+    gui.res_widget.set_case_keys(gui.case_keys)
+    gui.res_widget.update_results(form, gui.name)
+    gui.log_info(f'loaded combination subcase={subcase_id}: {title}')
+    return added_icases
+
+
 def combine_into_gui(gui: MainWindow, models: dict[str, OP2],
                      factors: dict[RowKey, float],
                      subcase_id: int, title: str='') -> OP2:
@@ -756,12 +1512,12 @@ class LoadCombinationWindow(QDialog):
         self.gui = gui
         self.setWindowTitle('Load Case Combination')
         self.setAcceptDrops(True)
-        #: file label -> OP2 (read with combine=True)
-        self.models: dict[str, OP2] = {}
+        #: (file label, subcase id) -> LoadedSubcase (from gui.get_form / result_cases)
+        self.loaded_subcases: dict[RowKey, LoadedSubcase] = {}
+        #: file label -> full path (or label for in-memory models)
+        self.file_paths: dict[str, str] = {}
         #: file label -> lowercased unique short name (e.g. 'file1')
         self.file_names: dict[str, str] = {}
-        #: file label -> (filename, mtime) when it was read
-        self._file_keys: dict[str, tuple[str, float]] = {}
         #: the rows: (file label or 'Generated <id>', subcase id) -> title
         self.subcases: dict[RowKey, str] = {}
         #: subcase id -> combination made by this dialog
@@ -846,52 +1602,46 @@ class LoadCombinationWindow(QDialog):
             event.ignore()
 
     def update_results(self) -> bool:
-        """re-reads the OP2s that are new/changed; returns False if there's no OP2"""
+        """
+        Refreshes the available static subcases directly from ``gui.get_form()``
+        and ``gui.result_cases`` (no files are re-read from disk).
+        Returns False if no static results are loaded.
+        """
         gui = self.gui
-        labels = {label: filename
-                  for label, filename in get_file_labels(get_results_filenames(gui)).items()
-                  if os.path.exists(filename)}
-        if not labels:
-            gui.log_error('load an OP2 with static subcases first')
+        file_paths, loaded = extract_loaded_subcases(gui)
+        if not loaded:
+            gui.log_error('load results (.op2, .h5, .nod) with static subcases first')
             return False
 
-        is_changed = list(labels) != list(self.models)
-        models: dict[str, OP2] = {}
-        file_subcases: dict[str, dict[int, str]] = {}
-        for label, filename in labels.items():
-            key = (os.path.abspath(filename), os.path.getmtime(filename))
-            if label in self.models and self._file_keys.get(label) == key:
-                models[label] = self.models[label]
-                file_subcases[label] = {isubcase: title for (source, isubcase), title
-                                        in self.subcases.items() if source == label}
-                continue
-            models[label], file_subcases[label] = read_static_subcases(filename, gui.log)
-            self._file_keys[label] = key
-            is_changed = True
-        self.models = models
-        self.file_names = default_file_names(labels, existing=self.file_names)
+        old_keys = list(self.loaded_subcases)
+        new_keys = list(loaded)
+        is_changed = (
+            old_keys != new_keys or
+            list(file_paths) != list(self.file_paths) or
+            any(self.loaded_subcases[k].entries != loaded[k].entries for k in new_keys)
+        )
+        self.file_paths = file_paths
+        self.loaded_subcases = loaded
+        self.file_names = default_file_names(file_paths, existing=self.file_names)
 
         # a generated case of a file that's not loaded anymore can't be made
         for subcase_id, case in list(self.generated.items()):
-            if any(source not in models for source, _isubcase in case.factors):
+            if any(source not in file_paths for source, _isubcase in case.factors):
                 del self.generated[subcase_id]
                 is_changed = True
 
         if is_changed:
-            subcases = {(label, isubcase): title
-                        for label, subcasesi in file_subcases.items()
-                        for isubcase, title in subcasesi.items()}
+            subcases = {key: sc.title for key, sc in loaded.items()}
             for subcase_id, case in self.generated.items():
                 subcases[(f'{GENERATED} {subcase_id}', subcase_id)] = case.title
             self._fill_table(subcases)
-        self.file_label.setText('Results: ' + ', '.join(labels.values()))
+        self.file_label.setText('Results: ' + ', '.join(file_paths.values()))
         return True
 
     def _used_subcase_ids(self) -> set[int]:
-        """the subcase ids in the files and the generated ones"""
+        """the subcase ids in the loaded files and the generated ones"""
         used = set(self.generated)
-        for model in self.models.values():
-            used.update(key for key in model.isubcase_name_map if isinstance(key, int))
+        used.update(isubcase for _source, isubcase in self.loaded_subcases)
         used.update(isubcase for _source, isubcase in self.subcases)
         return used
 
@@ -908,12 +1658,12 @@ class LoadCombinationWindow(QDialog):
                     name_item.setFlags(Qt.ItemIsEnabled)
                     source_text = f'{source} = {case.equation}'
                     tooltip = default_title(
-                        case.factors, nfiles=len(self.models), file_names=self.file_names)
+                        case.factors, nfiles=len(self.file_paths), file_names=self.file_names)
                 else:
                     name_item = QTableWidgetItem(self.file_names[source])
                     name_item.setFlags(Qt.ItemIsEditable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                     source_text = source
-                    tooltip = str(self._file_keys[source][0])
+                    tooltip = str(self.file_paths.get(source, source))
                 source_item = QTableWidgetItem(source_text)
                 source_item.setFlags(Qt.ItemIsEnabled)
                 source_item.setToolTip(tooltip)
@@ -1032,9 +1782,9 @@ class LoadCombinationWindow(QDialog):
                 raise ValueError(f'subcase_id={subcase_id} is already {GENERATED} {subcase_id}')
             file_factors = expand_factors(factors, self.generated)
             norm_eq = default_title(
-                factors, nfiles=len(self.models), file_names=self.file_names)
+                factors, nfiles=len(self.file_paths), file_names=self.file_names)
             use_title = title.strip() or norm_eq
-            combine_into_gui(gui, self.models, file_factors, subcase_id, use_title)
+            combine_gui_subcases(gui, self.loaded_subcases, file_factors, subcase_id, use_title)
         except (ValueError, RuntimeError, AssertionError) as error:
             gui.log_error(str(error))
             return False

@@ -27,12 +27,12 @@ from pyNastran.converters.tecplot.tecplot_to_nastran import nastran_tables_to_te
 
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
-from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults2, _composite_method_map
+from pyNastran.op2.tools.results.composite_stress_results import CompositeStrainStressResults, _composite_method_map
 
-from pyNastran.gui.gui_objects.force_results import ForceResults2
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults2, DERIVATION_METHODS as shell_derivation_methods
-from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
+from pyNastran.op2.tools.results.force_results import ForceResults
+from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.op2.tools.results.plate_stress_results import PlateStrainStressResults, DERIVATION_METHODS as shell_derivation_methods
+from pyNastran.op2.tools.results.solid_stress_results import SolidStrainStressResults
 
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
@@ -76,7 +76,7 @@ class TestNastranGUIObjects(unittest.TestCase):
         disp = results.eigenvectors[complex_mode]
         dxyz = disp #.data
 
-        obj = DisplacementResults2(
+        obj = DisplacementResults(
             subcase_id,
             node_ids,
             xyz_cid0,
@@ -89,7 +89,7 @@ class TestNastranGUIObjects(unittest.TestCase):
             nlabels=None, labelsize=None, ncolors=None,
             colormap='',
             set_max_min=False,
-            uname='DisplacementResults2',
+            uname='DisplacementResults',
         )
         str(obj)
         scale = 1.0
@@ -124,7 +124,7 @@ class TestNastranGUIObjects(unittest.TestCase):
                 'corner': 'mycorner',
             },
         }
-        force_obj = ForceResults2(
+        force_obj = ForceResults(
             subcase_id,
             node_ids,
             xyz_cid0,
@@ -139,7 +139,7 @@ class TestNastranGUIObjects(unittest.TestCase):
             nlabels=None, labelsize=None, ncolors=None,
             colormap='',
             set_max_min=False,
-            uname='ForceResults2',
+            uname='ForceResults',
         )
         str(force_obj)
         #fxyz, deflected_xyz = force_obj.get_vector_result_by_scale_phase(
@@ -190,7 +190,7 @@ class TestNastranGUIObjects(unittest.TestCase):
         subcase_id = 1
 
         is_stress = False
-        obj2 = PlateStrainStressResults2.load_from_code(
+        obj2 = PlateStrainStressResults.load_from_code(
             subcase_id, model, model_results, element_id,
             is_stress,
             #is_variable_data_format=False,
@@ -199,7 +199,7 @@ class TestNastranGUIObjects(unittest.TestCase):
         str(obj2)
 
         is_stress = True
-        obj = PlateStrainStressResults2.load_from_code(
+        obj = PlateStrainStressResults.load_from_code(
             subcase_id, model, model_results, element_id,
             is_stress,
             #is_variable_data_format=False,
@@ -276,7 +276,7 @@ class TestNastranGUIObjects(unittest.TestCase):
         ]
         result = {2 : 'asdf'}
         title = '???'
-        obj = SolidStrainStressResults2(
+        obj = SolidStrainStressResults(
             subcase_id,
             model,
             node_id,
@@ -293,7 +293,7 @@ class TestNastranGUIObjects(unittest.TestCase):
         )
         str(obj)
         is_stress = True
-        obj = SolidStrainStressResults2.load_from_code(
+        obj = SolidStrainStressResults.load_from_code(
             subcase_id, model, model_results, element_id,
             is_stress,
             #is_variable_data_format=False,
@@ -339,7 +339,7 @@ class TestNastranGUIObjects(unittest.TestCase):
             1: 'bbb',
         }
         case = model_results.op2_results.strain.cquad4_composite_strain[subcase_id]
-        obj = CompositeStrainStressResults2(
+        obj = CompositeStrainStressResults(
             subcase_id,
             model_results,
             element_id, # : np.ndarray

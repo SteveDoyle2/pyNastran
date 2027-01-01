@@ -52,9 +52,10 @@ from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkCellArray
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.gui_objects.gui_result import (
-    GuiResult, GuiResultIDs, NormalResult, GridPointForceResult)
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.gui.gui_objects.force_results import ForceResults2
+    GuiResult, GuiResultIDs, NormalResult)
+from pyNastran.op2.tools.results import (
+    GridPointForceResult, DisplacementResults, ForceResults,
+    PlateStrainStressResults, SolidStrainStressResults, CompositeStrainStressResults)
 from pyNastran.gui.menus.groups_modify.groups import Group
 from pyNastran.gui.menus.groups_modify.group_actors import remove_group_actors
 from pyNastran.gui.utils.vtk.base_utils import (
@@ -72,8 +73,17 @@ RESULT_CLASS_MAP: dict[str, type] = {
     'GuiResultIDs': GuiResultIDs,
     'NormalResult': NormalResult,
     'GridPointForceResult': GridPointForceResult,
-    'DisplacementResults2': DisplacementResults2,
-    'ForceResults2': ForceResults2,
+    'DisplacementResults': DisplacementResults,
+    'ForceResults': ForceResults,
+    'PlateStrainStressResults': PlateStrainStressResults,
+    'SolidStrainStressResults': SolidStrainStressResults,
+    'CompositeStrainStressResults': CompositeStrainStressResults,
+    # Legacy class names for backwards-compatible .pynas loading
+    'DisplacementResults2': DisplacementResults,
+    'ForceResults2': ForceResults,
+    'PlateStrainStressResults2': PlateStrainStressResults,
+    'SolidStrainStressResults2': SolidStrainStressResults,
+    'CompositeStrainStressResults2': CompositeStrainStressResults,
 }
 
 #: Lazily imported format-specific result classes (class_obj name -> 'module:qualname')
@@ -82,9 +92,6 @@ RESULT_CLASS_PATHS: dict[str, str] = {
     'SimpleTableResults': 'pyNastran.converters.nastran.gui.result_objects.simple_table_results:SimpleTableResults',
     'PlateForceTableResults': 'pyNastran.converters.nastran.gui.result_objects.simple_table_results:PlateForceTableResults',
     'LayeredTableResults': 'pyNastran.converters.nastran.gui.result_objects.layered_table_results:LayeredTableResults',
-    'PlateStrainStressResults2': 'pyNastran.converters.nastran.gui.result_objects.plate_stress_results:PlateStrainStressResults2',
-    'SolidStrainStressResults2': 'pyNastran.converters.nastran.gui.result_objects.solid_stress_results:SolidStrainStressResults2',
-    'CompositeStrainStressResults2': 'pyNastran.converters.nastran.gui.result_objects.composite_stress_results:CompositeStrainStressResults2',
     'Cart3dGeometry': 'pyNastran.converters.cart3d.cart3d_result:Cart3dGeometry',
 }
 

@@ -911,7 +911,6 @@ class OP2(OP2_Scalar, OP2Writer):
         self.log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
         with h5_tables.File(hdf5_filename, 'r') as hdf5_file:
             self.load_hdf5_file(hdf5_file, combine)
-        self.combine_results(combine=combine)
 
     def read_h5(self, hdf5_filename: H5File,
                 nastran_format: str='msc',

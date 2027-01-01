@@ -55,6 +55,10 @@ class TestFormats(unittest.TestCase):
         self.assertIn('cart3d', CLASS_MAP)
         self.assertIs(CLASS_MAP['nastran'], NastranIO)
         self.assertIs(CLASS_MAP['nastran_aero'], NastranIO)
+        self.assertEqual(FORMAT_MODULES['nastran_aero'], [
+            ('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO'),
+            ('pyNastran.bdfv.nastran_io3', 'NastranV'),
+        ])
         self.assertNotIn('fake_format', CLASS_MAP)
         with self.assertRaises(KeyError):
             CLASS_MAP['fake_format']

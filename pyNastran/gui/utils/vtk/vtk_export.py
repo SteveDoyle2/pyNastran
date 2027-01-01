@@ -25,15 +25,18 @@ from cpylog import SimpleLogger
 from pyNastran.utils import PathLike
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk
-from pyNastran.gui.gui_objects.gui_result import GuiResult, GridPointForceResult, NormalResult, check_title
+from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, check_title
 from pyNastran.gui.gui_objects.displacements import VectorTable
-from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
-from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.op2.tools.results import (
+    GridPointForceResult,
+    DisplacementResults,
+    ForceResults,
+    SolidStrainStressResults,
+    CompositeStrainStressResults,
+    PlateStrainStressResults,
+)
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
-from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
-from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults2
-from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults2
 
 
 def save_gui_results(gui,
@@ -105,13 +108,13 @@ def save_gui_results(gui,
                                         point_data, cell_data)
             continue
 
-        if isinstance(case, (DisplacementResults2, ForceResults2)):
+        if isinstance(case, (DisplacementResults, ForceResults)):
             vector, *unused_junk = case.get_vector_data_dense(*index_name)
             titlei = f'icase={icase}; ' + case.get_annotation(*index_name).replace(' = ', '=')
             _add_result(case.location, titlei, vector, used_titles,
                         point_data, cell_data)
-        elif isinstance(case, (CompositeStrainStressResults2, PlateStrainStressResults2,
-                               SolidStrainStressResults2)):
+        elif isinstance(case, (CompositeStrainStressResults, PlateStrainStressResults,
+                               SolidStrainStressResults)):
             fringe = case.get_fringe_result(*index_name)
             titlei = f'icase={icase}; ' + case.get_annotation(*index_name).replace(' = ', '=')
             location = case.get_location(*index_name)

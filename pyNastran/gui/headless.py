@@ -470,6 +470,7 @@ def validate_save_views_args(
     legend_title: Optional[str]=None,
     legend_horizontal: Optional[bool]=None,
     legend_reverse: Optional[bool]=None,
+    show_legend: bool=True,
     edges: Optional[bool]=None,
     line_width: Optional[float]=None,
     shrink: Optional[float]=None,
@@ -776,6 +777,7 @@ def save_views(gui: MainWindow,
                legend_title: Optional[str]=None,
                legend_horizontal: Optional[bool]=None,
                legend_reverse: Optional[bool]=None,
+               show_legend: bool=True,
                edges: Optional[bool]=None,
                line_width: Optional[float]=None,
                shrink: Optional[float]=None,
@@ -1096,6 +1098,7 @@ def save_views(gui: MainWindow,
         animation=animation, undeformed=undeformed, explode=explode,
         title=title, title_size=title_size, legend_title=legend_title,
         legend_horizontal=legend_horizontal, legend_reverse=legend_reverse,
+        show_legend=show_legend,
         edges=edges, line_width=line_width, shrink=shrink, roll=roll,
         parallel_projection=parallel_projection, above_color=above_color,
         below_color=below_color, threshold_min=threshold_min,
@@ -1150,7 +1153,10 @@ def save_views(gui: MainWindow,
         gui.turn_corner_text_off()
     else:
         gui.cycle_results_explicit(icase, explicit=True, show_msg=False)
-        gui.show_legend()
+        if show_legend:
+            gui.show_legend()
+        else:
+            gui.hide_legend()
         if show_text:
             gui.turn_corner_text_on()
         else:
@@ -1205,6 +1211,9 @@ def save_views(gui: MainWindow,
         _apply_legend_options(gui, restore, icase, legend_title,
                               legend_horizontal, legend_reverse)
         _set_out_of_range_colors(gui, restore, above_color, below_color)
+        if not show_legend:
+            gui.hide_legend()
+            restore.append((gui.show_legend,))
         _apply_display_options(gui, restore, edges, line_width, parallel_projection)
         if undeformed_options is not None:
             _show_undeformed(gui, restore, undeformed_options)

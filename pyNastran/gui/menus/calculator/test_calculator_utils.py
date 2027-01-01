@@ -5,6 +5,7 @@ import numpy as np
 
 from pyNastran.gui.menus.calculator.calculator_utils import (
     parse_expression, get_input_names, evaluate_tree, combine_locations,
+    combine_result_specs, ResultSpec,
     check_variable_name, finalize_result, VariableResolver,
     suggest_variable_name, filter_settings, settings_to_str, ResultAlias)
 
@@ -188,6 +189,82 @@ class TestCalculatorUtils(unittest.TestCase):
             resolver.evaluate('0 < r1 < 5')
         with self.assertRaisesRegex(ValueError, r'~ = bitwise/boolean not'):
             resolver.evaluate('~r1')
+
+    def test_result_specs_and_non_gui_resolver(self):
+        """
+        Tests ResultSpec, combine_result_specs, VariableResolver with 3-tuple
+        specs, and finalize_result for non-GuiResult shapes:
+         - like specs (kind/location/shape/compat_key) combine; scalars go anywhere
+         - mismatched kind, location, shape, or compat_key raises ValueError
+         - vector/table specs propagate through variables; reductions drop spec
+         - finalize_result preserves multi-dimensional non-GuiResult shapes
+        """
+        disp_spec = ResultSpec('DisplacementResults', 'node', (3, 3), compat_key=(0, True, b'123'))
+        disp_rot = ResultSpec('DisplacementResults', 'node', (3, 3), compat_key=(3, True, b'123'))
+        disp_small = ResultSpec('DisplacementResults', 'node', (2, 3), compat_key=(0, True, b'12'))
+        force_spec = ResultSpec('ForceResults', 'node', (3, 3), compat_key=(0, True, b'123'))
+        elem_spec = ResultSpec('DisplacementResults', 'centroid', (3, 3), compat_key=(0, True, b'123'))
+        gui_spec = ResultSpec('GuiResult', 'node', (3,))
+
+        self.assertEqual(combine_result_specs({'d1': disp_spec, 'k': None}), disp_spec)
+        self.assertEqual(combine_result_specs({'d1': disp_spec, 'd2': disp_spec}), disp_spec)
+        self.assertIsNone(combine_result_specs({'k1': None, 'k2': None}))
+
+        with self.assertRaisesRegex(ValueError, 'incompatible result types'):
+            combine_result_specs({'d1': disp_spec, 'f1': force_spec})
+        with self.assertRaisesRegex(ValueError, 'incompatible result types'):
+            combine_result_specs({'d1': disp_spec, 'x': gui_spec})
+        with self.assertRaisesRegex(ValueError, 'nodal and elemental'):
+            combine_result_specs({'d1': disp_spec, 'e1': elem_spec})
+        with self.assertRaisesRegex(ValueError, 'different shapes'):
+            combine_result_specs({'d1': disp_spec, 'd2': disp_small})
+        with self.assertRaisesRegex(ValueError, 'incompatible DisplacementResults'):
+            combine_result_specs({'d1': disp_spec, 'dr': disp_rot})
+
+        v1 = np.array([[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]])
+        v2 = np.array([[10., 20., 30.], [40., 50., 60.], [70., 80., 90.]])
+        base = {
+            'd1': (v1, 'node', disp_spec),
+            'd2': (v2, 'node', disp_spec),
+            'dr': (v1, 'node', disp_rot),
+            'f1': (v1, 'node', force_spec),
+            'x': (np.array([0., 0.5, 1.]), 'node', gui_spec),
+        }
+        resolver = VariableResolver(lambda name: base[name], {
+            'dsum': 'd1 + 0.5 * d2',
+            'dmax': 'max(d1)',
+        })
+        val, loc, spec = resolver.evaluate_with_spec('dsum / dmax')
+        self.assertEqual(loc, 'node')
+        self.assertEqual(spec, disp_spec)
+        np.testing.assert_allclose(val, (v1 + 0.5 * v2) / 9.0, atol=1e-14)
+
+        # reduction drops spec & location -> pure scalar
+        sval, sloc, sspec = resolver.resolve_with_spec('dmax')
+        self.assertEqual(sval, 9.0)
+        self.assertIsNone(sloc)
+        self.assertIsNone(sspec)
+
+        # incompatible mixes raise ValueError
+        for expr in ('d1 + x', 'd1 + f1', 'd1 + dr', 'dsum + x'):
+            with self.assertRaises(ValueError, msg=expr):
+                resolver.evaluate_with_spec(expr)
+
+        # finalize_result preserves 2D shape for non-GuiResult spec
+        arr, loc = finalize_result(val, 'node', 3, 2, spec=disp_spec)
+        self.assertEqual(arr.shape, (3, 3))
+        self.assertEqual(arr.dtype, np.float64)
+        self.assertEqual(loc, 'node')
+        with self.assertRaises(ValueError):
+            finalize_result(np.ones((2, 3)), 'node', 3, 2, spec=disp_spec)
+        with self.assertRaises(ValueError):
+            finalize_result(v1 + 1j, 'node', 3, 2, spec=disp_spec)
+
+        cplx_spec = ResultSpec('DisplacementResults', 'node', (3, 3), is_complex=True)
+        arr_c, loc_c = finalize_result(v1 + 1j, 'node', 3, 2, spec=cplx_spec)
+        self.assertEqual(arr_c.dtype, np.complex128)
+        self.assertEqual(arr_c.shape, (3, 3))
+        self.assertEqual(loc_c, 'node')
 
 
 if __name__ == '__main__':  # pragma: no cover

@@ -203,19 +203,19 @@ def _load_h5_conm2(model: BDF, data, element_id) -> CONM2:
     #        ('X1', '<f8'), ('X2', '<f8'), ('X3', '<f8'), ('I1', '<f8'), ('I2', '<f8', (2,)),
     #        ('I3', '<f8', (3,)), ('DOMAIN_ID', '<i8')])
     nelements = len(element_id)
-    elem.element_id = element_id
-    elem.node_id = data['G']
-    elem.coord_id = data['CID']
-    elem._mass = data['M']
-    elem.xyz_offset = np.stack([data['X1'], data['X2'], data['X3']], axis=1)
-    elem.inertia = np.column_stack([
+    node_id = data['G']
+    coord_id = data['CID']
+    mass = data['M']
+    xyz_offset = np.stack([data['X1'], data['X2'], data['X3']], axis=1)
+    inertia = np.column_stack([
         data['I1'], data['I2'], data['I3']])
     inertia2 = np.hstack([
         data['I1'].reshape(nelements, 1),
         data['I2'].reshape(nelements, 2),
         data['I3'].reshape(nelements, 3),
     ])
-    assert np.allclose(elem.inertia, inertia2)
+    assert np.allclose(inertia, inertia2)
+    elem._save(element_id, mass, coord_id, node_id, xyz_offset, inertia)
     return elem
 
 def _load_h5_crod_ctube_cshear(elem: CROD | CTUBE | CSHEAR, data, element_id):

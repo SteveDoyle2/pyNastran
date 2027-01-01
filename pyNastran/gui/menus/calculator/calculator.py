@@ -549,6 +549,9 @@ def _describe(value: Any, location: Optional[str]) -> str:
         with warnings.catch_warnings():
             # all-NaN -> RuntimeWarning; nanmin returns nan, which is fine
             warnings.simplefilter('ignore', RuntimeWarning)
+            if array.ndim > 1:
+                return (f'{where}: shape={array.shape} min={np.nanmin(array):g} '
+                        f'max={np.nanmax(array):g}')
             return (f'{where}: n={array.size} min={np.nanmin(array):g} '
                     f'max={np.nanmax(array):g}')
     return f'{where}: shape={array.shape} dtype={array.dtype}'
