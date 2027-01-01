@@ -80,7 +80,7 @@ class TestAero(unittest.TestCase):
 
     @unittest.skipUnless(IS_SCIPY, 'SPLINE1 verification requires scipy')
     def test_aero_op2(self):
-        model = BDF(debug=False)
+        model = BDF(debug=None)
         model.bdf_filename = 'aero_op2.bdf'
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -419,7 +419,7 @@ class TestAero(unittest.TestCase):
         save_load_deck(model)
 
     def test_aelink_1(self):
-        log = SimpleLogger(level=LOG_LEVEL)
+        log = SimpleLogger(level=LOG_LEVEL, nlevels=2)
         model = BDF(log=log)
         idi = 10
         label = 'CS'

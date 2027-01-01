@@ -12,10 +12,11 @@ from pyNastran.bdf.mesh_utils.mass_properties import (
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.cards.properties.bars import section_shear_center
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 # One-element CBAR/CBEAM/CBUSH cases with GA/GB in non-basic CD frames.
 # The expected basic-frame v/wa/wb were verified with NX Nastran 2412: each

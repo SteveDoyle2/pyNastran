@@ -341,10 +341,11 @@ class TestGridPointForcesSMT(unittest.TestCase):
             stations, model.coords, coord_out,
             iaxis_march=iaxis_march,
             itime=0, debug=True, log=model.log)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
-            plot_smt(stations, force_sum, moment_sum, nelems, nnodes,
-                     root_filename=os.path.join(tmpdir, 'shear_moment_torque'),
-                     show=False)
+        if IS_MATPLOTLIB:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+                plot_smt(stations, force_sum, moment_sum, nelems, nnodes,
+                         root_filename=os.path.join(tmpdir, 'shear_moment_torque'),
+                         show=False)
 
     @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_op2_bwb_spanwise(self):  # pragma: no cover
@@ -429,13 +430,14 @@ class TestGridPointForcesSMT(unittest.TestCase):
             model.coords[cid] = coord
         model.sol = 144
         model.write_bdf(bdf_filename)
-        plot_smt(ylocations, force_sum/1000, moment_sum/1000, nelems, nnodes,
-                 plot_force_components=False,
-                 plot_moment_components=False,
-                 root_filename=os.path.join(BWB_PATH, 'bwb'),
-                 show=False,
-                 xtitle='Y', xlabel='Spanwise Location, Y (in)',
-                 force_unit='kip', moment_unit='in-kip')
+        if IS_MATPLOTLIB:
+            plot_smt(ylocations, force_sum/1000, moment_sum/1000, nelems, nnodes,
+                     plot_force_components=False,
+                     plot_moment_components=False,
+                     root_filename=os.path.join(BWB_PATH, 'bwb'),
+                     show=False,
+                     xtitle='Y', xlabel='Spanwise Location, Y (in)',
+                     force_unit='kip', moment_unit='in-kip')
         y = 1
 
 

@@ -5,8 +5,6 @@ from collections import defaultdict
 from typing import Optional
 
 import numpy as np
-import scipy
-from scipy.spatial import KDTree
 
 from pyNastran.utils import is_binary_file
 from cpylog import __version__ as CPYLOG_VERSION, SimpleLogger
@@ -413,6 +411,8 @@ class STL:
         nnodes = self.nodes.shape[0]
 
         # build the kdtree
+        import scipy
+        from scipy.spatial import KDTree
         kdt = KDTree(self.nodes)
 
         # find the node ids of interest

@@ -6,6 +6,7 @@ import numpy as np
 
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF, read_bdf
+from pyNastran.bdf.mesh_utils.bdf_equivalence import IS_SCIPY
 from pyNastran.tools.pressure_map.structural_lcp import (
     structural_lcp_map, structural_loads_to_lcp_model, get_nodal_loads,
     consistent_pressure_nodal_forces, _sorted_xyz)
@@ -149,6 +150,7 @@ class TestNodalLoads(unittest.TestCase):
 
 
 class TestStructuralLCP(unittest.TestCase):
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_groups_by_pid(self):
         """
         fuse (pid 10) -> nid 1001; wing (pid 20) -> 2001/2002.
@@ -187,6 +189,7 @@ class TestStructuralLCP(unittest.TestCase):
         np.testing.assert_allclose(total_f, case_f, atol=1e-12)
         np.testing.assert_allclose(total_m, case_m, atol=1e-12)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_element_ids_unassigned(self):
         """an element in no group is dropped: group PASS, total FAIL + warning"""
         log, msgs = _capture_log()
@@ -209,6 +212,7 @@ class TestStructuralLCP(unittest.TestCase):
             structural_loads_to_lcp_model(
                 load_model, lcp_model, 1, {'wing': {'property_ids': [20], 'nids': [2001]}})
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_total_and_files(self):
         """no groups -> 'total'; writes the loads, main deck, and csv"""
         log = SimpleLogger(level='warning')

@@ -52,7 +52,7 @@ import numpy as np
 try:
     from scipy import sparse
     IS_SCIPY = True
-except ImportError:
+except ImportError:  # pragma: no cover
     IS_SCIPY = False
     warnings.warn('missing scipy')
 

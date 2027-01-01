@@ -8,10 +8,11 @@ from pyNastran.bdf.cards.test.test_shells import (
     make_dvprel_optimization, make_dvcrel_optimization,
     #make_dvmrel_optimization,
 )
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 
 class TestDampers(unittest.TestCase):

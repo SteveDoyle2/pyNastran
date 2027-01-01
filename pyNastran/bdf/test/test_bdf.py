@@ -7,14 +7,16 @@
 As such, ``test_bdf`` is very useful for debugging models.
 
 """
+import builtins
 import os
 import sys
 import traceback
 import warnings
+from contextlib import contextmanager
 from io import StringIO
 from pathlib import PurePath
 from collections import defaultdict
-from typing import Optional, Any
+from typing import Optional, Any, Iterator
 
 import numpy as np
 from cpylog import get_logger, SimpleLogger, WarningRedirector
@@ -75,6 +77,56 @@ FREQS = FREQ1 | FREQ2 | FREQ3 | FREQ4 | FREQ5
 
 class MeshOptimizationError(RuntimeError):
     pass
+
+
+@contextmanager
+def suppress_prints(
+        enabled: bool=True,
+        warn_path: Optional[PathLike]=None) -> Iterator[None]:
+    """
+    Context manager that suppresses ``builtins.print`` calls targeting stdout.
+
+    Does not redirect ``sys.stdout``, so logger output (e.g., ``cpylog``
+    WARNING/ERROR messages) and tracebacks are unaffected. Calls with an
+    explicit non-stdout ``file`` argument are passed through unchanged.
+
+    Parameters
+    ----------
+    enabled : bool; default=True
+        When False, this context manager is a no-op.
+    warn_path : PathLike | None; default=None
+        Optional file path. When provided, each suppressed ``print(...)``
+        call writes a warning with the caller's ``file:line`` and message.
+
+    """
+    if not enabled:
+        yield
+        return
+
+    orig_print = builtins.print
+    warn_file = open(warn_path, 'w', encoding='utf-8') if warn_path is not None else None
+
+    def _quiet_print(*args: Any, sep: str=' ', end: str='\n',
+                     file: Any=None, flush: bool=False) -> None:
+        if file is not None and file is not sys.stdout:
+            orig_print(*args, sep=sep, end=end, file=file, flush=flush)
+            return
+        if warn_file is not None:
+            frame = sys._getframe(1)
+            filename = frame.f_code.co_filename
+            lineno = frame.f_lineno
+            msg = sep.join(str(arg) for arg in args)
+            warn_file.write(f'WARNING: {filename}:{lineno}: print({msg!r})\n')
+            if flush:
+                warn_file.flush()
+
+    builtins.print = _quiet_print
+    try:
+        yield
+    finally:
+        builtins.print = orig_print
+        if warn_file is not None:
+            warn_file.close()
 
 
 def _remove_file(filename: PathLike, log: Optional[SimpleLogger]=None) -> None:
@@ -222,7 +274,8 @@ def run_lots_of_files(filenames: list[str], folder: str='',
     failed_files = []
     npass = 1
     nfailed = 1
-    log = get_logger(None, debug, encoding='utf-8')
+    log_debug = None if quiet and debug is False else debug
+    log = get_logger(None, log_debug, encoding='utf-8')
     with WarningRedirector(log) as unused_warn:
         for ifile, filename in enumerate(filenames2):
             abs_filename = os.path.abspath(os.path.join(folder, filename))
@@ -356,7 +409,8 @@ def run_bdf(folder: str, bdf_filename: PathLike,
             stop_on_failure: bool=True,
             log: Optional[SimpleLogger]=None,
             name: str='',
-            cleanup: bool=True) -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
+            cleanup: bool=True,
+            print_warn_path: Optional[PathLike]=None) -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
     """
     Runs a single BDF
 
@@ -515,6 +569,7 @@ def run_bdf(folder: str, bdf_filename: PathLike,
         log=log,
         name=name,
         cleanup=cleanup,
+        print_warn_path=print_warn_path,
     )
     return fem1, fem2, diff_cards
 
@@ -571,9 +626,12 @@ def run_and_compare_fems(
         stop_on_failure: bool=True,
         log: Optional[SimpleLogger]=None,
         name: str='',
-        cleanup: bool=True) -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
+        cleanup: bool=True,
+        print_warn_path: Optional[PathLike]=None) -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
     """runs two fem models and compares them"""
     assert os.path.exists(bdf_model), f'{bdf_model!r} doesnt exist\n%s' % print_bad_path(bdf_model)
+    if quiet and log is None and debug is False:
+        debug = None
     fem1 = BDF(debug=debug, log=log)
     fem1.allow_tabs = allow_tabs
     if quiet:
@@ -635,139 +693,141 @@ def run_and_compare_fems(
 
     #nastran_cmd = 'nastran scr=yes bat=no old=no news=no '
     nastran_cmd = ''
-    try:
-        #try:
-        fem1.log.info('running fem1 (read/write)')
-        fem1 = run_fem1(
-            fem1, bdf_model, out_model, mesh_form, xref, punch, sum_load,
-            size, is_double,
-            run_extract_bodies=run_extract_bodies,
-            run_skin_solids=run_skin_solids,
-            run_mass_breakdown=run_mass_breakdown,
-            run_export_caero=run_export_caero,
-            run_dependent_checks=run_dependent_checks,
-            run_eid_checks=run_eid_checks, run_mcid=run_mcid,
-            remove_cards=remove_cards,
-            skip_aero_zero_check=skip_aero_zero_check,
-            save_file_structure=save_file_structure,
-            nocomments=nocomments,
-            write_hdf5=write_hdf5, write_obj=write_obj,
-            encoding=encoding, crash_cards=crash_cards, safe_xref=safe_xref,
-            is_csv=is_csv,
-            sort_cards=sort_cards,
-            limit_mesh_opt=limit_mesh_opt,
-            run_pickle=run_pickle, stop=stop, name=name,
-            cleanup=cleanup)
+    with suppress_prints(enabled=quiet, warn_path=print_warn_path):
+        try:
+            #try:
+            fem1.log.info('running fem1 (read/write)')
+            fem1 = run_fem1(
+                fem1, bdf_model, out_model, mesh_form, xref, punch, sum_load,
+                size, is_double,
+                run_extract_bodies=run_extract_bodies,
+                run_skin_solids=run_skin_solids,
+                run_mass_breakdown=run_mass_breakdown,
+                run_export_caero=run_export_caero,
+                run_dependent_checks=run_dependent_checks,
+                run_eid_checks=run_eid_checks, run_mcid=run_mcid,
+                remove_cards=remove_cards,
+                skip_aero_zero_check=skip_aero_zero_check,
+                save_file_structure=save_file_structure,
+                nocomments=nocomments,
+                write_hdf5=write_hdf5, write_obj=write_obj,
+                encoding=encoding, crash_cards=crash_cards, safe_xref=safe_xref,
+                is_csv=is_csv,
+                sort_cards=sort_cards,
+                limit_mesh_opt=limit_mesh_opt,
+                run_pickle=run_pickle, stop=stop, name=name,
+                cleanup=cleanup)
 
-        if stop:
-            if not quiet:
-                print('card_count:')
-                print('-----------')
-                for card_name, card_count in sorted(fem1.card_count.items()):
-                    print(f'key={card_name:<8s} value={card_count}')
-            return fem1, None, None
+            if stop:
+                if not quiet:
+                    print('card_count:')
+                    print('-----------')
+                    for card_name, card_count in sorted(fem1.card_count.items()):
+                        print(f'key={card_name:<8s} value={card_count}')
+                return fem1, None, None
 
-        ierror = 0
-        fem1.log.info('running fem2')
-        fem2 = run_fem2(
-            bdf_model, out_model, xref, punch,
-            sum_load, size, is_double, mesh_form,
-            safe_xref=safe_xref,
-            encoding=encoding, debug=debug, quiet=quiet,
-            ierror=ierror, nerrors=nerrors,
-            stop_on_failure=stop_on_failure,
-            validate_case_control=validate_case_control, log=log)
+            ierror = 0
+            fem1.log.info('running fem2')
+            fem2 = run_fem2(
+                bdf_model, out_model, xref, punch,
+                sum_load, size, is_double, mesh_form,
+                safe_xref=safe_xref,
+                encoding=encoding, debug=debug, quiet=quiet,
+                ierror=ierror, nerrors=nerrors,
+                stop_on_failure=stop_on_failure,
+                validate_case_control=validate_case_control, log=log)
 
-        diff_cards = compare(fem1, fem2, xref=xref,
-                             run_mass=run_mass, check=check,
-                             print_stats=print_stats, quiet=quiet)
-        log.debug('test_get_cards_by_card_types')
-        test_get_cards_by_card_types(fem2)
+            diff_cards = compare(fem1, fem2, xref=xref,
+                                 run_mass=run_mass, check=check,
+                                 print_stats=print_stats, quiet=quiet)
+            log.debug('test_get_cards_by_card_types')
+            test_get_cards_by_card_types(fem2)
 
-        fem2.update_model_by_desvars(xref)
+            fem2.update_model_by_desvars(xref)
 
-        run_nastran(bdf_model, nastran_cmd, post, size, is_double)
+            run_nastran(bdf_model, nastran_cmd, post, size, is_double,
+                        log=log, debug=debug)
 
-    except KeyboardInterrupt:
-        sys.exit('KeyboardInterrupt...sys.exit()')
-    except IOError:  # only temporarily uncomment this when running lots of tests
-        if not dev:
+        except KeyboardInterrupt:
+            sys.exit('KeyboardInterrupt...sys.exit()')
+        except IOError:  # only temporarily uncomment this when running lots of tests
+            if not dev:
+                raise
+        except CardParseSyntaxError:  # only temporarily uncomment this when running lots of tests
+            if not dev:
+                raise
+            print('failed test because CardParseSyntaxError...ignoring')
+        except UnsupportedCard:
+            if not dev:
+                raise
+            print('failed test because UnsupportedCard /...ignoring')
+        except MissingDeckSections:
+            if not dev:
+                raise
+            print('failed test because MissingDeckSections...ignoring')
+        except DuplicateIDsError as error:
+            # only temporarily uncomment this when running lots of tests
+            if not dev:
+                raise
+            #elif is_mesh_opt:
+                #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
+                #print(error)
+            else:
+                print('failed test because DuplicateIDsError...ignoring')
+        except MeshOptimizationError:
+            print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
+        except DisabledCardError as error:
+            if not dev:
+                raise
+        except EnvironmentVariableError:
+            if not dev:
+                raise
+        #except RuntimeError as error:
+            # only temporarily uncomment this when running lots of tests
+            #if not dev:
+                #raise
+            #elif is_mesh_opt:
+                #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
+                #print(error)
+            #else:
+                #raise
+        #except AttributeError:  # only temporarily uncomment this when running lots of tests
+            #pass
+        #except SyntaxError as error:
+            # only temporarily uncomment this when running lots of tests
+            #if not dev:
+                #raise
+            #elif is_mesh_opt:
+                #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
+                #print(e)
+            #else:
+                #raise
+        #except KeyError as error:  # only temporarily uncomment this when running lots of tests
+            #if not dev:
+                #raise
+            #elif is_mesh_opt:
+                #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
+                #print(error)
+            #else:
+                #raise
+        #except AssertionError:  # only temporarily uncomment this when running lots of tests
+            #pass
+        except SystemExit:
+            sys.exit('sys.exit...')
+        except Exception:
+            #exc_type, exc_value, exc_traceback = sys.exc_info()
+            #print "\n"
+            traceback.print_exc(file=sys.stdout)
+            #print msg
+            print("-" * 80)
             raise
-    except CardParseSyntaxError:  # only temporarily uncomment this when running lots of tests
-        if not dev:
-            raise
-        print('failed test because CardParseSyntaxError...ignoring')
-    except UnsupportedCard:
-        if not dev:
-            raise
-        print('failed test because UnsupportedCard /...ignoring')
-    except MissingDeckSections:
-        if not dev:
-            raise
-        print('failed test because MissingDeckSections...ignoring')
-    except DuplicateIDsError as error:
-        # only temporarily uncomment this when running lots of tests
-        if not dev:
-            raise
-        #elif is_mesh_opt:
-            #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
-            #print(error)
-        else:
-            print('failed test because DuplicateIDsError...ignoring')
-    except MeshOptimizationError:
-        print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
-    except DisabledCardError as error:
-        if not dev:
-            raise
-    except EnvironmentVariableError:
-        if not dev:
-            raise
-    #except RuntimeError as error:
-        # only temporarily uncomment this when running lots of tests
-        #if not dev:
-            #raise
-        #elif is_mesh_opt:
-            #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
-            #print(error)
-        #else:
-            #raise
-    #except AttributeError:  # only temporarily uncomment this when running lots of tests
-        #pass
-    #except SyntaxError as error:
-        # only temporarily uncomment this when running lots of tests
-        #if not dev:
-            #raise
-        #elif is_mesh_opt:
-            #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
-            #print(e)
-        #else:
-            #raise
-    #except KeyError as error:  # only temporarily uncomment this when running lots of tests
-        #if not dev:
-            #raise
-        #elif is_mesh_opt:
-            #print('failed test because mesh adaption (GRIDG,CGEN,SPCG)...ignoring')
-            #print(error)
-        #else:
-            #raise
-    #except AssertionError:  # only temporarily uncomment this when running lots of tests
-        #pass
-    except SystemExit:
-        sys.exit('sys.exit...')
-    except Exception:
-        #exc_type, exc_value, exc_traceback = sys.exc_info()
-        #print "\n"
-        traceback.print_exc(file=sys.stdout)
-        #print msg
-        print("-" * 80)
-        raise
-    finally:
-        if cleanup:
-            _remove_file(out_model, log)
-            if dumplines:
-                _remove_file('pyNastran_dump.bdf', log)
-            if dictsort:
-                _remove_file('pyNastran_dict.bdf', log)
+        finally:
+            if cleanup:
+                _remove_file(out_model, log)
+                if dumplines:
+                    _remove_file('pyNastran_dump.bdf', log)
+                if dictsort:
+                    _remove_file('pyNastran_dict.bdf', log)
 
     if not quiet:
         print("-" * 80)
@@ -775,7 +835,9 @@ def run_and_compare_fems(
 
 
 def run_nastran(bdf_model: str, nastran: str, post: int=-1,
-                size: int=8, is_double: bool=False) -> None:
+                size: int=8, is_double: bool=False,
+                log: Optional[SimpleLogger]=None,
+                debug: bool | None=False) -> None:
     """
     Verifies that a valid bdf was written by running nastran and parsing
     the OP2.  Many cards do not support double precision and since there
@@ -807,7 +869,7 @@ def run_nastran(bdf_model: str, nastran: str, post: int=-1,
         #     os.remove(bdf_model2)
 
         # make sure we're writing an OP2
-        bdf = read_bdf(bdf_model, debug=False)
+        bdf = read_bdf(bdf_model, log=log, debug=debug)
         if 'POST' in bdf.params:
             param_post = bdf.params['POST']
             #print('post = %s' % post)
@@ -826,7 +888,7 @@ def run_nastran(bdf_model: str, nastran: str, post: int=-1,
                 os.remove(fnamei)
         if not os.path.exists(op2_model):
             raise RuntimeError('%s failed' % op2_model)
-        op2 = read_op2(op2_model2)
+        op2 = read_op2(op2_model2, log=log, debug=debug)
         print(op2.get_op2_stats())
 
 
@@ -1042,13 +1104,15 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
                 export_caero_mesh(fem1, caero_bdf_filename,
                                   is_aerobox_model=True,
                                   pid_method='caero', write_panel_xyz=True,
-                                  skip_zero_check=skip_aero_zero_check)
+                                  skip_zero_check=skip_aero_zero_check,
+                                  log=fem1.log, debug=fem1.debug)
 
             if not stop and not xref and run_skin_solids:
                 log.info('fem1-write_skin_solid_faces')
                 skin_filename = f'{base}{name}.skin_file.bdf' if cleanup else 'skin_file.bdf'
                 try:
-                    write_skin_solid_faces(fem1, skin_filename, size=16, is_double=False)
+                    write_skin_solid_faces(fem1, skin_filename, size=16, is_double=False,
+                                           log=fem1.log)
                     if os.path.exists(skin_filename):
                         read_bdf(skin_filename, log=fem1.log)
                 finally:
@@ -1597,8 +1661,9 @@ def _fem_xref_methods_check(fem1: BDF,
     if run_mcid:
         fem1.log.debug('run_mcid=True check')
         export_mcids(fem1, csv_filename=None, eids=None,
-                     export_xaxis=True, export_yaxis=False, iply=0, log=None, debug=False)
-        export_mcids_all(fem1)
+                     export_xaxis=True, export_yaxis=False, iply=0,
+                     log=fem1.log, debug=fem1.debug)
+        export_mcids_all(fem1, log=fem1.log, debug=fem1.debug)
 
 
 def remake_model(bdf_model: str, fem1: BDF, run_pickle: bool) -> BDF:
@@ -1702,6 +1767,8 @@ def run_fem2(bdf_model: str, out_model: str, xref: bool, punch: bool,
     assert os.path.exists(out_model), out_model
     assert isinstance(ierror, int), ierror
 
+    if quiet and log is None and debug is False:
+        debug = None
     fem2 = BDF(debug=debug, log=log)
     if quiet:
         fem2._warn_on_equivalent_duplicate = False

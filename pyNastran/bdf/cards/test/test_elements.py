@@ -7,10 +7,11 @@ from pyNastran.bdf.bdf import BDF, BDFCard
 from pyNastran.bdf.bdf import CGAP, PGAP, CBUSH, CFAST
 from pyNastran.bdf.cards.test.utils import save_load_deck, read_write_op2_geom
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 
 class TestPlotElements(unittest.TestCase):

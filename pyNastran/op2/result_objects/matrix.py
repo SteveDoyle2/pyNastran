@@ -8,7 +8,7 @@ import numpy as np
 from pyNastran.utils import object_attributes, object_methods, object_stats
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.scipy_sparse_utils import (
-    coo_matrix, csr_matrix, csc_matrix, coo_types, sparse_types,
+    IS_SCIPY, coo_matrix, csr_matrix, csc_matrix, coo_types, sparse_types,
     get_coo_type, get_csr_type, get_csc_type, is_sparray)
 from pyNastran.op2.op2_interface.write_utils import pack_markers, pack_record
 
@@ -609,6 +609,9 @@ def sparse_symmetric_to_rectangular(name: str, matrix: sparse_types,
     with its transpose and a warning is logged.
     Requires scipy.
     """
+    if not IS_SCIPY:
+        return _sparse_symmetric_to_rectangular_no_scipy(name, matrix, log)
+
     import scipy.sparse  # scipy is an optional pyNastran dependency
     # get the upper and lower triangular matrices
     upper_tri = scipy.sparse.triu(matrix)
@@ -653,6 +656,84 @@ def sparse_symmetric_to_rectangular(name: str, matrix: sparse_types,
     # sparse arithmetic returns csr; keep coo like the rest of the op2 reader
     # (Matrix.write and build_dataframe only handle coo)
     return matrix.tocoo()
+
+
+def _coo_sum_duplicates(row: np.ndarray, col: np.ndarray,
+                        data: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Sums duplicate (row, col) entries and drops explicit zeros."""
+    if len(data) == 0:
+        return row, col, data
+    order = np.lexsort((col, row))
+    row = row[order]
+    col = col[order]
+    data = data[order]
+    is_new = np.empty(len(data), dtype=bool)
+    is_new[0] = True
+    is_new[1:] = (row[1:] != row[:-1]) | (col[1:] != col[:-1])
+    if not np.all(is_new):
+        idx = np.flatnonzero(is_new)
+        row = row[idx]
+        col = col[idx]
+        data = np.add.reduceat(data, idx)
+    nz = data != 0
+    return row[nz], col[nz], data[nz]
+
+
+def _sparse_symmetric_to_rectangular_no_scipy(name: str, matrix: coo_matrix,
+                                              log: SimpleLogger) -> coo_matrix:
+    """Pure-NumPy fallback for ``sparse_symmetric_to_rectangular`` without SciPy."""
+    row = np.asarray(matrix.row, dtype=np.int64)
+    col = np.asarray(matrix.col, dtype=np.int64)
+    data = np.asarray(matrix.data)
+    row, col, data = _coo_sum_duplicates(row, col, data)
+
+    is_upper = row < col
+    is_lower = row > col
+    unnz = int(np.count_nonzero(is_upper))
+    lnnz = int(np.count_nonzero(is_lower))
+
+    if lnnz > 0 and unnz > 0:
+        u_row_t = col[is_upper]
+        u_col_t = row[is_upper]
+        u_data = data[is_upper]
+        u_order = np.lexsort((u_col_t, u_row_t))
+        u_row_t = u_row_t[u_order]
+        u_col_t = u_col_t[u_order]
+        u_data = u_data[u_order]
+
+        l_row = row[is_lower]
+        l_col = col[is_lower]
+        l_data = data[is_lower]
+        is_equal = (
+            len(l_data) == len(u_data)
+            and np.array_equal(l_row, u_row_t)
+            and np.array_equal(l_col, u_col_t)
+            and np.array_equal(l_data, u_data)
+        )
+        if is_equal:
+            out_row, out_col, out_data = row, col, data
+        else:
+            log.warning(
+                f'Matrix {name!r} marked as symmetric does not contain '
+                'symmetric data.  Data will be symmetrized by averaging.')
+            cat_row = np.concatenate([row, col])
+            cat_col = np.concatenate([col, row])
+            cat_data = np.concatenate([data, data])
+            out_row, out_col, out_data = _coo_sum_duplicates(cat_row, cat_col, cat_data)
+            out_data = out_data / 2.
+    elif lnnz > 0:
+        out_row = np.concatenate([row, col[is_lower]])
+        out_col = np.concatenate([col, row[is_lower]])
+        out_data = np.concatenate([data, data[is_lower]])
+    elif unnz > 0:
+        out_row = np.concatenate([row, col[is_upper]])
+        out_col = np.concatenate([col, row[is_upper]])
+        out_data = np.concatenate([data, data[is_upper]])
+    else:
+        out_row, out_col, out_data = row, col, data
+
+    return coo_matrix((out_data, (out_row, out_col)),
+                      shape=matrix.shape, dtype=out_data.dtype)
 
 def form_to_int(form: str) -> int:
     """gets the matrix description"""

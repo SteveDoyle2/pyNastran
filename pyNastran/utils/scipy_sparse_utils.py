@@ -20,6 +20,7 @@ except ImportError as e:
     warnings.warn('Couldnt find scipy...faking')
     IS_SCIPY = False
 
+
 if IS_SCIPY:
     SCIPY_VERSION = int_version('scipy', scipy.__version__)[:2]
 
@@ -50,6 +51,8 @@ if IS_SCIPY:
         coo_array, csr_array, csc_array,
     )))
 else:
+    IS_NEW_SCIPY = False
+    IS_OLD_SCIPY = True
     USE_SPARRAY_DEFAULT = False
     import numpy as np
     class coo_matrix:

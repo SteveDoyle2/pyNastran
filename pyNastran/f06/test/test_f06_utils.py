@@ -10,8 +10,12 @@ from pathlib import Path
 import unittest
 
 import numpy as np
-from scipy.spatial import KDTree
-from scipy.interpolate import interp1d, splrep, splev
+try:
+    from scipy.spatial import KDTree
+    from scipy.interpolate import interp1d, splrep, splev
+    IS_SCIPY = True
+except ModuleNotFoundError:  # pragma: no cover
+    IS_SCIPY = False
 
 from cpylog import SimpleLogger
 try:
@@ -53,7 +57,7 @@ IS_DEV = pyNastran.DEV
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 if IS_DEV: # pragma: no cover
-    from pyNastran.f06.dev.read_sol_200 import plot_sol_200  # read_sol_200
+    from pyNastran.f06.dev.read_sol_200 import plot_sol_200, read_sol_200
 
 DIRNAME = os.path.dirname(__file__)
 PKG_PATH = Path(pyNastran.__path__[0])
@@ -287,8 +291,9 @@ class TestF06Flutter(unittest.TestCase):
         assert len(flutters) == 2, list(flutters.keys())
         assert flutters[1].results.shape == (10, 22, 7), flutters[1].results.shape
         assert flutters[2].results.shape == (10, 30, 7), flutters[2].results.shape
-        fix_modes_2024(flutters[1])
-        fix_modes_2024(flutters[2])
+        if IS_SCIPY:
+            fix_modes_2024(flutters[1])
+            fix_modes_2024(flutters[2])
         # plot_flutter_f06(f06_filename, show=True, close=False,
         #                 plot_vg=False, plot_vg_vf=True, plot_root_locus=True, plot_kfreq_damping=False,
         #                 subcases=[1, 3],
@@ -694,7 +699,8 @@ class TestF06Flutter(unittest.TestCase):
         matrices['KHH']
         flutter = flutters[1]
         assert flutter.results.shape == (2, 93, 12), flutter.results.shape
-        fix_modes_2024(flutter)
+        if IS_SCIPY:
+            fix_modes_2024(flutter)
 
         if IS_MATPLOTLIB:
             os.remove('vg_subcase_1.png')
@@ -732,7 +738,8 @@ class TestF06Flutter(unittest.TestCase):
             plot_kfreq_damping=True,
             plot=IS_MATPLOTLIB, show=False, close=True, log=log)
         #flutters[1].plot_zimmerman([1, 2], show=True)
-        flutters[1].plot_zimmerman([1, 2], show=False)
+        if IS_MATPLOTLIB:
+            flutters[1].plot_zimmerman([1, 2], show=False)
 
         plot_flutter_f06(
             f06_filename,
@@ -902,8 +909,10 @@ class TestF06Flutter(unittest.TestCase):
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'
         flutters, mass = make_flutter_response(f06_filename, f06_units='si', log=log)
         flutter = flutters[1]
-        fix_modes_2024(flutter)
+        if IS_SCIPY:
+            fix_modes_2024(flutter)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_fix_modes_constant(self):
         """constant to check dxyz"""
         # nmodes, nvel
@@ -918,6 +927,7 @@ class TestF06Flutter(unittest.TestCase):
         nmodes, nvel = eigr.shape
         out = _fix_modes(eigr, eigi, nmodes, nvel, kmodes=0)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_fix_modes_linear(self):
         """constant to check dxyz"""
         # nmodes, nvel
@@ -1159,8 +1169,11 @@ class TestF06Utils(unittest.TestCase):
         log = SimpleLogger(level=LOG_LEVEL)
         f06_filename = AERO_PATH / 'aerobeam.f06'
         png_filename = AERO_PATH / 'aerobeam.png'
-        plot_sol_200(f06_filename, png_filename=png_filename,
-                     show=False, log=log)
+        if IS_MATPLOTLIB:
+            plot_sol_200(f06_filename, png_filename=png_filename,
+                         show=False, log=log)
+        else:
+            read_sol_200(f06_filename, log=log)
         argv = ['f06', 'plot_200', str(f06_filename)]
         cmd_line_f06(argv, plot=False, show=False, log=log)
 
@@ -1170,9 +1183,12 @@ class TestF06Utils(unittest.TestCase):
         f06_filename = MODEL_PATH / 'other' / 'mdb200.f06'
         png_filename = MODEL_PATH / 'other' / 'mdb200.png'
         log = SimpleLogger(level=LOG_LEVEL)
-        plot_sol_200(
-            f06_filename, png_filename=png_filename,
-            log=log, show=False)
+        if IS_MATPLOTLIB:
+            plot_sol_200(
+                f06_filename, png_filename=png_filename,
+                log=log, show=False)
+        else:
+            read_sol_200(f06_filename, log=log)
 
     def test_f06_trim_bwb(self):
         """tests f06_to_pressure_loads"""

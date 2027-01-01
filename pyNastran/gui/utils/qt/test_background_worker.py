@@ -6,7 +6,7 @@ from pathlib import Path
 try:
     import scipy
     IS_SCIPY = True
-except ModuleNotFoundError:
+except ModuleNotFoundError:  # pragma: no cover
     IS_SCIPY = False
 
 from qtpy import QtCore

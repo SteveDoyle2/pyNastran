@@ -1,7 +1,7 @@
 try:
     import scipy
     IS_SCIPY = True
-except ImportError:
+except ImportError:  # pragma: no cover
     IS_SCIPY = False
 from pyNastran.bdf.mesh_utils.cut.test_cutting_plane import *
 from pyNastran.bdf.mesh_utils.cut.test_stiffness_plot import *

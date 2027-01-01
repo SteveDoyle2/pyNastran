@@ -4,7 +4,7 @@ import numpy as np
 try:
     import scipy as sp
     IS_SCIPY = True
-except ImportError:
+except ImportError:  # pragma: no cover
     IS_SCIPY = False
 from pyNastran.bdf.bdf import BDF
 if IS_SCIPY:

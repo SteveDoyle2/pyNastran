@@ -2,12 +2,12 @@ import unittest
 try:
     import scipy
     IS_SCIPY = True
-except ImportError:
+except ImportError:  # pragma: no cover
     IS_SCIPY = False
 try:
     import vtkmodules
     USE_VTK = True
-except ImportError:
+except ImportError:  # pragma: no cover
     USE_VTK = False
 
 from pyNastran.bdfv.test.test_vector_models import *

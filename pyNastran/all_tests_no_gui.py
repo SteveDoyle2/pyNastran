@@ -1,5 +1,8 @@
 #import warnings
 #warnings.filterwarnings('ignore', 'missing __init__.py*')
+import sys
+from pyNastran.utils.testing import init_test_env
+init_test_env(sys.argv)
 
 try:
     import matplotlib
@@ -53,7 +56,7 @@ if IS_TABLES:
     try:
         import scipy
         IS_SCIPY = True
-    except ImportError:
+    except ImportError:  # pragma: no cover
         IS_SCIPY = False
     if IS_SCIPY and DEV:
         # the vectorized solver is built on scipy.sparse/scipy.linalg
@@ -61,6 +64,5 @@ if IS_TABLES:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    import unittest
-    with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
-        unittest.main()
+    from pyNastran.utils.testing import run_tests
+    run_tests()

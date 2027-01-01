@@ -1,6 +1,6 @@
 """
 Vectorized mesh sanity checks for ``pyNastran.bdfv``:
-- ``find_coincident_nodes`` : pairs of GRIDs within ``tol`` (cKDTree on xyz_cid0)
+- ``find_coincident_nodes`` : pairs of GRIDs within ``tol`` (cKDTree on xyz_cid0) - requires scipy
 - ``find_unconnected_nodes`` : GRIDs not referenced by any element, mass, or rigid card
 - ``find_duplicate_elements`` : structural elements sharing (card_type, sorted nodes)
 - ``mesh_check`` : runs all checks (plus free edges and element quality) in one call
@@ -10,7 +10,6 @@ from typing import Any, Optional, TYPE_CHECKING
 import warnings
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from pyNastran.bdfv.mesh_utils.free_edges import free_edges_array
 
@@ -47,6 +46,7 @@ def find_coincident_nodes(
     tol : float
         distance threshold used
     """
+    from scipy.spatial import cKDTree
     grid = model.grid
     if grid.n <= 1:
         used_tol = 0.0 if tol is None else float(tol)

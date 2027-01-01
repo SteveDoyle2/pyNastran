@@ -17,10 +17,11 @@ from pyNastran.bdf.mesh_utils.cmd_line.remove_duplicates import (
     cmd_line_remove_duplicates,
     remove_duplicates,
 )
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 TEST_DIR = Path(__file__).resolve().parent
 LOG = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")

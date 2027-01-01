@@ -530,7 +530,7 @@ def split_int_colon(modes: str, nmax: int=1000,
 def cmd_line_plot_optimization(argv=None, plot: bool=True, show: bool=True,
                                log: Optional[SimpleLogger]=None):
     """the interface to ``f06 plot_200`` on the command line"""
-    from pyNastran.f06.dev.read_sol_200 import plot_sol_200
+    from pyNastran.f06.dev.read_sol_200 import plot_sol_200, read_sol_200
     if argv is None:  # pragma: no cover
         argv = sys.argv
     ver = str(pyNastran.__version__)
@@ -540,7 +540,10 @@ def cmd_line_plot_optimization(argv=None, plot: bool=True, show: bool=True,
     args = parser.parse_args(args=argv[2:])
     f06_filename = args.F06_FILENAME
 
-    plot_sol_200(f06_filename, show=show, log=log)
+    if plot:
+        plot_sol_200(f06_filename, show=show, log=log)
+    else:
+        read_sol_200(f06_filename, log=log)
 
 
 def cmd_line(argv=None, plot: bool=True, show: bool=True,

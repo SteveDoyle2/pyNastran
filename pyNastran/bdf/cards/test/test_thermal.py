@@ -5,10 +5,11 @@ from pyNastran.bdf.bdf import read_bdf, BDF, CHBDYG, CaseControlDeck, Subcase
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.mirror_mesh import write_bdf_symmetric
 from cpylog import SimpleLogger
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 
 class TestThermal(unittest.TestCase):

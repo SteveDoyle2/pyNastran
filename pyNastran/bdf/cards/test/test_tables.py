@@ -8,10 +8,11 @@ from pyNastran.bdf.cards.bdf_tables import (
     TABDMP1, #TABLES1, TABLEST, TABRND1, TABRNDG,
 )
 from pyNastran.bdf.cards.test.utils import save_load_deck
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 class TestTables(unittest.TestCase):
 

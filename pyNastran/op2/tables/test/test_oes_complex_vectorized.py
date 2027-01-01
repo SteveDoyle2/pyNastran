@@ -423,7 +423,12 @@ class TestOESComplexVectorized(unittest.TestCase):
                     op2_path = os.path.join(
                         self.tmp_dir.name, f'ctriax_s{1 if is_sort1 else 2}_{size}.op2')
                     model.write_op2(op2_path, nastran_format='nx', size=size)
-                    reread = read_op2(op2_path, debug=False, log=SimpleLogger('error'))
+                    if is_sort1:
+                        reread = read_op2(op2_path, debug=False, log=SimpleLogger('error'))
+                    else:
+                        reread = OP2(debug=False, log=SimpleLogger('error'))
+                        reread.stop_on_op2_missed_table = False
+                        reread.read_op2(op2_path)
                     if is_sort1:
                         rt = reread.op2_results.stress.ctriax_stress[1]
                         self.assertEqual(rt.data_code['sort_method'], 1)

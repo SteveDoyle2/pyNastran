@@ -2,7 +2,11 @@ from pathlib import Path
 import tempfile
 import unittest
 import numpy as np
-
+try:
+    import scipy
+    IS_SCIPY = True
+except ImportError:  # pragma: no cover
+    IS_SCIPY = False
 from cpylog import SimpleLogger
 
 import pyNastran
@@ -23,9 +27,12 @@ from pyNastran.tools.pressure_map.setup_aero import (
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_DIR = (PKG_PATH / '..' / 'models').resolve()
 DIRNAME = Path(__file__).parent
+pyNastran.CI = False
+LOG_LEVEL = 'error' if pyNastran.CI == True else 'warning'
 
 
 class TestPressureMap(unittest.TestCase):
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_pressure_map_cart3d(self):
         aero_format = 'cart3d'
         cart3d_filename = PKG_PATH / 'converters' / 'cart3d' / 'models' / 'threePlugs.bin.tri'
@@ -33,7 +40,7 @@ class TestPressureMap(unittest.TestCase):
         caero_bdf_filename = MODEL_DIR / 'bwb' / 'bwb_saero.caero.bdf'
 
         skip_cards = ['CBAR']
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_model = read_bdf(bdf_filename, skip_cards=skip_cards, log=log)
         # if not caero_bdf_filename.exists():  # pragma: no cover
         export_caero_mesh(
@@ -173,6 +180,7 @@ class TestPressureMap(unittest.TestCase):
             force_sid2=1, moment_sid2=3,
             log=log)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_pressure_map_fld(self):
         """
         FLD point cloud -> PLOAD2 (method='full_model', map_type='pressure').
@@ -185,7 +193,7 @@ class TestPressureMap(unittest.TestCase):
          - the PLOAD2 file and main deck are written
          - map_type='force' and method='panel_model' raise NotImplementedError
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_mat1(1, 3.0e7, None, 0.3)
         model.add_pshell(10, mid1=1, t=0.1, mid2=1, mid3=1)
@@ -251,6 +259,7 @@ class TestPressureMap(unittest.TestCase):
                         aero_format='fld', map_type=map_type, method=method,
                         pressure_filename=pressure_filename, log=log)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_pressure_map_fluent(self):
         aero_format = 'fluent'
         # map_type = 'pressure'
@@ -265,7 +274,7 @@ class TestPressureMap(unittest.TestCase):
             write_header=True,
             write_end_data=True)
 
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # log = SimpleLogger(level='info')
         # if not vrt_filename.exists():  # pragma: no cover
         nastran_to_fluent(bdf_filename, vrt_filename, log=log)
@@ -353,10 +362,11 @@ class TestPressureMap(unittest.TestCase):
         if 'FORCE' in load_types:
             self.assertTrue(pressure_filename.with_suffix('.force.csv').exists())
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_fluent_lcp(self):
         bwb_dirname = MODEL_DIR / 'bwb'
         aero_format = 'fluent'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # log = SimpleLogger(level='debug')
         #bdf_filename = MODEL_DIR / 'bwb' / 'bwb_saero.bdf'
 
@@ -443,7 +453,7 @@ def _call_panel_force_moment(
     struct_moment : (3,) float ndarray
         structural moment about reference_point (normal-force only)
     """
-    log = SimpleLogger(level='warning')
+    log = SimpleLogger(level=LOG_LEVEL)
     bdf_out = BDF(log=log)
 
     # F/q per aero tri = Cp * A * n
@@ -1011,9 +1021,10 @@ class TestPanelModelLoads(unittest.TestCase):
             qinf=PANEL_QINF)
         return _pload2_values(out_model)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_pload2_values_tri_aero(self):
         """pressure/force/moment/Cp cards for a known 2-tri aero model"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         values = self._map(_two_tri_cart3d(log))
 
         # F/q = sum(Cp*A*n) = [0,0,1] + [-1,0,1] = [-1, 0, 2]
@@ -1034,9 +1045,10 @@ class TestPanelModelLoads(unittest.TestCase):
         for sid, value in expected.items():
             self.assertAlmostEqual(values[sid], value, places=10, msg=f'sid={sid}')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_pload2_values_quad_only_aero(self):
         """a quad-only aero model must still get the quarter-chord moment center"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         values = self._map(_two_quad_fluent(log))
 
         # F/q = [0,0,2] + [-2,0,2] = [-2, 0, 4];  F = [-4, 0, 8]
@@ -1090,7 +1102,7 @@ def _tri_quad_fluent(log: SimpleLogger) -> Fluent:
 class TestAeroCombinedArrays(unittest.TestCase):
     def test_fluent_tri_quad_rows_align(self):
         """area/Cp/centroid/normal must all be stacked [tri, quad]"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         aero_dict = get_aero_pressure_centroid(
             _tri_quad_fluent(log), 'fluent', 'pressure')
         # row 0 = tri (z=5), row 1 = quad (z=0)
@@ -1195,8 +1207,9 @@ class TestFullModelBalance(unittest.TestCase):
         bal = _parse_balance(msgs, BALANCE_PRESSURE)
         return out_model, bal['aero_f'], bal['aero_m'], bal['struct_f'], bal['struct_m']
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_full_model_balance_tri_aero(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         out_model, aero_f, aero_m, struct_f, struct_m = self._balance(
             _two_tri_cart3d(log))
 
@@ -1213,9 +1226,10 @@ class TestFullModelBalance(unittest.TestCase):
         np.testing.assert_allclose(struct_f, [0., 0., 16.], **LOG_TOL)
         np.testing.assert_allclose(struct_m, [16., -32., 0.], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_full_model_balance_reference_point(self):
         """M(ref) = M(0) - ref x F on both sides"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         ref = np.array([1., -2., 3.])
         unused, aero_f0, aero_m0, struct_f0, struct_m0 = self._balance(
             _two_tri_cart3d(log))
@@ -1226,6 +1240,7 @@ class TestFullModelBalance(unittest.TestCase):
         np.testing.assert_allclose(aero_m, aero_m0 - np.cross(ref, aero_f0), **LOG_TOL)
         np.testing.assert_allclose(struct_m, struct_m0 - np.cross(ref, struct_f0), **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_full_model_balance_logs(self):
         """the table actually reaches the log"""
         log, msgs = _capture_log()
@@ -1254,9 +1269,10 @@ class TestFullModelForce(unittest.TestCase):
         self.assertEqual(list(out_model.loads), [sid])
         return {load.node: load.scaled_vector for load in out_model.loads[sid]}
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_vectors_and_balance(self):
         """drag (Fx) is kept and the total force is conserved exactly"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         out_model, bal, text = self._map(
             _one_quad_structure(log), _two_tri_cart3d(log))
 
@@ -1280,9 +1296,10 @@ class TestFullModelForce(unittest.TestCase):
         # moment at the nodes: (4,0,0) x (-2,0,2) = (0,-8,0)
         np.testing.assert_allclose(bal['struct_m'], [0., -8., 0.], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_only_on_mapped_element_nodes(self):
         """a closer node on an unmapped element (e.g. a bulkhead) gets nothing"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _one_quad_structure(log)
         # small quad (eid=2) right at the flat tri centroid; not mapped
         xyzs = [(1.1, 0.8, 0.5), (1.3, 0.8, 0.5), (1.3, 0.9, 0.5), (1.1, 0.9, 0.5)]
@@ -1316,9 +1333,10 @@ class TestFullModelForce(unittest.TestCase):
         bal = _parse_balance(msgs, BALANCE_FORCE_PRESSURE)
         return pressures, forces, bal, '\n'.join(msgs)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_to_pressure_skin_and_fin(self):
         """skin force (normal) -> PLOAD2; fin leading-edge drag (in-plane) -> FORCE"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         pressures, forces, bal, text = self._map_tol(
             _plate_fin_structure(log), _skin_fin_cart3d(log), tol=0.01, eids=(1, 2))
 
@@ -1334,9 +1352,10 @@ class TestFullModelForce(unittest.TestCase):
         np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
         self.assertIn('1 of 2 elements -> PLOAD2', text)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_to_pressure_flipped_normal(self):
         """the PLOAD2 sign follows F.n, so a reversed shell still pushes the right way"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         pressures, unused_forces, bal, unused_text = self._map_tol(
             _plate_fin_structure(log, flip_plate=True), _skin_fin_cart3d(log),
             tol=0.01, eids=(1, 2))
@@ -1344,7 +1363,7 @@ class TestFullModelForce(unittest.TestCase):
         np.testing.assert_allclose(bal['struct_f'], [-2., 0., 2.], **LOG_TOL)
 
     def _cp_signed(self, structure_model, aero_model, tol, eids=(1, 2)):
-        structure_model.log = SimpleLogger(level='warning')
+        structure_model.log = SimpleLogger(level=LOG_LEVEL)
         out_model = pressure_map_to_structure_model(
             aero_model, structure_model, np.array(eids, dtype='int32'),
             None, map_type='force', qinf=PANEL_QINF, force_sid=2,
@@ -1352,9 +1371,10 @@ class TestFullModelForce(unittest.TestCase):
         self.assertEqual(sorted(out_model.loads), [2, 5])
         return {load.eids[0]: load.pressure for load in out_model.loads[5]}
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_cp_signed_ignores_structure_normal(self):
         """skin tri Cp=1: Cp_signed=+Cp/area ratio either way the plate points"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # F=[0,0,2] over 8 in^2 -> p=+-0.25 -> Cp_signed = 0.25/qinf
         for flip_plate in [False, True]:
             cp_signed = self._cp_signed(
@@ -1364,9 +1384,10 @@ class TestFullModelForce(unittest.TestCase):
             self.assertAlmostEqual(cp_signed[1], 0.25 / PANEL_QINF,
                                    msg=f'flip_plate={flip_plate}')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_cp_signed_negative_cp(self):
         """a suction Cp stays negative"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         aero_model = _skin_fin_cart3d(log)
         aero_model.loads['Cp'] = np.array([-1.0, 2.0])
         for flip_plate in [False, True]:
@@ -1375,6 +1396,7 @@ class TestFullModelForce(unittest.TestCase):
             self.assertAlmostEqual(cp_signed[1], -0.25 / PANEL_QINF,
                                    msg=f'flip_plate={flip_plate}')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_to_pressure_mixed_element_sizes(self):
         """
         fine aero mesh, uniform Cp=1, structure = one 4x1 quad + two 0.5x1 quads
@@ -1384,7 +1406,7 @@ class TestFullModelForce(unittest.TestCase):
         0.775*qinf).  The closest *surface* gives each quad its footprint,
         so p = qinf*Cp everywhere and the force is conserved.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = BDF(log=log)
         xs = [0., 4., 4.5, 5.]
         nid = 1
@@ -1447,12 +1469,13 @@ class TestFullModelForce(unittest.TestCase):
             self.assertLessEqual(dist[i], brute + 1e-12)
             self.assertGreater(dist[i], brute - 0.05 * np.linalg.norm(b - a) - 0.05 * np.linalg.norm(c - a))
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_to_pressure_tolerance(self):
         """
         both tris -> the one plate: F=[-2,0,4], p=4/8, in-plane r=[-2,0,0]
         |r|/|F| = 2/sqrt(20) = 0.447
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # within tol: PLOAD2; the in-plane part is dropped and logged
         pressures, forces, bal, text = self._map_tol(
             _one_quad_structure(log), _two_tri_cart3d(log), tol=0.5)
@@ -1470,6 +1493,7 @@ class TestFullModelForce(unittest.TestCase):
         np.testing.assert_allclose(forces[2], [-2., 0., 2.], atol=1e-12)
         np.testing.assert_allclose(bal['struct_f'], [-2., 0., 4.], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_force_to_pressure_tol_ignored_for_pressure(self):
         """map_type='pressure' warns and ignores force_to_pressure_tol"""
         log, msgs = _capture_log()
@@ -1493,7 +1517,7 @@ class TestFullModelForce(unittest.TestCase):
                         force_to_pressure_tol=tol)
 
     def test_force_moment_map_type_raises(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         with self.assertRaises(NotImplementedError):
             pressure_map_to_structure_model(
                 _two_tri_cart3d(log), _one_quad_structure(log),
@@ -1505,7 +1529,7 @@ class TestAeroXyzScale(unittest.TestCase):
 
     def test_get_aero_model_scales_in_place(self):
         """a passed-in model is scaled in place (scale exactly once)"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         aero_model = _two_tri_cart3d(log)
         points0 = aero_model.points.copy()
         model2, unused_variables = get_aero_model(
@@ -1526,7 +1550,7 @@ class TestAeroXyzScale(unittest.TestCase):
 
     def test_aero_force_moment_scaled_and_reference_point(self):
         """sums use the scaled xyz; F ~ s^2, M ~ s^3; M(ref) = M(0) - ref x F"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         f0, m0 = log_aero_force_moment(_two_tri_cart3d(log), 'cart3d', qinf=PANEL_QINF)
 
         s = 2.0
@@ -1560,9 +1584,10 @@ class TestAeroXyzScale(unittest.TestCase):
         get_aero_model(aero_model, 'cart3d')
         self.assertIn("aero force/moment sum: no 'Cp' result; skipping", '\n'.join(msgs))
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_pressure_map_aero_xyz_scale(self):
         """aero in m, structure in in -> same PLOAD2s as an all-inch model"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         m_to_in = 39.3701
 
         def _run(aero_model, aero_xyz_scale: float) -> dict[int, float]:
@@ -1676,9 +1701,10 @@ class TestLCP(unittest.TestCase):
             total_m += moments[nid] + np.cross(xyz - point, force)
         return total_f, total_m
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_nearest_node_force_moment(self):
         """each panel goes to its own nearest node; the far node gets nothing"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # nid=1 is far away and listed first, so a node/force pairing
         # mix-up would put a load on it
         structure_model = _lcp_structure(
@@ -1700,9 +1726,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
         np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_all_panels_to_one_node(self):
         """every panel is summed once (no duplicates) onto a single node"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(10., 0., 0.)])
         out_model, bal = self._map(structure_model, _two_tri_cart3d(log))
         forces, moments = self._cards(out_model)
@@ -1715,9 +1742,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
         np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_quads(self):
         """quad-only fluent model: F=(-4,0,8) at qinf=2"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(10., 0., 0.)])
         out_model, bal = self._map(structure_model, _two_quad_fluent(log))
         forces, moments = self._cards(out_model)
@@ -1725,9 +1753,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
         np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_tri_and_quad(self):
         """mixed fluent mesh: tri and quad both mapped, each once"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # quad: c=(1, 0.5, 0), A=2, Cp=1;  tri: c=(1/3, 1/3, 5), A=0.5, Cp=3
         structure_model = _lcp_structure(log, [(1., 0.5, 0.), (0., 0., 5.)])
         out_model, bal = self._map(structure_model, _tri_quad_fluent(log))
@@ -1739,9 +1768,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
         np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_qinf_scaling(self):
         """FORCE/MOMENT cards are linear in qinf"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         xyzs = [(1., 1., 0.), (3., 1., 1.)]
         out1, unused_bal1 = self._map(_lcp_structure(log, xyzs), _two_tri_cart3d(log), qinf=1.0)
         out5, unused_bal5 = self._map(_lcp_structure(log, xyzs), _two_tri_cart3d(log), qinf=5.0)
@@ -1752,9 +1782,10 @@ class TestLCP(unittest.TestCase):
             np.testing.assert_allclose(forces5[nid], 5.0 * forces1[nid], atol=1e-12)
             np.testing.assert_allclose(moments5[nid], 5.0 * moments1[nid], atol=1e-12)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_reference_point(self):
         """the cards don't depend on the reference point; the totals do"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         xyzs = [(0., 0., 0.), (2., 1., 0.), (4., 1., 1.)]
         ref = np.array([1., -2., 3.])
         structure_model = _lcp_structure(log, xyzs)
@@ -1777,9 +1808,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(bal_ref['aero_m'], aero_m, **LOG_TOL)
         np.testing.assert_allclose(bal_ref['struct_m'], aero_m, **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_pressure_map_writes_files(self):
         """pressure_map(method='LCP') writes the main deck, loads, and csv"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(
             log, [(100., 100., 100.), (1., 1., 0.), (3., 1., 1.)])
         with tempfile.TemporaryDirectory() as dirname:
@@ -1831,6 +1863,7 @@ class TestLCP(unittest.TestCase):
     # ------------------------------------------------------------------
     # load_control_nids groups (wing/tail/...)
     # ------------------------------------------------------------------
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_groups(self):
         """
         each group maps only its own panels to only its own nodes
@@ -1838,7 +1871,7 @@ class TestLCP(unittest.TestCase):
         node 1 (3,1,1) is nearest the tilted tri and node 2 (1,1,0) is
         nearest the flat tri; the groups force the opposite assignment
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)])
         groups = {
             'wing': {'regions': [1], 'nodes': [1]},
@@ -1879,9 +1912,10 @@ class TestLCP(unittest.TestCase):
             np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
             np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_groups_match_separate_calls(self):
         """grouped == one call per component (aero/structure cut by hand)"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         xyz_wing = (3., 1., 1.)
         xyz_tail = (1., 1., 0.)
         groups = {
@@ -1905,9 +1939,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(forces[2], forces_tail[1], atol=1e-12)
         np.testing.assert_allclose(moments[2], moments_tail[1], atol=1e-12)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_groups_shared_node(self):
         """a node in two groups gets one FORCE/MOMENT per group; the sum is the total"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(10., 0., 0.)])
         groups = {
             'wing': {'regions': [1], 'nodes': [1]},
@@ -1926,9 +1961,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(total_m, [10/3, 91/3, 5/3], atol=1e-12)
         self.assertEqual(sorted(bals), ['tail', 'wing'])
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_groups_missing_ids_dropped(self):
         """unknown regions/nodes are dropped with a warning; the rest still maps"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)])
         groups = {
             'wing': {'regions': [1, 99], 'nodes': [1, 1000]},
@@ -1943,9 +1979,10 @@ class TestLCP(unittest.TestCase):
         np.testing.assert_allclose(forces[1], [0., 0., 2.], atol=1e-12)
         self.assertEqual(sorted(bals), ['tail', 'wing'])
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_groups_unassigned_and_overlapping_regions_warn(self):
         """a region in no group or in two groups is logged"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)])
 
         # region 2 in no group -> its load is dropped
@@ -1995,9 +2032,10 @@ class TestLCP(unittest.TestCase):
             self.assertEqual(out_model.load_combinations, {}, msg=str(groups))
             self.assertEqual(bals, {}, msg=str(groups))
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_total_load_card(self):
         """the LOAD card combines force_sid and moment_sid; load_sid must be unique"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure_model = _lcp_structure(log, [(10., 0., 0.)])
         out_model, unused_bal = self._map(structure_model, _two_tri_cart3d(log))
         self.assertEqual(sorted(out_model.load_combinations), [6])
@@ -2062,13 +2100,14 @@ class TestLCP(unittest.TestCase):
         self.assertEqual(size, 2.)
         self.assertIn('FAIL', '\n'.join(msgs))
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_groups_location_warns(self):
         """
         pressure_map_to_lcp_model logs the check per group; a group whose
         nodes are on the far side of the model is flagged, the loads are
         still mapped
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # wing (region 1, flat tri) node is near; tail (region 2) node is far
         structure_model = _lcp_structure(log, [(7/6, 5/6, 1/2), (17/6, -20., 5/6)])
         groups = {
@@ -2274,6 +2313,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         aero.loads = {'Cp': np.ones(len(tris))}
         return aero
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_10_to_1_chordwise_uniform_cp(self):
         """Uniform Cp=1 must give p=1.0 on both panels regardless of size ratio.
 
@@ -2283,7 +2323,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         panel captures aero from x=[0, 3.25] (3.25x its own area).
         Tolerance: 5% for mesh discretization.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure = self._build_10_to_1_structure(log)
         aero = self._uniform_cp_aero(log)
 
@@ -2300,6 +2340,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         self.assertAlmostEqual(p[2], 1.0, delta=0.05,
             msg=f'large panel p={p[2]:.3f}, expected 1.0')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_panel_map_methods(self):
         """Fidelity ordering of panel_map_method on a 60 deg swept, 10:1 chord CAERO1.
 
@@ -2334,6 +2375,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
             with self.assertRaises(AssertionError, msg=bad_method):
                 self._map_caero(caeros, panel_map_method=bad_method)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_overlapping_caero1_t_tail(self):
         """Horizontal tail 3 above a swept wing, overlapping it in the XY view.
 
@@ -2352,6 +2394,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         ]
         self._check_caero_mapping(caeros, 'T-tail overlap', expect_overlap=True)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_leading_edge_and_tip_overhang(self):
         """Aero planform extends 0.5 ahead of the swept LE and 0.5 past the tip.
 
@@ -2376,6 +2419,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         self.assertIn('aero elements are outside the structural panels', text)
         self.assertIn('0 are farther than the largest panel side', text)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_far_aero_elements_logged(self):
         """An aero element 50 past the only panel is still mapped and is logged as far."""
         log, msgs = _capture_log()
@@ -2394,6 +2438,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         text = '\n'.join(msgs)
         self.assertIn('1 are farther than the largest panel side', text)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_swept_fin_y_panels(self):
         """Vertical fin (XZ plane) with 1:10:1 box sizes and 35 deg sweep.
 
@@ -2410,6 +2455,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         ]
         self._check_caero_mapping(caeros, 'swept fin', fin=True)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_swept_two_caero1_density_mismatch(self):
         """Two adjoining 45 deg swept CAERO1s; inboard 4x2 boxes, outboard 0.4x0.8 boxes.
 
@@ -2427,6 +2473,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         ]
         self._check_caero_mapping(caeros, 'swept 45, 2 CAERO1')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_swept_60deg_chordwise_10_to_1(self):
         """60 deg swept, tapered CAERO1 with 10:1 chordwise spacing (LCHORD-like).
 
@@ -2441,6 +2488,7 @@ class TestPanelModelDensityBug(_CaeroMapping):
         ]
         self._check_caero_mapping(caeros, 'swept 60, 10:1 chord')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_swept_three_caero1_with_gap_in_density(self):
         """Wing root/mid/tip CAERO1s at 35 deg sweep with 1:10:1 box size ratios.
 
@@ -2473,7 +2521,7 @@ class TestPanelQuarterChordForceMoment(unittest.TestCase):
         x_centroid is the box's area centroid.
         Tolerance: rel 1e-10.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure, aero, owner_eid = _caero1_like_models(log, caeros)
         aero.loads['Cp'] = np.full(len(aero.elements), 0.7)
         if fin:
@@ -2516,6 +2564,7 @@ class TestPanelQuarterChordForceMoment(unittest.TestCase):
             self.assertAlmostEqual(moment, expected, delta=1e-10 * abs(force) * 10.,
                                    msg=f'{label} eid={eid}: moment={moment} expected={expected}')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_constant_pressure_swept_tapered_wing(self):
         """35 deg swept, tapered wing with 1:10 chordwise boxes."""
         tan35 = np.tan(np.radians(35.))
@@ -2523,6 +2572,7 @@ class TestPanelQuarterChordForceMoment(unittest.TestCase):
                        uchord=np.array([0., 0.1, 1.]), vspan=np.linspace(0., 1., 4))]
         self._check_constant_pressure(caeros, 'wing')
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_constant_pressure_fin(self):
         """Same boxes as a vertical fin (y-panels; Mz about the 1/4 chord)."""
         tan35 = np.tan(np.radians(35.))
@@ -2530,6 +2580,7 @@ class TestPanelQuarterChordForceMoment(unittest.TestCase):
                        uchord=np.array([0., 0.1, 1.]), vspan=np.linspace(0., 1., 4))]
         self._check_constant_pressure(caeros, 'fin', fin=True)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_constant_pressure_vtail_group(self):
         """V-tail boxes mapped in a rotated panel group (moment in the group frame)."""
         caeros = _wing_vtail_caeros(40.)
@@ -2567,6 +2618,7 @@ def _wing_vtail_caeros(tail_rotation: float = 40.) -> list[dict]:
 class TestPanelGroups(_CaeroMapping):
     """panel_groups: map aero regions onto panels in a frame rotated about x"""
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_vtail_panel_groups(self):
         """Wing + V-tail canted 40 deg from horizontal, each tail as a rotated group.
 
@@ -2606,6 +2658,7 @@ class TestPanelGroups(_CaeroMapping):
         bal = _parse_balance([text], BALANCE_PANEL_GROUP.format('vtail_left'))
         self.assertGreater(abs(bal['struct_f'][1]), 0.5 * abs(bal['struct_f'][2]))
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_panel_groups_dihedral_wing(self):
         """A 10 deg dihedral wing rotated flat by its group is exact (no cos error).
 
@@ -2622,6 +2675,7 @@ class TestPanelGroups(_CaeroMapping):
         self.assertLess(rel_err.max(), 1e-8)
         self.assertNotIn("panel group 'default'", text)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_panel_groups_validation(self):
         """Bad panel_groups raise; missing ids and empty groups warn."""
         log, msgs = _capture_log()
@@ -2844,6 +2898,7 @@ class TestUnifiedGroups(unittest.TestCase):
         aero.loads = {'Cp': cp}
         return structure, aero
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_full_model_pressure_groups_no_bleedover(self):
         """full_model pressure: single-pass bleeds fuselage onto wing; groups prevents it."""
         log, msgs = _capture_log()
@@ -2875,10 +2930,11 @@ class TestUnifiedGroups(unittest.TestCase):
         self.assertIn('(full_model; group=fuse)', text)
         self.assertIn('(full_model; group=wing)', text)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_full_model_force_groups_no_bleedover(self):
         """full_model force (with and without force_to_pressure_tol) isolates groups."""
         for tol in (None, 0.05):
-            log = SimpleLogger(level='warning')
+            log = SimpleLogger(level=LOG_LEVEL)
             structure, aero = self._build_wing_fuse_bleedover_models(log)
             qinf = 2.5
             groups = {
@@ -2906,9 +2962,10 @@ class TestUnifiedGroups(unittest.TestCase):
             self.assertAlmostEqual(fuse_fz, expected_fuse_fz, places=10)
             self.assertAlmostEqual(wing_fz, expected_wing_fz, places=10)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_fld_groups_no_bleedover(self):
         """FLD per-group point clouds isolate wing and fuselage and scale once."""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure, _ = self._build_wing_fuse_bleedover_models(log)
         aero_xyz_scale = 10.0
         qinf = 2.0
@@ -2948,6 +3005,7 @@ class TestUnifiedGroups(unittest.TestCase):
             self.assertAlmostEqual(p[1], -10.0 * qinf, places=10)
             self.assertAlmostEqual(p[2], 2.0 * qinf, places=10)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_panel_model_unified_groups_drops_unassigned(self):
         """panel_model with `groups` drops unassigned regions/eids with a warning."""
         log, msgs = _capture_log()
@@ -2972,9 +3030,10 @@ class TestUnifiedGroups(unittest.TestCase):
                 panel_groups={'fuse': {'regions': [1], 'eids': [1]}},
                 pressure_filename='', log=log)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_lcp_unified_groups(self):
         """LCP accepts `groups` as a unified alias for `load_control_nids`."""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         structure, aero = self._build_wing_fuse_bleedover_models(log)
         groups = {
             'fuse': {'regions': [1], 'nodes': [1]},
@@ -2994,6 +3053,7 @@ class TestUnifiedGroups(unittest.TestCase):
                 groups=groups, load_control_nids=groups,
                 pressure_filename='', log=log)
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_full_model_groups_validation_and_warnings(self):
         """Invalid full_model groups raise; unassigned regions/eids warn."""
         log, msgs = _capture_log()

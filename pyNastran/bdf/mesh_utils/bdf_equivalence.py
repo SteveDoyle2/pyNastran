@@ -17,7 +17,8 @@ from numpy.linalg import norm  # type: ignore
 try:
     from scipy.spatial import KDTree
     IS_SCIPY = True
-except ImportError:  # scipy is optional; only equivalencing needs it
+except ImportError:  # pragma: no cover
+    # scipy is optional; only equivalencing needs it
     KDTree = None
     IS_SCIPY = False
 

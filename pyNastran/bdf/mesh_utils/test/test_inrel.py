@@ -11,10 +11,11 @@ from pyNastran.bdf.mesh_utils.inertia_relief import (
     add_inertia_relief_cards, get_grid_loads, inertia_relief_from_model)
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments
 from pyNastran.femutils.inertia_relief import inertia_relief
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 
 def _moment_residual(

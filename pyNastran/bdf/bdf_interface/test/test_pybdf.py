@@ -13,10 +13,10 @@ from pyNastran.bdf.bdf_interface.pybdf import (
     MissingDeckSections,
     lines_to_decks2,
 )
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 
 class TestPyBDF(unittest.TestCase):

@@ -6951,6 +6951,32 @@ class SPLINE3(Spline):
                          comment=comment)
         return spline
 
+    def _verify(self, xref: bool) -> None:
+        assert isinstance(self.eid, integer_types), f'eid={self.eid!r}'
+        assert isinstance(self.CAero(), integer_types), f'caero={self.caero!r}'
+        assert isinstance(self.box_id, integer_types), f'box_id={self.box_id!r}'
+        assert self.components in {0, 1, 2, 3, 4, 5, 6}, f'components={self.components!r}'
+        assert self.usage in {'FORCE', 'DISP', 'BOTH'}, f'usage={self.usage!r}'
+        assert len(self.nodes) == len(self.displacement_components) == len(self.coeffs)
+        for nid, comp, coeff in zip(self.node_ids, self.displacement_components, self.coeffs):
+            assert isinstance(nid, integer_types), f'nid={nid!r}'
+            assert comp in {0, 1, 2, 3, 4, 5, 6}, f'comp={comp!r}'
+            assert isinstance(coeff, float_types), f'coeff={coeff!r}'
+        if xref:
+            if self.caero_ref is not None:
+                caero = self.caero_ref
+                caero.get_points()
+                if isinstance(caero, (CAERO1, CAERO3)):
+                    area = caero.area()
+                    assert isinstance(area, float_types), f'area={area}'
+            if self.nodes_ref is not None:
+                for node in self.nodes_ref:
+                    if isinstance(node, integer_types):
+                        continue
+                    if node.type == 'GRID':
+                        xyz = node.get_position()
+                        assert xyz.shape == (3,), xyz.shape
+
     def cross_reference(self, model: BDF) -> None:
         msg = ', which is required by SPLINE3 eid=%s' % self.eid
         self.nodes_ref = model.Nodes(self.nodes, msg=msg)
@@ -7179,6 +7205,39 @@ class SPLINE4(Spline):
     def aero_element_ids(self) -> list[int]:
         return self.aelist_ref.elements
 
+    def _verify(self, xref: bool) -> None:
+        assert isinstance(self.eid, integer_types), f'eid={self.eid!r}'
+        assert isinstance(self.CAero(), integer_types), f'caero={self.caero!r}'
+        assert isinstance(self.AEList(), integer_types), f'aelist={self.aelist!r}'
+        assert isinstance(self.Set(), integer_types), f'setg={self.setg!r}'
+        assert isinstance(self.dz, float_types), f'dz={self.dz!r}'
+        assert self.method in {'IPS', 'TPS', 'FPS'}, f'method={self.method!r}'
+        assert self.usage in {'FORCE', 'DISP', 'BOTH'}, f'usage={self.usage!r}'
+        assert isinstance(self.nelements, integer_types), f'nelements={self.nelements!r}'
+        assert isinstance(self.melements, integer_types), f'melements={self.melements!r}'
+        if self.rcore is not None:
+            assert isinstance(self.rcore, float_types), f'rcore={self.rcore!r}'
+        if xref:
+            if self.aelist_ref is not None:
+                aero_eids = self.aero_element_ids
+                assert len(aero_eids) > 0, f'SPLINE4 eid={self.eid} has empty aero_element_ids'
+            if self.caero_ref is not None:
+                caero = self.caero_ref
+                pts = caero.get_points()
+                if isinstance(caero, (CAERO1, CAERO3)):
+                    area = caero.area()
+                    assert isinstance(area, float_types), f'area={area}'
+                elif isinstance(caero, CAERO2):
+                    length = np.linalg.norm(pts[1] - pts[0])
+                    assert isinstance(length, float_types), f'length={length}'
+            if self.setg_ref is not None and self.setg_ref.type == 'SET1':
+                for node in self.setg_ref.ids_ref:
+                    if isinstance(node, integer_types):
+                        continue
+                    if node.type == 'GRID':
+                        xyz = node.get_position()
+                        assert xyz.shape == (3,), xyz.shape
+
     def cross_reference(self, model: BDF) -> None:
         """
         Cross links the card so referenced cards can be extracted directly
@@ -7391,6 +7450,44 @@ class SPLINE5(Spline):
 
     def Set(self) -> int:
         return set_id(self.setg_ref, self.setg)
+
+    def _verify(self, xref: bool) -> None:
+        assert isinstance(self.eid, integer_types), f'eid={self.eid!r}'
+        assert isinstance(self.CAero(), integer_types), f'caero={self.caero!r}'
+        assert isinstance(self.AEList(), integer_types), f'aelist={self.aelist!r}'
+        assert isinstance(self.Set(), integer_types), f'setg={self.setg!r}'
+        assert isinstance(self.Cid(), integer_types), f'cid={self.cid!r}'
+        assert isinstance(self.dz, float_types), f'dz={self.dz!r}'
+        assert isinstance(self.dtor, float_types), f'dtor={self.dtor!r}'
+        assert isinstance(self.thx, float_types), f'thx={self.thx!r}'
+        assert isinstance(self.thy, float_types), f'thy={self.thy!r}'
+        assert self.usage in {'FORCE', 'DISP', 'BOTH'}, f'usage={self.usage!r}'
+        assert self.method in {'BEAM', 'RIS'}, f'method={self.method!r}'
+        assert self.ftype in {'WF0', 'WF2'}, f'ftype={self.ftype!r}'
+        if self.rcore is not None:
+            assert isinstance(self.rcore, float_types), f'rcore={self.rcore!r}'
+        if xref:
+            if self.aelist_ref is not None:
+                aero_eids = self.aero_element_ids
+                assert len(aero_eids) > 0, f'SPLINE5 eid={self.eid} has empty aero_element_ids'
+            if self.cid_ref is not None:
+                assert isinstance(self.cid_ref.cid, integer_types), f'cid={self.cid_ref.cid!r}'
+            if self.caero_ref is not None:
+                caero = self.caero_ref
+                pts = caero.get_points()
+                if isinstance(caero, (CAERO1, CAERO3)):
+                    area = caero.area()
+                    assert isinstance(area, float_types), f'area={area}'
+                elif isinstance(caero, CAERO2):
+                    length = np.linalg.norm(pts[1] - pts[0])
+                    assert isinstance(length, float_types), f'length={length}'
+            if self.setg_ref is not None and self.setg_ref.type == 'SET1':
+                for node in self.setg_ref.ids_ref:
+                    if isinstance(node, integer_types):
+                        continue
+                    if node.type == 'GRID':
+                        xyz = node.get_position()
+                        assert xyz.shape == (3,), xyz.shape
 
     def cross_reference(self, model: BDF) -> None:
         """

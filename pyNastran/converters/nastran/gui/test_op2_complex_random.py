@@ -5,7 +5,7 @@ import numpy as np
 try:
     import scipy
     IS_SCIPY = True
-except ModuleNotFoundError:
+except ModuleNotFoundError:  # pragma: no cover
     IS_SCIPY = False
 
 import pyNastran

@@ -12,10 +12,10 @@ from pyNastran.bdf.bdf_interface.include_file import (
     is_prefixed_include,
 )
 from pyNastran.bdf.bdf import read_bdf
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 LOG = SimpleLogger(level=LOG_LEVEL)
 

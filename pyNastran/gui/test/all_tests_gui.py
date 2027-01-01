@@ -4,17 +4,17 @@ import sys
 try:
     import matplotlib  # type: ignore
     IS_MATPLOTLIB = True
-except ModuleNotFoundError:
+except ModuleNotFoundError:  # pragma: no cover
     IS_MATPLOTLIB = False
 try:
     import scipy  # type: ignore
     IS_SCIPY = True
-except ModuleNotFoundError:
+except ModuleNotFoundError:  # pragma: no cover
     IS_SCIPY = False
 try:
     from pyNastran.utils import h5_tables  # type: ignore
     IS_TABLES = True
-except ModuleNotFoundError:
+except ModuleNotFoundError:  # pragma: no cover
     IS_TABLES = False
 from pyNastran.gui.menus.test.test_about import *
 from pyNastran.gui.menus.cfd_regions.test_cfd_regions import *

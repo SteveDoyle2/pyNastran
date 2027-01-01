@@ -1,7 +1,7 @@
 try:
     import scipy
     IS_SCIPY = True
-except ImportError:
+except ImportError:  # pragma: no cover
     IS_SCIPY = False
 from pyNastran.bdfv.mesh_utils.test.test_vector_quality import *
 from pyNastran.bdfv.mesh_utils.test_aero_panel_geometry import *

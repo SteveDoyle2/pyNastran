@@ -1,5 +1,4 @@
 import numpy as np
-import scipy.sparse as sp
 from pyNastran.utils.scipy_sparse_utils import IS_NEW_SCIPY, IS_OLD_SCIPY, coo_types
 
 

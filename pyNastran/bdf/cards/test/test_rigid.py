@@ -3,10 +3,11 @@ from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF, BDFCard, RBE1, RBE2, RBE3, RROD
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.cards.test.utils import save_load_deck
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 class TestRigid(unittest.TestCase):
 

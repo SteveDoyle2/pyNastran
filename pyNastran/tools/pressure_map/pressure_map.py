@@ -364,7 +364,6 @@ try:
     import matplotlib.pyplot as plt
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
     import matplotlib.cm as cm
-
     IS_MATPLOTLIB = True
 except ImportError:
     IS_MATPLOTLIB = False

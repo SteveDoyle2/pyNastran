@@ -7,10 +7,11 @@ from pyNastran.bdf.errors import CrossReferenceError
 from pyNastran.bdf.cards.contact.nx_contact import BCPROP
 from pyNastran.bdf.mesh_utils.remove_unused import remove_unused
 from pyNastran.bdf.cards.test.utils import save_load_deck
-from pyNastran import IS_CI
+import pyNastran
 
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if IS_CI else 'warning'
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 #from pyNastran.bdf.field_writer_8 import print_card
 

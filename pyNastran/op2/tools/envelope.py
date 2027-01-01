@@ -170,7 +170,8 @@ def envelope(
     transform_to_global_coord: bool = False,
     transform_to_material_coord: bool = True,
     percent_nids_target: float = 1.00,
-    percent_eids_target: float = 1.00,) -> np.ndarray:
+    percent_eids_target: float = 1.00,
+    log: SimpleLogger=None) -> np.ndarray:
     """
     Pick one (i.e., solid_stress or solid_strain) per group.
 
@@ -347,7 +348,7 @@ def envelope(
     idtype = "int32"
     fdtype = "float32"
 
-    log = SimpleLogger(level="info")
+    log = SimpleLogger(level='info') if log is None else log
     model, model_results, node_id, element_id = _setup_models(
         bdf_filename,
         op2_filename,
@@ -358,7 +359,6 @@ def envelope(
         log=log,
         idtype=idtype,
     )
-
     if node_ids is None:
         allow_missing_nid = False
     else:
@@ -460,8 +460,8 @@ def envelope(
     all_nids = node_id
     # log.info(f'all_eids = {all_eids.tolist()}')
 
-    # print(''.join(model.get_bdf_stats()))
-    # print(''.join(model_results.get_op2_stats()))
+    #print(''.join(model.get_bdf_stats()))
+    #print(''.join(model_results.get_op2_stats()))
     assert len(all_eids), "no elements found"
 
     # data = np.zeros((nsubcase, neid), dtype='float32')
@@ -477,6 +477,7 @@ def envelope(
 
     node_results_dict = {}
     all_nids_list = []
+    log.debug('_fill_results_disp')
     _fill_results_disp_spc_mpc_force(
         log,
         "displacements",
@@ -490,6 +491,7 @@ def envelope(
         dtype=dtype,
     )
 
+    log.debug('_fill_results_spcf')
     _fill_results_disp_spc_mpc_force(
         log,
         "spc_forces",
@@ -503,6 +505,7 @@ def envelope(
         dtype=dtype,
     )
 
+    log.debug('_fill_results_mpcf')
     _fill_results_disp_spc_mpc_force(
         log,
         "mpc_forces",
@@ -516,6 +519,7 @@ def envelope(
         dtype=dtype,
     )
 
+    log.debug('_fill_results_stress_strain-rod')
     _fill_results_stress_strain(
         "rod",
         model_results,
@@ -530,6 +534,7 @@ def envelope(
         dtype=dtype,
     )
 
+    log.debug('_fill_results_stress_strain-bar')
     _fill_results_stress_strain(
         "bar",
         model_results,
@@ -544,6 +549,7 @@ def envelope(
         dtype=dtype,
     )
 
+    log.debug('_fill_results_stress_strain-beam')
     _fill_results_stress_strain(
         "beam",
         model_results,
@@ -777,7 +783,7 @@ def _fill_results_disp_spc_mpc_force(
             dtype=dtype,
         )
         is_min = "min" in requesti
-        print(requesti)
+        # print(requesti)
         results_dict[(group_name, requesti)] = (results_list, nids, is_min)
         # log.info('_envelope_stress_strain_end')
     assert len(results_dict) > 0, results_dict
@@ -901,7 +907,8 @@ def _setup_models(
         model = bdf_filename
     else:
         model = read_bdf(bdf_filename, log=log)
-    set_log_level(log, 'DEBUG')
+    # level = get_log_level(log)
+    # set_log_level(log, 'DEBUG')
 
     node_id = np.array(list(model.nodes), dtype=idtype)
     assert node_id is not None, node_id
@@ -1035,7 +1042,7 @@ def _envelope_post(
             icase_critical[icase] = icase_criticali[icase]
         else:
             log.debug(f"***NO result_group={result_group!r}?")
-            print(elem_results)
+            # print(elem_results)
         del elem_results, elem_eids, is_elem_min
 
     if debug:
@@ -1493,7 +1500,7 @@ def _envelope_stress_strain(
                     raise RuntimeError(f"missing {group_name!r} eids={missing_eids.tolist()}")
                 assert np.array_equal(all_eids[ieid], eids)
 
-            print(group_name)
+            # print(group_name)
             if group_name == "displacements":
                 is_min, (group0, group1, group2) = _validate_disp(result_name)
                 result_name = (group0, group1, group2)

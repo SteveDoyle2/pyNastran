@@ -4,6 +4,11 @@ import warnings
 import shutil
 
 import numpy as np
+try:
+    import scipy  # pylint: disable=unused-import
+    IS_SCIPY = True
+except ImportError:
+    IS_SCIPY = False
 from cpylog import get_logger
 
 import pyNastran
@@ -53,7 +58,8 @@ class TestSTL(unittest.TestCase):
         stl.get_normals_at_nodes()
         area = stl.get_area(stl.elements)
         stl.flip_normals()
-        stl.equivalence_nodes(tol=0.0)
+        if IS_SCIPY:
+            stl.equivalence_nodes(tol=0.0)
 
         scale = 1.0
         stl.scale_nodes(scale)

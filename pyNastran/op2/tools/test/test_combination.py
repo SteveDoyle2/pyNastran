@@ -37,7 +37,7 @@ class TestCombination(unittest.TestCase):
             plate_strain='max',
             comp_plate_strain='max',
             solid_strain='max',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             # rod_strain='max',
@@ -46,7 +46,7 @@ class TestCombination(unittest.TestCase):
             plate_strain='max',
             comp_plate_strain='max',
             solid_strain='max',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             # rod_strain='min',
@@ -54,7 +54,7 @@ class TestCombination(unittest.TestCase):
             plate_strain='min',
             comp_plate_strain='min',
             solid_strain='min',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             rod_strain='abs_max',
@@ -62,7 +62,7 @@ class TestCombination(unittest.TestCase):
             plate_strain='abs_max',
             comp_plate_strain='abs_max',
             solid_strain='abs_max',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             rod_strain='abs_max',
@@ -71,7 +71,7 @@ class TestCombination(unittest.TestCase):
             comp_plate_strain='abs_max',
             solid_strain='abs_max',
             consider_plate_nodes=False,
-            consider_solid_nodes=False)
+            consider_solid_nodes=False, log=log)
         envelope(
             model, model_results,
             rod_stress='max_shear',
@@ -79,7 +79,7 @@ class TestCombination(unittest.TestCase):
             plate_stress='max_shear',
             comp_plate_stress='max_shear',
             solid_stress='max_shear',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             rod_stress='von_mises',
@@ -87,7 +87,7 @@ class TestCombination(unittest.TestCase):
             plate_stress='von_mises',
             comp_plate_stress='von_mises',
             solid_stress='von_mises',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             rod_stress='abs_max',
@@ -95,11 +95,11 @@ class TestCombination(unittest.TestCase):
             plate_stress='abs_max',
             comp_plate_stress='abs_max',
             solid_stress='abs_max',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
 
     @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_envelope_bwb_saero(self):  # pragma: no cover
-        # log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'bwb' / 'bwb_saero.bdf'
         op2_filename = MODEL_PATH / 'bwb' / 'bwb_saero.op2'
         envelope(
@@ -107,7 +107,7 @@ class TestCombination(unittest.TestCase):
             bush_force='fxy_rss',
             bar_stress='abs_max',
             comp_plate_stress='abs_max',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
 
     def test_envelope_solid_bending(self):
         log = SimpleLogger(level=LOG_LEVEL)
@@ -122,9 +122,11 @@ class TestCombination(unittest.TestCase):
 
         model = read_bdf(bdf_filename, log=log)
         model_results = read_op2(
-            op2_filename,
+            op2_filename, log=log,
             # include_results=['stress*', 'displacements'],
         )
+        # assert model.log.level == 'warning'
+        # assert model_results.log.level == 'warning'
         # solid_stress: str='omax',
         # solid_strain: str='',
         # consider_solid_nodes: bool=True,
@@ -132,20 +134,20 @@ class TestCombination(unittest.TestCase):
             model, model_results,
             displacement=['tx_max', 'tx_abs_max', 'txyz_max', 'txyz_abs_max'],
             solid_stress='abs_max',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
         envelope(
             model, model_results,
             solid_stress='von_mises',
-            consider_solid_nodes=False)
+            consider_solid_nodes=False, log=log)
         envelope(
             model, model_results,
             solid_stress='max',
-            consider_solid_nodes=False)
+            consider_solid_nodes=False, log=log)
         envelope(
             # model, model_results,
             bdf_filename, op2_filename,
             solid_stress='max_shear',
-            consider_solid_nodes=True)
+            consider_solid_nodes=True, log=log)
 
     def test_op2_combination_solid_bending(self):
         log = SimpleLogger(level=LOG_LEVEL)

@@ -2,6 +2,11 @@
 import os
 import unittest
 import numpy as np
+try:
+    import scipy
+    IS_SCIPY = True
+except ImportError:  # pragma: no cover
+    IS_SCIPY = False
 from cpylog import get_logger
 
 import pyNastran
@@ -24,7 +29,7 @@ NASTRAN_PATH = os.path.join(PKG_PATH, '..', 'models')
 
 class TestUgrid(unittest.TestCase):
     """runs ugrid2d/3d tests"""
-
+    @unittest.skipIf(not IS_SCIPY, 'scipy is not installed')
     def test_ugrid_01(self):
         """tests solid_bending.bdf"""
         nastran_filename1 = os.path.join(NASTRAN_PATH, 'solid_bending', 'solid_bending.bdf')

@@ -27,7 +27,9 @@ def export_caero_mesh(bdf_filename: PathLike | BDF,
                       xref: bool=True,
                       skip_zero_check: bool=False,
                       write_header: bool=True,
-                      write_end_data: bool=True) -> None:
+                      write_end_data: bool=True,
+                      log=None,
+                      debug: bool | None=False) -> None:
     """
     Write the CAERO cards as CQUAD4s that can be visualized
 
@@ -118,7 +120,7 @@ def export_caero_mesh(bdf_filename: PathLike | BDF,
     model = get_bdf_model(
         bdf_filename, xref=xref,
         cards_to_include=cards_to_include,
-        log=None, debug=False)
+        log=log, debug=debug)
     # if isinstance(model, PathLike):
     #     model = read_bdf(model)
     log = model.log

@@ -254,7 +254,7 @@ def export_mcids_all(bdf_filename: BDF | str,
         the "bars" that represent the x/y axes of the coordinate systems
 
     """
-    model = _load_bdf(bdf_filename, log=None, debug=True)
+    model = _load_bdf(bdf_filename, log=log, debug=debug)
 
     pid_to_nplies, nplies_max = get_pid_to_nplies(model)
     if nplies_max == 0:

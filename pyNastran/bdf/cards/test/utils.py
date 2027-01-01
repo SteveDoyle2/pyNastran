@@ -291,9 +291,10 @@ def attach_displacement_to_bdf_model(model: BDF) -> OP2Geom:
     op2_geom_model = attach_op2_results_to_bdf(model, op2_model=None)
 
     table_name = 'OUGV1'
-    node_gridtype = np.zeros((10, 2), dtype='int32')
-    node_gridtype[:, 0] = np.arange(1, 11)
-    data = np.zeros((1, 10, 6), dtype='float32')
+    nnode = 1
+    node_gridtype = np.zeros((nnode, 2), dtype='int32')
+    node_gridtype[:, 0] = np.arange(1, nnode+1)
+    data = np.zeros((1, nnode, 6), dtype='float32')
     isubcase = 1
     disp = RealDisplacementArray.add_static_case(
         table_name, node_gridtype, data, isubcase, is_sort1=True)

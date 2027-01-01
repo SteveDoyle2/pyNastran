@@ -2,7 +2,7 @@
 from typing import TextIO, Optional
 
 import numpy as np
-import scipy.sparse
+from pyNastran.utils.scipy_sparse_utils import coo_matrix
 from cpylog import SimpleLogger, get_logger
 
 
@@ -406,7 +406,7 @@ def _read_matrix(f06_file: TextIO,
     dtype = 'float64'
     if is_complex:
         dtype = 'complex128'
-    sparse_matrix = scipy.sparse.coo_matrix(
+    sparse_matrix = coo_matrix(
         (data, (rows-1, cols-1)),
         shape=(nrow, ncolumn), dtype=dtype)
 

@@ -6,6 +6,7 @@ except ImportError:
     IS_SCIPY = False
 
 from pyNastran.utils.test.test_utils import *
+from pyNastran.utils.test.test_testing import *
 from pyNastran.utils.test.test_atmosphere import *
 from pyNastran.utils.test.test_nastran_utils import *
 from pyNastran.utils.test.test_h5_tables import *

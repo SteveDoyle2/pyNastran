@@ -6,7 +6,7 @@ import numpy as np
 from numpy import ones, reshape, arange
 from numpy import ndarray, eye, array_equal, zeros
 
-from pyNastran.utils.scipy_sparse_utils import coo_matrix
+from pyNastran.utils.scipy_sparse_utils import IS_SCIPY, coo_matrix
 
 from pyNastran.op4.op4 import OP4, read_op4, read_op4_fast, Matrix
 import pyNastran.op4.test
@@ -409,6 +409,7 @@ class TestOP4Fast(unittest.TestCase):
             if os.path.exists(op4_filename):
                 os.remove(op4_filename)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_fast_roundtrip_sparse_binary(self):
         """write sparse binary -> read_op4_fast produces identical data"""
         op4 = OP4(debug=False)
@@ -546,6 +547,7 @@ class TestOP4Fast(unittest.TestCase):
             if os.path.exists(op4_filename):
                 os.remove(op4_filename)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_fast_big_mat_sparse(self):
         """read_op4_fast handles big_mat (nrows > 65535) sparse matrices"""
         op4 = OP4(debug=False)
@@ -564,6 +566,7 @@ class TestOP4Fast(unittest.TestCase):
             if os.path.exists(op4_filename):
                 os.remove(op4_filename)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_fast_multi_segment_sparse(self):
         """read_op4_fast handles sparse matrices with multiple segments per column"""
         op4 = OP4(debug=False)
@@ -633,6 +636,7 @@ class TestOP4Fast(unittest.TestCase):
         Kgg_fast = m_fast['KGG'].data.toarray()
         self.assertTrue(np.allclose(Kgg_old, Kgg_fast))
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_fast_sparse_empty_columns(self):
         """read_op4_fast handles sparse matrices with many empty columns"""
         op4 = OP4(debug=False)
@@ -650,6 +654,7 @@ class TestOP4Fast(unittest.TestCase):
             if os.path.exists(op4_filename):
                 os.remove(op4_filename)
 
+    @unittest.skipIf(not IS_SCIPY, 'no scipy')
     def test_sparse_large_segment_small_mat(self):
         """read_op4 and read_op4_fast handle small_mat segments with IS >= 2**31"""
         op4 = OP4(debug=False)

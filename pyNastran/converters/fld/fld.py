@@ -1,13 +1,7 @@
 #pylint:  disable=C0111
 import os
-import copy
-from struct import unpack, Struct, pack
-from collections import defaultdict
 from typing import Optional
-
 import numpy as np
-import scipy
-from scipy.spatial import KDTree
 
 from pyNastran.utils import is_binary_file, PathLike
 from cpylog import __version__ as CPYLOG_VERSION, SimpleLogger

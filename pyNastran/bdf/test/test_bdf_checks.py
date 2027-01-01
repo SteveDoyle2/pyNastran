@@ -24,7 +24,7 @@ from pyNastran.bdf.test.test_bdf import (
     get_dof_map, verify_dof_map, write_mass_breakdown,
     check_case, check_sol, require_cards, require_either_cards,
     stop_if_max_error, _check_initial_conditions, _get_cards,
-    run_bdf, main as test_bdf_main)
+    run_bdf, suppress_prints, main as test_bdf_main)
 
 DIRNAME = os.path.dirname(__file__)
 
@@ -320,6 +320,97 @@ class TestCleanup(unittest.TestCase):
                 self.assertEqual(os.listdir(cwd_dir), [])
             finally:
                 os.chdir(orig_cwd)
+
+
+class TestQuietAndVerify(unittest.TestCase):
+    def test_suppress_prints_context_manager(self):
+        """Verifies suppress_prints suppresses stdout prints, preserves file/logger output, and logs to warn_path."""
+        import builtins
+        import contextlib
+
+        orig_print = builtins.print
+        with tempfile.TemporaryDirectory() as tmpdir:
+            warn_path = os.path.join(tmpdir, 'print_warnings.log')
+            stdout_buf = StringIO()
+            other_buf = StringIO()
+
+            with contextlib.redirect_stdout(stdout_buf):
+                with suppress_prints(enabled=True, warn_path=warn_path):
+                    print('should be suppressed')
+                    print('kept in file', file=other_buf)
+                    log = SimpleLogger(level='warning')
+                    log.warning('kept warning')
+
+            self.assertIs(builtins.print, orig_print)
+            self.assertNotIn('should be suppressed', stdout_buf.getvalue())
+            self.assertEqual(other_buf.getvalue(), 'kept in file\n')
+            self.assertIn('kept warning', stdout_buf.getvalue())
+
+            with open(warn_path, 'r', encoding='utf-8') as f:
+                warn_text = f.read()
+            self.assertIn('WARNING:', warn_text)
+            self.assertIn('test_bdf_checks.py:', warn_text)
+            self.assertIn("print('should be suppressed')", warn_text)
+
+        # Disabled mode is a no-op
+        stdout_buf = StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            with suppress_prints(enabled=False):
+                print('visible')
+        self.assertEqual(stdout_buf.getvalue(), 'visible\n')
+
+        # Restores builtins.print on exception
+        with self.assertRaises(ValueError):
+            with suppress_prints(enabled=True):
+                raise ValueError('boom')
+        self.assertIs(builtins.print, orig_print)
+
+    def test_run_bdf_quiet_no_info_or_debug(self):
+        """Verifies run_bdf(..., quiet=True) emits no INFO/DEBUG messages even with default debug=False."""
+        import contextlib
+
+        log = SimpleLogger(level='error')
+        model = _build_model(log)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bdf_filename = os.path.join(tmpdir, 'plate.bdf')
+            model.write_bdf(bdf_filename)
+            stdout_buf = StringIO()
+            stderr_buf = StringIO()
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                run_bdf('', bdf_filename, punch=True, quiet=True)
+            combined = stdout_buf.getvalue() + stderr_buf.getvalue()
+            self.assertNotIn('INFO:', combined)
+            self.assertNotIn('DEBUG:', combined)
+
+    def test_spline345_verify(self):
+        """Verifies SPLINE3, SPLINE4, SPLINE5 implement _verify for xref=False and xref=True without printing."""
+        import contextlib
+
+        log = SimpleLogger(level='error')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_aeros(1.0, 1.0, 1.0)
+        model.add_paero1(1)
+        model.add_caero1(100, 1, 1, [0., 0., 0.], 1.0, [0., 1., 0.], 1.0,
+                         nspan=2, nchord=2)
+        model.add_aelist(10, [100, 101, 102, 103])
+        model.add_set1(20, [1, 2, 3, 4])
+
+        s3 = model.add_spline3(301, 100, 100, 3, [1, 2], [3, 3], [0.5, 0.5])
+        s4 = model.add_spline4(401, 100, 10, 20, 0.0, 'IPS', 'BOTH', 10, 10)
+        s5 = model.add_spline5(501, 100, 10, 20, 1.0, 1.0)
+
+        stdout_buf = StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            for spline in (s3, s4, s5):
+                spline._verify(xref=False)
+            model.cross_reference()
+            for spline in (s3, s4, s5):
+                spline._verify(xref=True)
+        self.assertEqual(stdout_buf.getvalue(), '')
 
 
 if __name__ == '__main__':  # pragma: no cover
