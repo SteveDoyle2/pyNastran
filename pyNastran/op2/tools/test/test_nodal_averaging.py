@@ -1,4 +1,4 @@
-"""tests for pyNastran.op2.tools.nodal_averaging (GH issues 770/781)"""
+"""tests for pyNastran.op2.tools.results.nodal_averaging (GH issues 770/781)"""
 import unittest
 import warnings
 from collections import defaultdict
@@ -9,7 +9,7 @@ import numpy as np
 import pyNastran
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
-from pyNastran.op2.tools.nodal_averaging import (
+from pyNastran.op2.tools.results.nodal_averaging import (
     PlateStressStrainData, SolidStressStrainData, CompositeStressStrainData, get_composite_cases,
     combine_at_nodes, derive_layers, DERIVATION_METHODS, NODAL_COMBINE_METHODS)
 from pyNastran.utils.mathematics import get_abs_max

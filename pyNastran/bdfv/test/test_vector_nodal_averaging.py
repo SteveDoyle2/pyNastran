@@ -1,4 +1,4 @@
-"""tests pyNastran.op2.tools.nodal_averaging with the vectorized BDF"""
+"""tests pyNastran.op2.tools.results.nodal_averaging with the vectorized BDF"""
 import unittest
 from pathlib import Path
 
@@ -7,7 +7,7 @@ import numpy as np
 import pyNastran
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
-from pyNastran.op2.tools.nodal_averaging import PlateStressStrainData
+from pyNastran.op2.tools.results.nodal_averaging import PlateStressStrainData
 from pyNastran.op2.tools.result_transforms import ResultGeometry
 from pyNastran.bdfv.bdf import read_bdf as read_bdf_vectorized
 

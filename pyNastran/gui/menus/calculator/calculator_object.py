@@ -44,14 +44,12 @@ import numpy as np
 from pyNastran.gui.qt_files.base_gui import BaseGui
 from pyNastran.gui.gui_objects.gui_result import GuiResult, VectorGuiResult
 from pyNastran.gui.gui_objects.face_result import FaceResult
-from pyNastran.op2.tools.results import (
-    DispForceVectorResults,
-    DisplacementResults,
-    ForceResults,
-    PlateStrainStressResults,
-    SolidStrainStressResults,
-    CompositeStrainStressResults,
-)
+from pyNastran.gui.gui_objects.vector_results import DispForceVectorResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults
 from pyNastran.gui.gui_objects.displacements import (
     VectorTable, DisplacementResults as LegacyDisplacementResults,
     ForceTableResults, ElementalTableResults)
@@ -323,7 +321,8 @@ class CalculatorObject(BaseGui):
         return str(label)
 
     #---------------------------------------------------------------------------
-    def get_base_variable(self, name: str) -> tuple[Any, Optional[str], Optional[ResultSpec]]:
+    def get_base_variable(self, name: str,
+                          fringe_only: bool=False) -> tuple[Any, Optional[str], Optional[ResultSpec]]:
         """
         Gets a result alias, a result with its default settings (r<icase>),
         or a model variable (x, y, z, nid, eid, pid, mid).
@@ -349,10 +348,10 @@ class CalculatorObject(BaseGui):
         gui: MainWindow = self.gui
         if name in self.aliases:
             alias = self.aliases[name]
-            return self._read_result(alias.icase, alias.settings, name)
+            return self._read_result(alias.icase, alias.settings, name, fringe_only=fringe_only)
         match = RESULT_REGEX.match(name)
         if match:
-            return self._read_result(int(match.group(1)), {}, name)
+            return self._read_result(int(match.group(1)), {}, name, fringe_only=fringe_only)
 
         if name in ('x', 'y', 'z'):
             xyz = gui.xyz_cid0
@@ -376,7 +375,8 @@ class CalculatorObject(BaseGui):
         raise KeyError(name)
 
     def _read_result(self, icase: int, settings: dict[str, Any],
-                     label: str) -> tuple[np.ndarray, str, ResultSpec]:
+                     label: str,
+                     fringe_only: bool=False) -> tuple[np.ndarray, str, ResultSpec]:
         """
         Reads a result's array and compatibility specification.
 
@@ -397,8 +397,8 @@ class CalculatorObject(BaseGui):
         obj, (i, resname) = gui.result_cases[icase]
         filtered = filter_settings(obj, i, resname, settings)
 
-        # Explicit sidebar settings intentionally extract a 1D scalar fringe
-        if filtered:
+        # Explicit sidebar settings (or fringe_only) intentionally extract a 1D scalar fringe
+        if filtered or fringe_only:
             _set_sidebar_args(obj, i, resname, filtered)
             try:
                 fringe = obj.get_fringe_result(i, resname)
@@ -430,9 +430,14 @@ class CalculatorObject(BaseGui):
         finally:
             self._restore_active_case()
 
-    def _resolver(self, user_variables: Optional[dict[str, str]]=None) -> VariableResolver:
+    def _resolver(self, user_variables: Optional[dict[str, str]]=None,
+                  fringe_only: bool=False) -> VariableResolver:
         if user_variables is None:
             user_variables = self.user_variables
+        if fringe_only:
+            return VariableResolver(
+                lambda name: self.get_base_variable(name, fringe_only=True),
+                user_variables)
         return VariableResolver(self.get_base_variable, user_variables)
 
     def _evaluate(self, name: str,
@@ -441,11 +446,12 @@ class CalculatorObject(BaseGui):
         return self._run(lambda: resolver.resolve(name))
 
     def _evaluate_expression(self, expression: str,
-                             default_location: str='node'
+                             default_location: str='node',
+                             fringe_only: bool=False
                              ) -> tuple[np.ndarray, str, Optional[ResultSpec]]:
         """evaluates and finalizes an expression, returning (array, location, spec)"""
         gui: MainWindow = self.gui
-        resolver = self._resolver()
+        resolver = self._resolver(fringe_only=fringe_only)
         value, location, spec = self._run(lambda: resolver.evaluate_with_spec(expression))
         nnodes = len(gui.node_ids)
         nelements = len(gui.element_ids)
@@ -466,7 +472,8 @@ class CalculatorObject(BaseGui):
     def calculate(self, expression: str, name: str,
                   default_location: str='node',
                   data_format: Optional[str]=None,
-                  show: bool=True, show_msg: bool=True) -> int:
+                  show: bool=True, show_msg: bool=True,
+                  fringe_only: bool=False) -> int:
         """
         Evaluates an expression and adds it to the Results sidebar.
 
@@ -500,7 +507,7 @@ class CalculatorObject(BaseGui):
         if not name:
             raise ValueError('the result name is empty')
         array, location, spec = self._evaluate_expression(
-            expression, default_location=default_location)
+            expression, default_location=default_location, fringe_only=fringe_only)
         if np.issubdtype(array.dtype, np.floating) and not np.isfinite(array).any():
             raise ValueError('the result is NaN/inf everywhere')
 

@@ -27,12 +27,12 @@ from pyNastran.converters.tecplot.tecplot_to_nastran import nastran_tables_to_te
 
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
-from pyNastran.op2.tools.results.composite_stress_results import CompositeStrainStressResults, _composite_method_map
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults, _composite_method_map
 
-from pyNastran.op2.tools.results.force_results import ForceResults
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
-from pyNastran.op2.tools.results.plate_stress_results import PlateStrainStressResults, DERIVATION_METHODS as shell_derivation_methods
-from pyNastran.op2.tools.results.solid_stress_results import SolidStrainStressResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults, DERIVATION_METHODS as shell_derivation_methods
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
 
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'

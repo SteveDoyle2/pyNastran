@@ -21,7 +21,7 @@ from pyNastran.op2.tools.result_transforms import (
     AVERAGING_DOMAIN_NONE,
     normalize_averaging_domain,
 )
-from pyNastran.op2.tools.nodal_averaging import (
+from pyNastran.op2.tools.results.nodal_averaging import (
     combine_at_node_domains,
     PlateStressStrainData,
     SolidStressStrainData,

@@ -7,8 +7,8 @@ import numpy as np
 import pyNastran
 from pyNastran.utils import PathLike
 from pyNastran.op2.op2_geom import read_op2_geom
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
-from pyNastran.op2.tools.results.solid_stress_results import SolidStrainStressResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
 
 #from pyNastran.bdfv.test.test_bdf import main as test_bdf
 #from pyNastran.op2v.test.test_op2 import main as test_op2
@@ -518,7 +518,7 @@ class TestGuiModels(unittest.TestCase):
         # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
         # before the QApplication exists
         from pyNastran.gui.headless import create_headless_gui, load_model
-        from pyNastran.op2.tools.results.plate_stress_results import (
+        from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
             PlateStrainStressResults)
 
         base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'

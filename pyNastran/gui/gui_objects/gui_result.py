@@ -9,12 +9,222 @@ from abc import abstractmethod
 from typing import Any, Optional, TYPE_CHECKING
 import numpy as np
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
-from pyNastran.op2.tools.results.result_common import (
-    ResultCommon as GuiResultCommon,
-    GridPointForceResult,
-)
+from pyNastran.op2.tools.results.result_common import ResultCommon
 if TYPE_CHECKING:  # pragma: no cover
     import numpy.typing as npt
+    from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import RealGridPointForceArray
+
+
+class GuiResultCommon(ResultCommon):
+    """GUI result base class adding sidebar, legend, colormap, and output-check methods."""
+    def __init__(self):
+        ResultCommon.__init__(self)
+        self.has_methods_table(0, 'test')
+        self.has_coord_transform(0, 'test')
+        self.has_derivation_transform(0, 'test')
+        self.has_nodal_combine_transform(0, 'test')
+        self.has_output_checks(0, 'test')
+
+    def set_sidebar_args(self, i: int, name: str, **kwargs) -> None:
+        pass
+
+    def has_methods_table(self, i: int, res_name: str) -> bool:
+        return False
+
+    def has_coord_transform(self, i: int, name: str) -> tuple[bool, list[str]]:  # pragma: no cover
+        raise NotImplementedError(f'{self.class_name}.has_coord_transform')
+
+    def has_derivation_transform(self, i: int, res_name: str,
+                                 ) -> tuple[bool, dict[str, Any]]:  # pragma: no cover
+        """min/max/avg"""
+        raise NotImplementedError(f'{self.class_name}.has_derivation_transform')
+
+    def has_nodal_combine_transform(self, i: int, resname: str) -> tuple[bool, list[str]]:
+        """elemental -> nodal"""
+        raise NotImplementedError(f'{self.class_name}.has_nodal_combine_transform')
+
+    def has_averaging_domain(self, i: int, resname: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging domain (All / By Property / By Material / ...)"""
+        return False, []
+
+    def get_averaging_domain(self, i: int, resname: str) -> str:
+        """Returns the active averaging domain ('All' when unsplit)."""
+        return 'All'
+
+    def has_averaging_method(self, i: int, resname: str) -> tuple[bool, list[str]]:
+        """Patran-style nodal averaging method ('Derive/Average', 'Average/Derive')"""
+        return False, []
+
+    def get_averaging_method(self, i: int, resname: str) -> str:
+        """Returns the active averaging method ('Derive/Average' by default)."""
+        return 'Derive/Average'
+
+    def has_output_checks(self, i: int, resname: str) -> tuple[bool, bool, bool,
+                                                               bool, bool, bool]:
+        is_enabled_fringe = False
+        is_checked_fringe = True
+        is_enabled_disp = False
+        is_checked_disp = False
+        is_enabled_vector = False
+        is_checked_vector = False
+        out = (
+            is_enabled_fringe, is_checked_fringe,
+            is_enabled_disp, is_checked_disp,
+            is_enabled_vector, is_checked_vector)
+        return out
+
+    def deflects(self, unused_i: int, unused_res_name: str) -> bool:
+        """deflection is opt-in"""
+        return False
+
+    def is_normal_result(self, i: int, name: str) -> bool:
+        """normal result is opt-in"""
+        return False
+
+    def get_data_format(self, i: int, name: str):  # pragma: no cover
+        raise NotImplementedError(f'{self.class_name}.get_data_format')
+
+    def get_legend_title(self, i: int, name: str):  # pragma: no cover
+        raise NotImplementedError(f'{self.class_name}.get_legend_title')
+
+    def get_nlabels_labelsize_ncolors_colormap(self, i: int, name: str):  # pragma: no cover
+        raise NotImplementedError(f'{self.class_name}.get_nlabels_labelsize_ncolors_colormap')
+
+    @abstractmethod
+    def get_methods(self, i: int, name: str) -> list[str]:  # pragma: no cover
+        raise NotImplementedError(f'{self.class_name}.get_methods')
+
+    def get_labels(self, i: int, name: str) -> Optional[dict[int, str]]:
+        """string labels of an integer (categorical) result: {code: label}; None = numeric"""
+        return getattr(self, 'string_labels', None)
+
+    def set_data_format(self, i: int, name: str, data_format):  # pragma: no cover
+        raise NotImplementedError(self.class_name)
+
+    def set_legend_title(self, i: int, name: str, title):  # pragma: no cover
+        raise NotImplementedError(self.class_name)
+
+    def set_nlabels_labelsize_ncolors_colormap(self, i: int, name: str, nlabels, labelsize,
+                                               ncolors, colormap):  # pragma: no cover
+        raise NotImplementedError(self.class_name)
+
+    def get_default_data_format(self, i: int, name: str):  # pragma: no cover
+        raise NotImplementedError(self.class_name)
+
+    def get_default_legend_title(self, i: int, name: str):  # pragma: no cover
+        raise NotImplementedError(self.class_name)
+
+    def get_default_nlabels_labelsize_ncolors_colormap(self, i: int, name: str):  # pragma: no cover
+        raise NotImplementedError(self.class_name)
+
+
+class GridPointForceResult(GuiResultCommon):
+    def __init__(self, subcase_id: int,
+                 header: str, title: str,
+                 gpforce_array: RealGridPointForceArray,
+                 nnodes: int,
+                 uname: str='GridPointForceResult'):
+        GuiResultCommon.__init__(self)
+        self.subcase_id = subcase_id
+        self.title = title
+        self.header = header
+        self.location = 'node'
+        self.uname = uname
+        assert isinstance(nnodes, int), nnodes
+        self.gpforce_array = gpforce_array
+        self.nnodes = nnodes
+
+    def has_coord_transform(self, i: int, name: str) -> tuple[bool, list[str]]:
+        return False, []
+
+    def has_derivation_transform(self, i: int, res_name: str,
+                                 ) -> tuple[bool, dict[str, Any]]:
+        """min/max/avg"""
+        return False, {}
+
+    def has_nodal_combine_transform(self, i: int, resname: str) -> tuple[bool, list[str]]:
+        """elemental -> nodal"""
+        return False, []
+
+    def get_fringe_result(self, i: int, name: str) -> np.ndarray:
+        fringe = np.full(self.nnodes, np.nan, dtype='float32')
+        return fringe
+
+    def get_fringe_vector_result(self, i: int, name: str) -> tuple[np.ndarray, None]:
+        fringe = self.get_fringe_result(i, name)
+        return fringe, None
+
+    def get_legend_title(self, i: int, name: str) -> str:
+        return self.title
+
+    def get_location(self, i: int, name: str) -> str:
+        return self.location
+
+    def get_annotation(self, i: int, name: str) -> str:
+        return self.header
+
+    def get_methods(self, i: int, name: str) -> list[None]:
+        return [None]
+
+    def get_data_format(self, i: int, name: str) -> None:
+        return None
+
+    def get_nlabels_labelsize_ncolors_colormap(self, i: int, name: str) -> tuple[Any, Any, Any, Any]:
+        return None, None, None, None
+
+    def get_default_data_format(self, i: int, name: str) -> None:
+        return None
+
+    def get_default_min_max(self, i: int, name: str) -> tuple[Optional[float], Optional[float]]:
+        return np.nan, np.nan
+
+    def get_default_legend_title(self, i: int, name: str) -> str:
+        return self.title
+
+    def get_default_nlabels_labelsize_ncolors_colormap(self, i: int, name: str) -> tuple[Any, Any, Any, Any]:
+        return None, None, None, None
+
+    def set_nlabels_labelsize_ncolors_colormap(self, i: int, name: str,
+                                               nlabels, labelsize, ncolors, colormap) -> None:
+        return
+
+    def get_imin_imax(self, i: int, name: str) -> tuple[int, int]:
+        return 0, 0
+
+    def get_min_max(self, i: int, name: str) -> tuple[float, float]:
+        return np.nan, np.nan
+
+    def write_h5(self, h5_group) -> None:
+        """Writes this GridPointForceResult to an HDF5 group (h5_tables.Group)."""
+        from pyNastran.op2.tools.results.result_h5 import write_op2_case_h5
+        h5_group.attrs['class_obj'] = self.__class__.__name__
+        h5_group.attrs['version'] = '1.0'
+        h5_group.attrs['subcase_id'] = int(self.subcase_id)
+        h5_group.attrs['header'] = str(self.header)
+        h5_group.attrs['title'] = str(self.title)
+        h5_group.attrs['nnodes'] = int(self.nnodes)
+        h5_group.attrs['uname'] = str(self.uname)
+        if self.gpforce_array is not None:
+            write_op2_case_h5(h5_group.create_group('gpforce_array'), self.gpforce_array)
+
+    @classmethod
+    def load_h5(cls, h5_group, context: Optional[dict[str, Any]] = None) -> GridPointForceResult:
+        """Loads a GridPointForceResult from an HDF5 group written by ``write_h5``."""
+        from pyNastran.op2.tools.results.result_h5 import attr_str, load_op2_case_h5
+        gpforce_array = load_op2_case_h5(h5_group['gpforce_array']) if 'gpforce_array' in h5_group else None
+        nnodes = int(h5_group.attrs['nnodes']) if 'nnodes' in h5_group.attrs else int((context or {}).get('nnodes', 0))
+        return cls(
+            subcase_id=int(h5_group.attrs['subcase_id']),
+            header=attr_str(h5_group, 'header', ''),
+            title=attr_str(h5_group, 'title', ''),
+            gpforce_array=gpforce_array,
+            nnodes=nnodes,
+            uname=attr_str(h5_group, 'uname', 'GridPointForceResult'),
+        )
+
+    def __repr__(self) -> str:
+        msg = '<GridPointForceResult>'
+        return msg
 
 REAL_TYPES = ['<i4', '<i8', '<f4', '<f8',
               '|i1',  # this is a boolean

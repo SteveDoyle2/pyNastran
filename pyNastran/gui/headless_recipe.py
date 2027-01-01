@@ -1372,6 +1372,10 @@ def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=No
         active_domain = obj.get_averaging_domain(i, resname)
         if has_domain and domains and active_domain in domains and active_domain != domains[0]:
             res_opts['averaging_domain'] = str(active_domain)
+        has_avg_method, avg_methods = obj.has_averaging_method(i, resname)
+        active_avg_method = obj.get_averaging_method(i, resname)
+        if has_avg_method and avg_methods and active_avg_method in avg_methods and active_avg_method != avg_methods[0]:
+            res_opts['averaging_method'] = str(active_avg_method)
         if res_opts:
             shot['result_options'] = res_opts
     else:

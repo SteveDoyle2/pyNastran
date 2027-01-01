@@ -2969,6 +2969,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         is_derivation_visible, min_max_averages_dict = obj.has_derivation_transform(i, resname)
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
         is_domain_visible, averaging_domains = obj.has_averaging_domain(i, resname)
+        is_avg_method_visible, averaging_methods = obj.has_averaging_method(i, resname)
         (is_enabled_fringe, is_checked_fringe,
          is_enabled_disp, is_checked_disp,
          is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
@@ -2979,6 +2980,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.res_widget.set_nodal_combine_visible(is_nodal_combine_visible, combine_methods)
         if hasattr(self.res_widget, 'set_averaging_domain_visible'):
             self.res_widget.set_averaging_domain_visible(is_domain_visible, averaging_domains)
+        if hasattr(self.res_widget, 'set_averaging_method_visible'):
+            self.res_widget.set_averaging_method_visible(is_avg_method_visible, averaging_methods)
         self.res_widget.set_output_checkbox(
             is_enabled_fringe, is_checked_fringe,
             is_enabled_disp, is_checked_disp,

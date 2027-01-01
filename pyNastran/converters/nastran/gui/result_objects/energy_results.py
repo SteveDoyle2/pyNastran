@@ -8,7 +8,7 @@ from typing import Optional
 import numpy as np
 
 from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.op2.tools.nodal_averaging import ElementScalarData
+from pyNastran.op2.tools.results.nodal_averaging import ElementScalarData
 from pyNastran.op2.tools.result_transforms import (
     AVERAGING_DOMAIN_ALL, AVERAGING_DOMAINS, ResultGeometry,
     normalize_averaging_domain)

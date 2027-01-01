@@ -17,10 +17,7 @@ from pyNastran.op2.op2_interface.test.test_results_set import *
 from pyNastran.op2.op2_interface.test.test_matpool import *
 from pyNastran.op2.op2_interface.test.test_op2_pyyeti_features import *
 from pyNastran.op2.op2_interface.test.test_op2_table_sizes import *
-from pyNastran.op2.tools.test_combination import *
-from pyNastran.op2.tools.test_nodal_averaging import *
-from pyNastran.op2.tools.test_averaging_domains import *
-from pyNastran.op2.tools.test_result_transforms import *
+from pyNastran.op2.tools.test.all_tests import *
 from pyNastran.op2.test.test_op2_bugfixes import *
 from pyNastran.op2.test.test_fast_op2 import *
 from pyNastran.op2.test.test_op2_fmt64 import *

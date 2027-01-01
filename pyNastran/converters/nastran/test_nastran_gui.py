@@ -60,19 +60,16 @@ from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.gui.qt_files.gui_attributes import IS_CUTTING_PLANE
 
 from pyNastran.gui.gui_objects.face_result import FaceResult
-from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult
+from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, GridPointForceResult
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
     ForceTableResults, ElementalTableResults)
 
-from pyNastran.op2.tools.results import (
-    GridPointForceResult,
-    ForceResults,
-    DisplacementResults,
-    CompositeStrainStressResults,
-    PlateStrainStressResults,
-    SolidStrainStressResults,
-)
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
 
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
     SimpleTableResults, PlateForceTableResults)

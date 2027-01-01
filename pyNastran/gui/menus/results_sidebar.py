@@ -293,6 +293,15 @@ class ResultsSidebar(QWidget):
             self.domain_label.setVisible(False)
             self.domain_pulldown.setVisible(False)
 
+            self.averaging_method_label = QLabel('Averaging Method:')
+            self.averaging_method_pulldown = QComboBox(self)
+            self.averaging_method_pulldown.addItems(['Derive/Average', 'Average/Derive'])
+            self.averaging_method_pulldown.setToolTip(
+                'Order of tensor derivation and nodal averaging (Derive/Average vs Average/Derive)')
+            self.averaging_method_pulldown.setEnabled(False)
+            self.averaging_method_label.setVisible(False)
+            self.averaging_method_pulldown.setVisible(False)
+
             if include_vector_checks:
                 self.fringe_checkbox = QCheckBox('Fringe')
                 self.fringe_checkbox.setChecked(True)
@@ -394,6 +403,18 @@ class ResultsSidebar(QWidget):
             self.domain_pulldown.setVisible(is_visible)
             update_combo_box(self.domain_pulldown,
                              domains, is_visible)
+
+    def set_averaging_method_visible(self, is_visible: bool,
+                                     methods: list[str]) -> None:
+        """
+        Sets visibility and choices of the Patran-style Averaging Method
+        pulldown (Derive/Average vs Average/Derive).
+        """
+        if self._use_new_sidebar:
+            self.averaging_method_label.setVisible(is_visible)
+            self.averaging_method_pulldown.setVisible(is_visible)
+            update_combo_box(self.averaging_method_pulldown,
+                             methods, is_visible)
 
     def set_smt_visible(self, is_visible: bool, icase: int=-1) -> None:
         """Shows or hides the context-sensitive Shear, Moment, Torque controls."""
@@ -588,6 +609,7 @@ class ResultsSidebar(QWidget):
             hbox_coord = create_hbox_with_widgets([self.transform_coords_label, self.transform_coords_pulldown])
             hbox_combine = create_hbox_with_widgets([self.combine_label, self.combine_pulldown])
             hbox_domain = create_hbox_with_widgets([self.domain_label, self.domain_pulldown])
+            hbox_avg_method = create_hbox_with_widgets([self.averaging_method_label, self.averaging_method_pulldown])
             if 1:  # include_vector_checks:
                 hbox_checks = create_hbox_with_widgets([self.fringe_checkbox, self.disp_checkbox, self.vector_checkbox])
 
@@ -655,6 +677,7 @@ class ResultsSidebar(QWidget):
             vbox.addLayout(hbox_avg)
             vbox.addLayout(hbox_combine)
             vbox.addLayout(hbox_domain)
+            vbox.addLayout(hbox_avg_method)
             vbox.addLayout(hbox_checks)
         self._add_grid_to_vbox(vbox)
 
@@ -883,6 +906,10 @@ class ResultsSidebar(QWidget):
                 get_combo_box_text(self.domain_pulldown)
                 if self.domain_pulldown.isVisible() else ''
             )
+            averaging_method = (
+                get_combo_box_text(self.averaging_method_pulldown)
+                if self.averaging_method_pulldown.isVisible() else ''
+            )
 
             #fringe is always active
             is_checked_fringe = self.fringe_checkbox.isChecked()  # self.fringe_checkbox.isEnabled() and
@@ -903,6 +930,8 @@ class ResultsSidebar(QWidget):
             }
             if averaging_domain:
                 sidebar_kwargs['averaging_domain'] = averaging_domain
+            if averaging_method:
+                sidebar_kwargs['averaging_method'] = averaging_method
 
         #self.transform_coords_pulldown = QComboBox()
         #self.transform_coords_pulldown.addItem('Coord 0')

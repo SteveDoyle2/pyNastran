@@ -253,7 +253,8 @@ def result_options(gui: MainWindow, icase: int | str,
                    layers: Optional[Iterable[int]]=None,
                    derivation: Optional[str]=None,
                    nodal_combine: Optional[str]=None,
-                   averaging_domain: Optional[str]=None) -> dict[str, Any]:
+                   averaging_domain: Optional[str]=None,
+                   averaging_method: Optional[str]=None) -> dict[str, Any]:
     """
     Checks the results-sidebar options of a case and turns them into the
     result object's ``set_sidebar_args`` keywords.
@@ -341,7 +342,8 @@ def result_options(gui: MainWindow, icase: int | str,
     for key, value, method_name in (
             ('min_max_method', derivation, 'has_derivation_transform'),
             ('nodal_combine', nodal_combine, 'has_nodal_combine_transform'),
-            ('averaging_domain', averaging_domain, 'has_averaging_domain')):
+            ('averaging_domain', averaging_domain, 'has_averaging_domain'),
+            ('averaging_method', averaging_method, 'has_averaging_method')):
         if value is None:
             continue
         is_option, options = getattr(obj, method_name)(i, resname)
@@ -351,6 +353,12 @@ def result_options(gui: MainWindow, icase: int | str,
             from pyNastran.op2.tools.result_transforms import normalize_averaging_domain
             try:
                 value = normalize_averaging_domain(value)
+            except ValueError:
+                pass
+        elif key == 'averaging_method' and isinstance(value, str):
+            from pyNastran.op2.tools.result_transforms import normalize_averaging_method
+            try:
+                value = normalize_averaging_method(value)
             except ValueError:
                 pass
         if not is_option or value not in options:
@@ -1378,7 +1386,8 @@ def calculator_case(gui: MainWindow, expression: str, title: str,
     lines.append(expression.strip())
     return gui.calculator_obj.calculate(
         '\n'.join(lines), title, default_location=default_location,
-        data_format=data_format, show=False, show_msg=False)
+        data_format=data_format, show=False, show_msg=False,
+        fringe_only=True)
 
 
 def difference_case(gui: MainWindow, case_a: int | str, case_b: int | str,

@@ -1241,6 +1241,7 @@ class GuiQtCommon(GuiAttributes):
         is_derivation_visible, min_max_averages_dict = obj.has_derivation_transform(i, resname)
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
         is_domain_visible, averaging_domains = obj.has_averaging_domain(i, resname)
+        is_avg_method_visible, averaging_methods = obj.has_averaging_method(i, resname)
         (_is_enabled_fringe, is_checked_fringe,
          _is_enabled_disp, is_checked_disp,
          _is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
@@ -1260,6 +1261,8 @@ class GuiQtCommon(GuiAttributes):
         )
         if not is_domain_visible:
             sidebar_kwargs.pop('averaging_domain', None)
+        if not is_avg_method_visible:
+            sidebar_kwargs.pop('averaging_method', None)
         if reset_sidebar_args:
             obj.set_sidebar_args(i, resname, **sidebar_kwargs)
             # the active sidebar settings (derivation, transform, nodal
@@ -1272,6 +1275,8 @@ class GuiQtCommon(GuiAttributes):
         res_widget.set_nodal_combine_visible(is_nodal_combine_visible, combine_methods)
         if hasattr(res_widget, 'set_averaging_domain_visible'):
             res_widget.set_averaging_domain_visible(is_domain_visible, averaging_domains)
+        if hasattr(res_widget, 'set_averaging_method_visible'):
+            res_widget.set_averaging_method_visible(is_avg_method_visible, averaging_methods)
         res_widget.set_output_checkbox(
             _is_enabled_fringe, is_checked_fringe,
             _is_enabled_disp, is_checked_disp,

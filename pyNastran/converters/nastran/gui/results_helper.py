@@ -22,7 +22,7 @@ from pyNastran.op2.result_objects.stress_object import (
     get_plate_stress_strain, get_solid_stress_strain
 )
 from pyNastran.op2.tools.result_transforms import ResultGeometry
-from pyNastran.op2.tools.results.result_common import GridPointForceResult
+from pyNastran.gui.gui_objects.gui_result import GridPointForceResult
 from pyNastran.gui.gui_objects.types import Form, FormDict, HeaderDict, Case, Cases
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
 from pyNastran.op2.tables.oef_forces.oef_force_objects import RealCBarForceArray
@@ -43,8 +43,8 @@ from .force import (
     get_spring_force, get_rod_force, get_bar_force, get_beam_force,
     get_bush_force, get_shear_force, get_plate_force,
 )
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
-from pyNastran.op2.tools.results.force_results import ForceResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
 
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger

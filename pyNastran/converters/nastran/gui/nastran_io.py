@@ -112,7 +112,7 @@ from pyNastran.gui.qt_files.colors import (
 from pyNastran.gui.errors import NoGeometry, NoSuperelements
 from pyNastran.gui.gui_objects.gui_result import GuiResult  # NormalResult
 #from pyNastran.gui.gui_objects.displacements import ElementalTableResults
-from pyNastran.op2.tools.results.force_results import ForceResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
 from pyNastran.gui.gui_objects.face_result import FaceResult
 
 

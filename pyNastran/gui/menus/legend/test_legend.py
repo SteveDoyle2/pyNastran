@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pyNastran
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
 from pyNastran.gui.headless import create_headless_gui
 from pyNastran.gui.menus.legend.qt_legend import LegendPropertiesWindow
 

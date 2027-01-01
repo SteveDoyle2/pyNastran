@@ -9,8 +9,8 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.op2.tools.results.force_results import ForceResults
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
 from .result_objects.displacement_reduced import DisplacementReduced
 from .result_objects.case2d import Case2D
 
@@ -172,22 +172,27 @@ def load_nastran_results_aero(results_filename: PathLike,
             # print(f'key = {key}')
             aero_pressure = trim_results.aero_pressure[key]
             cp = aero_pressure.cp
-            cp_res = GuiResult(
-                subcase_id, header='Aero Cp', title='Aero Cp',
-                location='centroid', scalar=cp)
-            # (8, 1, 1, 0, 0, '', '')
-            # print(aero_pressure.get_stats())
-            cases[icase] = (cp_res, (0, 'Aero Cp'))
-            # Subcase 1: Aero Cp
-
-            # self.title = title
-            # self.subtitle = subtitle
-            # self.label = label
-            subcase_form.append(('Aero Cp', icase, []))
-            icase += 1
+            if len(cp) != len(aero_eids):
+                results_model.log.error(
+                    f'Skipping Aero Cp for subcase {subcase_id}: '
+                    f'len(cp)={len(cp)} != nelements={len(aero_eids)} '
+                    '(load the .caero.bdf aero mesh with input_format="nastran_aero")')
+            else:
+                cp_res = GuiResult(
+                    subcase_id, header='Aero Cp', title='Aero Cp',
+                    location='centroid', scalar=cp)
+                cases[icase] = (cp_res, (0, 'Aero Cp'))
+                subcase_form.append(('Aero Cp', icase, []))
+                icase += 1
 
         if key in trim_results.aero_force:
             aero_force = trim_results.aero_force[key]
+            if len(aero_force.force) != len(aero_eids):
+                results_model.log.error(
+                    f'Skipping Aero Force for subcase {subcase_id}: '
+                    f'len(aero_force)={len(aero_force.force)} != nelements={len(aero_eids)} '
+                    '(load the .caero.bdf aero mesh with input_format="nastran_aero")')
+                continue
             # aero_force[8]:
             # fem: nnode=4522 nelement=3108
             #   nodes:        n=3108

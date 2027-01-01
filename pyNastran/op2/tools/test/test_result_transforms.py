@@ -9,7 +9,7 @@ import pyNastran
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.op2.op2 import read_op2
 from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d
-from pyNastran.op2.tools.nodal_averaging import (
+from pyNastran.op2.tools.results.nodal_averaging import (
     PlateStressStrainData, SolidStressStrainData, CompositeStressStrainData)
 from pyNastran.op2.data_in_material_coord import data_in_coord, data_in_material_coord
 from pyNastran.op2.tools.result_transforms import (

@@ -52,10 +52,12 @@ from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkCellArray
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.gui_objects.gui_result import (
-    GuiResult, GuiResultIDs, NormalResult)
-from pyNastran.op2.tools.results import (
-    GridPointForceResult, DisplacementResults, ForceResults,
-    PlateStrainStressResults, SolidStrainStressResults, CompositeStrainStressResults)
+    GuiResult, GuiResultIDs, NormalResult, GridPointForceResult)
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults
 from pyNastran.gui.menus.groups_modify.groups import Group
 from pyNastran.gui.menus.groups_modify.group_actors import remove_group_actors
 from pyNastran.gui.utils.vtk.base_utils import (
@@ -78,6 +80,11 @@ RESULT_CLASS_MAP: dict[str, type] = {
     'PlateStrainStressResults': PlateStrainStressResults,
     'SolidStrainStressResults': SolidStrainStressResults,
     'CompositeStrainStressResults': CompositeStrainStressResults,
+    'DisplacementResultsGui': DisplacementResults,
+    'ForceResultsGui': ForceResults,
+    'PlateStrainStressResultsGui': PlateStrainStressResults,
+    'SolidStrainStressResultsGui': SolidStrainStressResults,
+    'CompositeStrainStressResultsGui': CompositeStrainStressResults,
     # Legacy class names for backwards-compatible .pynas loading
     'DisplacementResults2': DisplacementResults,
     'ForceResults2': ForceResults,

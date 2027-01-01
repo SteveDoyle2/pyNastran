@@ -16,7 +16,7 @@ from pyNastran.gui.utils.vtk.split_mesh import (
     update_split_mesh_points,
 )
 from pyNastran.op2.tools.result_transforms import ResultGeometry
-from pyNastran.op2.tools.test_averaging_domains import (
+from pyNastran.op2.tools.test.test_averaging_domains import (
     _make_three_quad_bdf,
     _make_plate_stress_case,
     _make_solid_stress_case,
@@ -24,11 +24,11 @@ from pyNastran.op2.tools.test_averaging_domains import (
 )
 from pyNastran.converters.nastran.gui.result_objects.energy_results import (
     CentroidalNodalGuiResult)
-from pyNastran.op2.tools.results.plate_stress_results import (
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
     PlateStrainStressResults, plate_cases_to_iresult)
-from pyNastran.op2.tools.results.solid_stress_results import (
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
     SolidStrainStressResults, solid_cases_to_iresult)
-from pyNastran.op2.tools.results.composite_stress_results import (
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
     CompositeStrainStressResults)
 
 

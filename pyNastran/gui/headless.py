@@ -110,7 +110,8 @@ if TYPE_CHECKING:  # pragma: no cover
 CURRENT_CASE = 'current'
 # save_views(result_options=...) keys (see headless_cases.result_options)
 RESULT_OPTION_KEYS = (
-    'transform', 'methods', 'layers', 'derivation', 'nodal_combine', 'averaging_domain')
+    'transform', 'methods', 'layers', 'derivation', 'nodal_combine',
+    'averaging_domain', 'averaging_method')
 # save_views(undeformed=...): the undeformed copy of the model and its look
 UNDEFORMED_ACTOR = 'main_copy'
 UNDEFORMED_DEFAULTS: dict[str, Any] = {

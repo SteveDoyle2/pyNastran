@@ -7,7 +7,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.menus.legend.animation import AnimationWindow, get_animation_flags
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
 from pyNastran.gui.utils.scene_animations import (
     TurntableAnimator, ClipSweepAnimator, ExplodeSweepAnimator)
 from pyNastran.converters.nastran.test_nastran_gui import NastranGUI, MODEL_PATH

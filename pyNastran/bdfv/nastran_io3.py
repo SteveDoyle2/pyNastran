@@ -41,8 +41,8 @@ from .alt_actor_builder import (
     create_alt_conm2_grids, create_alt_rbe2_grids, create_alt_rbe3_grids,
     create_alt_spcs, create_alt_axes,
     create_monpnt, create_plotels, create_alt_zaero)
-from pyNastran.op2.tools.results.displacement_results import DisplacementResults
-from pyNastran.op2.tools.results.force_results import ForceResults
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
 from pyNastran.femutils.utils import ElementRowMap
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.converters.nastran.gui.results_helper import (
@@ -508,6 +508,7 @@ class NastranV:
         self.model = model
         log = model.log
         gui = self.gui
+        gui.model = model
         gui.eid_maps[name] = {}
         gui.nid_maps[name] = {}
 

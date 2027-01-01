@@ -23,12 +23,12 @@ from pyNastran.converters.nastran.gui.result_objects.simple_table_results import
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (
     LayeredTableResults)
 
-from pyNastran.op2.tools.results.plate_stress_results import (
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
     PlateStrainStressResults, plate_cases_to_iresult, _get_plates)
-from pyNastran.op2.tools.results.solid_stress_results import (
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
     SolidStrainStressResults, solid_cases_to_iresult)
-from pyNastran.op2.tools.nodal_averaging import get_plate_cases, get_solid_cases
-from pyNastran.op2.tools.results.composite_stress_results import (
+from pyNastran.op2.tools.results.nodal_averaging import get_plate_cases, get_solid_cases
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
     CompositeStrainStressResults, get_composite_methods, _composite_method_map)
 from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMap, KeyMap
 

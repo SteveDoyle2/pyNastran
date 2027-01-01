@@ -81,6 +81,10 @@ class VisibleSurface:
     # Surface element outline edges (from pre-triangulated surface polygons)
     edge_positions: np.ndarray  # (2*E, 3) float32
 
+    # Optional per-vertex raw scalar values for live client-side legend editing (NaN if solid/non-fringe)
+    scalars: np.ndarray = field(default_factory=lambda: np.zeros((0,), dtype=np.float32))
+    line_scalars: np.ndarray = field(default_factory=lambda: np.zeros((0,), dtype=np.float32))
+
     # Metadata for viewers
     legend: dict[str, Any] = field(default_factory=dict)
     camera: dict[str, Any] = field(default_factory=dict)
@@ -332,17 +336,21 @@ def _extract_actor_geometry(
         gui: MainWindow,
         use_fringe: bool,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray,
-           np.ndarray, np.ndarray, np.ndarray, vtkPolyData]:
+           np.ndarray, np.ndarray, np.ndarray, vtkPolyData,
+           np.ndarray, np.ndarray]:
     """
-    Extracts triangles, normals, RGBA colors, 1D lines, and element outline
-    edges from a single clipped VTK dataset + actor.
+    Extracts triangles, normals, RGBA colors, 1D lines, element outline
+    edges, and raw per-vertex scalar values from a single clipped VTK dataset + actor.
     """
     empty_pos = np.zeros((0, 3), dtype=np.float32)
     empty_col = np.zeros((0, 4), dtype=np.uint8)
     empty_idx = np.zeros((0,), dtype=np.uint32)
+    empty_sca = np.zeros((0,), dtype=np.float32)
 
     if dataset is None or dataset.GetNumberOfPoints() == 0 or dataset.GetNumberOfCells() == 0:
-        return empty_pos, empty_pos, empty_col, empty_idx, empty_pos, empty_col, empty_pos, vtkPolyData()
+        return (empty_pos, empty_pos, empty_col, empty_idx,
+                empty_pos, empty_col, empty_pos, vtkPolyData(),
+                empty_sca, empty_sca)
 
     # 1. Extract surface
     surface_filter = vtkDataSetSurfaceFilter()
@@ -360,7 +368,9 @@ def _extract_actor_geometry(
 
     pts_obj = tri_poly.GetPoints()
     if pts_obj is None or tri_poly.GetNumberOfPoints() == 0:
-        return empty_pos, empty_pos, empty_col, empty_idx, empty_pos, empty_col, empty_pos, surface_poly
+        return (empty_pos, empty_pos, empty_col, empty_idx,
+                empty_pos, empty_col, empty_pos, surface_poly,
+                empty_sca, empty_sca)
 
     raw_pts = vtk_to_numpy(pts_obj.GetData()).astype(np.float32, copy=False)
     opacity = float(actor.GetProperty().GetOpacity())
@@ -386,22 +396,31 @@ def _extract_actor_geometry(
     n_polys = tri_poly.GetNumberOfPolys()
     poly_cell_offset = n_verts + n_lines
 
-    # 4. Compute colors for triangles and lines
+    # 4. Compute colors and raw scalars for triangles and lines
     positions = empty_pos
     normals = empty_pos
     colors = empty_col
     indices = empty_idx
+    scalars = empty_sca
     line_positions = empty_pos
     line_colors = empty_col
+    line_scalars = empty_sca
 
     cell_rgba_all: Optional[np.ndarray] = None
     point_rgba_all: Optional[np.ndarray] = None
+    cell_vals_all: Optional[np.ndarray] = None
+    point_vals_all: Optional[np.ndarray] = None
     if vtk_scalars is not None and lut is not None:
         mapped = _map_scalars_to_rgba(vtk_scalars, lut, opacity=opacity)
+        raw_vals = np.asarray(vtk_to_numpy(vtk_scalars), dtype=np.float32)
+        if raw_vals.ndim > 1:
+            raw_vals = raw_vals[:, 0]
         if scalar_loc == 'centroid':
             cell_rgba_all = mapped
+            cell_vals_all = raw_vals
         else:
             point_rgba_all = mapped
+            point_vals_all = raw_vals
 
     # --- Triangles ---
     if n_polys > 0:
@@ -424,14 +443,20 @@ def _extract_actor_geometry(
             if cell_rgba_all is not None:
                 # Per-cell flat colors: split vertices per triangle
                 poly_rgba = cell_rgba_all[poly_cell_offset:poly_cell_offset + len(tri_idx)]
+                poly_vals = (cell_vals_all[poly_cell_offset:poly_cell_offset + len(tri_idx)]
+                             if cell_vals_all is not None else None)
                 keep = poly_rgba[:, 3] > 0
                 tri_idx = tri_idx[keep]
                 poly_rgba = poly_rgba[keep]
+                if poly_vals is not None:
+                    poly_vals = poly_vals[keep]
                 if len(tri_idx) > 0:
                     tri_pts = raw_pts[tri_idx]  # (ntri, 3, 3)
                     positions = tri_pts.reshape(-1, 3).astype(np.float32, copy=True)
                     normals = _compute_flat_normals(tri_pts)
                     colors = np.repeat(poly_rgba, 3, axis=0)
+                    scalars = (np.repeat(poly_vals, 3).astype(np.float32, copy=False)
+                               if poly_vals is not None else np.full(len(positions), np.nan, dtype=np.float32))
                     indices = np.arange(len(positions), dtype=np.uint32)
             elif point_rgba_all is not None:
                 # Nodal scalars: keep indexed vertices, drop all-alpha-0 triangles
@@ -444,6 +469,8 @@ def _extract_actor_geometry(
                     positions = raw_pts[used_verts].astype(np.float32, copy=True)
                     normals = _compute_smooth_normals(positions, compact_tri)
                     colors = point_rgba_all[used_verts].astype(np.uint8, copy=True)
+                    scalars = (point_vals_all[used_verts].astype(np.float32, copy=True)
+                               if point_vals_all is not None else np.full(len(positions), np.nan, dtype=np.float32))
                     indices = compact_tri.ravel().astype(np.uint32)
             else:
                 # Solid actor color
@@ -453,6 +480,7 @@ def _extract_actor_geometry(
                     positions = raw_pts[used_verts].astype(np.float32, copy=True)
                     normals = _compute_smooth_normals(positions, compact_tri)
                     colors = np.broadcast_to(solid_color, (len(positions), 4)).copy()
+                    scalars = np.full(len(positions), np.nan, dtype=np.float32)
                     indices = compact_tri.ravel().astype(np.uint32)
 
     # --- 1D Line elements (CBAR / CBEAM / CROD / etc.) ---
@@ -462,6 +490,7 @@ def _extract_actor_geometry(
         l_conn = vtk_to_numpy(lines.GetConnectivityArray())
         seg_pts_list: list[np.ndarray] = []
         seg_col_list: list[np.ndarray] = []
+        seg_val_list: list[float] = []
         for i in range(n_lines):
             s, e = int(l_offsets[i]), int(l_offsets[i + 1])
             if e - s < 2:
@@ -472,11 +501,14 @@ def _extract_actor_geometry(
                 c_rgba = cell_rgba_all[cell_id]
                 if c_rgba[3] == 0:
                     continue
+                c_val = float(cell_vals_all[cell_id]) if cell_vals_all is not None else float('nan')
                 for j in range(len(c_idx) - 1):
                     seg_pts_list.append(raw_pts[c_idx[j]])
                     seg_pts_list.append(raw_pts[c_idx[j + 1]])
                     seg_col_list.append(c_rgba)
                     seg_col_list.append(c_rgba)
+                    seg_val_list.append(c_val)
+                    seg_val_list.append(c_val)
             elif point_rgba_all is not None:
                 for j in range(len(c_idx) - 1):
                     a, b = int(c_idx[j]), int(c_idx[j + 1])
@@ -486,6 +518,8 @@ def _extract_actor_geometry(
                     seg_pts_list.append(raw_pts[b])
                     seg_col_list.append(point_rgba_all[a])
                     seg_col_list.append(point_rgba_all[b])
+                    seg_val_list.append(float(point_vals_all[a]) if point_vals_all is not None else float('nan'))
+                    seg_val_list.append(float(point_vals_all[b]) if point_vals_all is not None else float('nan'))
             else:
                 if solid_color[3] == 0:
                     continue
@@ -494,9 +528,12 @@ def _extract_actor_geometry(
                     seg_pts_list.append(raw_pts[c_idx[j + 1]])
                     seg_col_list.append(solid_color)
                     seg_col_list.append(solid_color)
+                    seg_val_list.append(float('nan'))
+                    seg_val_list.append(float('nan'))
         if seg_pts_list:
             line_positions = np.asarray(seg_pts_list, dtype=np.float32)
             line_colors = np.asarray(seg_col_list, dtype=np.uint8)
+            line_scalars = np.asarray(seg_val_list, dtype=np.float32)
 
     # --- Surface outline edges (from pre-triangulated surface_poly) ---
     visible_poly_mask: Optional[np.ndarray] = None
@@ -521,7 +558,8 @@ def _extract_actor_geometry(
     )
 
     return (positions, normals, colors, indices,
-            line_positions, line_colors, edge_positions, surface_poly)
+            line_positions, line_colors, edge_positions, surface_poly,
+            scalars, line_scalars)
 
 
 # ---------------------------------------------------------------------------
@@ -665,8 +703,10 @@ def extract_visible_surface(gui: MainWindow) -> VisibleSurface:
     nrm_parts: list[np.ndarray] = []
     col_parts: list[np.ndarray] = []
     idx_parts: list[np.ndarray] = []
+    sca_parts: list[np.ndarray] = []
     line_pos_parts: list[np.ndarray] = []
     line_col_parts: list[np.ndarray] = []
+    line_sca_parts: list[np.ndarray] = []
     edge_pos_parts: list[np.ndarray] = []
     vtk_datasets: list[vtkDataSet] = []
     vtk_surfaces: list[vtkPolyData] = []
@@ -690,7 +730,8 @@ def extract_visible_surface(gui: MainWindow) -> VisibleSurface:
         vtk_datasets.append(clipped)
 
         (pos, nrm, col, idx,
-         lpos, lcol, epos, surf_poly) = _extract_actor_geometry(
+         lpos, lcol, epos, surf_poly,
+         sca, lsca) = _extract_actor_geometry(
             clipped, actor, mapper, gui, use_fringe=use_fringe)
         if surf_poly.GetNumberOfPoints() > 0:
             vtk_surfaces.append(surf_poly)
@@ -699,11 +740,13 @@ def extract_visible_surface(gui: MainWindow) -> VisibleSurface:
             pos_parts.append(pos)
             nrm_parts.append(nrm)
             col_parts.append(col)
+            sca_parts.append(sca)
             idx_parts.append(idx + np.uint32(vert_offset))
             vert_offset += len(pos)
         if len(lpos) > 0:
             line_pos_parts.append(lpos)
             line_col_parts.append(lcol)
+            line_sca_parts.append(lsca)
         if len(epos) > 0:
             edge_pos_parts.append(epos)
 
@@ -735,9 +778,11 @@ def extract_visible_surface(gui: MainWindow) -> VisibleSurface:
     positions = np.vstack(pos_parts) if pos_parts else np.zeros((0, 3), dtype=np.float32)
     normals = np.vstack(nrm_parts) if nrm_parts else np.zeros((0, 3), dtype=np.float32)
     colors = np.vstack(col_parts) if col_parts else np.zeros((0, 4), dtype=np.uint8)
+    scalars = np.concatenate(sca_parts) if sca_parts else np.zeros((0,), dtype=np.float32)
     indices = np.concatenate(idx_parts) if idx_parts else np.zeros((0,), dtype=np.uint32)
     line_positions = np.vstack(line_pos_parts) if line_pos_parts else np.zeros((0, 3), dtype=np.float32)
     line_colors = np.vstack(line_col_parts) if line_col_parts else np.zeros((0, 4), dtype=np.uint8)
+    line_scalars = np.concatenate(line_sca_parts) if line_sca_parts else np.zeros((0,), dtype=np.float32)
     edge_positions = np.vstack(edge_pos_parts) if edge_pos_parts else np.zeros((0, 3), dtype=np.float32)
 
     settings = getattr(gui, 'settings', None)
@@ -753,6 +798,8 @@ def extract_visible_surface(gui: MainWindow) -> VisibleSurface:
         line_positions=line_positions,
         line_colors=line_colors,
         edge_positions=edge_positions,
+        scalars=scalars,
+        line_scalars=line_scalars,
         legend=_extract_legend_metadata(gui),
         camera=_extract_camera_metadata(gui),
         background=bg,
@@ -1059,14 +1106,30 @@ def _build_legend_html(legend: dict[str, Any]) -> str:
 
     ticks = legend.get('ticks', [])
     ticks_html = ''.join(f'<span>{html.escape(t)}</span>' for t in ticks)
+    vmin_val = legend.get('min_value', None)
+    vmax_val = legend.get('max_value', None)
     vmin_attr = ''
     vmax_attr = ''
-    if ticks:
+    vmin_str = ''
+    vmax_str = ''
+    if vmin_val is not None and vmax_val is not None:
         try:
-            vmax_val = float(ticks[0])
-            vmin_val = float(ticks[-1])
-            vmin_attr = f' data-vmin="{vmin_val:.8g}"'
-            vmax_attr = f' data-vmax="{vmax_val:.8g}"'
+            vmin_f = float(vmin_val)
+            vmax_f = float(vmax_val)
+            vmin_str = f'{vmin_f:.6g}'
+            vmax_str = f'{vmax_f:.6g}'
+            vmin_attr = f' data-vmin="{vmin_f:.8g}"'
+            vmax_attr = f' data-vmax="{vmax_f:.8g}"'
+        except (ValueError, TypeError):
+            pass
+    elif ticks:
+        try:
+            vmax_f = float(ticks[0])
+            vmin_f = float(ticks[-1])
+            vmin_str = f'{vmin_f:.6g}'
+            vmax_str = f'{vmax_f:.6g}'
+            vmin_attr = f' data-vmin="{vmin_f:.8g}"'
+            vmax_attr = f' data-vmax="{vmax_f:.8g}"'
         except (ValueError, TypeError):
             pass
 
@@ -1084,10 +1147,33 @@ def _build_legend_html(legend: dict[str, Any]) -> str:
         f'{above_html}'
         f'<div class="legend-body">'
         f'<div class="legend-bar" id="legend-bar" style="background:{gradient_css}"></div>'
-        f'<div class="legend-ticks">{ticks_html}</div>'
+        f'<div class="legend-ticks" id="legend-ticks">{ticks_html}</div>'
         f'</div>'
         f'<div class="legend-hover" id="legend-hover">Hover bar for value</div>'
         f'{below_html}'
+        f'<div class="legend-edit" id="legend-edit">'
+        f'<div class="le-row"><label>Max</label><input type="number" step="any" id="le-max" value="{html.escape(vmax_str)}"></div>'
+        f'<div class="le-row"><label>Min</label><input type="number" step="any" id="le-min" value="{html.escape(vmin_str)}"></div>'
+        f'<div class="le-row"><label>Map</label><select id="le-cmap">'
+        f'<option value="original">Original</option>'
+        f'<option value="viridis">Viridis</option>'
+        f'<option value="jet">Jet</option>'
+        f'<option value="plasma">Plasma</option>'
+        f'<option value="magma">Magma</option>'
+        f'<option value="inferno">Inferno</option>'
+        f'<option value="turbo">Turbo</option>'
+        f'<option value="gray">Grayscale</option>'
+        f'</select></div>'
+        f'<div class="le-row"><label>Bands</label><select id="le-bands">'
+        f'<option value="0">Smooth</option>'
+        f'<option value="5">5</option>'
+        f'<option value="8">8</option>'
+        f'<option value="10">10</option>'
+        f'<option value="12">12</option>'
+        f'<option value="16">16</option>'
+        f'</select><label class="le-chk"><input type="checkbox" id="le-rev">Rev</label></div>'
+        f'<div class="le-btns"><button type="button" id="le-apply">Apply</button><button type="button" id="le-reset">Reset</button></div>'
+        f'</div>'
         f'</div>'
         f'</div>'
     )
@@ -1123,10 +1209,22 @@ def write_html(surface: VisibleSurface,
                 if include_edges and len(surface.edge_positions) > 0
                 else np.zeros((0, 3), dtype='<f4'))
 
+    has_scalars = bool(
+        len(surface.scalars) == len(surface.positions)
+        and len(surface.scalars) > 0
+        and np.any(np.isfinite(surface.scalars))
+    )
+    has_line_scalars = bool(
+        len(surface.line_scalars) == len(surface.line_positions)
+        and len(surface.line_scalars) > 0
+        and np.any(np.isfinite(surface.line_scalars))
+    )
+
     payload = {
         'pos': _b64(np.ascontiguousarray(surface.positions, dtype='<f4')),
         'nrm': _b64(np.ascontiguousarray(surface.normals, dtype='<f4')),
         'col': _b64(np.ascontiguousarray(surface.colors, dtype='u1')),
+        'sca': _b64(np.ascontiguousarray(surface.scalars, dtype='<f4')) if has_scalars else '',
         'idx': _b64(idx_arr),
         'idx32': use_u32,
         'nVerts': int(len(surface.positions)),
@@ -1135,11 +1233,13 @@ def write_html(surface: VisibleSurface,
         'nEdgeVerts': int(len(edge_arr)),
         'linePos': _b64(np.ascontiguousarray(surface.line_positions, dtype='<f4')),
         'lineCol': _b64(np.ascontiguousarray(surface.line_colors, dtype='u1')),
+        'lineSca': _b64(np.ascontiguousarray(surface.line_scalars, dtype='<f4')) if has_line_scalars else '',
         'nLineVerts': int(len(surface.line_positions)),
         'hasAlpha': surface.has_transparency,
         'camera': surface.camera,
         'bg': bg_rgb,
         'showEdges': bool(include_edges and len(edge_arr) > 0),
+        'legend': surface.legend if include_legend else {},
     }
     payload_json = json.dumps(payload, separators=(',', ':'))
     legend_html = _build_legend_html(surface.legend) if include_legend else ''
@@ -1257,6 +1357,17 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:-apple-system,Blink
 .legend-bar{width:26px;border-radius:4px;border:1px solid rgba(255,255,255,0.3);flex-shrink:0;cursor:crosshair}
 .legend-ticks{display:flex;flex-direction:column;justify-content:space-between;font-size:1em;font-weight:500;font-variant-numeric:tabular-nums;line-height:1.1}
 .legend-hover{font-size:0.9em;color:#90cdf4;text-align:center;font-variant-numeric:tabular-nums;min-height:1.2em}
+.legend-edit{display:flex;flex-direction:column;gap:4px;border-top:1px solid rgba(255,255,255,0.16);padding-top:6px;font-size:0.88em}
+.le-row{display:flex;align-items:center;gap:5px}
+.le-row label{min-width:34px;color:#cbd5e0;font-size:0.92em}
+.le-row input[type=number],.le-row select{flex:1;min-width:0;background:rgba(255,255,255,0.1);color:#f0f4f8;border:1px solid rgba(255,255,255,0.22);border-radius:4px;padding:2px 5px;font-size:0.92em;font-variant-numeric:tabular-nums}
+.le-row select option{background:#1a202c;color:#f0f4f8}
+.le-chk{display:flex;align-items:center;gap:3px;min-width:auto!important;cursor:pointer}
+.le-btns{display:flex;gap:5px;margin-top:2px}
+.le-btns button{flex:1;background:rgba(66,153,225,0.45);color:#fff;border:1px solid rgba(144,205,244,0.55);border-radius:4px;padding:3px 6px;font-size:0.92em;cursor:pointer}
+.le-btns button:hover{background:rgba(66,153,225,0.72)}
+.le-btns button#le-reset{background:rgba(255,255,255,0.12);border-color:rgba(255,255,255,0.22)}
+.le-btns button#le-reset:hover{background:rgba(255,255,255,0.24)}
 .range-row,.cat-row{display:flex;align-items:center;gap:6px;font-size:0.95em}
 .range-swatch,.cat-swatch{width:18px;height:13px;border-radius:2px;border:1px solid rgba(255,255,255,0.3);flex-shrink:0}
 .cat-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:60vh}
@@ -1295,11 +1406,15 @@ function b64ToBytes(b64){
 const posArr = new Float32Array(b64ToBytes(DATA.pos).buffer);
 const nrmArr = new Float32Array(b64ToBytes(DATA.nrm).buffer);
 const colArr = b64ToBytes(DATA.col);
+const origColArr = new Uint8Array(colArr);
+const scaArr = DATA.sca ? new Float32Array(b64ToBytes(DATA.sca).buffer) : null;
 const idxBytes = b64ToBytes(DATA.idx);
 const idxArr = DATA.idx32 ? new Uint32Array(idxBytes.buffer) : new Uint16Array(idxBytes.buffer);
 const edgeArr = new Float32Array(b64ToBytes(DATA.edgePos).buffer);
 const linePosArr = new Float32Array(b64ToBytes(DATA.linePos).buffer);
 const lineColArr = b64ToBytes(DATA.lineCol);
+const origLineColArr = new Uint8Array(lineColArr);
+const lineScaArr = DATA.lineSca ? new Float32Array(b64ToBytes(DATA.lineSca).buffer) : null;
 
 const canvas = document.getElementById("canvas");
 const gl = canvas.getContext("webgl", {antialias:true, alpha:false, preserveDrawingBuffer:true});
@@ -1506,20 +1621,20 @@ const progMesh = compileProgram(vsMesh, fsMesh);
 const progEdge = compileProgram(vsEdge, fsEdge);
 const progLine = compileProgram(vsLine, fsLine);
 
-function makeBuf(target, data){
+function makeBuf(target, data, usage){
   const b = gl.createBuffer();
   gl.bindBuffer(target, b);
-  gl.bufferData(target, data, gl.STATIC_DRAW);
+  gl.bufferData(target, data, usage || gl.STATIC_DRAW);
   return b;
 }
 
 const bufPos = DATA.nVerts ? makeBuf(gl.ARRAY_BUFFER, posArr) : null;
 const bufNrm = DATA.nVerts ? makeBuf(gl.ARRAY_BUFFER, nrmArr) : null;
-const bufCol = DATA.nVerts ? makeBuf(gl.ARRAY_BUFFER, colArr) : null;
+const bufCol = DATA.nVerts ? makeBuf(gl.ARRAY_BUFFER, colArr, gl.DYNAMIC_DRAW) : null;
 const bufIdx = DATA.nIdx ? makeBuf(gl.ELEMENT_ARRAY_BUFFER, idxArr) : null;
 const bufEdge = DATA.nEdgeVerts ? makeBuf(gl.ARRAY_BUFFER, edgeArr) : null;
 const bufLinePos = DATA.nLineVerts ? makeBuf(gl.ARRAY_BUFFER, linePosArr) : null;
-const bufLineCol = DATA.nLineVerts ? makeBuf(gl.ARRAY_BUFFER, lineColArr) : null;
+const bufLineCol = DATA.nLineVerts ? makeBuf(gl.ARRAY_BUFFER, lineColArr, gl.DYNAMIC_DRAW) : null;
 
 // --- Viewer toggles ---
 let showEdges = !!DATA.showEdges;
@@ -1551,6 +1666,7 @@ btnBg.onclick = () => { customBg = false; darkBg = !darkBg; updateButtons(); ren
 btnProj.onclick = () => { camOrtho = !camOrtho; updateButtons(); render(); };
 
 window.addEventListener("keydown", (e) => {
+  if(e.target && (e.target.tagName==="INPUT" || e.target.tagName==="SELECT" || e.target.tagName==="TEXTAREA")) return;
   if(e.key==="r"||e.key==="R"){ resetCamera(); render(); }
   else if(e.key==="e"||e.key==="E"){ showEdges = !showEdges; updateButtons(); render(); }
   else if(e.key==="l"||e.key==="L"){ shaded = !shaded; updateButtons(); render(); }
@@ -1716,6 +1832,7 @@ function render(){
     syncLegBtn();
   }
   window.addEventListener("keydown", (e)=>{
+    if(e.target && (e.target.tagName==="INPUT" || e.target.tagName==="SELECT" || e.target.tagName==="TEXTAREA")) return;
     if(e.key === "c" || e.key === "C"){
       leg.style.display = (leg.style.display === "none") ? "" : "none";
       syncLegBtn();
@@ -1761,21 +1878,176 @@ function render(){
     dragHandle.addEventListener("pointerup", ()=>{ dragging = false; });
   }
 
-  // Hover value readout on colorbar
+  // Hover value readout + live interactive legend editor (Min/Max, Colormap, Bands, Reverse)
   const bar = document.getElementById("legend-bar");
+  const ticksEl = document.getElementById("legend-ticks");
   const hoverEl = document.getElementById("legend-hover");
-  const vmin = parseFloat(leg.dataset.vmin);
-  const vmax = parseFloat(leg.dataset.vmax);
-  if(bar && hoverEl && isFinite(vmin) && isFinite(vmax)){
+  const editBox = document.getElementById("legend-edit");
+  const origVmin = parseFloat(leg.dataset.vmin);
+  const origVmax = parseFloat(leg.dataset.vmax);
+  let curVmin = origVmin;
+  let curVmax = origVmax;
+  const origBarBg = bar ? bar.style.background : "";
+  const origTicksHtml = ticksEl ? ticksEl.innerHTML : "";
+
+  if(bar && hoverEl){
     bar.addEventListener("pointermove", (e)=>{
+      if(!isFinite(curVmin) || !isFinite(curVmax)) return;
       const r = bar.getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, 1.0 - (e.clientY - r.top) / Math.max(1, r.height)));
-      const val = vmin + frac * (vmax - vmin);
+      const val = curVmin + frac * (curVmax - curVmin);
       hoverEl.textContent = "Value: " + val.toPrecision(4);
     });
     bar.addEventListener("pointerleave", ()=>{
       hoverEl.textContent = "Hover bar for value";
     });
+  }
+
+  // Built-in colormaps (0 = min -> 1 = max)
+  const CMAPS = {
+    viridis: [[68,1,84],[72,40,120],[62,74,137],[49,104,142],[38,130,142],[31,158,137],[53,183,121],[109,205,89],[180,222,44],[253,231,37]],
+    jet:     [[0,0,131],[0,0,255],[0,128,255],[0,255,255],[128,255,128],[255,255,0],[255,128,0],[255,0,0],[128,0,0]],
+    plasma:  [[13,8,135],[75,3,161],[125,3,168],[168,34,150],[203,70,121],[229,107,93],[248,148,65],[253,195,40],[240,249,33]],
+    magma:   [[0,0,4],[28,16,68],[79,18,123],[129,37,129],[181,54,122],[229,80,100],[251,135,97],[254,194,135],[252,253,191]],
+    inferno: [[0,0,4],[31,12,72],[85,15,109],[136,34,106],[186,54,85],[227,89,51],[249,140,10],[249,201,50],[252,255,164]],
+    turbo:   [[48,18,59],[68,84,196],[44,150,238],[34,209,193],[110,244,116],[206,243,53],[254,186,56],[240,95,21],[122,4,3]],
+    gray:    [[20,20,20],[128,128,128],[245,245,245]]
+  };
+
+  function hexToRgb(h){
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h || "");
+    return m ? [parseInt(m[1],16), parseInt(m[2],16), parseInt(m[3],16)] : [128,128,128];
+  }
+
+  // Extract original stops from DATA.legend so "Original" colormap can also be re-ranged
+  const origStops = (function(){
+    const L = DATA.legend || {};
+    const st = L.stops || [];
+    if(!st.length) return CMAPS.viridis;
+    return st.map(s => hexToRgb(s.color));
+  })();
+
+  function sampleCmap(stops, t, rev, bands){
+    let u = Math.max(0, Math.min(1, t));
+    if(bands > 0) u = (Math.min(bands - 1, Math.floor(u * bands)) + 0.5) / bands;
+    if(rev) u = 1.0 - u;
+    const x = u * (stops.length - 1);
+    const i0 = Math.min(stops.length - 2, Math.max(0, Math.floor(x)));
+    const f = x - i0;
+    const a = stops[i0], b = stops[i0 + 1];
+    return [
+      Math.round(a[0] + f * (b[0] - a[0])),
+      Math.round(a[1] + f * (b[1] - a[1])),
+      Math.round(a[2] + f * (b[2] - a[2]))
+    ];
+  }
+
+  function formatNum(v){
+    if(!isFinite(v)) return "";
+    const a = Math.abs(v);
+    if(a !== 0 && (a >= 1e5 || a < 1e-2)) return v.toExponential(3);
+    return Number(v.toPrecision(5)).toString();
+  }
+
+  if(editBox){
+    if(!scaArr && !lineScaArr){
+      editBox.style.display = "none";
+    } else {
+      const inpMin = document.getElementById("le-min");
+      const inpMax = document.getElementById("le-max");
+      const selCmap = document.getElementById("le-cmap");
+      const selBands = document.getElementById("le-bands");
+      const chkRev = document.getElementById("le-rev");
+      const btnApply = document.getElementById("le-apply");
+      const btnResetLeg = document.getElementById("le-reset");
+
+      function recolorArray(sArr, cArr, origCArr, buf, vmin, vmax, stops, rev, bands){
+        if(!sArr || !buf) return;
+        const span = (vmax > vmin) ? (vmax - vmin) : 1.0;
+        for(let i = 0; i < sArr.length; i++){
+          const v = sArr[i];
+          const k = i * 4;
+          if(!isFinite(v)){
+            cArr[k]=origCArr[k]; cArr[k+1]=origCArr[k+1]; cArr[k+2]=origCArr[k+2]; cArr[k+3]=origCArr[k+3];
+          } else {
+            const rgb = sampleCmap(stops, (v - vmin) / span, rev, bands);
+            cArr[k]=rgb[0]; cArr[k+1]=rgb[1]; cArr[k+2]=rgb[2]; cArr[k+3]=origCArr[k+3];
+          }
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, cArr);
+      }
+
+      function applyLegend(){
+        const vmin = parseFloat(inpMin.value);
+        const vmax = parseFloat(inpMax.value);
+        if(!isFinite(vmin) || !isFinite(vmax) || vmax <= vmin) return;
+        curVmin = vmin;
+        curVmax = vmax;
+        const cmapKey = selCmap.value;
+        const stops = (cmapKey === "original") ? origStops : (CMAPS[cmapKey] || CMAPS.viridis);
+        const rev = !!chkRev.checked;
+        const bands = parseInt(selBands.value, 10) || 0;
+
+        recolorArray(scaArr, colArr, origColArr, bufCol, vmin, vmax, stops, rev, bands);
+        recolorArray(lineScaArr, lineColArr, origLineColArr, bufLineCol, vmin, vmax, stops, rev, bands);
+
+        if(bar){
+          const parts = [];
+          if(bands > 0){
+            for(let i = 0; i < bands; i++){
+              const p0 = (i / bands * 100).toFixed(2);
+              const p1 = ((i + 1) / bands * 100).toFixed(2);
+              const rgb = sampleCmap(stops, (i + 0.5) / bands, rev, bands);
+              const c = "rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ")";
+              parts.push(c + " " + p0 + "%, " + c + " " + p1 + "%");
+            }
+          } else {
+            const ns = 32;
+            for(let i = 0; i < ns; i++){
+              const t = i / (ns - 1);
+              const rgb = sampleCmap(stops, t, rev, 0);
+              parts.push("rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ") " + (t * 100).toFixed(1) + "%");
+            }
+          }
+          bar.style.background = "linear-gradient(to top, " + parts.join(", ") + ")";
+        }
+        if(ticksEl){
+          const nticks = (DATA.legend && DATA.legend.nlabels) ? Math.max(2, DATA.legend.nlabels) : 7;
+          let htmlTicks = "";
+          for(let i = 0; i < nticks; i++){
+            const val = vmax - (i / (nticks - 1)) * (vmax - vmin);
+            htmlTicks += "<span>" + formatNum(val) + "</span>";
+          }
+          ticksEl.innerHTML = htmlTicks;
+        }
+        render();
+      }
+
+      function resetLegend(){
+        curVmin = origVmin;
+        curVmax = origVmax;
+        if(isFinite(origVmin)) inpMin.value = formatNum(origVmin);
+        if(isFinite(origVmax)) inpMax.value = formatNum(origVmax);
+        selCmap.value = "original";
+        selBands.value = "0";
+        chkRev.checked = false;
+        colArr.set(origColArr);
+        if(bufCol){ gl.bindBuffer(gl.ARRAY_BUFFER, bufCol); gl.bufferSubData(gl.ARRAY_BUFFER, 0, colArr); }
+        lineColArr.set(origLineColArr);
+        if(bufLineCol){ gl.bindBuffer(gl.ARRAY_BUFFER, bufLineCol); gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineColArr); }
+        if(bar) bar.style.background = origBarBg;
+        if(ticksEl) ticksEl.innerHTML = origTicksHtml;
+        render();
+      }
+
+      btnApply.addEventListener("click", applyLegend);
+      btnResetLeg.addEventListener("click", resetLegend);
+      selCmap.addEventListener("change", applyLegend);
+      selBands.addEventListener("change", applyLegend);
+      chkRev.addEventListener("change", applyLegend);
+      [inpMin, inpMax].forEach(el => el.addEventListener("keydown", (e)=>{ if(e.key === "Enter") applyLegend(); }));
+    }
   }
 })();
 

@@ -545,7 +545,7 @@ class TestCalculatorGui(unittest.TestCase):
         sub_case = _copy.copy(orig_spc_obj.case)
         sub_case.node_gridtype = orig_spc_obj.case.node_gridtype[:4].copy()
         sub_case.data = orig_spc_obj.case.data[:, :4, :].copy()
-        from pyNastran.op2.tools.results.force_results import ForceResults
+        from pyNastran.gui.gui_objects.force_results import ForceResults
         sub_force = ForceResults(
             0, orig_spc_obj.node_id, orig_spc_obj.xyz, sub_case,
             'SubForce', orig_spc_obj.t123_offset,

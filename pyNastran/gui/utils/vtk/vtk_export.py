@@ -25,16 +25,13 @@ from cpylog import SimpleLogger
 from pyNastran.utils import PathLike
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk
-from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, check_title
+from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, GridPointForceResult, check_title
 from pyNastran.gui.gui_objects.displacements import VectorTable
-from pyNastran.op2.tools.results import (
-    GridPointForceResult,
-    DisplacementResults,
-    ForceResults,
-    SolidStrainStressResults,
-    CompositeStrainStressResults,
-    PlateStrainStressResults,
-)
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
 

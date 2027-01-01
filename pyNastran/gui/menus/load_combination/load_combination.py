@@ -63,15 +63,12 @@ from qtpy.QtWidgets import (
 from pyNastran.femutils.utils import ElementRowMap, is_monotonic
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.tools.solution_combination import multi_combine
-from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.op2.tools.results import (
-    GridPointForceResult,
-    DisplacementResults,
-    ForceResults,
-    PlateStrainStressResults,
-    SolidStrainStressResults,
-    CompositeStrainStressResults,
-)
+from pyNastran.gui.gui_objects.gui_result import GuiResult, GridPointForceResult
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.gui.gui_objects.force_results import ForceResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults
 from pyNastran.gui.gui_objects.displacements import (
     DisplacementResults as LegacyDisplacementResults, ForceTableResults)
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
@@ -802,7 +799,7 @@ def extract_loaded_subcases(gui: MainWindow) -> tuple[dict[str, str], dict[RowKe
     loaded : dict[RowKey, LoadedSubcase]
         ``(file_label, subcase_id) -> LoadedSubcase``
     """
-    form = gui.get_form()
+    form = gui.get_form() or []
     result_cases = gui.result_cases
     # Map normalized basename -> queue of loaded full paths (in load order)
     paths_by_base: dict[str, list[str]] = {}
@@ -1017,14 +1014,15 @@ def _combine_op2_table(cases: list[Any], factors_list: list[float],
     case_new = copy.deepcopy(cases[0])
     case_new.subtitle = title
     case_new.label = title
-    if hasattr(case_new, 'linear_combination_from_tables'):
-        case_new.linear_combination_from_tables(cases, factors_list, update=False)
-    else:
-        case_new.linear_combination(0.0, update=False)
-        for casei, factor in zip(cases, factors_list):
-            case_new.linear_combination(factor, casei.data, update=False)
-    if hasattr(case_new, 'update_data_components'):
-        case_new.update_data_components()
+    with np.errstate(under='ignore'):
+        if hasattr(case_new, 'linear_combination_from_tables'):
+            case_new.linear_combination_from_tables(cases, factors_list, update=False)
+        else:
+            case_new.linear_combination(0.0, update=False)
+            for casei, factor in zip(cases, factors_list):
+                case_new.linear_combination(factor, casei.data, update=False)
+        if hasattr(case_new, 'update_data_components'):
+            case_new.update_data_components()
     combined_cases[base_id] = case_new
     return case_new
 
@@ -1169,10 +1167,11 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
             subcase_id, base.header, base.title, new_gpf, base.nnodes, uname=base.uname)
 
     if isinstance(base, PlateForceTableResults):
-        new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_scalars += factor * obj.scalars
-        new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
+        with np.errstate(under='ignore'):
+            new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_scalars += factor * obj.scalars
+            new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
         data_format = base.data_formats_default[0] if base.data_formats_default else '%g'
         new_obj = PlateForceTableResults(
             subcase_id,
@@ -1197,10 +1196,11 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
         return new_obj
 
     if isinstance(base, SimpleTableResults):
-        new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_scalars += factor * obj.scalars
-        new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
+        with np.errstate(under='ignore'):
+            new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_scalars += factor * obj.scalars
+            new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
         data_format = base.data_formats_default[0] if base.data_formats_default else '%g'
         new_obj = SimpleTableResults(
             subcase_id,
@@ -1222,10 +1222,11 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
         return new_obj
 
     if isinstance(base, LayeredTableResults):
-        new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_scalars += factor * obj.scalars
-        new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
+        with np.errstate(under='ignore'):
+            new_scalars = np.zeros(base.scalars.shape, dtype=np.result_type(base.scalars.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_scalars += factor * obj.scalars
+            new_scalars = new_scalars.astype(base.scalars.dtype, copy=False)
         new_obj = LayeredTableResults(
             subcase_id,
             list(base.headers_default),
@@ -1245,10 +1246,11 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
         return new_obj
 
     if isinstance(base, CentroidalNodalGuiResult):
-        new_scalar = np.zeros(base.scalar.shape, dtype=np.result_type(base.scalar.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_scalar += factor * obj.scalar
-        new_scalar = new_scalar.astype(base.scalar.dtype, copy=False)
+        with np.errstate(under='ignore'):
+            new_scalar = np.zeros(base.scalar.shape, dtype=np.result_type(base.scalar.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_scalar += factor * obj.scalar
+            new_scalar = new_scalar.astype(base.scalar.dtype, copy=False)
         return CentroidalNodalGuiResult(
             subcase_id,
             base._base_header,
@@ -1267,10 +1269,11 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
         )
 
     if isinstance(base, GuiResult):
-        new_scalar = np.zeros(base.scalar.shape, dtype=np.result_type(base.scalar.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_scalar += factor * obj.scalar
-        new_scalar = new_scalar.astype(base.scalar.dtype, copy=False)
+        with np.errstate(under='ignore'):
+            new_scalar = np.zeros(base.scalar.shape, dtype=np.result_type(base.scalar.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_scalar += factor * obj.scalar
+            new_scalar = new_scalar.astype(base.scalar.dtype, copy=False)
         return GuiResult(
             subcase_id,
             base.header,
@@ -1287,9 +1290,10 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
         )
 
     if isinstance(base, LegacyDisplacementResults):
-        new_dxyz = np.zeros(base.dxyz.shape, dtype=np.result_type(base.dxyz.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_dxyz += factor * obj.dxyz
+        with np.errstate(under='ignore'):
+            new_dxyz = np.zeros(base.dxyz.shape, dtype=np.result_type(base.dxyz.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_dxyz += factor * obj.dxyz
         return LegacyDisplacementResults(
             subcase_id,
             list(base.titles_default),
@@ -1308,9 +1312,10 @@ def _combine_gui_object(objs: list[Any], factors_list: list[float],
         )
 
     if isinstance(base, ForceTableResults):
-        new_dxyz = np.zeros(base.dxyz.shape, dtype=np.result_type(base.dxyz.dtype, np.float64))
-        for obj, factor in zip(objs, factors_list):
-            new_dxyz += factor * obj.dxyz
+        with np.errstate(under='ignore'):
+            new_dxyz = np.zeros(base.dxyz.shape, dtype=np.result_type(base.dxyz.dtype, np.float64))
+            for obj, factor in zip(objs, factors_list):
+                new_dxyz += factor * obj.dxyz
         return ForceTableResults(
             subcase_id,
             list(base.titles_default),
@@ -1404,7 +1409,7 @@ def combine_gui_subcases(gui: MainWindow,
     new_form_tree = _build_tree(subcase0.form_tree)
     subcase_header = f'Subcase {subcase_id}; {title}'.rstrip('; ')
     top_label = f'{GENERATED} {subcase_id}: {title}-Results'
-    form = gui.get_form()
+    form = gui.get_form() or []
     form.append((top_label, None, [(subcase_header, None, new_form_tree)]))
     gui.isubcase_name_map[subcase_id] = [title, title]
     gui.res_widget.set_case_keys(gui.case_keys)

@@ -1327,15 +1327,20 @@ class RBE3(RigidElement):
     def __apply_slice__(self, element: RBE3, i: np.ndarray):
         element.element_id = self.element_id[i]
         element.ref_grid = self.ref_grid[i]
-        element.elemeref_componentt_id = self.ref_component[i]
+        element.ref_component = self.ref_component[i]
         element.tref = self.tref[i]
         element.alpha = self.alpha[i]
 
         iweight = self.iweight
         element.weight = hslice_by_idim(i, iweight, self.weight)
         element.independent_dofs = hslice_by_idim(i, iweight, self.independent_dofs)
-        element.independent_nodes = hslice_by_idim(i, iweight, self.independent_nodes)
-        element.ngrid_per_weight = self.ngrid_per_weight[i]
+        element.ngrid_per_weight = hslice_by_idim(i, iweight, self.ngrid_per_weight)
+        nind = np.array(
+            [int(self.ngrid_per_weight[i0:i1].sum()) for i0, i1 in iweight],
+            dtype='int32',
+        )
+        iind = make_idim(self.n, nind)
+        element.independent_nodes = hslice_by_idim(i, iind, self.independent_nodes)
         element.nweight = self.nweight[i]
 
         idependent = self.idependent
@@ -1346,6 +1351,7 @@ class RBE3(RigidElement):
         element.n = len(i)
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
+        used_dict['node_id'].append(self.ref_grid)
         used_dict['node_id'].append(self.dependent_nodes)
         used_dict['node_id'].append(self.independent_nodes)
 

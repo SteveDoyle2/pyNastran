@@ -7,7 +7,7 @@ GUI-independent::
 
     from pyNastran.op2.tools.result_transforms import (
         ResultGeometry, get_coord_axes, transform_vectors_to_coord)
-    from pyNastran.op2.tools.nodal_averaging import PlateStressStrainData
+    from pyNastran.op2.tools.results.nodal_averaging import PlateStressStrainData
 
     geometry = ResultGeometry.from_bdf(bdf_model)
     plates = PlateStressStrainData.from_op2(op2_model, 1, bdf_model=bdf_model)
@@ -108,6 +108,37 @@ def normalize_averaging_domain(domain: str) -> str:
         return _AVERAGING_DOMAIN_ALIASES[key]
     raise ValueError(f'averaging_domain={domain!r} is not supported; '
                      f'allowed={list(AVERAGING_DOMAINS)}')
+
+
+# Patran-style nodal averaging method names (order of tensor derivation vs nodal averaging)
+AVERAGING_METHOD_DERIVE_AVERAGE = 'Derive/Average'
+AVERAGING_METHOD_AVERAGE_DERIVE = 'Average/Derive'
+AVERAGING_METHODS = (
+    AVERAGING_METHOD_DERIVE_AVERAGE,
+    AVERAGING_METHOD_AVERAGE_DERIVE,
+)
+_AVERAGING_METHOD_ALIASES = {
+    'derive/average': AVERAGING_METHOD_DERIVE_AVERAGE,
+    'derive_average': AVERAGING_METHOD_DERIVE_AVERAGE,
+    'derive/avg': AVERAGING_METHOD_DERIVE_AVERAGE,
+    'derive_avg': AVERAGING_METHOD_DERIVE_AVERAGE,
+    'average/derive': AVERAGING_METHOD_AVERAGE_DERIVE,
+    'average_derive': AVERAGING_METHOD_AVERAGE_DERIVE,
+    'avg/derive': AVERAGING_METHOD_AVERAGE_DERIVE,
+    'avg_derive': AVERAGING_METHOD_AVERAGE_DERIVE,
+}
+
+
+def normalize_averaging_method(method: str) -> str:
+    """Normalizes a Patran-style averaging method name to its canonical form."""
+    if not isinstance(method, str):
+        raise ValueError(f'averaging_method={method!r} must be a string; '
+                         f'allowed={list(AVERAGING_METHODS)}')
+    key = method.strip().lower()
+    if key in _AVERAGING_METHOD_ALIASES:
+        return _AVERAGING_METHOD_ALIASES[key]
+    raise ValueError(f'averaging_method={method!r} is not supported; '
+                     f'allowed={list(AVERAGING_METHODS)}')
 
 # if |projected target x| < this (0.06 degrees from the normal), the
 # projection is singular and the transformed components are NaN

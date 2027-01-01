@@ -103,6 +103,12 @@ class MockResWidget:
         assert isinstance(domains, list), domains
         for domain in domains:
             assert isinstance(domain, str), domain
+
+    def set_averaging_method_visible(self, is_visible: bool, methods: list[str]) -> None:
+        assert isinstance(is_visible, bool), is_visible
+        assert isinstance(methods, list), methods
+        for method in methods:
+            assert isinstance(method, str), method
     def set_output_checkbox(self,
                             is_enabled_fringe: bool, is_checked_fringe: bool,
                             is_enabled_disp: bool, is_checked_disp: bool,
