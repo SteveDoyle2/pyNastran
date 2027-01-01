@@ -20,7 +20,7 @@ from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header, build_pandas_transient_element_node)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
-    slice_eids_by_index,
+    slice_eids_by_index, get_stress_bits_and_scode,
     oes_real_data_code, set_static_case, set_modal_case,
     set_transient_case, set_post_buckling_case)
 from pyNastran.op2.op2_interface.write_utils import to_column_bytes
@@ -435,7 +435,8 @@ class RealSolidArray(OES_Object):
     def _add_case(cls,
                   table_name, element_name, isubcase,
                   is_sort1, is_random, is_msc,
-                  random_code, title, subtitle, label):
+                  random_code, title, subtitle, label,
+                  is_von_mises: bool=True):
         num_wide = 3
         is_strain = 'Strain' in cls.__name__
         data_code = oes_real_data_code(table_name,
@@ -445,17 +446,8 @@ class RealSolidArray(OES_Object):
                                        title=title, subtitle=subtitle, label=label,
                                        is_msc=is_msc)
 
-        # I'm only sure about the 1s in the strains and the
-        # corresponding 0s in the stresses.
-        #stress / strain -> 1, 3
-        # stress_bits[4] = 1 # von mises (vs. max shear)
-        if is_strain:
-            stress_bits = [0, 1, 0, 1, 1]
-            s_code = 1
-        else:
-            stress_bits = [0, 0, 0, 0, 1]
-            s_code = 0
-            assert stress_bits[1] == 0, 'stress_bits=%s' % str(stress_bits)
+        stress_bits, s_code = get_stress_bits_and_scode(
+            is_strain, is_von_mises=is_von_mises, is_fiber_distance=True)
 
         # stress
         assert stress_bits[1] == stress_bits[3], 'stress_bits=%s' % str(stress_bits)
@@ -470,11 +462,13 @@ class RealSolidArray(OES_Object):
     @classmethod
     def add_static_case(cls, table_name, element_name, element_node, element_cid, data, isubcase,
                         is_sort1=True, is_random=False, is_msc=True,
-                        random_code=0, title='', subtitle='', label=''):
+                        random_code=0, title='', subtitle='', label='',
+                        is_von_mises: bool=True):
         data_code = cls._add_case(
             table_name, element_name,
             isubcase, is_sort1, is_random, is_msc,
-            random_code, title, subtitle, label)
+            random_code, title, subtitle, label,
+            is_von_mises=is_von_mises)
         obj = set_static_case(cls, is_sort1, isubcase, data_code,
                               set_element_cid_case, (element_node, element_cid, data))
         return obj
@@ -484,11 +478,13 @@ class RealSolidArray(OES_Object):
                        isubcase: int,
                        modes: np.ndarray, eigns: np.ndarray, cycles: np.ndarray,
                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
-                       random_code: int=0, title: str='', subtitle: str='', label: str=''):
+                       random_code: int=0, title: str='', subtitle: str='', label: str='',
+                       is_von_mises: bool=True):
         data_code = cls._add_case(
             table_name, element_name,
             isubcase, is_sort1, is_random, is_msc,
-            random_code, title, subtitle, label)
+            random_code, title, subtitle, label,
+            is_von_mises=is_von_mises)
         obj = set_modal_case(cls, is_sort1, isubcase, data_code,
                              set_element_cid_case, (element_node, element_cid, data),
                              modes, eigns, cycles)
@@ -498,11 +494,13 @@ class RealSolidArray(OES_Object):
     def add_transient_case(cls, table_name, element_name, element_node, element_cid, data, isubcase,
                            times,
                            is_sort1=True, is_random=False, is_msc=True,
-                           random_code=0, title='', subtitle='', label=''):
+                           random_code=0, title='', subtitle='', label='',
+                           is_von_mises: bool=True):
         data_code = cls._add_case(
             table_name, element_name,
             isubcase, is_sort1, is_random, is_msc,
-            random_code, title, subtitle, label)
+            random_code, title, subtitle, label,
+            is_von_mises=is_von_mises)
         obj = set_transient_case(cls, is_sort1, isubcase, data_code,
                                  set_element_cid_case, (element_node, element_cid, data),
                                  times)
@@ -513,11 +511,13 @@ class RealSolidArray(OES_Object):
                                isubcase: int,
                                modes: np.ndarray, eigrs: np.ndarray, eigis: np.ndarray,
                                is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
-                               random_code: int=0, title: str='', subtitle: str='', label: str=''):
+                               random_code: int=0, title: str='', subtitle: str='', label: str='',
+                               is_von_mises: bool=True):
         data_code = cls._add_case(
             table_name, element_name,
             isubcase, is_sort1, is_random, is_msc,
-            random_code, title, subtitle, label)
+            random_code, title, subtitle, label,
+            is_von_mises=is_von_mises)
         obj = set_post_buckling_case(cls, is_sort1, isubcase, data_code,
                                      set_element_cid_case, (element_node, element_cid, data),
                                      modes, eigrs, eigis)

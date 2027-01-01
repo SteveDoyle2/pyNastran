@@ -14,7 +14,7 @@ from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_
 from pyNastran.op2.stress_reduction import von_mises_2d, max_shear
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, 
-    slice_eids_by_index,
+    slice_eids_by_index, get_stress_bits_and_scode,
     oes_real_data_code,
     set_element_case, set_static_case, set_modal_case,
     set_transient_case, set_post_buckling_case)
@@ -106,13 +106,7 @@ class RealRodArray(OES_Object):
         # I'm only sure about the 1s in the strains and the
         # corresponding 0s in the stresses.
         #stress / strain -> 1, 3
-        if is_strain:
-            stress_bits = [0, 1, 0, 1]
-            s_code = 1
-        else:
-            stress_bits = [0, 0, 0, 0]
-            s_code = 0
-            assert stress_bits[1] == 0, 'stress_bits=%s' % (stress_bits)
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
 
         # stress
         assert stress_bits[1] == stress_bits[3], 'stress_bits=%s' % (stress_bits)

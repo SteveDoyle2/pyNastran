@@ -13,7 +13,7 @@ from pyNastran.op2.op2 import read_op2
 if IS_SCIPY:
     from pyNastran.gui.testing_methods import FakeGUIMethods
     from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-    from pyNastran.bdfv.nastran_io3 import NastranV
+    from pyNastran.bdfv.nastranv_io import NastranV
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
     SimpleTableResults)
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (

@@ -4,18 +4,11 @@ try:
     IS_SCIPY = True
 except ImportError:  # pragma: no cover
     IS_SCIPY = False
-try:
-    import vtkmodules
-    USE_VTK = True
-except ImportError:  # pragma: no cover
-    USE_VTK = False
 
 from pyNastran.bdfv.test.test_vector_models import *
 from pyNastran.bdfv.mesh.test_mesh import *
 from pyNastran.bdfv.mesh_utils.test.all_tests import *
 # the gui (headless_cases) uses scipy.sparse.csgraph
-if USE_VTK and IS_SCIPY:
-    from pyNastran.bdfv.test.test_vector_gui_models import *
 
 from pyNastran.bdfv.test.test_vector_bdf_unit_tests import *
 from pyNastran.bdfv.test.test_bdfv_h5_roundtrip import *

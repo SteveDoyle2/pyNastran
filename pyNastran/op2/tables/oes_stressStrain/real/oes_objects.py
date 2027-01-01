@@ -431,10 +431,25 @@ class StrainObject(OES_Object):
         return False
 
 def get_scode(stress_bits: list[int]) -> int:
+    """Convert MSB-first ``stress_bits`` ``[bit4, bit3, bit2, bit1, bit0]`` to integer ``s_code``."""
     scode = 0
-    for i, bit in enumerate(stress_bits):
+    for i, bit in enumerate(reversed(stress_bits)):
         scode += 2 ** i * bit
     return scode
+
+
+def get_stress_bits_and_scode(
+    is_strain: bool,
+    *,
+    is_von_mises: bool = False,
+    is_fiber_distance: bool = False,
+    is_material_coord: bool = False,
+) -> tuple[list[int], int]:
+    """Build MSB-first ``stress_bits`` ``[mat, strain, fiber, strain, vm]`` and integer ``s_code``."""
+    strain = int(is_strain)
+    fiber = int(is_fiber_distance) if is_strain else 0
+    stress_bits = [int(is_material_coord), strain, fiber, strain, int(is_von_mises)]
+    return stress_bits, get_scode(stress_bits)
 
 
 def oes_complex_data_code(table_name: str,

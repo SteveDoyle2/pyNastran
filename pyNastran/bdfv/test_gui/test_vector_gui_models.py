@@ -26,9 +26,11 @@ import vtkmodules
 #from cpylog import SimpleLogger
 from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.testing_methods import FakeGUIMethods
-from pyNastran.bdfv.nastran_io3 import NastranV
+from pyNastran.bdfv.nastranv_io import NastranV
 from pyNastran.converters.nastran.test_nastran_gui import (
     WINGBOX_BDF_FILENAME, check_wingbox_groups)
+from pyNastran.bdfv.test.test_bdf_dtypes import _make_sample_bdf_text
+
 
 class NastranGUI(NastranV, FakeGUIMethods):
     def __init__(self, debug: Optional[bool], inputs=None):
@@ -68,6 +70,33 @@ def run_nastran_gui_results(input_filename: PathLike,
 
 
 class TestGuiModels(unittest.TestCase):
+    def test_nastran_io3_uses_int32_float32(self):
+        nv = NastranV(None)
+        self.assertEqual(nv.idtype, 'int32')
+        self.assertEqual(nv.fdtype, 'float32')
+        self.assertEqual(nv.model.idtype, 'int32')
+        self.assertEqual(nv.model.fdtype, 'float32')
+
+        bdf_text = _make_sample_bdf_text()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bdf_path = pathlib.Path(tmpdir) / 'sample.bdf'
+            bdf_path.write_text(bdf_text, encoding='utf-8')
+            model = nv.get_bdf_geometry(bdf_path)
+            self.assertEqual(model.idtype, 'int32')
+            self.assertEqual(model.fdtype, 'float32')
+            self.assertEqual(model.grid.node_id.dtype, np.int32)
+            self.assertEqual(model.grid.xyz.dtype, np.float32)
+            self.assertEqual(model.grid.xyz_cid0().dtype, np.float32)
+            self.assertEqual(model.cquad4.element_id.dtype, np.int32)
+            self.assertEqual(model.mat1.E.dtype, np.float32)
+
+            # Explicit override works
+            model64 = nv.get_bdf_geometry(bdf_path, idtype='int64', fdtype='float64')
+            self.assertEqual(model64.idtype, 'int64')
+            self.assertEqual(model64.fdtype, 'float64')
+            self.assertEqual(model64.grid.node_id.dtype, np.int64)
+            self.assertEqual(model64.grid.xyz.dtype, np.float64)
+
     def test_auto_groups_wingbox(self):
         """
         Tests the property/material/'$ group:' groups made by the vectorized
@@ -928,3 +957,7 @@ ENDDATA
                 p1 = np.array(pts.GetPoint(0))
                 p2 = np.array(pts.GetPoint(1))
                 np.testing.assert_allclose(p2 - p1, 2.5 * dxyz[0], rtol=1e-5, atol=1e-6)
+
+
+if __name__ == '__main__':  # pragma: no cover
+    unittest.main()

@@ -16,7 +16,7 @@ from pyNastran.op2.result_objects.op2_objects import (
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
-    slice_eids_by_index,
+    slice_eids_by_index, get_stress_bits_and_scode,
     oes_real_data_code, set_element_node_xxb_case,
     set_static_case, set_modal_case, set_transient_case, set_post_buckling_case,
 )
@@ -293,14 +293,7 @@ class RealBeamArray(OES_Object):
         # I'm only sure about the 1s in the strains and the
         # corresponding 0s in the stresses.
         is_strain = 'Strain' in cls.__name__
-        if is_strain:
-            strain = 1
-            s_code = 1
-        else:
-            # stress
-            strain = 0
-            s_code = 0
-        stress_bits = [0, strain, 0, strain]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
         data_code['s_code'] = s_code
         #data_code['num_wide'] = 17

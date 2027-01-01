@@ -629,7 +629,7 @@ class GROUNDCHECK(CheckCard):
 
     """
     type = 'GROUNDCHECK'
-    allowed_keys = {'GRID', 'SET', 'PRINT', 'NOPRINT', 'THRESH', 'DATAREC', 'RTHRESH'}
+    allowed_keys = {'GRID', 'SET', 'PRINT', 'NOPRINT', 'PUNCH', 'THRESH', 'DATAREC', 'RTHRESH'}
     allowed_strings = {'YES'}
     allowed_values = {
         'CGI' : (str, ['YES', 'NO']),
@@ -707,7 +707,7 @@ class WEIGHTCHECK(CheckCard):
 
     """
     type = 'WEIGHTCHECK'
-    allowed_keys = {'GRID', 'SET', 'PRINT', 'NOPRINT', 'CGI', 'MASS', 'WEIGHT'}
+    allowed_keys = {'GRID', 'SET', 'PRINT', 'NOPRINT', 'PUNCH', 'CGI', 'MASS', 'WEIGHT'}
     allowed_strings = {'YES'}
     allowed_values = {
         'CGI': (str, ['YES', 'NO']),

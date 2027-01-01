@@ -16,7 +16,7 @@ from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
     slice_eids_by_index,
-    oes_real_data_code, get_scode,
+    oes_real_data_code, get_scode, get_stress_bits_and_scode,
     set_static_case, set_modal_case, set_transient_case)
 from pyNastran.op2.stress_reduction import von_mises_2d, principal_2d, max_shear, ovm_shear_2d
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combination_inplace
@@ -511,7 +511,8 @@ class RealPlateArray(OES_Object):
     def _add_case(cls,
                   table_name, element_name, isubcase,
                   is_sort1, is_random, is_msc,
-                  random_code, title, subtitle, label):
+                  random_code, title, subtitle, label,
+                  is_von_mises: bool=False, is_fiber_distance: bool=True):
         is_strain = 'Strain' in cls.__name__
 
         num_wide = ELEMENT_NAME_TO_NUM_WIDE[element_name]
@@ -527,14 +528,8 @@ class RealPlateArray(OES_Object):
         #stress / strain -> 1, 3
         # stress_bits[2] = 0 # curvature
         # stress_bits[4] = 1 # von mises (vs. max shear)
-        fiber = 1
-        von_mises = 0
-        if is_strain:
-            strain = 1
-        else:
-            strain = 0
-        stress_bits = [0, strain, fiber, strain, von_mises]
-        s_code = get_scode(stress_bits)
+        stress_bits, s_code = get_stress_bits_and_scode(
+            is_strain, is_von_mises=is_von_mises, is_fiber_distance=is_fiber_distance)
 
         # stress
         assert stress_bits[1] == stress_bits[3], f'stress_bits={str(stress_bits)}'
@@ -549,11 +544,13 @@ class RealPlateArray(OES_Object):
     @classmethod
     def add_static_case(cls, table_name, element_name, nnodes, element_node, fiber, data, isubcase,
                         is_sort1=True, is_random=False, is_msc=True,
-                        random_code=0, title='', subtitle='', label=''):
+                        random_code=0, title='', subtitle='', label='',
+                        is_von_mises: bool=False, is_fiber_distance: bool=True):
         data_code = cls._add_case(
             table_name, element_name,
             isubcase, is_sort1, is_random, is_msc,
-            random_code, title, subtitle, label)
+            random_code, title, subtitle, label,
+            is_von_mises=is_von_mises, is_fiber_distance=is_fiber_distance)
         obj = set_static_case(cls, is_sort1, isubcase, data_code,
                               set_element_node_fiber_case, (nnodes, element_node, fiber, data))
         return obj

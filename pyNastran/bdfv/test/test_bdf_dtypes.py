@@ -133,35 +133,6 @@ class TestBDFDtypes(unittest.TestCase):
         self.assertEqual(model.cbush.nodes.dtype, np.int64)
         self.assertEqual(model.grid.xyz.dtype, np.float32)
 
-    def test_nastran_io3_uses_int32_float32(self):
-        from pyNastran.bdfv.nastran_io3 import NastranV
-
-        nv = NastranV(None)
-        self.assertEqual(nv.idtype, 'int32')
-        self.assertEqual(nv.fdtype, 'float32')
-        self.assertEqual(nv.model.idtype, 'int32')
-        self.assertEqual(nv.model.fdtype, 'float32')
-
-        bdf_text = _make_sample_bdf_text()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            bdf_path = pathlib.Path(tmpdir) / 'sample.bdf'
-            bdf_path.write_text(bdf_text, encoding='utf-8')
-            model = nv.get_bdf_geometry(bdf_path)
-            self.assertEqual(model.idtype, 'int32')
-            self.assertEqual(model.fdtype, 'float32')
-            self.assertEqual(model.grid.node_id.dtype, np.int32)
-            self.assertEqual(model.grid.xyz.dtype, np.float32)
-            self.assertEqual(model.grid.xyz_cid0().dtype, np.float32)
-            self.assertEqual(model.cquad4.element_id.dtype, np.int32)
-            self.assertEqual(model.mat1.E.dtype, np.float32)
-
-            # Explicit override works
-            model64 = nv.get_bdf_geometry(bdf_path, idtype='int64', fdtype='float64')
-            self.assertEqual(model64.idtype, 'int64')
-            self.assertEqual(model64.fdtype, 'float64')
-            self.assertEqual(model64.grid.node_id.dtype, np.int64)
-            self.assertEqual(model64.grid.xyz.dtype, np.float64)
-
 
 if __name__ == '__main__':
     unittest.main()

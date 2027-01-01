@@ -13,7 +13,7 @@ from pyNastran.op2.result_objects.op2_objects import (
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
-    slice_eids_by_index,
+    slice_eids_by_index, get_stress_bits_and_scode,
     oes_real_data_code, set_static_case, set_modal_case,
     set_transient_case, set_post_buckling_case, set_element_case)
 from pyNastran.f06.f06_formatting import write_float_13e, write_float_13e_long, _eigenvalue_header
@@ -55,12 +55,7 @@ class RealSpringArray(OES_Object):
 
         # I'm only sure about the 1s in the strains and the
         # corresponding 0s in the stresses.
-        if is_strain:
-            stress_bits = [0, 1, 0, 1]
-            s_code = 1
-        else:
-            stress_bits = [0, 0, 0, 0]
-            s_code = 0
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
         data_code['s_code'] = s_code
         #data_code['num_wide'] = 2

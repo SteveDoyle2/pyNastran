@@ -9,7 +9,7 @@ from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_hea
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
-    slice_eids_by_index,
+    slice_eids_by_index, get_stress_bits_and_scode,
     oes_real_data_code, set_element_case,
     set_static_case, set_modal_case, set_transient_case, set_post_buckling_case)
 from pyNastran.f06.f06_formatting import _eigenvalue_header #, get_key0
@@ -144,13 +144,7 @@ class RealShearArray(OES_Object):
         # I'm only sure about the 1s in the strains and the
         # corresponding 0s in the stresses.
         #stress / strain -> 1, 3
-        if is_strain:
-            stress_bits = [0, 1, 0, 1, 0]
-            s_code = 1
-        else:
-            stress_bits = [0, 0, 0, 0, 0]
-            s_code = 0
-            assert stress_bits[1] == 0, 'stress_bits=%s' % (stress_bits)
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
 
         # stress
         assert stress_bits[1] == stress_bits[3], 'stress_bits=%s' % (stress_bits)
