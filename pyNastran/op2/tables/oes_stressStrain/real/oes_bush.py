@@ -11,7 +11,7 @@ from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combinatio
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, slice_eids_by_index,
-    oes_real_data_code,
+    oes_real_data_code, get_stress_bits_and_scode,
     set_element_case, set_static_case, set_modal_case, set_transient_case)
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 
@@ -39,12 +39,9 @@ class RealBushArray(OES_Object):
                                        random_code=random_code,
                                        title=title, subtitle=subtitle, label=label,
                                        is_msc=is_msc)
-        if is_strain:
-            data_code['stress_bits'] = [0, 1, 0, 1]
-            data_code['s_code'] = 10
-        else:
-            data_code['stress_bits'] = [0, 0, 0, 0]
-            data_code['s_code'] = 0
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = s_code
         data_code['element_name'] = element_name
         data_code['element_type'] = 102
         return data_code

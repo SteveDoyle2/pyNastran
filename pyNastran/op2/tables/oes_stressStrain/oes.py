@@ -280,15 +280,14 @@ class OES:
         s_code =  2 -> stress_bits = [0,0,0,1,0]
         s_code =  3 -> stress_bits = [0,0,0,1,1]
         etc.
-        s_code = 32 -> stress_bits = [1,1,1,1,1]
+        s_code = 31 -> stress_bits = [1,1,1,1,1]
 
-        stress_bits[0] = 0 -> is_max_shear=True       isVonMises=False
-        stress_bits[0] = 1 -> is_max_shear=False      isVonMises=True
-
+        stress_bits[0] = 0 -> element coord (0) vs material coordinate system flag (1)
         stress_bits[1] = 0 -> is_stress=True        is_strain=False
         stress_bits[2] = 0 -> isFiberCurvature=True isFiberDistance=False
         stress_bits[3] = 0 -> duplicate of Bit[1] (stress/strain)
-        stress_bits[4] = 0 -> material coordinate system flag
+        stress_bits[4] = 0 -> is_max_shear=True     isVonMises=False
+        stress_bits[4] = 1 -> is_max_shear=False    isVonMises=True
 
         """
         op2 = self.op2

@@ -9,7 +9,7 @@ from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
     RandomSort2Mixin, words_dtype, write_random_rows)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, slice_eids_by_index,
-    oes_real_data_code, get_scode, set_freq_case, set_transient_case)
+    oes_real_data_code, get_stress_bits_and_scode, set_freq_case, set_transient_case)
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.f06.f06_formatting import write_floats_12e, _eigenvalue_header
@@ -467,9 +467,9 @@ class RandomCompositePlateArray(RandomSort2Mixin, OES_Object):
             random_code=random_code, title=title, subtitle=subtitle, label=label,
             is_msc=is_msc)
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_freq_case(cls, is_sort1, isubcase, data_code,
@@ -505,9 +505,9 @@ class RandomCompositePlateArray(RandomSort2Mixin, OES_Object):
             random_code=random_code, title=title, subtitle=subtitle, label=label,
             is_msc=is_msc)
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_transient_case(cls, is_sort1, isubcase, data_code,
@@ -773,9 +773,9 @@ class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
             random_code=random_code, title=title, subtitle=subtitle, label=label,
             is_msc=is_msc)
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_freq_case(cls, is_sort1, isubcase, data_code,
@@ -977,9 +977,9 @@ class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
             random_code=random_code, title=title, subtitle=subtitle, label=label,
             is_msc=is_msc)
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain, is_von_mises=True)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_freq_case(cls, is_sort1, isubcase, data_code,
@@ -1015,9 +1015,9 @@ class RandomCompositePlateVMArray(RandomSort2Mixin, OES_Object):
             random_code=random_code, title=title, subtitle=subtitle, label=label,
             is_msc=is_msc)
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain, is_von_mises=True)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_transient_case(cls, is_sort1, isubcase, data_code,

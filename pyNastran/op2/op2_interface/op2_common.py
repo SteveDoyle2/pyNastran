@@ -545,15 +545,14 @@ class OP2Common(Op2Codes, F06Writer):
         s_code =  2 -> stress_bits = [0,0,0,1,0]
         s_code =  3 -> stress_bits = [0,0,0,1,1]
         etc.
-        s_code = 32 -> stress_bits = [1,1,1,1,1]
+        s_code = 31 -> stress_bits = [1,1,1,1,1]
 
-        stress_bits[0] = 0 -> isMaxShear=True       isVonMises=False
-        stress_bits[0] = 1 -> isMaxShear=False      isVonMises=True
-
+        stress_bits[0] = 0 -> element coord (0) vs material coordinate system flag (1)
         stress_bits[1] = 0 -> is_stress=True        is_strain=False
         stress_bits[2] = 0 -> isFiberCurvature=True isFiberDistance=False
         stress_bits[3] = 0 -> duplicate of Bit[1] (stress/strain)
-        stress_bits[4] = 0 -> material coordinate system flag
+        stress_bits[4] = 0 -> isMaxShear=True       isVonMises=False
+        stress_bits[4] = 1 -> isMaxShear=False      isVonMises=True
 
         """
         if not self.is_debug_file:
@@ -570,11 +569,11 @@ class OP2Common(Op2Codes, F06Writer):
                 stress_bits = self.stress_bits
                 binary_debug.write(
                     f'  s_code         = {self.s_code} -> {s_word}\n'
-                    f'    stress_bits[0] = {stress_bits[0]:d} -> is_von_mises    ={str(self.is_von_mises):<5s} vs is_max_shear\n'
+                    f'    stress_bits[0] = {stress_bits[0]:d} -> material coordinate system flag\n'
                     f'    stress_bits[1] = {stress_bits[1]:d} -> is_strain       ={str(self.is_strain):<5s} vs is_stress\n'
                     f'    stress_bits[2] = {stress_bits[2]:d} -> strain_curvature={str(self.is_curvature):<5s} vs fiber_dist\n'
                     f'    stress_bits[3] = {stress_bits[3]:d} -> is_strain       ={str(self.is_strain):<5s} vs is_stress\n'
-                    f'    stress_bits[4] = {stress_bits[4]:d} -> material coordinate system flag={str(self.is_strain):<5s} vs ???\n')
+                    f'    stress_bits[4] = {stress_bits[4]:d} -> is_von_mises    ={str(self.is_von_mises):<5s} vs is_max_shear\n')
             elif param == '???':
                 param = 0
             msg += '%s, ' % param

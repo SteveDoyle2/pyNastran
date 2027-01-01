@@ -107,7 +107,7 @@ class OES_Object(BaseElement):
         else:
             # strain only
             curvature_flag = True if self.stress_bits[2] == 0 else False
-        if self.s_code in [10, 11, 20, 27]:
+        if self.s_code in [10, 11, 26, 27]:
             assert curvature_flag, curvature_flag
             return True
         assert not curvature_flag, curvature_flag

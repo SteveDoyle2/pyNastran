@@ -5,7 +5,7 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, OES_Object, oes_real_data_code,
+    StressObject, OES_Object, oes_real_data_code, get_stress_bits_and_scode,
     set_static_case, set_modal_case, set_transient_case) # StrainObject,
 from pyNastran.f06.f06_formatting import write_float_12e, write_float_13e, _eigenvalue_header
 from pyNastran.femutils.utils import pivot_table
@@ -50,8 +50,9 @@ class RealCompositePlateStrengthRatioArray(OES_Object):
             random_code=random_code,
             title=title, subtitle=subtitle, label=label,
             is_msc=is_msc)
-        data_code['stress_bits'] = [0, 0, 0, 0]
-        data_code['s_code'] = 0
+        stress_bits, s_code = get_stress_bits_and_scode(False)
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = s_code
         data_code['element_name'] = ename
         data_code['element_type'] = etype_map[ename]
         return data_code

@@ -21,7 +21,7 @@ from cpylog import SimpleLogger
 
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    oes_complex_data_code, get_scode, set_freq_case, set_element_case,
+    oes_complex_data_code, get_stress_bits_and_scode, set_freq_case, set_element_case,
 )
 from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import set_element_node_fiber_case
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_bars import (
@@ -69,9 +69,9 @@ def _make_simple_elem_oes(cls, table_name: str, element_name: str,
     dc = oes_complex_data_code(
         table_name, element_name, num_wide, is_sort1=is_sort1, is_msc=False)
     dc['element_type'] = element_type
-    stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+    stress_bits, s_code = get_stress_bits_and_scode(is_strain)
     dc['stress_bits'] = stress_bits
-    dc['s_code'] = get_scode(stress_bits)
+    dc['s_code'] = s_code
     return set_freq_case(cls, is_sort1, 1, dc, set_element_case, (eids, data), freqs)
 
 
@@ -81,9 +81,9 @@ def _make_cbeam_oes(cls, table_name: str, element_node: np.ndarray,
     dc = oes_complex_data_code(
         table_name, 'CBEAM', 111, is_sort1=is_sort1, is_msc=False)
     dc['element_type'] = 2
-    stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+    stress_bits, s_code = get_stress_bits_and_scode(is_strain)
     dc['stress_bits'] = stress_bits
-    dc['s_code'] = get_scode(stress_bits)
+    dc['s_code'] = s_code
 
     def _set_beam(c, data_code, is_s1, isubcase, en, sdi, d, times):
         obj = c(data_code, is_s1, isubcase, times[0])

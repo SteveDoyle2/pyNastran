@@ -173,6 +173,7 @@ def run_in_background(gui: Any,
                       message: Optional[str]=None,
                       cancel_token: Optional[CancelToken]=None,
                       cancellable: bool=False,
+                      allow_offscreen: bool=False,
                       **kwargs: Any) -> T:
     """
     Executes ``func(*args, **kwargs)`` on a background ``QThread`` while
@@ -190,7 +191,7 @@ def run_in_background(gui: Any,
     is_offscreen = (app is not None and hasattr(app, 'platformName')
                     and app.platformName() == 'offscreen')
     if (app is None
-            or (is_offscreen and cancel_token is None)
+            or (is_offscreen and cancel_token is None and not allow_offscreen)
             or QtCore.QThread.currentThread() != app.thread()
             or not isinstance(gui, QtCore.QObject)
             or getattr(gui, '_is_loading', False)

@@ -10,7 +10,7 @@ from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_ran
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, slice_eids_by_index,
-    oes_complex_data_code, get_scode, set_freq_case,
+    oes_complex_data_code, get_stress_bits_and_scode, set_freq_case,
 )
 from pyNastran.f06.f06_formatting import (
     write_float_12e, write_imag_floats_12e,
@@ -223,9 +223,9 @@ class ComplexLayeredCompositesVMArray(OES_Object):
             is_msc=is_msc)
         data_code['format_code'] = 2  # Real/Imaginary
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain, is_von_mises=True)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_freq_case(cls, is_sort1, isubcase, data_code,
@@ -658,9 +658,9 @@ class ComplexLayeredCompositesArray(OES_Object):
             is_msc=is_msc)
         data_code['format_code'] = 2  # Real/Imaginary
         is_strain = 'Strain' in cls.__name__
-        stress_bits = [1, 1, 0, 1, 0] if is_strain else [0, 0, 0, 0, 0]
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
         return set_freq_case(cls, is_sort1, isubcase, data_code,

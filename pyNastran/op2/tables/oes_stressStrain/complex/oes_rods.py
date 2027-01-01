@@ -9,7 +9,7 @@ from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
-    oes_complex_data_code, get_scode, set_element_case,
+    oes_complex_data_code, get_stress_bits_and_scode, set_element_case,
     set_freq_case, set_complex_modes_case,
     slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, _eigenvalue_header # get_key0,
@@ -153,19 +153,7 @@ class ComplexRodArray(OES_Object):
         #stress_bits[2] = 1  # curvature bit (vs. fiber)     ---> always 0
         #stress_bits[3] = 1  # strain bit (vs. stress)
         #stress_bits[4] = 1  # von mises bit (vs. max shear) ---> always 0
-        if is_strain:
-            # fiber   # 2  =0
-            # strain  # 1,3=1
-            #stress_bits[2] == 0
-            stress_bits = [1, 1, 0, 1, 0]
-            #data_code['s_code'] = 1 # strain?
-        else:
-            # fiber   # 2   =0
-            # stress  # 1, 3=0
-            stress_bits = [0, 0, 0, 0, 0]
-            #data_code['s_code'] = 0
-
-        s_code = get_scode(stress_bits)
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
         data_code['s_code'] = s_code
 

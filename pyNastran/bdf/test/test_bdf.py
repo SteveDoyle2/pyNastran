@@ -3467,7 +3467,7 @@ def main(argv: Optional[list[str]]=None, cleanup: bool=False) -> None:
         stats.print_stats(40)
     else:
         run_bdf('.', bdf_filename, **run_kwargs)
-    if quiet:
+    if not quiet:
         print("total time:  %.2f sec" % (time.time() - time0))
 
 

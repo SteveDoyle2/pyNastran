@@ -61,7 +61,8 @@ class TestBackgroundWorker(unittest.TestCase):
             return val * 2
 
         try:
-            result = run_in_background(win, slow_io, 21, message='Loading test...')
+            result = run_in_background(win, slow_io, 21, message='Loading test...',
+                                       allow_offscreen=True)
         finally:
             timer.stop()
             win.close()
@@ -87,7 +88,8 @@ class TestBackgroundWorker(unittest.TestCase):
 
         try:
             with self.assertRaisesRegex(ValueError, 'bad file format'):
-                run_in_background(win, failing_io, message='Loading bad file...')
+                run_in_background(win, failing_io, message='Loading bad file...',
+                                  allow_offscreen=True)
             self.assertFalse(getattr(win, '_is_loading', False))
             self.assertTrue(mb.isEnabled())
             self.assertFalse(win._loading_progress_bar.isVisible())
@@ -115,12 +117,14 @@ class TestBackgroundWorker(unittest.TestCase):
             gui.run_in_background(
                 lambda: gui.log_info('buffered worker log'),
                 message='Testing buffered log...',
+                allow_offscreen=True,
             )
             gui.performance_mode = False
 
             gui.run_in_background(
                 lambda: gui.log_info('direct worker log'),
                 message='Testing marshaled log...',
+                allow_offscreen=True,
             )
             self.app.processEvents()
             if gui.html_logging and gui.log_widget is not None:
@@ -137,7 +141,8 @@ class TestBackgroundWorker(unittest.TestCase):
                 gui.on_reload()
 
             QtCore.QTimer.singleShot(20, _try_reentrant)
-            gui.run_in_background(time.sleep, 0.12, message='Testing reentrancy...')
+            gui.run_in_background(time.sleep, 0.12, message='Testing reentrancy...',
+                                  allow_offscreen=True)
             self.assertEqual(reentrant_results, [True])
 
             # 3. closeEvent defers cleanly while _is_loading is True
@@ -153,7 +158,8 @@ class TestBackgroundWorker(unittest.TestCase):
                 gui._close_after_load = False
 
             QtCore.QTimer.singleShot(20, _try_close)
-            gui.run_in_background(time.sleep, 0.12, message='Testing deferred close...')
+            gui.run_in_background(time.sleep, 0.12, message='Testing deferred close...',
+                                  allow_offscreen=True)
             self.assertTrue(close_ignored[0])
 
             # 4. Real end-to-end geometry + results load (nastran)

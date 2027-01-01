@@ -13,7 +13,7 @@ from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, slice_eids_by_index,
-    oes_complex_data_code, get_scode, set_freq_case)
+    oes_complex_data_code, get_stress_bits_and_scode, set_freq_case)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import set_element_node_fiber_case
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, write_float_13e
 
@@ -198,10 +198,10 @@ class ComplexPlateVMArray(OES_Object):
             is_msc=is_msc)
 
         is_strain = 'Strain' in cls.__name__
-        # [?, strain, curvature, strain, von_mises]; fiber distance
-        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        stress_bits, s_code = get_stress_bits_and_scode(
+            is_strain, is_von_mises=True, is_fiber_distance=True)
         data_code['stress_bits'] = stress_bits
-        data_code['s_code'] = get_scode(stress_bits)
+        data_code['s_code'] = s_code
         data_code['element_name'] = uelement_name
         data_code['element_type'] = element_type
 

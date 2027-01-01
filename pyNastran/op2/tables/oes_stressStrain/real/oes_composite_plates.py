@@ -11,7 +11,7 @@ from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combinatio
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
-    slice_eids_by_index, oes_real_data_code, get_scode,
+    slice_eids_by_index, oes_real_data_code, get_stress_bits_and_scode,
     set_static_case, set_modal_case, set_transient_case, set_post_buckling_case,
 )
 from pyNastran.f06.f06_formatting import write_floats_12e, write_floats_12e_long, _eigenvalue_header
@@ -349,19 +349,7 @@ class RealCompositePlateArray(OES_Object):
         data_code['element_name'] = element_name
         data_code['element_type'] = element_type
 
-        if is_strain:
-            # fiber   # 2  =0
-            # strain  # 1,3=1
-            #stress_bits[2] == 0
-            stress_bits = [1, 1, 0, 1, 0]
-            #data_code['s_code'] = 1 # strain?
-        else:
-            # fiber   # 2   =0
-            # stress  # 1, 3=0
-            stress_bits = [0, 0, 0, 0, 0]
-            #data_code['s_code'] = 0
-
-        s_code = get_scode(stress_bits)
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
         data_code['stress_bits'] = stress_bits
         data_code['s_code'] = s_code
 
