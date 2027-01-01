@@ -55,6 +55,7 @@ class COORD(VectorizedBaseCard):
     """
     _id_name = 'coord_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.cards1: list = []
         self.cards2: list = []
         self.comment: dict[Any, str] = {}
@@ -63,26 +64,27 @@ class COORD(VectorizedBaseCard):
         self.coord_type = np.array(['R'], dtype='|U1')
         self.icoord = np.array([2], dtype='int8')
         self.is_resolved = np.array([True], dtype='bool')
-        self.nodes = np.full((1, 3), -1, dtype='int32')
+        idtype = self.model.idtype
+        self.nodes = np.full((1, 3), -1, dtype=idtype)
 
-        self.e1 = np.array([[0., 0., 0.]], dtype='float64')
-        self.e2 = np.array([[0., 0., 1.]], dtype='float64')
-        self.e3 = np.array([[1., 0., 0.]], dtype='float64')
-        self.origin = np.array([[0., 0., 0.]], dtype='float64')
-        self.i = np.array([[1., 0., 0.]], dtype='float64')
-        self.j = np.array([[0., 1., 0.]], dtype='float64')
-        self.k = np.array([[0., 0., 1.]], dtype='float64')
-        ones = np.eye(3, dtype='float64')
-        self.T = np.array([ones], dtype='float64')
+        self.e1 = np.array([[0., 0., 0.]], dtype=fdtype)
+        self.e2 = np.array([[0., 0., 1.]], dtype=fdtype)
+        self.e3 = np.array([[1., 0., 0.]], dtype=fdtype)
+        self.origin = np.array([[0., 0., 0.]], dtype=fdtype)
+        self.i = np.array([[1., 0., 0.]], dtype=fdtype)
+        self.j = np.array([[0., 1., 0.]], dtype=fdtype)
+        self.k = np.array([[0., 0., 1.]], dtype=fdtype)
+        ones = np.eye(3, dtype=fdtype)
+        self.T = np.array([ones], dtype=fdtype)
         self.xyz_to_global_transform = {0: ones}
         assert ones.shape == (3, 3), ones
         assert self.T.shape == (1, 3, 3), self.T.shape
 
-        self.coord_id = np.array([0])
-        self.ref_coord_id = np.array([0])
-        self.origin = np.zeros((1, 3), dtype='float64')
-        self.z_axis = np.zeros((1, 3), dtype='float64')
-        self.xz_plane = np.zeros((1, 3), dtype='float64')
+        self.coord_id = np.array([0], dtype=idtype)
+        self.ref_coord_id = np.array([0], dtype=idtype)
+        self.origin = np.zeros((1, 3), dtype=fdtype)
+        self.z_axis = np.zeros((1, 3), dtype=fdtype)
+        self.xz_plane = np.zeros((1, 3), dtype=fdtype)
         #self.origin[0, :] = [0., 0., 0.]
         #self.z_axis[0, :] = [0., 0., 1.]
         #self.xz_plane[0, :] = [1., 0., 0.]
@@ -456,6 +458,7 @@ class COORD(VectorizedBaseCard):
 
     def _flush_pending_cards(self) -> None:
         """flushes pending cards1/cards2 into arrays without running setup()"""
+        fdtype = self.model.fdtype
         ncoords1 = len(self.cards1)
         ncoords2 = len(self.cards2)
         ncoords = ncoords1 + ncoords2
@@ -467,9 +470,9 @@ class COORD(VectorizedBaseCard):
         self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
         self.icoord = np.hstack([self.icoord, np.zeros(ncoords, dtype='int8')])
         self.nodes = np.vstack([self.nodes, np.full((ncoords, 3), -1, dtype=idtype)])
-        self.coord_id = np.hstack([self.coord_id, np.full(ncoords, -1, dtype='int32')])
-        self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype='int32')])
-        null = np.full((ncoords, 3), np.nan, dtype='float64')
+        self.coord_id = np.hstack([self.coord_id, np.full(ncoords, -1, dtype=idtype)])
+        self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype=idtype)])
+        null = np.full((ncoords, 3), np.nan, dtype=fdtype)
         self.e1 = np.vstack([self.e1, null])
         self.e2 = np.vstack([self.e2, null])
         self.e3 = np.vstack([self.e3, null])
@@ -480,7 +483,7 @@ class COORD(VectorizedBaseCard):
         self.i = np.vstack([self.i, null])
         self.j = np.vstack([self.j, null])
         self.k = np.vstack([self.k, null])
-        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype=fdtype)])
 
         icard = i0
         for card in self.cards1:
@@ -490,7 +493,7 @@ class COORD(VectorizedBaseCard):
             self.icoord[icard] = icoord
             self.coord_type[icard] = coord_type
             self.nodes[icard, :] = [g1, g2, g3]
-            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype=fdtype)
             icard += 1
         for card in self.cards2:
             (icoord, coord_type, cid), (rid, origin, zaxis, xzplane), ifilei, comment = card
@@ -502,7 +505,7 @@ class COORD(VectorizedBaseCard):
             self.e1[icard, :] = origin
             self.e2[icard, :] = zaxis
             self.e3[icard, :] = xzplane
-            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype=fdtype)
             icard += 1
         self.cards1 = []
         self.cards2 = []
@@ -511,21 +514,22 @@ class COORD(VectorizedBaseCard):
     def _save_cord1(self, coord_id: np.ndarray, coord_type: str,
                     nodes: np.ndarray) -> None:
         """vectorized CORD1x loader (e.g., from OP2)"""
+        fdtype = self.model.fdtype
         ncoords = len(coord_id)
         if ncoords == 0:
             return
         if self.cards1 or self.cards2:
             self._flush_pending_cards()
         idtype = self.model.idtype
-        coord_id = np.asarray(coord_id, dtype='int32')
+        coord_id = np.asarray(coord_id, dtype=idtype)
         nodes = np.asarray(nodes, dtype=idtype).reshape(ncoords, 3)
-        null = np.full((ncoords, 3), np.nan, dtype='float64')
+        null = np.full((ncoords, 3), np.nan, dtype=fdtype)
         self.coord_type = np.hstack([self.coord_type, np.full(ncoords, coord_type, dtype='|U1')])
         self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
         self.icoord = np.hstack([self.icoord, np.ones(ncoords, dtype='int8')])
         self.nodes = np.vstack([self.nodes, nodes])
         self.coord_id = np.hstack([self.coord_id, coord_id])
-        self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype='int32')])
+        self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype=idtype)])
         self.e1 = np.vstack([self.e1, null])
         self.e2 = np.vstack([self.e2, null])
         self.e3 = np.vstack([self.e3, null])
@@ -536,27 +540,28 @@ class COORD(VectorizedBaseCard):
         self.i = np.vstack([self.i, null])
         self.j = np.vstack([self.j, null])
         self.k = np.vstack([self.k, null])
-        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype=fdtype)])
         for cid in coord_id.tolist():
-            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype=fdtype)
         self.n = len(self.coord_id) + len(self.cards1) + len(self.cards2)
 
     def _save_cord2(self, coord_id: np.ndarray, coord_type: str,
                     ref_coord_id: np.ndarray,
                     e1: np.ndarray, e2: np.ndarray, e3: np.ndarray) -> None:
         """vectorized CORD2x loader (e.g., from OP2)"""
+        fdtype = self.model.fdtype
         ncoords = len(coord_id)
         if ncoords == 0:
             return
         if self.cards1 or self.cards2:
             self._flush_pending_cards()
         idtype = self.model.idtype
-        coord_id = np.asarray(coord_id, dtype='int32')
-        ref_coord_id = np.asarray(ref_coord_id, dtype='int32')
-        e1 = np.asarray(e1, dtype='float64').reshape(ncoords, 3)
-        e2 = np.asarray(e2, dtype='float64').reshape(ncoords, 3)
-        e3 = np.asarray(e3, dtype='float64').reshape(ncoords, 3)
-        null = np.full((ncoords, 3), np.nan, dtype='float64')
+        coord_id = np.asarray(coord_id, dtype=idtype)
+        ref_coord_id = np.asarray(ref_coord_id, dtype=idtype)
+        e1 = np.asarray(e1, dtype=fdtype).reshape(ncoords, 3)
+        e2 = np.asarray(e2, dtype=fdtype).reshape(ncoords, 3)
+        e3 = np.asarray(e3, dtype=fdtype).reshape(ncoords, 3)
+        null = np.full((ncoords, 3), np.nan, dtype=fdtype)
         self.coord_type = np.hstack([self.coord_type, np.full(ncoords, coord_type, dtype='|U1')])
         self.ifile_iline = np.vstack([self.ifile_iline, make_ifile_iline(ncoords)])
         self.icoord = np.hstack([self.icoord, np.full(ncoords, 2, dtype='int8')])
@@ -573,12 +578,13 @@ class COORD(VectorizedBaseCard):
         self.i = np.vstack([self.i, null])
         self.j = np.vstack([self.j, null])
         self.k = np.vstack([self.k, null])
-        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype=fdtype)])
         for cid in coord_id.tolist():
-            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype=fdtype)
         self.n = len(self.coord_id) + len(self.cards1) + len(self.cards2)
 
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         if self.n == 0:
             return
         ncoords1 = len(self.cards1)
@@ -608,10 +614,10 @@ class COORD(VectorizedBaseCard):
             #self.coord_id1 = np.hstack([self.coord_id, np.zeros(ncoords1, dtype='int32')])
             self.nodes = np.vstack([self.nodes, np.full((ncoords, 3), -1, dtype=idtype)])
 
-            self.coord_id = np.hstack([self.coord_id, np.full(ncoords, -1, dtype='int32')])
-            self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype='int32')])
+            self.coord_id = np.hstack([self.coord_id, np.full(ncoords, -1, dtype=idtype)])
+            self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype=idtype)])
 
-            null = np.full((ncoords, 3), np.nan, dtype='float64')
+            null = np.full((ncoords, 3), np.nan, dtype=fdtype)
             self.e1 = np.vstack([self.e1, null])
             self.e2 = np.vstack([self.e2, null])
             self.e3 = np.vstack([self.e3, null])
@@ -625,7 +631,7 @@ class COORD(VectorizedBaseCard):
             self.i = np.vstack([self.i, null])
             self.j = np.vstack([self.j, null])
             self.k = np.vstack([self.k, null])
-            self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+            self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype=fdtype)])
             #self.is_resolved[0] = True
             ncoords_actual = len(self.coord_id)
             assert self.T.shape == (ncoords_actual, 3, 3), self.T.shape
@@ -636,20 +642,20 @@ class COORD(VectorizedBaseCard):
             self.icoord = np.zeros(ncoords, dtype='int8')
 
             self.nodes = np.full((ncoords, 3), -1, dtype=idtype)
-            self.coord_id = np.full(ncoords, -1, dtype='int32')
-            self.ref_coord_id = np.full(ncoords, -1, dtype='int32')
+            self.coord_id = np.full(ncoords, -1, dtype=idtype)
+            self.ref_coord_id = np.full(ncoords, -1, dtype=idtype)
 
-            self.e1 = np.full((ncoords, 3), np.nan, dtype='float64')
-            self.e2 = np.full((ncoords, 3), np.nan, dtype='float64')
-            self.e3 = np.full((ncoords, 3), np.nan, dtype='float64')
+            self.e1 = np.full((ncoords, 3), np.nan, dtype=fdtype)
+            self.e2 = np.full((ncoords, 3), np.nan, dtype=fdtype)
+            self.e3 = np.full((ncoords, 3), np.nan, dtype=fdtype)
 
-            self.origin = np.full((ncoords, 3), np.nan, dtype='float64')
+            self.origin = np.full((ncoords, 3), np.nan, dtype=fdtype)
             #self.z_axis = np.full((ncoords, 3), np.nan, dtype='float64')
             #self.xz_plane = np.full((ncoords, 3), np.nan, dtype='float64')
             self.is_resolved = np.full(ncoords, False, dtype='bool')
-            self.i = np.full((ncoords, 3), np.nan, dtype='float64')
-            self.j = np.full((ncoords, 3), np.nan, dtype='float64')
-            self.k = np.full((ncoords, 3), np.nan, dtype='float64')
+            self.i = np.full((ncoords, 3), np.nan, dtype=fdtype)
+            self.j = np.full((ncoords, 3), np.nan, dtype=fdtype)
+            self.k = np.full((ncoords, 3), np.nan, dtype=fdtype)
         assert self.nodes.shape[0] == len(self.is_resolved)
         assert self.nodes.shape[0] == len(self.i)
         assert self.nodes.shape[0] == len(self.e1)
@@ -668,7 +674,7 @@ class COORD(VectorizedBaseCard):
             self.coord_type[icard] = coord_type
 
             self.nodes[icard, :] = [grid_origin, grid_zaxis, grid_xzplane]
-            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype=fdtype)
             if comment:
                 self.comment[cid] = comment
             icard += 1
@@ -695,7 +701,7 @@ class COORD(VectorizedBaseCard):
             self.e2[icard, :] = zaxis
             self.e3[icard, :] = xzplane
 
-            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype=fdtype)
             if comment:
                 self.comment[cid] = comment
             icard += 1
@@ -747,7 +753,7 @@ class COORD(VectorizedBaseCard):
         log = model.log
         assert len(np.unique(self.coord_id)) == len(self.coord_id)
         self.xyz_to_global_transform = {
-            0: np.eye(3, dtype='float64')
+            0: np.eye(3, dtype=self.model.fdtype)
         }
         self.is_resolved[:] = False
         self._set_global_coord()
@@ -1425,7 +1431,7 @@ class COORD(VectorizedBaseCard):
         origin) uses theta=0 (and phi=0).
         """
         self.check_missing_ids(coord_id)
-        vector = np.asarray(vector, dtype='float64')
+        vector = np.asarray(vector, dtype=self.model.fdtype)
         icoord = np.searchsorted(self.coord_id, coord_id)
         T = self.T[icoord, :, :]  # rows are i, j, k
         coord_type = self.coord_type[icoord]
@@ -1549,7 +1555,7 @@ class COORD(VectorizedBaseCard):
         coord_type : str
             'R', 'C', or 'S'
         """
-        xyz_cid0 = np.atleast_2d(np.asarray(xyz_cid0, dtype='float64'))
+        xyz_cid0 = np.atleast_2d(np.asarray(xyz_cid0, dtype=self.model.fdtype))
         if local_coord_id not in self.xyz_to_global_transform:
             raise KeyError(f'coord={local_coord_id} not found; coords={self.coord_id.tolist()}')
         Ti = self.xyz_to_global_transform[local_coord_id]

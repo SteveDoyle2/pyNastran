@@ -163,6 +163,7 @@ class CBUSH(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         cards = self.cards
         ncards = len(cards)
         idtype = self.model.idtype
@@ -171,12 +172,12 @@ class CBUSH(Element):
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.array([c[2] for c in cards], dtype=idtype)
         g0 = np.full(ncards, -1, dtype=idtype)
-        x = np.full((ncards, 3), np.nan, dtype='float64')
+        x = np.full((ncards, 3), np.nan, dtype=fdtype)
 
         coord_id = np.zeros(ncards, dtype=idtype)
-        s = np.zeros(ncards, dtype='float64')
+        s = np.zeros(ncards, dtype=fdtype)
         ocid = np.zeros(ncards, dtype=idtype)
-        ocid_offset = np.full((ncards, 3), np.nan, dtype='float64')
+        ocid_offset = np.full((ncards, 3), np.nan, dtype=fdtype)
         for icard, card in enumerate(cards):
             (eid, pid, _nodesi, cidi, g0i, xi, si, ocidi, ocid_offseti, ifilei, comment) = card
             if cidi is None:
@@ -674,15 +675,16 @@ class PBUSH(Property):
     """
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.k_fields = np.zeros((0, 6), dtype='float64')
-        self.b_fields = np.zeros((0, 6), dtype='float64')
-        self.ge_fields = np.zeros((0, 6), dtype='float64')
-        self.rcv_fields = np.zeros((0, 4), dtype='float64')
-        self._mass = np.array([], dtype='float64')
-        self.alpha = np.array([], dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.coincident_length = np.array([], dtype='float64')
+        self.k_fields = np.zeros((0, 6), dtype=fdtype)
+        self.b_fields = np.zeros((0, 6), dtype=fdtype)
+        self.ge_fields = np.zeros((0, 6), dtype=fdtype)
+        self.rcv_fields = np.zeros((0, 4), dtype=fdtype)
+        self._mass = np.array([], dtype=fdtype)
+        self.alpha = np.array([], dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.coincident_length = np.array([], dtype=fdtype)
 
     def add(self, pid: int, k: list[float], b: list[float], ge: list[float],
             rcv: Optional[list[float]]=None, mass: float=0.0,
@@ -794,19 +796,20 @@ class PBUSH(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
 
-        k_fields = np.zeros((ncards, 6), dtype='float64')
-        b_fields = np.zeros((ncards, 6), dtype='float64')
-        ge_fields = np.zeros((ncards, 6), dtype='float64')
-        rcv_fields = np.zeros((ncards, 4), dtype='float64')
-        _mass = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        coincident_length = np.zeros(ncards, dtype='float64')
+        k_fields = np.zeros((ncards, 6), dtype=fdtype)
+        b_fields = np.zeros((ncards, 6), dtype=fdtype)
+        ge_fields = np.zeros((ncards, 6), dtype=fdtype)
+        rcv_fields = np.zeros((ncards, 4), dtype=fdtype)
+        _mass = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros(ncards, dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        coincident_length = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (pid, k_fieldsi, b_fieldsi, ge_fieldsi, rcv_fieldsi,
@@ -835,19 +838,20 @@ class PBUSH(Property):
     def _save(self, property_id, k_fields, b_fields, ge_fields, rcv_fields,
               _mass, alpha, tref, coincident_length,
               ifile=None, comment=None) -> None:
+        fdtype = self.model.fdtype
         ncards = len(property_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if _mass is None:
-            _mass = np.zeros(ncards, dtype='float64')
+            _mass = np.zeros(ncards, dtype=fdtype)
         if alpha is None:
-            alpha = np.zeros(ncards, dtype='float64')
+            alpha = np.zeros(ncards, dtype=fdtype)
         if tref is None:
-            tref = np.zeros(ncards, dtype='float64')
+            tref = np.zeros(ncards, dtype=fdtype)
         if coincident_length is None:
-            coincident_length = np.zeros(ncards, dtype='float64')
+            coincident_length = np.zeros(ncards, dtype=fdtype)
         if ge_fields.ndim == 1:
-            ge_fields2 = np.zeros((ncards, 6), dtype='float64')
+            ge_fields2 = np.zeros((ncards, 6), dtype=fdtype)
             ge_fields2[:, :] = ge_fields[:, np.newaxis]
             ge_fields = ge_fields2
             del ge_fields2
@@ -1451,12 +1455,13 @@ class PBUSH1D(Property):
     """
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.k = np.array([], dtype='float64')
-        self.c = np.array([], dtype='float64')
-        self.sa = np.array([], dtype='float64')
-        self.se = np.array([], dtype='float64')
-        self._mass = np.array([], dtype='float64')
+        self.k = np.array([], dtype=fdtype)
+        self.c = np.array([], dtype=fdtype)
+        self.sa = np.array([], dtype=fdtype)
+        self.se = np.array([], dtype=fdtype)
+        self._mass = np.array([], dtype=fdtype)
 
         self.spring_type = np.array([], dtype='|U8')
         self.spring_table = np.zeros((0, 4), dtype='int32')
@@ -1529,16 +1534,17 @@ class PBUSH1D(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
 
-        k = np.zeros(ncards, dtype='float64')
-        c = np.zeros(ncards, dtype='float64')
-        sa = np.zeros(ncards, dtype='float64')
-        se = np.zeros(ncards, dtype='float64')
-        mass = np.zeros(ncards, dtype='float64')
+        k = np.zeros(ncards, dtype=fdtype)
+        c = np.zeros(ncards, dtype=fdtype)
+        sa = np.zeros(ncards, dtype=fdtype)
+        se = np.zeros(ncards, dtype=fdtype)
+        mass = np.zeros(ncards, dtype=fdtype)
 
         spring_type = np.zeros(ncards, dtype='|U8')
         spring_table = np.zeros((ncards, 4), dtype='int32')
@@ -2115,20 +2121,21 @@ class PBUSH2D(Property):
     """
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.k11 = np.array([], dtype='float64')
-        self.k22 = np.array([], dtype='float64')
-        self.b11 = np.array([], dtype='float64')
-        self.b22 = np.array([], dtype='float64')
-        self.m11 = np.array([], dtype='float64')
-        self.m22 = np.array([], dtype='float64')
+        self.k11 = np.array([], dtype=fdtype)
+        self.k22 = np.array([], dtype=fdtype)
+        self.b11 = np.array([], dtype=fdtype)
+        self.b22 = np.array([], dtype=fdtype)
+        self.m11 = np.array([], dtype=fdtype)
+        self.m22 = np.array([], dtype=fdtype)
         self.cross_flag = np.array([], dtype='|U5')
-        self.k12 = np.array([], dtype='float64')
-        self.k21 = np.array([], dtype='float64')
-        self.b12 = np.array([], dtype='float64')
-        self.b21 = np.array([], dtype='float64')
-        self.m12 = np.array([], dtype='float64')
-        self.m21 = np.array([], dtype='float64')
+        self.k12 = np.array([], dtype=fdtype)
+        self.k21 = np.array([], dtype=fdtype)
+        self.b12 = np.array([], dtype=fdtype)
+        self.b21 = np.array([], dtype=fdtype)
+        self.m12 = np.array([], dtype=fdtype)
+        self.m21 = np.array([], dtype=fdtype)
 
     def add(self, pid: int,
             k11: float, k22: float,
@@ -2194,23 +2201,24 @@ class PBUSH2D(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
-        k11 = np.zeros(ncards, dtype='float64')
-        k22 = np.zeros(ncards, dtype='float64')
-        b11 = np.zeros(ncards, dtype='float64')
-        b22 = np.zeros(ncards, dtype='float64')
-        m11 = np.zeros(ncards, dtype='float64')
-        m22 = np.zeros(ncards, dtype='float64')
+        k11 = np.zeros(ncards, dtype=fdtype)
+        k22 = np.zeros(ncards, dtype=fdtype)
+        b11 = np.zeros(ncards, dtype=fdtype)
+        b22 = np.zeros(ncards, dtype=fdtype)
+        m11 = np.zeros(ncards, dtype=fdtype)
+        m22 = np.zeros(ncards, dtype=fdtype)
         cross_flag = np.zeros(ncards, dtype='|U5')
-        k12 = np.full(ncards, np.nan, dtype='float64')
-        k21 = np.full(ncards, np.nan, dtype='float64')
-        b12 = np.full(ncards, np.nan, dtype='float64')
-        b21 = np.full(ncards, np.nan, dtype='float64')
-        m12 = np.full(ncards, np.nan, dtype='float64')
-        m21 = np.full(ncards, np.nan, dtype='float64')
+        k12 = np.full(ncards, np.nan, dtype=fdtype)
+        k21 = np.full(ncards, np.nan, dtype=fdtype)
+        b12 = np.full(ncards, np.nan, dtype=fdtype)
+        b21 = np.full(ncards, np.nan, dtype=fdtype)
+        m12 = np.full(ncards, np.nan, dtype=fdtype)
+        m21 = np.full(ncards, np.nan, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):

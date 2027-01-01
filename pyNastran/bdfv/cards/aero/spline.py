@@ -146,7 +146,7 @@ class SPLINE1(VectorizedBaseCard):
         #igroup = np.zeros(ncards, dtype='int32')
         set_id = np.zeros(ncards, dtype='int32')
         box_id = np.zeros((ncards, 2), dtype='int32')
-        dz = np.zeros(ncards, dtype='float64')
+        dz = np.zeros(ncards, dtype=self.model.fdtype)
 
         usage = np.zeros(ncards, dtype='|U4')
         method = np.zeros(ncards, dtype='|U4')
@@ -423,6 +423,7 @@ class SPLINE2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         spline_id = np.zeros(ncards, dtype='int32')
@@ -430,10 +431,10 @@ class SPLINE2(VectorizedBaseCard):
         coord_id = np.zeros(ncards, dtype='int32')
         set_id = np.zeros(ncards, dtype='int32')
         box_id = np.zeros((ncards, 2), dtype='int32')
-        dz = np.zeros(ncards, dtype='float64')
-        dtor = np.zeros(ncards, dtype='float64')
-        dthx = np.zeros(ncards, dtype='float64')
-        dthy = np.zeros(ncards, dtype='float64')
+        dz = np.zeros(ncards, dtype=fdtype)
+        dtor = np.zeros(ncards, dtype=fdtype)
+        dthx = np.zeros(ncards, dtype=fdtype)
+        dthy = np.zeros(ncards, dtype=fdtype)
         usage = np.zeros(ncards, dtype='|U4')
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -595,7 +596,7 @@ class SPLINE3(VectorizedBaseCard):
         self.usage = np.array([], dtype='|U4')
         self.nodes = np.array([], dtype='int32')
         self.displacement_components = np.array([], dtype='int32')
-        self.coeffs = np.array([], dtype='float64')
+        self.coeffs = np.array([], dtype=self.model.fdtype)
 
     def add(self, eid: int, caero: int, box_id: int,
             components: int,
@@ -749,7 +750,7 @@ class SPLINE3(VectorizedBaseCard):
 
         nodes = np.array(nodes, dtype='int32')
         displacement_components = np.array(displacement_components, dtype='int32')
-        coeffs = np.array(coeffs, dtype='float64')
+        coeffs = np.array(coeffs, dtype=self.model.fdtype)
         self._save(spline_id, caero_id, box_id, components,
                 nnode, nodes, displacement_components,
                 coeffs, usage, ifile=ifile, comment=comment)
@@ -1018,20 +1019,21 @@ class SPLINE4(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         spline_id = np.zeros(ncards, dtype='int32')
         caero_id = np.zeros(ncards, dtype='int32')
         aelist_id = np.zeros(ncards, dtype='int32')
         set_id = np.zeros(ncards, dtype='int32')
-        dz = np.zeros(ncards, dtype='float64')
+        dz = np.zeros(ncards, dtype=fdtype)
 
         usage = np.zeros(ncards, dtype='|U4')
         method = np.zeros(ncards, dtype='|U4')
         nelement = np.zeros(ncards, dtype='int32')
         melement = np.zeros(ncards, dtype='int32')
         ftype = np.zeros(ncards, dtype='|U4')
-        rcore = np.zeros(ncards, dtype='float64')
+        rcore = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (eid, caero, aelist, setg, dzi, methodi, usagei,
@@ -1172,21 +1174,22 @@ class SPLINE5(VectorizedBaseCard):
     _id_name = 'spline_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.spline_id = np.array([], dtype='int32')
         self.caero_id = np.array([], dtype='int32')
 
         self.aelist_id = np.array([], dtype='int32')
         self.set_id = np.array([], dtype='int32')
-        self.thx = np.array([], dtype='float64')
-        self.thy = np.array([], dtype='float64')
-        self.dz = np.array([], dtype='float64')
-        self.dtor = np.array([], dtype='float64')
+        self.thx = np.array([], dtype=fdtype)
+        self.thy = np.array([], dtype=fdtype)
+        self.dz = np.array([], dtype=fdtype)
+        self.dtor = np.array([], dtype=fdtype)
         self.coord_id = np.array([], dtype='int32')
 
         self.usage = np.array([], dtype='|U5')
         self.method = np.array([], dtype='|U4')
         self.ftype = np.array([], dtype='|U4')
-        self.rcore = np.array([], dtype='float64')
+        self.rcore = np.array([], dtype=fdtype)
 
     def add(self, eid: int, caero: int, aelist: int, setg: int, thx: float, thy: float,
             dz: float=0.0, dtor: float=1.0, cid: int=0,
@@ -1237,22 +1240,23 @@ class SPLINE5(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         spline_id = np.zeros(ncards, dtype='int32')
         caero_id = np.zeros(ncards, dtype='int32')
         aelist_id = np.zeros(ncards, dtype='int32')
         set_id = np.zeros(ncards, dtype='int32')
-        thx = np.zeros(ncards, dtype='float64')
-        thy = np.zeros(ncards, dtype='float64')
-        dz = np.zeros(ncards, dtype='float64')
-        dtor = np.zeros(ncards, dtype='float64')
+        thx = np.zeros(ncards, dtype=fdtype)
+        thy = np.zeros(ncards, dtype=fdtype)
+        dz = np.zeros(ncards, dtype=fdtype)
+        dtor = np.zeros(ncards, dtype=fdtype)
         coord_id = np.zeros(ncards, dtype='int32')
 
         usage = np.zeros(ncards, dtype='|U5')
         method = np.zeros(ncards, dtype='|U4')
         ftype = np.zeros(ncards, dtype='|U4')
-        rcore = np.zeros(ncards, dtype='float64')
+        rcore = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (eid, caero, aelist, setg, thxi, thyi, dzi, dtori, cidi,

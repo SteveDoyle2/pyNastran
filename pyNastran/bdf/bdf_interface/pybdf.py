@@ -2636,7 +2636,10 @@ def add_superelements_from_deck_lines(self,
             iminus += 1
 
         nlines = len(superelement_lines) - iminus
-        model = BDF()
+        if hasattr(self, 'idtype') and hasattr(self, 'fdtype'):
+            model = BDF(idtype=self.idtype, fdtype=self.fdtype)
+        else:
+            model = BDF()
         if hasattr(self, 'is_strict_card_parser'):
             model.is_strict_card_parser = self.is_strict_card_parser
         model.active_filenames = self.active_filenames

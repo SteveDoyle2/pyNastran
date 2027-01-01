@@ -552,7 +552,7 @@ class VectorizedBaseCard:
         self._pending_ifile_iline: list[tuple[int, int]] = []
         self.debug = False
         self.write_default_fields = True
-        self.id = np.array([], dtype='int32')
+        self.id = np.array([], dtype=self.model.idtype)
         self.ifile_iline = np.zeros((0, 2), dtype='int32')
         # True while write_file writes the comments (see _write_file_with_comments)
         self._is_writing_comments = False
@@ -1094,7 +1094,7 @@ class Element(VectorizedBaseCard):
         super().__init__(model)
         self.cards = []
         self.n: int = 0
-        self.element_id: np.ndarray = np.array([], dtype='int32')
+        self.element_id: np.ndarray = np.array([], dtype=self.model.idtype)
         if hasattr(self, 'clear'):
             self.clear()
 
@@ -1334,7 +1334,7 @@ class Property(VectorizedBaseCard):
         super().__init__(model)
         self.cards = []
         self.n = 0
-        self.property_id: np.ndarray = np.array([], dtype='int32')
+        self.property_id: np.ndarray = np.array([], dtype=self.model.idtype)
 
     def slice_card_by_property_id(self, property_id: np.ndarray,
                                  sort_ids: bool=False) -> Property:
@@ -1371,7 +1371,7 @@ class Material(VectorizedBaseCard):
         super().__init__(model)
         self.cards = []
         self.n = 0
-        self.material_id: np.ndarray = np.array([], dtype='int32')
+        self.material_id: np.ndarray = np.array([], dtype=self.model.idtype)
         if hasattr(self, 'clear'):
             self.clear()
 

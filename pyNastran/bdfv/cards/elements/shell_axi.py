@@ -366,6 +366,7 @@ class AxiShellElement(Element):
     def set_from_op2(self, element_id, property_id, nodes, zoffset=None,
                      tflag=None, T=None, theta=None, mcid=None):
         #(eid, pid, n1, n2, n3, n4, n5, n6, theta, zoffs, t1, t2, t3) = out
+        fdtype = self.model.fdtype
         ncards = len(element_id)
         assert element_id.min() > 0, element_id
         assert property_id.min() > 0, property_id
@@ -380,13 +381,13 @@ class AxiShellElement(Element):
         self.nodes = nodes
 
         if zoffset is None:
-            zoffset = np.full(ncards, np.nan, dtype='float64')
+            zoffset = np.full(ncards, np.nan, dtype=fdtype)
         assert zoffset is not None
         assert zoffset.dtype.name in NUMPY_FLOATS, zoffset.dtype.name
         self.zoffset = zoffset
 
         if theta is None:
-            theta = np.full(ncards, np.nan, dtype='float64')
+            theta = np.full(ncards, np.nan, dtype=fdtype)
         self.theta = theta
 
         if mcid is None:
@@ -490,7 +491,7 @@ class CTRIAX(AxisymmetricShellElement):
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 6), dtype='int32')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, theta_mcid, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -653,7 +654,7 @@ class CTRIAX6(Element):
         material_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 6), dtype=idtype)
         #mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (eid, mid, nids, thetai, ifilei, commenti) = card
@@ -704,7 +705,7 @@ class CTRIAX6(Element):
     @property
     def T(self) -> np.ndarray:
         nelement = len(self.element_id)
-        return np.full((nelement, 3), np.nan, dtype='float64')
+        return np.full((nelement, 3), np.nan, dtype=self.model.fdtype)
 
     @property
     def all_materials(self) -> list[Any]:
@@ -771,7 +772,7 @@ class CTRIAX6(Element):
     def volume(self) -> np.ndarray:
         self.model.log.warning(f'faking {self.type} volume')
         nelement = len(self.element_id)
-        volume = np.zeros(nelement, dtype='float64')
+        volume = np.zeros(nelement, dtype=self.model.fdtype)
         return volume
 
     def mass(self) -> np.ndarray:
@@ -852,7 +853,7 @@ class CQUADX(AxiShellElement):
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 9), dtype='int32')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, theta_mcid, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -1014,7 +1015,7 @@ class CQUADX4(AxisymmetricShellElement):
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 4), dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -1095,7 +1096,7 @@ class CQUADX4(AxisymmetricShellElement):
         xyz4 = xyz[in4, :]
         nelement = len(self.element_id)
         #area = 0.5 * norm(cross(n3-n1, n4-n2))
-        volume = np.zeros(nelement, dtype='float64')
+        volume = np.zeros(nelement, dtype=self.model.fdtype)
         return volume
 
     def centroid(self) -> np.ndarray:
@@ -1173,7 +1174,7 @@ class CQUADX8(AxisymmetricShellElement):
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 8), dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -1295,7 +1296,7 @@ class CTRAX3(AxisymmetricShellElement):
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 3), dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -1430,7 +1431,7 @@ class CTRAX6(AxisymmetricShellElement):
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 6), dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
             ifile[icard] = ifilei

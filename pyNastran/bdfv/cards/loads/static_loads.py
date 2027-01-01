@@ -158,7 +158,7 @@ class DEFORM(Load):
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
         elements = np.zeros(ncards, dtype='int32')
-        enforced = np.zeros(ncards, dtype='float64')
+        enforced = np.zeros(ncards, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (sid, eid, enforcedi, comment) = card
             load_id[icard] = sid
@@ -327,7 +327,7 @@ class SPCD(Load):
         load_id = np.array(load_ids, dtype='int32')
         nodes = np.array(all_nodes, dtype=idtype)
         components = np.array(all_components, dtype='int32')
-        enforced = np.array(all_enforced, dtype='float64')
+        enforced = np.array(all_enforced, dtype=self.model.fdtype)
         self._save(load_id, nodes, components, enforced)
         self.cards = []
 
@@ -379,12 +379,13 @@ class SPCD(Load):
 
 class Load0(Load):
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.mag = np.array([], dtype='float64')
-        self.xyz = np.zeros((0, 3), dtype='float64')
+        self.mag = np.array([], dtype=fdtype)
+        self.xyz = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, sid: int, node: int, mag: float, xyz: np.ndarray,
             cid: int=0, comment: str='') -> FORCE:
@@ -433,13 +434,14 @@ class Load0(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
         coord_id = np.zeros(ncards, dtype='int32')
-        mag = np.zeros(ncards, dtype='float64')
-        xyz = np.zeros((ncards, 3), dtype='float64')
+        mag = np.zeros(ncards, dtype=fdtype)
+        xyz = np.zeros((ncards, 3), dtype=fdtype)
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
             (sid, node, cid, magi, xyzi, comment) = card
@@ -564,11 +566,12 @@ class Load0(Load):
 
 class Load1(Load):
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
-        self.nodes = np.zeros((0, 2), dtype='float64')
-        self.mag = np.array([], dtype='float64')
+        self.nodes = np.zeros((0, 2), dtype=fdtype)
+        self.mag = np.array([], dtype=fdtype)
         #self.xyz = np.zeros((0, 3), dtype='float64')
 
     def add(self, sid: int, node: int, mag: float,
@@ -612,7 +615,7 @@ class Load1(Load):
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
-        mag = np.zeros(ncards, dtype='float64')
+        mag = np.zeros(ncards, dtype=self.model.fdtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -703,11 +706,12 @@ class Load1(Load):
 
 class Load2(Load):
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
-        self.nodes = np.zeros((0, 4), dtype='float64')
-        self.mag = np.array([], dtype='float64')
+        self.nodes = np.zeros((0, 4), dtype=fdtype)
+        self.mag = np.array([], dtype=fdtype)
         #self.xyz = np.zeros((0, 3), dtype='float64')
 
     def add(self, sid: int, node: int, mag: float,
@@ -754,7 +758,7 @@ class Load2(Load):
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
-        mag = np.zeros(ncards, dtype='float64')
+        mag = np.zeros(ncards, dtype=self.model.fdtype)
         nodes = np.zeros((ncards, 4), dtype=idtype)
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -874,7 +878,7 @@ class FORCE(Load0):
         #nid = grid.node_id
 
         nloads = len(self.load_id)
-        force_moment = np.zeros((nloads, 6), dtype='float64')
+        force_moment = np.zeros((nloads, 6), dtype=self.model.fdtype)
         force = force_moment[:, :3]
         moment = force_moment[:, 3:]
 
@@ -957,7 +961,7 @@ class MOMENT(Load0):
             #coords = coord.slice_card_by_coord_id(ucoords)
             #raise NotImplementedError(f'the following coordinate systems are not supported\n{coords.write()}')
 
-        force_moment = np.zeros((nloads, 6), dtype='float64')
+        force_moment = np.zeros((nloads, 6), dtype=self.model.fdtype)
         force_moment[:, 3:] = moment
         return force_moment
 
@@ -1055,7 +1059,7 @@ class MOMENT1(Load1):
         nxyz /= dist[:, np.newaxis]
 
         moment = self.mag[:, np.newaxis] * nxyz
-        force_moment = np.hstack([np.zeros((nloads, 3), dtype='float64'), moment])
+        force_moment = np.hstack([np.zeros((nloads, 3), dtype=self.model.fdtype), moment])
         assert force_moment.shape == (nloads, 6)
         return force_moment
 
@@ -1158,7 +1162,7 @@ class MOMENT2(Load2):
         nxyz /= dist[:, np.newaxis]
 
         moment = self.mag[:, np.newaxis] * nxyz
-        force_moment = np.hstack([np.zeros((nloads, 3), dtype='float64'), moment])
+        force_moment = np.hstack([np.zeros((nloads, 3), dtype=self.model.fdtype), moment])
         assert force_moment.shape == (nloads, 6)
         return force_moment
 
@@ -1220,13 +1224,14 @@ class GRAV(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         #: Set identification number
         load_id = np.zeros(ncards, dtype='int32')
         #: Coordinate system identification number.
         coord_id = np.zeros(ncards, dtype='int32')
         #: scale factor
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
 
         #: Indicates whether the CID coordinate system is defined in the
         #: main Bulk Data Section (MB = -1) or the partitioned superelement
@@ -1237,7 +1242,7 @@ class GRAV(Load):
         main_bulk = np.zeros(ncards, dtype='int32')
 
         #: Acceleration vector components measured in coordinate system CID
-        N = np.zeros((ncards, 3), dtype='float64')
+        N = np.zeros((ncards, 3), dtype=fdtype)
 
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -1450,6 +1455,7 @@ class ACCEL(Load):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Set identification number
@@ -1460,7 +1466,7 @@ class ACCEL(Load):
         nloc = np.zeros(ncards, dtype='int32')
 
         #: Acceleration vector components measured in coordinate system CID
-        N = np.zeros((ncards, 3), dtype='float64')
+        N = np.zeros((ncards, 3), dtype=fdtype)
         direction = np.zeros(ncards, dtype='|U1')
 
         assert ncards > 0, ncards
@@ -1477,8 +1483,8 @@ class ACCEL(Load):
             vals.extend(valsi)
             direction[icard] = directioni
             N[icard, :] = Ni
-        locs = np.array(locs, dtype='float64')
-        vals = np.array(vals, dtype='float64')
+        locs = np.array(locs, dtype=fdtype)
+        vals = np.array(vals, dtype=fdtype)
         self._save(load_id, coord_id, nloc, locs, vals, direction, N)
         assert len(self.load_id) == self.n
         self.cards = []
@@ -1630,6 +1636,7 @@ class ACCEL1(Load):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
@@ -1641,8 +1648,8 @@ class ACCEL1(Load):
         nnodes = np.zeros(ncards, dtype='int32')
 
         #: Acceleration vector components measured in coordinate system CID
-        N = np.zeros((ncards, 3), dtype='float64')
-        scale = np.zeros(ncards, dtype='float64')
+        N = np.zeros((ncards, 3), dtype=fdtype)
+        scale = np.zeros(ncards, dtype=fdtype)
         #direction = np.zeros(ncards, dtype='|U1')
 
         assert ncards > 0, ncards
@@ -1711,12 +1718,13 @@ class ACCEL1(Load):
 class Combination(VectorizedBaseCard):
     _id_name = '__id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self._idi = np.array([], dtype='int32')
         self._n_ids = np.array([], dtype='int32')
         self._ids_data = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
-        self.scale_factors = np.array([], dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
+        self.scale_factors = np.array([], dtype=fdtype)
 
     def add(self, sid: int, scale: float,
             scale_factors: list[float],
@@ -1776,11 +1784,12 @@ class Combination(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         load_id = np.zeros(ncards, dtype=idtype)
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
         nloads = np.zeros(ncards, dtype='int32')
 
         all_load_ids = []
@@ -1798,7 +1807,7 @@ class Combination(VectorizedBaseCard):
             all_scale_factors.extend(scale_factors)
 
         load_ids = np.array(all_load_ids, dtype=idtype)
-        scale_factors = np.array(all_scale_factors, dtype='float64')
+        scale_factors = np.array(all_scale_factors, dtype=fdtype)
         self._save(load_id, scale, nloads, load_ids, scale_factors,
                    ifile=ifile)
         self.cards = []
@@ -2219,7 +2228,7 @@ class TEMP(Load):
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
-        self.temperature = np.array([], dtype='float64')
+        self.temperature = np.array([], dtype=self.model.fdtype)
         self.nnodes = np.array([], dtype='int32')
 
     def add(self, sid: int, temperature_dict: dict[int, float],
@@ -2291,7 +2300,7 @@ class TEMP(Load):
             node_ids.extend(node)
             temperatures.extend(temperature)
         node_id = np.array(node_ids, dtype=idtype)
-        temperature = np.array(temperatures, dtype='float64')
+        temperature = np.array(temperatures, dtype=self.model.fdtype)
         self._save(load_id, node_id, temperature, nnodes)
         assert len(self.load_id) == self.n
         self.sort()
@@ -2466,7 +2475,7 @@ class TEMPD(Load):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
-        temperature = np.zeros(ncards, dtype='float64')
+        temperature = np.zeros(ncards, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             load_idi, temperaturei, comment = card
             load_id[icard] = load_idi
@@ -2527,13 +2536,14 @@ class TEMPP1(Load):
 
     """
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.element_id = np.array([], dtype='int32')
-        self.tbar = np.array([], dtype='float64')
-        self.tprime = np.array([], dtype='float64')
-        self.t1 = np.array([], dtype='float64')
-        self.t2 = np.array([], dtype='float64')
+        self.tbar = np.array([], dtype=fdtype)
+        self.tprime = np.array([], dtype=fdtype)
+        self.t1 = np.array([], dtype=fdtype)
+        self.t2 = np.array([], dtype=fdtype)
 
     def add(self, sid: int, eid: int, tbar: float, tprime: float,
             t_stress: list[float], comment: str='') -> int:
@@ -2574,13 +2584,14 @@ class TEMPP1(Load):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
-        tbar = np.zeros(ncards, dtype='float64')
-        tprime = np.zeros(ncards, dtype='float64')
-        t1 = np.zeros(ncards, dtype='float64')
-        t2 = np.zeros(ncards, dtype='float64')
+        tbar = np.zeros(ncards, dtype=fdtype)
+        tprime = np.zeros(ncards, dtype=fdtype)
+        t1 = np.zeros(ncards, dtype=fdtype)
+        t2 = np.zeros(ncards, dtype=fdtype)
         for icard, card in enumerate(self.cards):
             sid, eid, tbari, tprimei, t1i, t2i, comment = card
             load_id[icard] = sid
@@ -2662,23 +2673,24 @@ class TEMPRB(Load):
 
     """
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.element_id = np.array([], dtype='int32')
-        self.ta = np.array([], dtype='float64')
-        self.tb = np.array([], dtype='float64')
-        self.tp1a = np.array([], dtype='float64')
-        self.tp1b = np.array([], dtype='float64')
-        self.tp2a = np.array([], dtype='float64')
-        self.tp2b = np.array([], dtype='float64')
-        self.tca = np.array([], dtype='float64')
-        self.tda = np.array([], dtype='float64')
-        self.tea = np.array([], dtype='float64')
-        self.tfa = np.array([], dtype='float64')
-        self.tcb = np.array([], dtype='float64')
-        self.tdb = np.array([], dtype='float64')
-        self.teb = np.array([], dtype='float64')
-        self.tfb = np.array([], dtype='float64')
+        self.ta = np.array([], dtype=fdtype)
+        self.tb = np.array([], dtype=fdtype)
+        self.tp1a = np.array([], dtype=fdtype)
+        self.tp1b = np.array([], dtype=fdtype)
+        self.tp2a = np.array([], dtype=fdtype)
+        self.tp2b = np.array([], dtype=fdtype)
+        self.tca = np.array([], dtype=fdtype)
+        self.tda = np.array([], dtype=fdtype)
+        self.tea = np.array([], dtype=fdtype)
+        self.tfa = np.array([], dtype=fdtype)
+        self.tcb = np.array([], dtype=fdtype)
+        self.tdb = np.array([], dtype=fdtype)
+        self.teb = np.array([], dtype=fdtype)
+        self.tfb = np.array([], dtype=fdtype)
 
     def add(self, sid: int, eids: list[int],
             ta: float, tb: float,
@@ -2724,6 +2736,7 @@ class TEMPRB(Load):
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
         # Expand: each card can reference multiple EIDs sharing the same temps
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         all_load_id = []
         all_eid = []
@@ -2766,20 +2779,20 @@ class TEMPRB(Load):
         self._save(
             np.array(all_load_id, dtype='int32'),
             np.array(all_eid, dtype='int32'),
-            np.array(all_ta, dtype='float64'),
-            np.array(all_tb, dtype='float64'),
-            np.array(all_tp1a, dtype='float64'),
-            np.array(all_tp1b, dtype='float64'),
-            np.array(all_tp2a, dtype='float64'),
-            np.array(all_tp2b, dtype='float64'),
-            np.array(all_tca, dtype='float64'),
-            np.array(all_tda, dtype='float64'),
-            np.array(all_tea, dtype='float64'),
-            np.array(all_tfa, dtype='float64'),
-            np.array(all_tcb, dtype='float64'),
-            np.array(all_tdb, dtype='float64'),
-            np.array(all_teb, dtype='float64'),
-            np.array(all_tfb, dtype='float64'),
+            np.array(all_ta, dtype=fdtype),
+            np.array(all_tb, dtype=fdtype),
+            np.array(all_tp1a, dtype=fdtype),
+            np.array(all_tp1b, dtype=fdtype),
+            np.array(all_tp2a, dtype=fdtype),
+            np.array(all_tp2b, dtype=fdtype),
+            np.array(all_tca, dtype=fdtype),
+            np.array(all_tda, dtype=fdtype),
+            np.array(all_tea, dtype=fdtype),
+            np.array(all_tfa, dtype=fdtype),
+            np.array(all_tcb, dtype=fdtype),
+            np.array(all_tdb, dtype=fdtype),
+            np.array(all_teb, dtype=fdtype),
+            np.array(all_tfb, dtype=fdtype),
         )
         self.n = nloads
         self.sort()
@@ -2952,7 +2965,7 @@ class SLOAD(Load):
 
         load_id = np.array(all_sids, dtype='int32')
         nodes = np.array(all_nodes, dtype=idtype)
-        mags = np.array(all_mags, dtype='float64')
+        mags = np.array(all_mags, dtype=self.model.fdtype)
         self._save(load_id, nodes, mags)
         self.sort()
         self.cards = []
@@ -2991,7 +3004,7 @@ class SLOAD(Load):
         #nid = spoint.spoint_id
 
         nloads = len(self.load_id)
-        force_moment = np.zeros((nloads, 6), dtype='float64')
+        force_moment = np.zeros((nloads, 6), dtype=self.model.fdtype)
         force = force_moment[:, :3]
         #moment = force_moment[:, 3:]
         uload_id = np.unique(self.load_id)
@@ -3019,14 +3032,15 @@ class SLOAD(Load):
 
 class RFORCE(Load):
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
-        self.r = np.zeros((0, 3), dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
+        self.r = np.zeros((0, 3), dtype=fdtype)
         self.method = np.array([], dtype='int32')
-        self.racc = np.array([], dtype='float64')
+        self.racc = np.array([], dtype=fdtype)
         self.main_bulk = np.array([], dtype='int32')
         self.idrf = np.array([], dtype='int32')
 
@@ -3114,6 +3128,7 @@ class RFORCE(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
@@ -3130,13 +3145,13 @@ class RFORCE(Load):
 
         # scale : float
         #     scale factor of the angular velocity in revolutions/time
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
 
         # r123 : list[float, float, float] / (3, ) float ndarray
         #     rectangular components of the rotation vector R that passes
         #     through point G (R1**2+R2**2+R3**2 > 0 unless A and RACC are
         #     both zero).
-        r = np.zeros((ncards, 3), dtype='float64')
+        r = np.zeros((ncards, 3), dtype=fdtype)
 
         # method : int; default=1
         #     Method used to compute centrifugal forces due to angular velocity.
@@ -3145,7 +3160,7 @@ class RFORCE(Load):
         # racc : int; default=0.0
         #     Scale factor of the angular acceleration in revolutions per
         #     unit time squared.
-        racc = np.zeros(ncards, dtype='float64')
+        racc = np.zeros(ncards, dtype=fdtype)
 
         # mb : int; default=0
         #     Indicates whether the CID coordinate system is defined in the main
@@ -3246,7 +3261,7 @@ class RFORCE(Load):
 
     def sum_forces_moments(self) -> np.ndarray:
         self.model.log.warning("RFORCE hasn't implemented sum_forces_moments")
-        force_moment = np.zeros((len(self.load_id), 6), dtype='float64')
+        force_moment = np.zeros((len(self.load_id), 6), dtype=self.model.fdtype)
         return force_moment
 
     @property
@@ -3286,14 +3301,15 @@ class RFORCE1(Load):
     +---------+------+----+---------+---+----+----+----+--------+
     """
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
-        self.r = np.zeros((0, 3), dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
+        self.r = np.zeros((0, 3), dtype=fdtype)
         self.method = np.array([], dtype='int32')
-        self.racc = np.array([], dtype='float64')
+        self.racc = np.array([], dtype=fdtype)
         self.main_bulk = np.array([], dtype='int32')
         self.group_id = np.array([], dtype='int32')
         self.n = 0
@@ -3372,6 +3388,7 @@ class RFORCE1(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
@@ -3388,13 +3405,13 @@ class RFORCE1(Load):
 
         # scale : float
         #     scale factor of the angular velocity in revolutions/time
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
 
         # r123 : list[float, float, float] / (3, ) float ndarray
         #     rectangular components of the rotation vector R that passes
         #     through point G (R1**2+R2**2+R3**2 > 0 unless A and RACC are
         #     both zero).
-        r = np.zeros((ncards, 3), dtype='float64')
+        r = np.zeros((ncards, 3), dtype=fdtype)
 
         # method : int; default=1
         #     Method used to compute centrifugal forces due to angular velocity.
@@ -3403,7 +3420,7 @@ class RFORCE1(Load):
         # racc : int; default=0.0
         #     Scale factor of the angular acceleration in revolutions per
         #     unit time squared.
-        racc = np.zeros(ncards, dtype='float64')
+        racc = np.zeros(ncards, dtype=fdtype)
 
         # mb : int; default=0
         #     Indicates whether the CID coordinate system is defined in the main
@@ -3499,7 +3516,7 @@ class RFORCE1(Load):
 
     def sum_forces_moments(self) -> np.ndarray:
         self.model.log.warning("RFORCE1 hasn't implemented sum_forces_moments")
-        force_moment = np.zeros((len(self.load_id), 6), dtype='float64')
+        force_moment = np.zeros((len(self.load_id), 6), dtype=self.model.fdtype)
         return force_moment
 
     @property
@@ -3549,14 +3566,15 @@ class RFORCE2(Load):
     +---------+------+----+-------+---+----+----+----+--------+
     """
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
-        self.r = np.zeros((0, 3), dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
+        self.r = np.zeros((0, 3), dtype=fdtype)
         self.method = np.array([], dtype='int32')
-        self.racc = np.array([], dtype='float64')
+        self.racc = np.array([], dtype=fdtype)
         self.main_bulk = np.array([], dtype='int32')
         self.gyrop = np.array([], dtype='int32')
 
@@ -3594,15 +3612,16 @@ class RFORCE2(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
         coord_id = np.zeros(ncards, dtype='int32')
-        scale = np.zeros(ncards, dtype='float64')
-        r = np.zeros((ncards, 3), dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
+        r = np.zeros((ncards, 3), dtype=fdtype)
         method = np.zeros(ncards, dtype='int32')
-        racc = np.zeros(ncards, dtype='float64')
+        racc = np.zeros(ncards, dtype=fdtype)
         main_bulk = np.zeros(ncards, dtype='int32')
         gyrop = np.zeros(ncards, dtype='int32')
 
@@ -3678,7 +3697,7 @@ class RFORCE2(Load):
 
     def sum_forces_moments(self) -> np.ndarray:
         self.model.log.warning("RFORCE2 hasn't implemented sum_forces_moments")
-        return np.zeros((len(self.load_id), 6), dtype='float64')
+        return np.zeros((len(self.load_id), 6), dtype=self.model.fdtype)
 
     @property
     def max_id(self) -> int:

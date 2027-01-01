@@ -252,6 +252,9 @@ def determine_format(input_filename: str,
         msg = 'format=%r was not found\nSpecify the format as [%s]' % (
             in_ext, ', '.join(allowed_formats))
         raise TypeError(msg)
+    if (formati == 'nastran' and h5_format is None
+            and 'nastran' not in allowed_formats and 'nastranv' in allowed_formats):
+        formati = 'nastranv'
     return formati
 
 

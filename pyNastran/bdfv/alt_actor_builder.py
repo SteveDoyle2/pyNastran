@@ -4,10 +4,11 @@ from itertools import count
 from typing import Optional, TYPE_CHECKING
 
 import numpy as np
-from pyNastran.gui.vtk_common_core import vtkPoints
+from pyNastran.gui.vtk_common_core import vtkPoints, vtkFloatArray, vtkIdTypeArray
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkCellArray, vtkVertex
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.gui.utils.vtk.point_scaling import VALUE_ARRAY, ID_ARRAY
 from pyNastran.gui.utils.vtk.vectorized_geometry import (
     build_vtk_geometry, build_vtk_geometry_from_connectivity)
 from pyNastran.gui.utils.vtk.vtk_utils import (
@@ -17,7 +18,7 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
 from pyNastran.gui.qt_files.colors import (
     RED_FLOAT, BLUE_FLOAT,
     LIGHT_GREEN_FLOAT, PINK_FLOAT, GREEN_FLOAT, #PURPLE_FLOAT,
-    YELLOW_FLOAT, # ORANGE_FLOAT,
+    YELLOW_FLOAT, ORANGE_FLOAT,
 )
 from pyNastran.bdf.cards.aero.utils import (
     points_elements_from_quad_points, # create_axisymmetric_body,
@@ -179,6 +180,9 @@ def create_alt_conm2_grids(gui: MainWindow,
         centroid = element.centroid()
     except AssertionError:
         return
+
+    # combined 'conm2' actor (matches NastranIO so Toggle CONM2s / Scale Masses work)
+    _build_conm2_actor(gui, centroid, mass, element.element_id)
 
     # total - cg & all
     conm2_mass_total = mass.sum()
@@ -1181,6 +1185,43 @@ def _build_dot(gui: MainWindow, name: str, xyzi: np.ndarray,
     alt_grid.InsertNextCell(elem.GetCellType(), point_ids)
 
     alt_grid.SetPoints(points)
+
+
+def _build_conm2_actor(gui: MainWindow,
+                       xyzs: np.ndarray,
+                       masses: np.ndarray,
+                       mass_ids: np.ndarray) -> None:
+    """Creates the combined ``'conm2'`` point actor with mass & id arrays for point scaling."""
+    assert len(xyzs.shape) == 2, xyzs.shape
+    name = 'conm2'
+    gui.create_alternate_vtk_grid(
+        name, color=ORANGE_FLOAT, line_width=5, opacity=1.0, point_size=4,
+        representation='point', is_visible=True, is_pickable=False,
+        point_value='mass')
+    alt_grid = gui.alt_grids[name]
+
+    nelement = xyzs.shape[0]
+    nnodes = np.ones((nelement, 1), dtype='int64')
+    nodes_index = np.arange(nelement).reshape((nelement, 1)).astype('int64')
+    cell_type_point = 1
+    _build_vtk_data_from_dnode(
+        alt_grid, xyzs,
+        nnodes, nodes_index,
+        nelement, cell_type_point, dnode=1)
+
+    value_array = vtkFloatArray()
+    value_array.SetName(VALUE_ARRAY)
+    value_array.SetNumberOfValues(nelement)
+    for i, mass_val in enumerate(masses):
+        value_array.SetValue(i, float(mass_val))
+    alt_grid.GetPointData().AddArray(value_array)
+
+    id_array = vtkIdTypeArray()
+    id_array.SetName(ID_ARRAY)
+    id_array.SetNumberOfValues(nelement)
+    for i, mass_id in enumerate(mass_ids):
+        id_array.SetValue(i, int(mass_id))
+    alt_grid.GetPointData().AddArray(id_array)
 
 
 def _build_dots(gui: MainWindow, name: str, xyzs: np.ndarray,

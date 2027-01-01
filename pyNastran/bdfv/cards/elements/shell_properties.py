@@ -67,13 +67,14 @@ class PSHELL(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.zeros((0, 4), dtype='int32')
-        self.t = np.array([], dtype='float64')
-        self.twelveIt3 = np.array([], dtype='float64')
-        self.tst = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
-        self.z = np.zeros((0, 2), dtype='float64')
+        self.t = np.array([], dtype=fdtype)
+        self.twelveIt3 = np.array([], dtype=fdtype)
+        self.tst = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
+        self.z = np.zeros((0, 2), dtype=fdtype)
 
     def add(self, pid: int, mid1: int=-1, t: float=0.0,
             mid2: int=-1, twelveIt3: float=1.0,
@@ -155,15 +156,16 @@ class PSHELL(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros((ncards, 4), dtype=idtype)
-        t = np.zeros(ncards, dtype='float64')
-        twelveIt3 = np.zeros(ncards, dtype='float64')
-        tst = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
-        z = np.zeros((ncards, 2), dtype='float64')
+        t = np.zeros(ncards, dtype=fdtype)
+        twelveIt3 = np.zeros(ncards, dtype=fdtype)
+        tst = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
+        z = np.zeros((ncards, 2), dtype=fdtype)
 
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -576,10 +578,11 @@ class PSHELL(Property):
             self, theta_offset: float=0.,
             degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Gets the 6 symmetric components [11, 12, 16, 22, 26, 66] of A, B, D."""
+        fdtype = self.model.fdtype
         nprop = len(self.property_id)
-        A6 = np.zeros((nprop, 6), dtype='float64')
-        B6 = np.zeros((nprop, 6), dtype='float64')
-        D6 = np.zeros((nprop, 6), dtype='float64')
+        A6 = np.zeros((nprop, 6), dtype=fdtype)
+        B6 = np.zeros((nprop, 6), dtype=fdtype)
+        D6 = np.zeros((nprop, 6), dtype=fdtype)
         if nprop == 0:
             return A6, B6, D6
 
@@ -718,14 +721,15 @@ class PAABSF(Property):
                         's', 'a', 'b', 'k', 'rho_c']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.table_reactance_real = np.array([], dtype='int32')
         self.table_reactance_imag = np.array([], dtype='int32')
-        self.s = np.array([], dtype='float64')
-        self.a = np.array([], dtype='float64')
-        self.b = np.array([], dtype='float64')
-        self.k = np.array([], dtype='float64')
-        self.rho_c = np.array([], dtype='float64')
+        self.s = np.array([], dtype=fdtype)
+        self.a = np.array([], dtype=fdtype)
+        self.b = np.array([], dtype=fdtype)
+        self.k = np.array([], dtype=fdtype)
+        self.rho_c = np.array([], dtype=fdtype)
 
     def add(self, pid: int,
             table_reactance_real: int=0,
@@ -798,15 +802,16 @@ class PAABSF(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         property_id = np.zeros(ncards, dtype='int32')
         table_reactance_real = np.zeros(ncards, dtype='int32')
         table_reactance_imag = np.zeros(ncards, dtype='int32')
-        s = np.zeros(ncards, dtype='float64')
-        a = np.zeros(ncards, dtype='float64')
-        b = np.zeros(ncards, dtype='float64')
-        k = np.zeros(ncards, dtype='float64')
-        rho_c = np.zeros(ncards, dtype='float64')
+        s = np.zeros(ncards, dtype=fdtype)
+        a = np.zeros(ncards, dtype=fdtype)
+        b = np.zeros(ncards, dtype=fdtype)
+        k = np.zeros(ncards, dtype=fdtype)
+        rho_c = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, table_reactance_reali, table_reactance_imagi, si, ai, bi, ki, rhoci) = card
@@ -934,21 +939,22 @@ def nonlinear_thickness(property_id: np.ndarray,
 
 class CompositeProperty(Property):
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
-        self.theta = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=fdtype)
+        self.theta = np.array([], dtype=fdtype)
         self.sout = np.array([], dtype='|U8')
 
-        self.nsm = np.array([], dtype='float64')
-        self.shear_bonding = np.array([], dtype='float64')
+        self.nsm = np.array([], dtype=fdtype)
+        self.shear_bonding = np.array([], dtype=fdtype)
         self.failure_theory = np.array([], dtype='|U8')
 
-        self.tref = np.array([], dtype='float64')
+        self.tref = np.array([], dtype=fdtype)
         self.lam = np.array([], dtype='|U3')
-        self.z0 = np.array([], dtype='float64')
+        self.z0 = np.array([], dtype=fdtype)
 
         self.nlayer = np.array([], dtype='int32')
-        self.ge = np.array([], dtype='float64')
+        self.ge = np.array([], dtype=fdtype)
         self.group = np.array([], dtype='|U8')
 
     def sort(self):
@@ -980,7 +986,7 @@ class CompositeProperty(Property):
 
     @property
     def symmetry_scale_factor(self):
-        scale = np.ones(len(self.property_id), dtype='float64')
+        scale = np.ones(len(self.property_id), dtype=self.model.fdtype)
         assert self.lam.size > 0, str(self)
         isym = np.where(self.lam == 'SYM')
         scale[isym] = 2.
@@ -1102,7 +1108,7 @@ class CompositeProperty(Property):
             #raise RuntimeError(f'material_id={mid_nan} has nan rho')
 
         rho_t = rho * thickness
-        mass_per_area = np.zeros(nproperties, dtype='float64') + nsm
+        mass_per_area = np.zeros(nproperties, dtype=self.model.fdtype) + nsm
         for i, scale, ilayer in zip(count(), symmetry_scale, ilayers):
             idim0, idim1 = ilayer
             mass_per_areai = scale * rho_t[idim0:idim1].sum()
@@ -1151,7 +1157,7 @@ class CompositeProperty(Property):
         symmetry_scale = self.symmetry_scale_factor
         ilayers = self.ilayer
 
-        total_thickness = np.zeros(nproperties, dtype='float64')
+        total_thickness = np.zeros(nproperties, dtype=self.model.fdtype)
         for i, scale, ilayer in zip(count(), symmetry_scale, ilayers):
             idim0, idim1 = ilayer
             total_thickness[i] += scale * thickness[idim0:idim1].sum()
@@ -1163,10 +1169,11 @@ class CompositeProperty(Property):
             self, theta_offset: float=0.,
             degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Gets the 6 symmetric components [11, 12, 16, 22, 26, 66] of A, B, D."""
+        fdtype = self.model.fdtype
         nprop = len(self.property_id)
-        A6 = np.zeros((nprop, 6), dtype='float64')
-        B6 = np.zeros((nprop, 6), dtype='float64')
-        D6 = np.zeros((nprop, 6), dtype='float64')
+        A6 = np.zeros((nprop, 6), dtype=fdtype)
+        B6 = np.zeros((nprop, 6), dtype=fdtype)
+        D6 = np.zeros((nprop, 6), dtype=fdtype)
         if nprop == 0 or len(self.material_id) == 0:
             return A6, B6, D6
 
@@ -1204,7 +1211,7 @@ class CompositeProperty(Property):
             t_listed_v = t_2d.sum(axis=1)
         else:
             csum = np.cumsum(thickness)
-            prop_offset_v = np.zeros(len(starts_v), dtype='float64')
+            prop_offset_v = np.zeros(len(starts_v), dtype=fdtype)
             if len(starts_v) > 1:
                 prop_offset_v[1:] = csum[starts_v[1:] - 1]
             z_local1 = csum - np.repeat(prop_offset_v, nlayer_v)
@@ -1381,25 +1388,26 @@ class PCOMP(CompositeProperty):
         'ge', 'lam', 'nlayer', 'material_id', 'thickness', 'sout', 'theta']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.z0 = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
-        self.shear_bonding = np.array([], dtype='float64')
+        self.z0 = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
+        self.shear_bonding = np.array([], dtype=fdtype)
 
         # 'HILL' for the Hill theory.
         # 'HOFF' for the Hoffman theory.
         # 'TSAI' for the Tsai-Wu theory.
         # 'STRN' for the Maximum Strain theory.
         self.failure_theory = np.array([], dtype='|U8')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
         self.lam = np.array([], dtype='|U8')
 
         self.nlayer = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=fdtype)
         self.sout = np.array([], dtype='|U4') # YES, NO, YESA
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
 
     def add(self, pid: int, mids: list[int], thicknesses: list[float],
             thetas: Optional[list[float]]=None, souts: Optional[list[str]]=None,
@@ -1565,21 +1573,22 @@ class PCOMP(CompositeProperty):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = 'int32'
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
-        z0 = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
-        shear_bonding = np.zeros(ncards, dtype='float64')
+        z0 = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
+        shear_bonding = np.zeros(ncards, dtype=fdtype)
 
         # 'HILL' for the Hill theory.
         # 'HOFF' for the Hoffman theory.
         # 'TSAI' for the Tsai-Wu theory.
         # 'STRN' for the Maximum Strain theory.
         failure_theory = np.zeros(ncards, dtype='|U8')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
         lam = np.zeros(ncards, dtype='|U6')
 
         nlayer = np.zeros(ncards, dtype='int32')
@@ -1645,9 +1654,9 @@ class PCOMP(CompositeProperty):
             nsm[icard] = nsmi
 
         material_id = np.array(mids_list, dtype='int32')
-        thickness = np.array(thickness_list, dtype='float64')
+        thickness = np.array(thickness_list, dtype=fdtype)
         sout = np.array(sout_list, dtype='|U4') # YES, NO, YESA
-        theta = np.array(thetas_list, dtype='float64')
+        theta = np.array(thetas_list, dtype=fdtype)
         assert len(mids_list) == nlayer.sum()
         self._save(property_id,
                    nlayer, material_id, thickness, sout, theta,
@@ -2174,7 +2183,7 @@ class PCOMP(CompositeProperty):
         nlayers_max = nplies.max() + 1
         shape = (nproperties, nlayers_max)
 
-        z_locations = np.full(shape, np.nan, dtype='float64')
+        z_locations = np.full(shape, np.nan, dtype=self.model.fdtype)
         for iprop, lam, z0, (ilayer0, ilayer1) in zip(count(), self.lam, self.z0, self.ilayer):
             if lam == '':
                 thicknesses = self.thickness[ilayer0:ilayer1]
@@ -2200,26 +2209,27 @@ class PCOMPG(CompositeProperty):
     ]
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.z0 = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
-        self.shear_bonding = np.array([], dtype='float64')
+        self.z0 = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
+        self.shear_bonding = np.array([], dtype=fdtype)
 
         # 'HILL' for the Hill theory.
         # 'HOFF' for the Hoffman theory.
         # 'TSAI' for the Tsai-Wu theory.
         # 'STRN' for the Maximum Strain theory.
         self.failure_theory = np.array([], dtype='|U8')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
         self.lam = np.array([], dtype='|U6')
 
         self.nlayer = np.array([], dtype='int32')
         self.global_ply_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=fdtype)
         self.sout = np.array([], dtype='|U4') # YES, NO, YESA
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
 
     def add(self, pid: int,
             global_ply_ids: list[int], mids: list[int], thicknesses: list[float],
@@ -2306,19 +2316,20 @@ class PCOMPG(CompositeProperty):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        nsm = np.zeros(ncards, dtype='float64')
-        shear_bonding = np.zeros(ncards, dtype='float64')
+        nsm = np.zeros(ncards, dtype=fdtype)
+        shear_bonding = np.zeros(ncards, dtype=fdtype)
         failure_theory = np.zeros(ncards, dtype='|U8')
 
-        tref = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
         lam = np.zeros(ncards, dtype='|U5')
-        z0 = np.zeros(ncards, dtype='float64')
+        z0 = np.zeros(ncards, dtype=fdtype)
 
         nlayer = np.zeros(ncards, dtype='int32')
-        ge = np.zeros(ncards, dtype='float64')
+        ge = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         global_ply_ids_list = []
@@ -2372,9 +2383,9 @@ class PCOMPG(CompositeProperty):
 
         global_ply_id = np.array(global_ply_ids_list, dtype='int32')
         material_id = np.array(mids_list, dtype='int32')
-        thickness = np.array(thickness_list, dtype='float64')
+        thickness = np.array(thickness_list, dtype=fdtype)
         sout = np.array(sout_list, dtype='|U4') # YES, NO, YESA
-        theta = np.array(thetas_list, dtype='float64')
+        theta = np.array(thetas_list, dtype=fdtype)
         self._save(property_id, nsm, shear_bonding, failure_theory, tref, ge, lam, z0,
                    nlayer, global_ply_id, material_id, thickness, sout, theta,
                    ifile=ifile, comment=comment)
@@ -2822,7 +2833,7 @@ class PLPLANE(Property):
         self.material_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
         self.stress_strain_output_location = np.array([], dtype='|U4')
-        self.thickness = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=self.model.fdtype)
 
     def add(self, pid: int, mid: int, cid: int=0,
             stress_strain_output_location: str='GRID', thickness: float=np.nan,
@@ -2870,7 +2881,7 @@ class PLPLANE(Property):
         self.material_id = np.zeros(ncards, dtype='int32')
         self.coord_id = np.zeros(ncards, dtype='int32')
         self.stress_strain_output_location = np.zeros(ncards, dtype='|U4')
-        self.thickness = np.zeros(ncards, dtype='float64')
+        self.thickness = np.zeros(ncards, dtype=self.model.fdtype)
         self.comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -3380,7 +3391,7 @@ class PSHLN2(Property):
     def clear(self) -> None:
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=self.model.fdtype)
         self.direct = np.array([], dtype='int32')
         self.analysis = np.array([], dtype='|U8')
         self.beh = np.zeros((0, 4), dtype='|U8')
@@ -3558,7 +3569,7 @@ class PSHLN2(Property):
         material_id = np.zeros(ncards, dtype='int32')
         direct = np.zeros(ncards, dtype='int32')
         analysis = np.zeros(ncards, dtype='|U8')
-        thickness = np.zeros(ncards, dtype='float64')
+        thickness = np.zeros(ncards, dtype=self.model.fdtype)
         beh = np.zeros((ncards, 4), dtype='|U8')
         beh_h = np.zeros((ncards, 4), dtype='|U8')
         integration = np.zeros((ncards, 4), dtype='|U8')

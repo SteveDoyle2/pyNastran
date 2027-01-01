@@ -718,3 +718,165 @@ ENDDATA
 
             disp_res, disp_i = case_by_name['Aero Deflection']
             np.testing.assert_allclose(disp_res.case.data[0, :, 2], [1., 2., 3., 4., 5., 6.])
+
+    def test_nastranv_geometry_group_rules(self):
+        """Tests Edit Geometry Properties actor grouping in NastranV."""
+        import tempfile
+        from types import SimpleNamespace
+        from pyNastran.gui.menus.edit_geometry_properties.group_names import (
+            get_group_rules_for_format, group_geometry_names,
+        )
+
+        # 1. Hook discovery via format ('nastranv' and 'nastran_aero')
+        gui_nastranv = NastranGUI(debug=False)
+        gui_nastranv.format = 'nastranv'
+        rules = get_group_rules_for_format(gui_nastranv)
+        self.assertTrue(len(rules) > 0)
+
+        fake_window = SimpleNamespace(
+            format='nastran_aero',
+            load_actions=SimpleNamespace(model_objs={'main': NastranV(None)}),
+        )
+        self.assertEqual(get_group_rules_for_format(fake_window), rules)
+
+        # 2. Grouping of CONM2s, Rigid Elements, Splines, SPCs, Element Vectors
+        data = {
+            'main': None,
+            'CG mass=10 xyz=[0, 0, 0]': None,
+            'conm2': None,
+            'All CONM2s CG mass=5 xyz=[1, 0, 0]': None,
+            'All CONM2s mass=5': None,
+            'CONM2 10 nid=1 mass=2  xyz=[0, 0, 0]': None,
+            'CONM2 20 nid=2 mass=3  xyz=[1, 0, 0]': None,
+            'RBE2 independents': None,
+            'RBE2 dependents': None,
+            'RBE2 lines': None,
+            'RBE2 100 independent (dof=123456)': None,
+            'RBE2 100 dependent': None,
+            'RBE3 independents': None,
+            'RBE3 Reference dependents': None,
+            'RBE3 UM dependents': None,
+            'RBE3_eid=200 ddof=123 idof=0': None,
+            'spline1_10_boxes': None,
+            'spline1_10_structure_points': None,
+            'all_spline_points': None,
+            'all_spline_boxes': None,
+            'All SPCs id=1; dof=123456': None,
+            'All SPCs id=2': None,
+            'SPCs id=2; DOF=123': None,
+            'All SPCADD id=10; dof=123': None,
+            'SPCADD id=10; DOF=456': None,
+            'CBAR nodes': None,
+            'CBAR y axis': None,
+            'CBAR z axis': None,
+            'CBEAM y axis': None,
+            'CBEAM z axis': None,
+            'CBUSH y axis': None,
+            'CBUSH z axis': None,
+        }
+        grouped = group_geometry_names(data, rules=rules)
+        grouped_dict = {gname: members for gname, members in grouped if gname is not None}
+        standalone = [members[0] for gname, members in grouped if gname is None]
+
+        self.assertEqual(grouped[0], (None, ['main']))
+        self.assertIn('CG mass=10 xyz=[0, 0, 0]', standalone)
+        self.assertIn('CBAR nodes', standalone)
+        self.assertEqual(set(grouped_dict['CONM2s']), {
+            'conm2',
+            'All CONM2s CG mass=5 xyz=[1, 0, 0]',
+            'All CONM2s mass=5',
+            'CONM2 10 nid=1 mass=2  xyz=[0, 0, 0]',
+            'CONM2 20 nid=2 mass=3  xyz=[1, 0, 0]',
+        })
+        self.assertEqual(set(grouped_dict['Rigid Elements']), {
+            'RBE2 independents',
+            'RBE2 dependents',
+            'RBE2 lines',
+            'RBE2 100 independent (dof=123456)',
+            'RBE2 100 dependent',
+            'RBE3 independents',
+            'RBE3 Reference dependents',
+            'RBE3 UM dependents',
+            'RBE3_eid=200 ddof=123 idof=0',
+        })
+        self.assertEqual(set(grouped_dict['Splines']), {
+            'spline1_10_boxes',
+            'spline1_10_structure_points',
+            'all_spline_points',
+            'all_spline_boxes',
+        })
+        self.assertEqual(set(grouped_dict['SPCs']), {
+            'All SPCs id=1; dof=123456',
+            'All SPCs id=2',
+            'SPCs id=2; DOF=123',
+            'All SPCADD id=10; dof=123',
+            'SPCADD id=10; DOF=456',
+        })
+        self.assertEqual(set(grouped_dict['Element Vectors']), {
+            'CBAR y axis', 'CBAR z axis',
+            'CBEAM y axis', 'CBEAM z axis',
+            'CBUSH y axis', 'CBUSH z axis',
+        })
+
+        # 3. Single actor in a group is NOT compressed
+        single_data = {
+            'main': None,
+            'conm2': None,
+            'RBE2 lines': None,
+            'spline1_10_boxes': None,
+            'All SPCs id=1; dof=123456': None,
+            'CBAR y axis': None,
+        }
+        single_grouped = group_geometry_names(single_data, rules=rules)
+        self.assertTrue(all(gname is None for gname, _ in single_grouped))
+        self.assertEqual(
+            {members[0] for _, members in single_grouped},
+            set(single_data.keys()),
+        )
+
+        # 4. End-to-end load through NastranV with CONM2, RBE2, SPC1, CBAR, CBEAM, CBUSH
+        bdf_text = '\n'.join([
+            'SOL 101',
+            'CEND',
+            'SPC = 1',
+            'BEGIN BULK',
+            'GRID,1,,0.,0.,0.',
+            'GRID,2,,1.,0.,0.',
+            'GRID,3,,2.,0.,0.',
+            'GRID,4,,3.,0.,0.',
+            'MAT1,1,1.+7,,.3,1.-4',
+            'PBAR,1,1,1.,1.,1.,1.',
+            'PBEAM,2,1,1.,1.,1.,,1.',
+            'PBUSH,3,K,1.+5,1.+5,1.+5',
+            'CBAR,10,1,1,2,0.,1.,0.',
+            'CBEAM,20,2,2,3,0.,1.,0.',
+            'CBUSH,30,3,3,4,0.,1.,0.',
+            'CONM2,40,2,,5.0',
+            'CONM2,41,3,,3.0',
+            'RBE2,50,1,123456,2',
+            'SPC1,1,123,1',
+            'SPC1,1,456,4',
+            'ENDDATA',
+        ])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bdf_path = os.path.join(tmpdir, 'group_test.bdf')
+            with open(bdf_path, 'w') as f:
+                f.write(bdf_text)
+            gui = NastranGUI(debug=False)
+            gui.load_nastranv_geometry(bdf_path)
+            self.assertEqual(gui.format, 'nastranv')
+            live_rules = get_group_rules_for_format(gui)
+            live_groups = dict(group_geometry_names(gui.geometry_properties, rules=live_rules))
+            self.assertIn('CONM2s', live_groups)
+            self.assertIn('conm2', live_groups['CONM2s'])
+            self.assertIn('Rigid Elements', live_groups)
+            self.assertIn('RBE2 lines', live_groups['Rigid Elements'])
+            self.assertIn('SPCs', live_groups)
+            self.assertIn('Element Vectors', live_groups)
+            self.assertEqual(set(live_groups['Element Vectors']), {
+                'CBAR y axis', 'CBAR z axis',
+                'CBEAM y axis', 'CBEAM z axis',
+                'CBUSH y axis', 'CBUSH z axis',
+            })
+            # Single Global XYZ is not compressed into Coords
+            self.assertNotIn('Coords', live_groups)

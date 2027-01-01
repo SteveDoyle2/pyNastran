@@ -1146,13 +1146,32 @@ class PreferencesWindow(PyDialog):
             checkbox.setChecked(old_checked.get(fmt, is_enabled))
             self._format_defaults[fmt] = is_enabled_by_default
             tooltip = f'Enables the {fmt} format'
+            if fmt == 'nastran_aero':
+                tooltip += ' (requires nastran or nastranv)'
             if not is_enabled_by_default:
                 tooltip += ' (disabled by default because it is a dev format)'
             checkbox.setToolTip(tooltip)
             self.format_checkboxes[fmt] = checkbox
             irow, icol = divmod(i, ncols)
             self.formats_grid.addWidget(checkbox, irow, icol)
+        for src_fmt in ('nastran', 'nastranv'):
+            if src_fmt in self.format_checkboxes:
+                self.format_checkboxes[src_fmt].toggled.connect(self._update_nastran_aero_checkbox)
+        self._update_nastran_aero_checkbox()
         self._formats = formats
+
+    def _update_nastran_aero_checkbox(self, _checked: Optional[bool]=None) -> None:
+        """disables and unchecks nastran_aero when neither nastran nor nastranv is enabled"""
+        aero_checkbox = self.format_checkboxes.get('nastran_aero')
+        if aero_checkbox is None:
+            return
+        has_source = any(
+            fmt in self.format_checkboxes and self.format_checkboxes[fmt].isChecked()
+            for fmt in ('nastran', 'nastranv')
+        )
+        aero_checkbox.setEnabled(has_source)
+        if not has_source:
+            aero_checkbox.setChecked(False)
 
     def _get_vbox_formats(self) -> QVBoxLayout:
         """checkboxes in a 3 column grid + the User Formats/Reload Formats buttons"""
@@ -1656,6 +1675,7 @@ class PreferencesWindow(PyDialog):
         #set_pushbutton_color(self.shear_moment_torque_color_edit, self.shear_moment_torque_color_int)
         for fmt, checkbox in self.format_checkboxes.items():
             checkbox.setChecked(self._format_defaults[fmt])
+        self._update_nastran_aero_checkbox()
 
         # all the nastran flags default to True
         for key in NASTRAN_CHECKBOXES:

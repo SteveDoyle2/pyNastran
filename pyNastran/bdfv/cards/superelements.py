@@ -248,7 +248,7 @@ class SEBULK(VectorizedBaseCard):
         self.superelement_type = np.array([], dtype='|U8')
         self.rseid = np.array([], dtype='int32')
         self.method = np.array([], dtype='|U8')
-        self.tol = np.array([], dtype='float64')
+        self.tol = np.array([], dtype=self.model.fdtype)
         self.loc = np.array([], dtype='|U4')
         self.unitno = np.array([], dtype='int32')
 
@@ -279,7 +279,7 @@ class SEBULK(VectorizedBaseCard):
         superelement_type = np.full(ncards, '', dtype='|U8')
         rseid = np.zeros(ncards, dtype='int32')
         method = np.full(ncards, '', dtype='|U8')
-        tol = np.zeros(ncards, dtype='float64')
+        tol = np.zeros(ncards, dtype=self.model.fdtype)
         loc = np.full(ncards, '', dtype='|U4')
         unitno = np.zeros(ncards, dtype='int32')
         for icard, card in enumerate(self.cards):
@@ -476,7 +476,7 @@ class SECONCT(VectorizedBaseCard):
     def clear(self) -> None:
         self.seid_a = np.array([], dtype='int32')
         self.seid_b = np.array([], dtype='int32')
-        self.tol = np.array([], dtype='float64')
+        self.tol = np.array([], dtype=self.model.fdtype)
         self.loc = np.array([], dtype='|U4')
         self.nodes_a = np.array([], dtype='int32')
         self.nodes_b = np.array([], dtype='int32')
@@ -520,7 +520,7 @@ class SECONCT(VectorizedBaseCard):
         idtype = self.model.idtype
         seid_a = np.zeros(ncards, dtype='int32')
         seid_b = np.zeros(ncards, dtype='int32')
-        tol = np.zeros(ncards, dtype='float64')
+        tol = np.zeros(ncards, dtype=self.model.fdtype)
         loc = np.full(ncards, '', dtype='|U4')
         nnodes = np.zeros(ncards, dtype='int32')
         all_nodes_a = []
@@ -1384,7 +1384,7 @@ class DYNRED(VectorizedBaseCard):
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
         self.sid = np.array([], dtype='int32')
-        self.fmax = np.array([], dtype='float64')
+        self.fmax = np.array([], dtype=self.model.fdtype)
         self.nirv = np.array([], dtype='int32')
         self.nit = np.array([], dtype='int32')
         self.idir = np.array([], dtype='int32')
@@ -1431,7 +1431,7 @@ class DYNRED(VectorizedBaseCard):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         sid = np.zeros(ncards, dtype=idtype)
-        fmax = np.zeros(ncards, dtype='float64')
+        fmax = np.zeros(ncards, dtype=self.model.fdtype)
         nirv = np.zeros(ncards, dtype='int32')
         nit = np.zeros(ncards, dtype='int32')
         idir = np.zeros(ncards, dtype='int32')
@@ -1943,10 +1943,11 @@ class SEDAMP(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.seid = np.array([], dtype='int32')
         self.alpha2 = np.empty(0, dtype=object)
-        self.alpha1 = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.alpha1 = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
     def add(self, seid: int, alpha2: float | int=0.0, alpha1: float=0.0, ge: float=0.0,
             ifile: int=0, comment: str='') -> int:
@@ -1966,13 +1967,14 @@ class SEDAMP(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         seid = np.zeros(ncards, dtype=idtype)
         alpha2 = np.empty(ncards, dtype=object)
-        alpha1 = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        alpha1 = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, (seidi, a2i, a1i, gei, ifilei, commenti) in enumerate(self.cards):
             ifile[icard] = ifilei

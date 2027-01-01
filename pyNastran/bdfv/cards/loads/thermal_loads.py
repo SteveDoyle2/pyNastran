@@ -145,16 +145,17 @@ class QHBDY(Load):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         #: Load set identification number. (Integer > 0)
         load_id = np.zeros(ncards, dtype='int32')
 
         #: Magnitude of thermal flux into face. Q0 is positive for heat
         #: into the surface. (Real)
-        q0 = np.zeros(ncards, dtype='float64')
+        q0 = np.zeros(ncards, dtype=fdtype)
 
         #: Area factor depends on type. (Real > 0.0 or blank)
-        area_factor = np.zeros(ncards, dtype='float64')
+        area_factor = np.zeros(ncards, dtype=fdtype)
 
         #: Grid point identification of connected grid points.
         #: (Integer > 0 or blank)
@@ -294,7 +295,7 @@ class QBDY1(VectorizedBaseCard):
         #: Load set identification number. (Integer > 0)
         load_id = np.zeros(ncards, dtype='int32')
 
-        qflux = np.zeros(ncards, dtype='float64')
+        qflux = np.zeros(ncards, dtype=self.model.fdtype)
         nelement = np.zeros(ncards, dtype='int32')
 
         assert ncards > 0, ncards
@@ -437,7 +438,7 @@ class QBDY2(VectorizedBaseCard):
             element_id[icard] = eid
             all_qfluxs.extend(qfluxs)
             nflux[icard] = len(qfluxs)
-        qflux = np.array(all_qfluxs, dtype='float64')
+        qflux = np.array(all_qfluxs, dtype=self.model.fdtype)
         self._save(load_id, element_id, qflux, nflux)
         self.cards = []
 
@@ -507,7 +508,7 @@ class QBDY3(Load):
     def clear(self) -> None:
         self.n = 0
         self.load_id = np.array([], dtype='int32')
-        self.q0 = np.array([], dtype='float64')
+        self.q0 = np.array([], dtype=self.model.fdtype)
         self.control_node = np.array([], dtype='int32')
         self.elements = np.array([], dtype='int32')
         self.nelement = np.array([], dtype='int32')
@@ -566,7 +567,7 @@ class QBDY3(Load):
         load_id = np.zeros(ncards, dtype='int32')
 
         #: Heat flux into element
-        q0 = np.zeros(ncards, dtype='float64')
+        q0 = np.zeros(ncards, dtype=self.model.fdtype)
 
         #: Control point for thermal flux load. (Integer > 0; Default = 0)
         control_node = np.zeros(ncards, dtype='int32')
@@ -676,7 +677,7 @@ class QVOL(Load):
     def clear(self) -> None:
         self.n = 0
         self.load_id = np.array([], dtype='int32')
-        self.qvol = np.array([], dtype='float64')
+        self.qvol = np.array([], dtype=self.model.fdtype)
         self.control_node = np.array([], dtype='int32')
         self.elements = np.array([], dtype='int32')
         self.nelement = np.array([], dtype='int32')
@@ -722,7 +723,7 @@ class QVOL(Load):
         load_id = np.zeros(ncards, dtype='int32')
 
         #: volumetric heat load
-        qvol = np.zeros(ncards, dtype='float64')
+        qvol = np.zeros(ncards, dtype=self.model.fdtype)
 
         #: Control point for thermal flux load. (Integer > 0; Default = 0)
         control_node = np.zeros(ncards, dtype='int32')
@@ -828,7 +829,7 @@ class TEMPBC(VectorizedBaseCard):
         self.spc_id = np.array([], dtype='int32')
         self.bc_type = np.array([], dtype='|U4')
         #self.control_node = np.array([], dtype='int32')
-        self.temperature = np.array([], dtype='float64')
+        self.temperature = np.array([], dtype=self.model.fdtype)
         self.nodes = np.array([], dtype='int32')
         self.nnode = np.array([], dtype='int32')
 
@@ -891,7 +892,7 @@ class TEMPBC(VectorizedBaseCard):
             all_temps.extend(temps)
 
         nodes = np.array(all_nodes, dtype=idtype)
-        temperature = np.array(all_temps, dtype='float64')
+        temperature = np.array(all_temps, dtype=self.model.fdtype)
         self._save(spc_id, bc_type, nnode, nodes, temperature)
         self.cards = []
 
@@ -992,16 +993,17 @@ class TEMPB3(Load):
 
     """
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.element_id = np.array([], dtype='int32')
-        self.temperature = np.zeros((0, 3), dtype='float64')
-        self.tpy = np.zeros((0, 3), dtype='float64')
-        self.tpz = np.zeros((0, 3), dtype='float64')
-        self.tc = np.zeros((0, 3), dtype='float64')
-        self.td = np.zeros((0, 3), dtype='float64')
-        self.te = np.zeros((0, 3), dtype='float64')
-        self.tf = np.zeros((0, 3), dtype='float64')
+        self.temperature = np.zeros((0, 3), dtype=fdtype)
+        self.tpy = np.zeros((0, 3), dtype=fdtype)
+        self.tpz = np.zeros((0, 3), dtype=fdtype)
+        self.tc = np.zeros((0, 3), dtype=fdtype)
+        self.td = np.zeros((0, 3), dtype=fdtype)
+        self.te = np.zeros((0, 3), dtype=fdtype)
+        self.tf = np.zeros((0, 3), dtype=fdtype)
         self.nelement = np.array([], dtype='int32')
         self.elements = np.array([], dtype='int32')
 
@@ -1062,17 +1064,18 @@ class TEMPB3(Load):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype=idtype)
         element_id = np.zeros(ncards, dtype=idtype)
-        temperature = np.zeros((ncards, 3), dtype='float64')
-        tpy = np.zeros((ncards, 3), dtype='float64')
-        tpz = np.zeros((ncards, 3), dtype='float64')
-        tc = np.zeros((ncards, 3), dtype='float64')
-        td = np.zeros((ncards, 3), dtype='float64')
-        te = np.zeros((ncards, 3), dtype='float64')
-        tf = np.zeros((ncards, 3), dtype='float64')
+        temperature = np.zeros((ncards, 3), dtype=fdtype)
+        tpy = np.zeros((ncards, 3), dtype=fdtype)
+        tpz = np.zeros((ncards, 3), dtype=fdtype)
+        tc = np.zeros((ncards, 3), dtype=fdtype)
+        td = np.zeros((ncards, 3), dtype=fdtype)
+        te = np.zeros((ncards, 3), dtype=fdtype)
+        tf = np.zeros((ncards, 3), dtype=fdtype)
         nelement = np.zeros(ncards, dtype='int32')
         all_elements = []
         for icard, card in enumerate(self.cards):
@@ -1188,11 +1191,12 @@ class RADM(VectorizedBaseCard):
     _id_name = 'rad_mid'
 
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.rad_mid = np.array([], dtype='int32')
-        self.absorptivity = np.array([], dtype='float64')
+        self.absorptivity = np.array([], dtype=fdtype)
         self.nemissivity = np.array([], dtype='int32')
-        self.emissivity = np.array([], dtype='float64')
+        self.emissivity = np.array([], dtype=fdtype)
 
     def add(self, radmid: int, absorb: float, emissivity: list[float],
             ifile: int=0, comment: str='') -> int:
@@ -1225,9 +1229,10 @@ class RADM(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         rad_mid = np.zeros(ncards, dtype='int32')
-        absorptivity = np.zeros(ncards, dtype='float64')
+        absorptivity = np.zeros(ncards, dtype=fdtype)
         nemissivity = np.zeros(ncards, dtype='int32')
 
         assert ncards > 0, ncards
@@ -1239,7 +1244,7 @@ class RADM(VectorizedBaseCard):
             absorptivity[icard] = absorb
             nemissivity[icard] = len(emissivity)
             all_emissivity.extend(emissivity)
-        emissivity = np.array(all_emissivity, dtype='float64')
+        emissivity = np.array(all_emissivity, dtype=fdtype)
         self._save(rad_mid, absorptivity, nemissivity, emissivity)
         self.cards = []
 
@@ -1296,7 +1301,7 @@ class RADBC(VectorizedBaseCard):
     def clear(self) -> None:
         self.n = 0
         self.node_id = np.array([], dtype='int32')
-        self.factor_ambient = np.array([], dtype='float64')
+        self.factor_ambient = np.array([], dtype=self.model.fdtype)
         self.control_node = np.array([], dtype='int32')
         self.elements = np.array([], dtype='int32')
         self.nelement = np.array([], dtype='int32')
@@ -1335,7 +1340,7 @@ class RADBC(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
         node_id = np.zeros(ncards, dtype='int32')
-        factor_ambient = np.zeros(ncards, dtype='float64')
+        factor_ambient = np.zeros(ncards, dtype=self.model.fdtype)
         control_node = np.zeros(ncards, dtype='int32')
         nelement = np.zeros(ncards, dtype='int32')
 
@@ -1435,11 +1440,12 @@ class TEMPAX(Load):
     +--------+-----+------+-------+-------+-----+-------+------+----+
     """
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.ring = np.array([], dtype='int32')
-        self.phi = np.array([], dtype='float64')
-        self.temperature = np.array([], dtype='float64')
+        self.phi = np.array([], dtype=fdtype)
+        self.temperature = np.array([], dtype=fdtype)
 
     def add(self, sid: int, ring: int, phi: float, temperature: float,
             ifile: int=0, comment: str='') -> int:
@@ -1468,12 +1474,13 @@ class TEMPAX(Load):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype=idtype)
         ring = np.zeros(ncards, dtype=idtype)
-        phi = np.zeros(ncards, dtype='float64')
-        temperature = np.zeros(ncards, dtype='float64')
+        phi = np.zeros(ncards, dtype=fdtype)
+        temperature = np.zeros(ncards, dtype=fdtype)
         for icard, card in enumerate(self.cards):
             sidi, ringi, phii, tempi, ifile, comment = card
             load_id[icard] = sidi

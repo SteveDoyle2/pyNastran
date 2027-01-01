@@ -306,6 +306,12 @@ class LoadActions(BaseGui):
         wildcard = ''
         is_failed = False
 
+        if (geometry_format and geometry_format.lower() == 'nastran'
+                and 'nastran' not in self.gui.supported_formats
+                and 'nastranv' in self.gui.supported_formats):
+            self.gui.log_warning("The 'nastran' format is disabled; falling back to 'nastranv'.")
+            geometry_format = 'nastranv'
+
         if geometry_format and geometry_format.lower() not in self.gui.supported_formats:
             is_failed = True
             gui = self.gui

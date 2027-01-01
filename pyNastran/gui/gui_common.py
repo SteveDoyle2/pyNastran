@@ -416,6 +416,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 # labels
                 ('label_clear', 'Clear Current Labels', '', 'Clear current labels', self.clear_labels, is_visible),
                 ('label_reset', 'Clear All Labels',     '', 'Clear all labels',     self.reset_labels, is_visible),
+                ('min',         'Min',                  '', 'Show/Hide Min Label',  self.view_actions.on_show_hide_min_actor, is_visible),
+                ('max',         'Max',                  '', 'Show/Hide Max Label',  self.view_actions.on_show_hide_max_actor, is_visible),
 
                 # view
                 ('wireframe',  'Wireframe Model',      'twireframe.png', 'Show Model as a Wireframe Model', self.on_wireframe, is_visible),
@@ -540,14 +542,14 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if hasattr(self, 'cutting_plane_obj'):
             tools.append(('cutting_plane', 'Cutting Plane...', 'cutting_plane.png', 'Create Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible))
 
-        if 'nastran' in self.fmt_order:
+        if ('nastran' in self.fmt_order or 'nastranv' in self.fmt_order) and 'nastran_toolbar' not in getattr(self, 'modules', {}):
+            # Fallback when GuiCommon is instantiated without plugins (e.g., unit tests);
+            # in MainWindow, NastranToolbarPlugin registers these actions.
             tools += [
                 ('caero',       'Show/Hide CAERO Panels', '', 'Show/Hide CAERO Panel Outlines', self.toggle_caero_panels, is_visible),
                 ('caero_boxes', 'Toggle CAERO Boxes', '', 'Show/Hide CAERO Box Outlines', self.toggle_caero_boxes, is_visible),
                 ('conm2', 'Toggle CONM2s', '', 'Show/Hide CONM2s', self.toggle_conms, is_visible),
                 ('scale_conm2', 'Scale Masses', '', 'Draw the masses (CONM2/CMASS) as spheres sized by mass, or as points', self.toggle_mass_scaling, is_visible),
-                ('min',   'Min',           '', 'Show/Hide Min Label', self.view_actions.on_show_hide_min_actor, is_visible),
-                ('max',   'Max',           '', 'Show/Hide Max Label', self.view_actions.on_show_hide_max_actor, is_visible),
             ]
         tools2 = tools_to_shortcut_tools(file_tools + tools)
         self.tools: list[Tool] = tools2
@@ -1783,17 +1785,24 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             return getattr(model_obj, method_name)(*args, **kwargs)
         return None
 
+    def _call_nastran_toolbar(self, method_name: str) -> Any:
+        """calls ``method_name`` on the nastran_toolbar plugin, else the active format IO object"""
+        plugin = getattr(self, 'modules', {}).get('nastran_toolbar')
+        if plugin is not None and hasattr(plugin, method_name):
+            return getattr(plugin, method_name)()
+        return self._call_model_obj(method_name)
+
     def toggle_caero_panels(self) -> None:
-        self._call_model_obj('toggle_caero_panels')
+        self._call_nastran_toolbar('toggle_caero_panels')
 
     def toggle_caero_boxes(self) -> None:
-        self._call_model_obj('toggle_caero_boxes')
+        self._call_nastran_toolbar('toggle_caero_boxes')
 
     def toggle_conms(self) -> None:
-        self._call_model_obj('toggle_conms')
+        self._call_nastran_toolbar('toggle_conms')
 
     def toggle_mass_scaling(self) -> None:
-        self._call_model_obj('toggle_mass_scaling')
+        self._call_nastran_toolbar('toggle_mass_scaling')
 
     def _update_menu_bar_to_format(self, fmt: str, method: str, owner: Any=None) -> None:
         """customizes the gui to be nastran/cart3d-focused"""

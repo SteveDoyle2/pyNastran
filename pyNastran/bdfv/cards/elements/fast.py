@@ -38,7 +38,7 @@ class CFAST(Element):
         self.fast_type = np.array([], dtype='int32')
         self.ids = np.zeros((0, 2), dtype='int32')
         self.fastener_node = np.array([], dtype='int32')
-        self.fastener_xyz = np.zeros((0, 3), dtype='float64')
+        self.fastener_xyz = np.zeros((0, 3), dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int, fast_type: str,
             ids: list[int],
@@ -120,7 +120,7 @@ class CFAST(Element):
         fast_type = np.zeros(ncards, dtype='|U4')
         ids = np.zeros((ncards, 2), dtype=idtype)
         fastener_node = np.zeros(ncards, dtype=idtype)
-        fastener_xyz = np.zeros((ncards, 3), dtype='float64')
+        fastener_xyz = np.zeros((ncards, 3), dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, fast_typei, idsi, nodesi, gs, xyz, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -187,7 +187,7 @@ class CFAST(Element):
 
         self.ids = np.zeros((ncards, 2), dtype='int32')
         self.fastener_node = gs
-        self.fastener_xyz = np.zeros((ncards, 3), dtype='float64')
+        self.fastener_xyz = np.zeros((ncards, 3), dtype=self.model.fdtype)
         self.n = ncards
 
     @property
@@ -296,7 +296,7 @@ class CFAST(Element):
 
     def length(self) -> np.ndarray:
         self.model.log.warning('CFAST length is not supported')
-        length = np.zeros(len(self.element_id), dtype='float64')
+        length = np.zeros(len(self.element_id), dtype=self.model.fdtype)
         return length
 
 
@@ -314,12 +314,13 @@ class PFAST(Property):
     """
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.diameter = np.array([], dtype='float64')
-        self.kt = np.zeros((0, 3), dtype='float64')
-        self.kr = np.zeros((0, 3), dtype='float64')
-        self._mass = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.diameter = np.array([], dtype=fdtype)
+        self.kt = np.zeros((0, 3), dtype=fdtype)
+        self.kr = np.zeros((0, 3), dtype=fdtype)
+        self._mass = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
         self.mflag = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
 
@@ -402,14 +403,15 @@ class PFAST(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        diameter = np.zeros(ncards, dtype='float64')
-        kt = np.zeros((ncards, 3), dtype='float64')
-        kr = np.zeros((ncards, 3), dtype='float64')
-        mass = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        diameter = np.zeros(ncards, dtype=fdtype)
+        kt = np.zeros((ncards, 3), dtype=fdtype)
+        kr = np.zeros((ncards, 3), dtype=fdtype)
+        mass = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
         mflag = np.zeros(ncards, dtype='int32')
         coord_id = np.zeros(ncards, dtype='int32')
 

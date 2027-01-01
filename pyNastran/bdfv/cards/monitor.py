@@ -65,7 +65,7 @@ class MONPNT1(VectorizedBaseCard):
         #self.table = np.array([], dtype='|U8')
         self.axes = np.array([], dtype='|U8')
         self.comp = np.array([], dtype='|U8')
-        self.xyz = np.zeros((0, 3), dtype='float64')
+        self.xyz = np.zeros((0, 3), dtype=self.model.fdtype)
         self.cp = np.array([], dtype='int32')
         self.cd = np.array([], dtype='int32')
 
@@ -136,7 +136,7 @@ class MONPNT1(VectorizedBaseCard):
         comp = np.zeros(ncards, dtype='|U8')
         axes = np.zeros(ncards, dtype='int32')
         cp = np.zeros(ncards, dtype='int32')
-        xyz = np.zeros((ncards, 3), dtype='float64')
+        xyz = np.zeros((ncards, 3), dtype=self.model.fdtype)
         cd = np.zeros(ncards, dtype='int32')
         for icard, card in enumerate(self.cards):
             (namei, labeli, axesi, compi, cpi, xyzi, cdi, comment) = card
@@ -383,7 +383,7 @@ class MONPNT3(VectorizedBaseCard):
         self.grid_set = np.array([], dtype='int32')
         self.elem_set = np.array([], dtype='int32')
         self.cp = np.array([], dtype='int32')
-        self.xyz = np.zeros((0, 3), dtype='float64')
+        self.xyz = np.zeros((0, 3), dtype=self.model.fdtype)
         self.cd = np.array([], dtype='int32')
         self.xflag = np.array([], dtype='|U1')
 
@@ -436,7 +436,7 @@ class MONPNT3(VectorizedBaseCard):
         grid_set = np.zeros(ncards, dtype='int32')
         elem_set = np.zeros(ncards, dtype='int32')
         cp = np.zeros(ncards, dtype='int32')
-        xyz = np.zeros((ncards, 3), dtype='float64')
+        xyz = np.zeros((ncards, 3), dtype=self.model.fdtype)
         cd = np.zeros(ncards, dtype='int32')
         xflag = np.zeros(ncards, dtype='|U1')
         for icard, card in enumerate(self.cards):
@@ -561,7 +561,7 @@ class MONDSP1(VectorizedBaseCard):
         self.component = np.array([], dtype='int32')
         self.ind_dof = np.array([], dtype='int32')
         self.cp = np.array([], dtype='int32')
-        self.xyz = np.zeros((0, 3), dtype='float64')
+        self.xyz = np.zeros((0, 3), dtype=self.model.fdtype)
         self.cd = np.array([], dtype='int32')
 
     #def __len__(self) -> int:
@@ -630,7 +630,7 @@ class MONDSP1(VectorizedBaseCard):
         component = np.zeros(ncards, dtype='|U6')
         ind_dof = np.zeros(ncards, dtype='int32')
         cp = np.zeros(ncards, dtype='int32')
-        xyz = np.zeros((ncards, 3), dtype='float64')
+        xyz = np.zeros((ncards, 3), dtype=self.model.fdtype)
         cd = np.zeros(ncards, dtype='int32')
         for icard, card in enumerate(self.cards):
             (namei, labeli, axesi, compi, xyzi, cpi,

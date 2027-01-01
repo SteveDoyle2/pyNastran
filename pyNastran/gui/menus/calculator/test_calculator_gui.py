@@ -11,6 +11,14 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import create_headless_gui, load_model
 from pyNastran.gui.menus.calculator.calculator import CalculatorWindow
 from pyNastran.gui.menus.calculator.calculator_object import CALCULATOR_FOLDER, _find_form_label
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResultsGui
+from pyNastran.gui.gui_objects.force_results import ForceResultsGui
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
+    PlateStrainStressResults as PlateStrainStressResultsGui)
+from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
+    SolidStrainStressResults as SolidStrainStressResultsGui)
+from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
+    CompositeStrainStressResults as CompositeStrainStressResultsGui)
 
 
 def _two_plates() -> BDF:
@@ -31,10 +39,14 @@ MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
 MATCH = Qt.MatchRecursive | Qt.MatchExactly
 
 
-def _find_icase(gui, label: str, class_name: str='GuiResult') -> int:
+def _find_icase(gui, label: str, class_name: str | type='GuiResult') -> int:
     """the first result case of a type with a sidebar label"""
     for icase, (obj, (i, resname)) in gui.result_cases.items():
-        if type(obj).__name__ == class_name and _find_form_label(gui.get_form(), icase) == label:
+        if isinstance(class_name, type):
+            is_match = isinstance(obj, class_name)
+        else:
+            is_match = type(obj).__name__ == class_name
+        if is_match and _find_form_label(gui.get_form(), icase) == label:
             return icase
     raise KeyError(label)
 
@@ -297,8 +309,8 @@ class TestCalculatorGui(unittest.TestCase):
         gui = create_headless_gui(200, 150, default_settings=True)
         load_model(gui, bdf_filename, op2_filename)
         calc = gui.calculator_obj
-        ivm = _find_icase(gui, 'von Mises', class_name='PlateStrainStressResults')
-        idisp = _find_icase(gui, 'Displacement T_XYZ', class_name='DisplacementResults')
+        ivm = _find_icase(gui, 'von Mises', class_name=PlateStrainStressResultsGui)
+        idisp = _find_icase(gui, 'Displacement T_XYZ', class_name=DisplacementResultsGui)
 
         def show(icase: int, **settings) -> None:
             gui._set_case(None, icase, sidebar_kwargs=dict(settings),
@@ -358,7 +370,7 @@ class TestCalculatorGui(unittest.TestCase):
         self.assertEqual(calc.aliases['disp2'].settings, {})
         icase = calc.calculate(f'disp2 + r{idisp}', 'disp_sum', show=False)
         obj, (i, resname) = gui.result_cases[icase]
-        self.assertEqual(type(obj).__name__, 'DisplacementResults')
+        self.assertIsInstance(obj, DisplacementResultsGui)
         self.assertTrue(obj.deflects(i, resname))
         np.testing.assert_allclose(obj.get_fringe_result(i, resname), 2 * disp_fringe, rtol=1e-6)
 
@@ -366,7 +378,7 @@ class TestCalculatorGui(unittest.TestCase):
         # with default settings matching read(ivm)
         icase_vm = calc.calculate(f'r{ivm}', 'vm_copy', show=False)
         obj_vm, (i_vm, resname_vm) = gui.result_cases[icase_vm]
-        self.assertEqual(type(obj_vm).__name__, 'PlateStrainStressResults')
+        self.assertIsInstance(obj_vm, PlateStrainStressResultsGui)
         np.testing.assert_allclose(obj_vm.get_fringe_result(i_vm, resname_vm), read(ivm), rtol=1e-6)
 
     def test_calculator_non_gui_results(self):
@@ -393,18 +405,18 @@ class TestCalculatorGui(unittest.TestCase):
         load_model(gui, bdf_filename, op2_filename)
         calc = gui.calculator_obj
 
-        idisp_t = _find_icase(gui, 'Displacement T_XYZ', class_name='DisplacementResults')
-        idisp_r = _find_icase(gui, 'Displacement R_XYZ', class_name='DisplacementResults')
-        iforce_xyz = _find_icase(gui, 'Force XYZ', class_name='ForceResults')
-        ispc_t = _find_icase(gui, 'SPC Forces T_XYZ', class_name='ForceResults')
-        ispc_r = _find_icase(gui, 'SPC Forces R_XYZ', class_name='ForceResults')
-        iplate_xx = _find_icase(gui, 'Normal XX', class_name='PlateStrainStressResults')
-        iplate_yy = _find_icase(gui, 'Normal YY', class_name='PlateStrainStressResults')
-        isolid_xx = _find_icase(gui, 'Normal XX', class_name='SolidStrainStressResults')
-        isolid_yy = _find_icase(gui, 'Normal YY', class_name='SolidStrainStressResults')
-        isolid_zz = _find_icase(gui, 'Normal ZZ', class_name='SolidStrainStressResults')
-        icomp_11 = _find_icase(gui, 'Stress 11', class_name='CompositeStrainStressResults')
-        icomp_22 = _find_icase(gui, 'Stress 22', class_name='CompositeStrainStressResults')
+        idisp_t = _find_icase(gui, 'Displacement T_XYZ', class_name=DisplacementResultsGui)
+        idisp_r = _find_icase(gui, 'Displacement R_XYZ', class_name=DisplacementResultsGui)
+        iforce_xyz = _find_icase(gui, 'Force XYZ', class_name=ForceResultsGui)
+        ispc_t = _find_icase(gui, 'SPC Forces T_XYZ', class_name=ForceResultsGui)
+        ispc_r = _find_icase(gui, 'SPC Forces R_XYZ', class_name=ForceResultsGui)
+        iplate_xx = _find_icase(gui, 'Normal XX', class_name=PlateStrainStressResultsGui)
+        iplate_yy = _find_icase(gui, 'Normal YY', class_name=PlateStrainStressResultsGui)
+        isolid_xx = _find_icase(gui, 'Normal XX', class_name=SolidStrainStressResultsGui)
+        isolid_yy = _find_icase(gui, 'Normal YY', class_name=SolidStrainStressResultsGui)
+        isolid_zz = _find_icase(gui, 'Normal ZZ', class_name=SolidStrainStressResultsGui)
+        icomp_11 = _find_icase(gui, 'Stress 11', class_name=CompositeStrainStressResultsGui)
+        icomp_22 = _find_icase(gui, 'Stress 22', class_name=CompositeStrainStressResultsGui)
         irod_ax = _find_icase(gui, 'Axial', class_name='SimpleTableResults')
         irod_tor = _find_icase(gui, 'Torsion', class_name='SimpleTableResults')
         ibar_1a = _find_icase(gui, 'Stress 1A', class_name='SimpleTableResults')
@@ -416,7 +428,7 @@ class TestCalculatorGui(unittest.TestCase):
         orig_dxyz = orig_disp_obj.case.data[orig_di, :, :3]
         icase_d = calc.calculate(f'2.5 * r{idisp_t}', 'disp_2p5x', show=True)
         d_obj, (di, dn) = gui.result_cases[icase_d]
-        self.assertEqual(type(d_obj).__name__, 'DisplacementResults')
+        self.assertIsInstance(d_obj, DisplacementResultsGui)
         self.assertTrue(d_obj.deflects(di, dn))
         np.testing.assert_allclose(d_obj.case.data[0, :, :3], 2.5 * orig_dxyz, rtol=1e-6)
         np.testing.assert_allclose(
@@ -426,7 +438,7 @@ class TestCalculatorGui(unittest.TestCase):
         # chaining newly calculated DisplacementResults2 + scalar reduction
         icase_d2 = calc.calculate(f'(r{icase_d} - r{idisp_t}) / max(r{idisp_t})', 'disp_norm', show=False)
         d2_obj, (d2i, d2n) = gui.result_cases[icase_d2]
-        self.assertEqual(type(d2_obj).__name__, 'DisplacementResults')
+        self.assertIsInstance(d2_obj, DisplacementResultsGui)
         expected_d2 = (1.5 * orig_dxyz) / np.nanmax(orig_dxyz)
         np.testing.assert_allclose(d2_obj.case.data[0, :, :3], expected_d2, rtol=1e-6)
 
@@ -434,7 +446,7 @@ class TestCalculatorGui(unittest.TestCase):
         orig_spc_obj, (orig_si, orig_sn) = gui.result_cases[ispc_t]
         icase_f = calc.calculate(f'3.0 * r{ispc_t}', 'spc_3x', show=True)
         f_obj, (fi, fn) = gui.result_cases[icase_f]
-        self.assertEqual(type(f_obj).__name__, 'ForceResults')
+        self.assertIsInstance(f_obj, ForceResultsGui)
         np.testing.assert_allclose(
             f_obj.case.data[0, :, :3], 3.0 * orig_spc_obj.case.data[orig_si, :, :3], rtol=1e-6)
         np.testing.assert_allclose(
@@ -446,7 +458,7 @@ class TestCalculatorGui(unittest.TestCase):
         unused_p_obj, (unused_pi, orig_pyy) = gui.result_cases[iplate_yy]
         icase_p = calc.calculate(f'r{iplate_xx} + r{iplate_yy}', 'plate_i1', show=True)
         p_obj, (pi, pn) = gui.result_cases[icase_p]
-        self.assertEqual(type(p_obj).__name__, 'PlateStrainStressResults')
+        self.assertIsInstance(p_obj, PlateStrainStressResultsGui)
         # Check Bottom layer (methods_keys=[0]) exact match
         orig_p_obj.set_sidebar_args(orig_pi, orig_pxx, min_max_method='Max',
                                     nodal_combine='Centroid', methods_keys=[0])
@@ -470,7 +482,7 @@ class TestCalculatorGui(unittest.TestCase):
         orig_szz = gui.result_cases[isolid_zz][1][1]
         icase_s = calc.calculate(f'r{isolid_xx} + r{isolid_yy} + r{isolid_zz}', 'solid_i1', show=True)
         s_obj, (si, sn) = gui.result_cases[icase_s]
-        self.assertEqual(type(s_obj).__name__, 'SolidStrainStressResults')
+        self.assertIsInstance(s_obj, SolidStrainStressResultsGui)
         orig_s_obj.set_sidebar_args(orig_si, orig_sxx)
         s_obj.set_sidebar_args(si, sn)
         s_expected = (
@@ -488,7 +500,7 @@ class TestCalculatorGui(unittest.TestCase):
         orig_c22 = gui.result_cases[icomp_22][1][1]
         icase_c = calc.calculate(f'r{icomp_11} - r{icomp_22}', 'comp_diff', show=True)
         c_obj, (ci, cn) = gui.result_cases[icase_c]
-        self.assertEqual(type(c_obj).__name__, 'CompositeStrainStressResults')
+        self.assertIsInstance(c_obj, CompositeStrainStressResultsGui)
         orig_c_obj.set_sidebar_args(orig_ci, orig_c11, min_max_method='Max', methods_keys=[1])
         c_obj.set_sidebar_args(ci, cn, min_max_method='Max', methods_keys=[1])
         c_expected = (orig_c_obj.get_fringe_result(orig_ci, orig_c11) -

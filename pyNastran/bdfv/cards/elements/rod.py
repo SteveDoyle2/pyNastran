@@ -44,13 +44,14 @@ class CONROD(Element):
     _skip_equal_check = ['allowed_materials']
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 2), dtype='int32')
-        self.A = np.array([], dtype='float64')
-        self.J = np.array([], dtype='float64')
-        self.c = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
+        self.A = np.array([], dtype=fdtype)
+        self.J = np.array([], dtype=fdtype)
+        self.c = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
 
     def add(self, eid: int, mid: int, nodes: list[int],
             A: float=0.0, j: float=0.0, c: float=0.0, nsm: float=0.0,
@@ -104,16 +105,17 @@ class CONROD(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
-        A = np.zeros(ncards, dtype='float64')
-        J = np.zeros(ncards, dtype='float64')
-        c = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
+        A = np.zeros(ncards, dtype=fdtype)
+        J = np.zeros(ncards, dtype=fdtype)
+        c = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, nodesi, mid, Ai, ji, ci, nsmi, ifilei, comment) = card
@@ -603,12 +605,13 @@ class PROD(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id: np.ndarray = np.array([], dtype='int32')
         self.material_id: np.ndarray = np.array([], dtype='int32')
-        self.A: np.ndarray = np.array([], dtype='float64')
-        self.J: np.ndarray = np.array([], dtype='float64')
-        self.c: np.ndarray = np.array([], dtype='float64')
-        self.nsm: np.ndarray = np.array([], dtype='float64')
+        self.A: np.ndarray = np.array([], dtype=fdtype)
+        self.J: np.ndarray = np.array([], dtype=fdtype)
+        self.c: np.ndarray = np.array([], dtype=fdtype)
+        self.nsm: np.ndarray = np.array([], dtype=fdtype)
 
     def add(self, pid: int, mid: int, A: float,
             j: float=0., c: float=0., nsm: float=0.,
@@ -665,15 +668,16 @@ class PROD(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
-        A = np.zeros(ncards, dtype='float64')
-        J = np.zeros(ncards, dtype='float64')
-        c = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
+        A = np.zeros(ncards, dtype=fdtype)
+        J = np.zeros(ncards, dtype=fdtype)
+        c = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -1153,11 +1157,12 @@ class PTUBE(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.diameter = np.zeros((0, 2), dtype='float64')
-        self.t = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
+        self.diameter = np.zeros((0, 2), dtype=fdtype)
+        self.t = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
 
     def add(self, pid: int, mid: int, OD1: float, t: Optional[float]=None,
             nsm: float=0., OD2: Optional[float]=None,
@@ -1201,13 +1206,14 @@ class PTUBE(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        diameter = np.zeros((ncards, 2), dtype='float64')
-        t = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
+        diameter = np.zeros((ncards, 2), dtype=fdtype)
+        t = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):

@@ -115,7 +115,8 @@ def _plugin_source_package(module: Any) -> str:
     return mod_name
 
 
-def _annotate_plugin_tool_text(tools: list[tuple], module: Any) -> list[tuple]:
+def _annotate_plugin_tool_text(tools: list[tuple], module: Any,
+                               menus: Optional[dict[str, str]]=None) -> list[tuple]:
     """
     When running as ``sdoyle``, appends the plugin's top-level source package
     (e.g., ``MyTool (dynanduril)`` or ``MyTool (pyNastran)``) to each GUI menu
@@ -131,9 +132,12 @@ def _annotate_plugin_tool_text(tools: list[tuple], module: Any) -> list[tuple]:
     if not pkg:
         return tools
     tag = f'({pkg})'
+    menus = menus or {}
     annotated = []
     for entry in tools:
-        if len(entry) >= 2 and isinstance(entry[1], str) and tag not in entry[1]:
+        menu_loc = menus.get(entry[0], 'tools') if entry else 'tools'
+        if (len(entry) >= 2 and isinstance(entry[1], str) and tag not in entry[1]
+                and menu_loc not in ('toolbar', 'hidden')):
             text = entry[1]
             if text.endswith('...'):
                 text = f'{text[:-3]} {tag}...'
@@ -689,7 +693,7 @@ class MainWindow(GuiCommon):
             # a broken plugin shouldn't take down the gui
             self.log_error(f'plugin {module_name!r}: get_tools_checkables() failed; {error}')
             return []
-        tools = _annotate_plugin_tool_text(tools, module)
+        tools = _annotate_plugin_tool_text(tools, module, menus=menus)
         default_formats = tuple(getattr(module, 'formats', ()))
         return self.add_tools_menu_group(
             module_name, tools, formats=formats, default_formats=default_formats,
@@ -994,7 +998,13 @@ class MainWindow(GuiCommon):
         Is the format enabled (Preferences "Formats" tab)?
 
         DEV formats default to the DEV flag; others default to enabled.
+        ``nastran_aero`` requires ``nastran`` or ``nastranv`` to be enabled
+        (unless overridden as a user format).
         """
+        if (fmt == 'nastran_aero'
+                and fmt not in getattr(self.format_class_map, 'overrides', {})
+                and not (self.is_format_enabled('nastran') or self.is_format_enabled('nastranv'))):
+            return False
         return self.settings.format_enabled.get(fmt, is_format_enabled_by_default(fmt))
 
     def get_format_preferences(self) -> list[tuple[str, bool, bool]]:

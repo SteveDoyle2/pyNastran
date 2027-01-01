@@ -258,12 +258,13 @@ class PSHEAR(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.t = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
-        self.f1 = np.array([], dtype='float64')
-        self.f2 = np.array([], dtype='float64')
+        self.t = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
+        self.f1 = np.array([], dtype=fdtype)
+        self.f2 = np.array([], dtype=fdtype)
 
     def add(self, pid: int, mid: int, t: float, nsm: float=0.,
             f1: float=0., f2: float=0.,
@@ -314,14 +315,15 @@ class PSHEAR(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        t = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
-        f1 = np.zeros(ncards, dtype='float64')
-        f2 = np.zeros(ncards, dtype='float64')
+        t = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
+        f1 = np.zeros(ncards, dtype=fdtype)
+        f2 = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             pid, mid, ti, nsmi, f1i, f2i, ifilei, commenti = card

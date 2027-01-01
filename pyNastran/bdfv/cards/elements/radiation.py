@@ -47,14 +47,15 @@ class RADCAV(VectorizedBaseCard):
     """
     _id_name = 'icavity'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.icavity = np.array([], dtype='int32')
         self.ele_ambient = np.array([], dtype='int32')
         self.shadow = np.array([], dtype='|U8')
-        self.scale = np.array([], dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
 
         self.prtpch = np.array([], dtype='int32')
         self.nefci = np.array([], dtype='|U8')
-        self.rmax = np.array([], dtype='float64')
+        self.rmax = np.array([], dtype=fdtype)
         self.ncomp = np.array([], dtype='int32')
         self.nset = np.array([], dtype='int32')
         self.sets = np.array([], dtype='int32')
@@ -114,16 +115,17 @@ class RADCAV(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         icavity = np.zeros(ncards, dtype='int32')
         ele_ambient = np.zeros(ncards, dtype='int32')
         shadow = np.zeros(ncards, dtype='|U8')
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
 
         prtpch = np.zeros(ncards, dtype='int32')
         nefci = np.zeros(ncards, dtype='|U8')
-        rmax = np.zeros(ncards, dtype='float64')
+        rmax = np.zeros(ncards, dtype=fdtype)
         ncomp = np.zeros(ncards, dtype='int32')
         nset = np.zeros(ncards, dtype='int32')
         all_sets_list = []
@@ -363,7 +365,7 @@ class RADMTX(VectorizedBaseCard):
     def clear(self) -> None:
         self.icavity = np.array([], dtype='int32')
         self.index = np.array([], dtype='int32')
-        self.exchange_factors = np.array([], dtype='float64')
+        self.exchange_factors = np.array([], dtype=self.model.fdtype)
         self.nexchange_factors = np.array([], dtype='int32')
         self.n = 0
 
@@ -414,7 +416,7 @@ class RADMTX(VectorizedBaseCard):
             index[icard] = indexi
             nexchange_factors[icard] = len(exchange_factorsi)
             exchange_factors_list.extend(exchange_factorsi)
-        exchange_factors = np.array(exchange_factors_list, dtype='float64')
+        exchange_factors = np.array(exchange_factors_list, dtype=self.model.fdtype)
         self._save(icavity, index, exchange_factors, nexchange_factors)
         self.cards = []
 
@@ -488,7 +490,7 @@ class VIEW(VectorizedBaseCard):
         self.shade = np.array([], dtype='|U8')
         self.nbeta = np.array([], dtype='int32')
         self.ngamma = np.array([], dtype='int32')
-        self.dislin = np.array([], dtype='float64')
+        self.dislin = np.array([], dtype=self.model.fdtype)
         self.n = 0
 
     def add(self, iview: int, icavity: int, shade: str='BOTH',
@@ -534,7 +536,7 @@ class VIEW(VectorizedBaseCard):
         shade = np.zeros(ncards, dtype='|U8')
         nbeta = np.zeros(ncards, dtype='int32')
         ngamma = np.zeros(ncards, dtype='int32')
-        dislin = np.zeros(ncards, dtype='float64')
+        dislin = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (iviewi, icavityi, shadei, nbetai, ngammai, dislini, comment) = card
@@ -614,12 +616,13 @@ class VIEW3D(VectorizedBaseCard):
     """
     _id_name = 'icavity'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.icavity = np.array([], dtype='int32')
         self.gitb = np.array([], dtype='int32')
         self.gips = np.array([], dtype='int32')
         self.cier = np.array([], dtype='int32')
-        self.error_tol = np.array([], dtype='float64')
-        self.warp_tol = np.array([], dtype='float64')
+        self.error_tol = np.array([], dtype=fdtype)
+        self.warp_tol = np.array([], dtype=fdtype)
         self.rad_check = np.array([], dtype='int32')
         self.n = 0
 
@@ -655,15 +658,16 @@ class VIEW3D(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         icavity = np.zeros(ncards, dtype='int32')
         gitb = np.zeros(ncards, dtype='int32')
         gips = np.zeros(ncards, dtype='int32')
         cier = np.zeros(ncards, dtype='int32')
-        error_tol = np.zeros(ncards, dtype='float64')
-        zero_tol = np.zeros(ncards, dtype='float64')
-        warp_tol = np.zeros(ncards, dtype='float64')
+        error_tol = np.zeros(ncards, dtype=fdtype)
+        zero_tol = np.zeros(ncards, dtype=fdtype)
+        warp_tol = np.zeros(ncards, dtype=fdtype)
         rad_check = np.zeros(ncards, dtype='int32')
 
         for icard, card in enumerate(self.cards):

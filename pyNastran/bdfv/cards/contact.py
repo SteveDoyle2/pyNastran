@@ -530,6 +530,7 @@ class BGSET(VectorizedBaseCard):
         #self.nelement = np.array([], dtype='int32')
         #self.element_id = np.array([], dtype='int32')
         #: GSID Glue set identification number. (Integer > 0)
+        fdtype = self.model.fdtype
         self.glue_id = np.array([], dtype='int32')
         #: SIDi Source region (contactor) identification number for contact pair i.
         #: (Integer > 0)
@@ -539,10 +540,10 @@ class BGSET(VectorizedBaseCard):
         self.target_ids = np.array([], dtype='int32')
 
         #: SDISTi Search distance for glue regions (Real); (Default=10.0)
-        self.search_distance = np.array([], dtype='float64')
+        self.search_distance = np.array([], dtype=fdtype)
 
         #: EXTi Extension factor for target region (SOLs 402 and 601 only).
-        self.extension = np.array([], dtype='float64')
+        self.extension = np.array([], dtype=fdtype)
 
     def add(self, sid: list[int], element_ids: list[int],
             comment: str='') -> int:
@@ -750,6 +751,7 @@ class BCTSET(VectorizedBaseCard):
         #self.nelement = np.array([], dtype='int32')
         #self.element_id = np.array([], dtype='int32')
         #: GSID Contact set identification number. (Integer > 0)
+        fdtype = self.model.fdtype
         self.contact_id = np.array([], dtype='int32')
 
         # Identification number of a DESC bulk entry, which includes
@@ -764,13 +766,13 @@ class BCTSET(VectorizedBaseCard):
         self.target_ids = np.array([], dtype='int32')
 
         #: FRICi coefficient of friction for contact pair i. (Real); (Default=0.0)
-        self.frictions = np.array([], dtype='float64')
+        self.frictions = np.array([], dtype=fdtype)
 
         # MINDi Minimum search distance for contact. (Real; Default=0.0)
-        self.min_search_distances = np.array([], dtype='float64')
+        self.min_search_distances = np.array([], dtype=fdtype)
 
         #: SDISTi Search distance for glue regions (Real); (Default=0.0)
-        self.max_search_distances = np.array([], dtype='float64')
+        self.max_search_distances = np.array([], dtype=fdtype)
 
     def add(self, contact_id: list[int],
             source_ids: list[int], target_ids: list[int],
@@ -1127,7 +1129,7 @@ class BCONP(VectorizedBaseCard):
         self.contact_id = np.array([], dtype='int32')
         self.slave_id = np.array([], dtype='int32')
         self.master_id = np.array([], dtype='int32')
-        self.sfac = np.array([], dtype='float64')
+        self.sfac = np.array([], dtype=self.model.fdtype)
         self.friction_id = np.array([], dtype='int32')
         self.ptype = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
@@ -1189,7 +1191,7 @@ class BCONP(VectorizedBaseCard):
         contact_id = np.zeros(ncards, dtype='int32')
         slave_id = np.zeros(ncards, dtype='int32')
         master_id = np.zeros(ncards, dtype='int32')
-        sfac = np.zeros(ncards, dtype='float64')
+        sfac = np.zeros(ncards, dtype=self.model.fdtype)
         friction_id = np.zeros(ncards, dtype='int32')
         ptype = np.zeros(ncards, dtype='int32')
         coord_id = np.zeros(ncards, dtype='int32')
@@ -1314,9 +1316,10 @@ class BFRIC(VectorizedBaseCard):
     _id_name = 'friction_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.friction_id = np.array([], dtype='int32')
-        self.fstiff = np.array([], dtype='float64')
-        self.mu1 = np.array([], dtype='float64')
+        self.fstiff = np.array([], dtype=fdtype)
+        self.mu1 = np.array([], dtype=fdtype)
 
     def add(self, friction_id: int, mu1: float, fstiff: float=None,
             ifile: int=0, comment: str='') -> int:
@@ -1351,6 +1354,7 @@ class BFRIC(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
@@ -1359,8 +1363,8 @@ class BFRIC(VectorizedBaseCard):
         #fdtype = self.model.fdtype
         ifile = np.zeros(ncards, dtype='int32')
         friction_id = np.zeros(ncards, dtype='int32')
-        fstiff = np.zeros(ncards, dtype='float64')
-        mu1 = np.zeros(ncards, dtype='float64')
+        fstiff = np.zeros(ncards, dtype=fdtype)
+        mu1 = np.zeros(ncards, dtype=fdtype)
 
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -1462,7 +1466,7 @@ class BCRPARA(VectorizedBaseCard):
 
         #: Offset distance for the contact region. See Remark 2. (Real > 0.0,
         #: Default =OFFSET value in BCTPARA entry)
-        self.offset = np.array([], dtype='float64')
+        self.offset = np.array([], dtype=self.model.fdtype)
 
         #: Indicates whether a contact region is a rigid surface if it is used as a
         #: target region. See Remarks 3 and 4. (Character = "RIGID" or "FLEX",
@@ -1556,7 +1560,7 @@ class BCRPARA(VectorizedBaseCard):
         #fdtype = self.model.fdtype
         ifile = np.zeros(ncards, dtype='int32')
         contact_region_id = np.zeros(ncards, dtype='int32')
-        offset = np.zeros(ncards, dtype='float64')
+        offset = np.zeros(ncards, dtype=self.model.fdtype)
         surf = np.zeros(ncards, dtype='|U8')
         surface_type = np.zeros(ncards, dtype='|U8')
         grid_point = np.zeros(ncards, dtype='int32')
@@ -2333,6 +2337,7 @@ class BCBODY(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
@@ -2344,20 +2349,20 @@ class BCBODY(VectorizedBaseCard):
         bsid = np.zeros(ncards, dtype='int32')
         dim = np.zeros(ncards, dtype='|U8')
         behavior = np.zeros(ncards, dtype='|U8')
-        fric_int = np.zeros(ncards, dtype='float64')
-        fric_float = np.zeros(ncards, dtype='float64')
+        fric_int = np.zeros(ncards, dtype=fdtype)
+        fric_float = np.zeros(ncards, dtype=fdtype)
         istype = np.zeros(ncards, dtype='int32')
         idispl = np.zeros(ncards, dtype='int32')
         control = np.zeros(ncards, dtype='int32')
 
         # line2
         nload = np.zeros(ncards, dtype='int32')
-        ang_vel = np.zeros(ncards, dtype='float64')
-        dcos = np.zeros((ncards, 3), dtype='float64')
-        vel_rb = np.zeros((ncards, 3), dtype='float64')
+        ang_vel = np.zeros(ncards, dtype=fdtype)
+        dcos = np.zeros((ncards, 3), dtype=fdtype)
+        vel_rb = np.zeros((ncards, 3), dtype=fdtype)
 
         # ADVANCE
-        sangle = np.zeros(ncards, dtype='float64')
+        sangle = np.zeros(ncards, dtype=fdtype)
         coptb = np.zeros(ncards, dtype='int32')
         user = np.zeros(ncards, dtype='int32')
         min_node = np.zeros(ncards, dtype='int32')
@@ -3208,11 +3213,11 @@ class IMPERF(VectorizedBaseCard):
         self.coord_id = np.array([], dtype='int32')
         self.nnode = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
-        self.dxyz = np.zeros((0, 3), dtype='float64')
+        self.dxyz = np.zeros((0, 3), dtype=self.model.fdtype)
 
     def add(self, sid: int, node_ids: list[int], dxyz: list[list[float]] | np.ndarray,
             coord_id: int=0, ifile: int=0, comment: str='') -> int:
-        dxyz_arr = np.asarray(dxyz, dtype='float64').reshape(-1, 3)
+        dxyz_arr = np.asarray(dxyz, dtype=self.model.fdtype).reshape(-1, 3)
         nids = list(node_ids)
         assert len(nids) == len(dxyz_arr), f'len(node_ids)={len(nids)} != len(dxyz)={len(dxyz_arr)}'
         self.cards.append((sid, coord_id, nids, dxyz_arr, ifile, comment))
@@ -3235,7 +3240,7 @@ class IMPERF(VectorizedBaseCard):
                 nids.append(gid)
                 dxyz_list.append([dx, dy, dz])
             row_start += 8
-        dxyz_arr = np.array(dxyz_list, dtype='float64').reshape(-1, 3)
+        dxyz_arr = np.array(dxyz_list, dtype=self.model.fdtype).reshape(-1, 3)
         self.cards.append((sid, coord_id, nids, dxyz_arr, ifile, comment))
         self.n += 1
         return self.n - 1
@@ -3262,7 +3267,7 @@ class IMPERF(VectorizedBaseCard):
             if commenti:
                 comment[sidi] = commenti
         node_id = np.array(all_nids, dtype=idtype)
-        dxyz = np.vstack(all_dxyz) if all_dxyz else np.zeros((0, 3), dtype='float64')
+        dxyz = np.vstack(all_dxyz) if all_dxyz else np.zeros((0, 3), dtype=self.model.fdtype)
         self._save(sid, coord_id, nnode, node_id, dxyz, ifile=ifile, comment=comment)
         self.cards = []
 
@@ -3348,10 +3353,11 @@ class IMPRADD(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.sid = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
         self.nsets = np.array([], dtype='int32')
-        self.scale_factors = np.array([], dtype='float64')
+        self.scale_factors = np.array([], dtype=fdtype)
         self.imperf_ids = np.array([], dtype='int32')
 
     def add(self, sid: int, scale: float, scale_factors: list[float],
@@ -3382,11 +3388,12 @@ class IMPRADD(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         sid = np.zeros(ncards, dtype=idtype)
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
         nsets = np.zeros(ncards, dtype='int32')
         all_sf: list[float] = []
         all_ids: list[int] = []
@@ -3401,7 +3408,7 @@ class IMPRADD(VectorizedBaseCard):
             if commenti:
                 comment[sidi] = commenti
         self._save(sid, scale, nsets,
-                   np.array(all_sf, dtype='float64'),
+                   np.array(all_sf, dtype=fdtype),
                    np.array(all_ids, dtype=idtype),
                    ifile=ifile, comment=comment)
         self.cards = []
@@ -3489,7 +3496,7 @@ class NLRGAP(VectorizedBaseCard):
         self.tabk = np.array([], dtype='int32')
         self.tabg = np.array([], dtype='int32')
         self.tabu = np.array([], dtype='int32')
-        self.radius = np.array([], dtype='float64')
+        self.radius = np.array([], dtype=self.model.fdtype)
 
     def add(self, sid: int, ga: int, gb: int, plane: str='XY',
             tabk: int=0, tabg: int=0, tabu: int=0, radius: float=0.0,
@@ -3523,7 +3530,7 @@ class NLRGAP(VectorizedBaseCard):
         tabk = np.zeros(ncards, dtype='int32')
         tabg = np.zeros(ncards, dtype='int32')
         tabu = np.zeros(ncards, dtype='int32')
-        radius = np.zeros(ncards, dtype='float64')
+        radius = np.zeros(ncards, dtype=self.model.fdtype)
         comment = {}
         for icard, (sidi, gai, gbi, planei, tabki, tabgi, tabui, radiusi, ifilei, commenti) in enumerate(self.cards):
             ifile[icard] = ifilei

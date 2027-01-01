@@ -257,6 +257,7 @@ class GuiAttributes:
         # internal params
         self.ncases = 0
         self.icase = 0
+        self._form = []
         self.icase_disp = None
         self.icase_vector = None
         self.icase_fringe = None
@@ -763,7 +764,7 @@ class GuiAttributes:
         return formi
 
     def get_form(self):
-        return self._form
+        return getattr(self, '_form', [])
 
     def set_form(self, formi):
         self._form = formi

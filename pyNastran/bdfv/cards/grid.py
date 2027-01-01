@@ -55,7 +55,7 @@ class XPOINT(VectorizedBaseCard):
     """
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
-        self.ids = np.array([], dtype='int32')
+        self.ids = np.array([], dtype=self.model.idtype)
 
     def add(self, ids: np.ndarray, comment: str='') -> int:
         if isinstance(ids, integer_types):
@@ -86,7 +86,10 @@ class XPOINT(VectorizedBaseCard):
             ids.extend(idsi2)
             self.comment[icard] = comment
 
-        self.ids = np.array(ids, dtype=idtype)
+        try:
+            self.ids = np.array(ids, dtype=idtype)
+        except OverflowError:
+            self.ids = np.array(ids, dtype='int64')
         self._sort()
         self.cards = []
 
@@ -301,13 +304,15 @@ class GRID(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
-        self.node_id = np.array([], dtype='int32')
-        self.cp = np.array([], dtype='int32')
-        self.cd = np.array([], dtype='int32')
-        self.ps = np.array([], dtype='int32')
-        self.seid = np.array([], dtype='int32')
-        self.xyz = np.zeros((0, 3), dtype='float64')
-        self._xyz_cid0 = np.zeros((0, 3), dtype='float64')
+        idtype = self.model.idtype
+        fdtype = self.model.fdtype
+        self.node_id = np.array([], dtype=idtype)
+        self.cp = np.array([], dtype=idtype)
+        self.cd = np.array([], dtype=idtype)
+        self.ps = np.array([], dtype=idtype)
+        self.seid = np.array([], dtype=idtype)
+        self.xyz = np.zeros((0, 3), dtype=fdtype)
+        self._xyz_cid0 = np.zeros((0, 3), dtype=fdtype)
 
     def write_h5(self, h5file, node_group,
                  write_ifile: bool=False, write_comments: bool=False):
@@ -407,12 +412,14 @@ class GRID(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug('parse GRID')
 
+        idtype = self.model.idtype
+        fdtype = self.model.fdtype
         try:
             node_id, cp, cd, xyz, ps, seid, ifile, comment = self._setup(
-                ncards, self.cards, 'int32', 'float64')
+                ncards, self.cards, idtype, fdtype)
         except OverflowError:
             node_id, cp, cd, xyz, ps, seid, ifile, comment = self._setup(
-                ncards, self.cards, 'int64', 'float64')
+                ncards, self.cards, 'int64', fdtype)
 
         self._save(node_id, cp, cd, xyz, ps, seid,
                    ifile=ifile, comment=comment)
@@ -486,7 +493,7 @@ class GRID(VectorizedBaseCard):
             ifile = np.zeros(ncards, dtype='int32')
         ncards_existing = len(self.node_id)
 
-        _xyz_cid0 = np.full((ncards, 3), np.nan, dtype='float64')
+        _xyz_cid0 = np.full((ncards, 3), np.nan, dtype=xyz.dtype)
         if ncards_existing != 0:
             ifile = np.hstack([self.ifile, ifile])
             node_id = np.hstack([self.node_id, node_id])
@@ -902,12 +909,14 @@ class POINT(VectorizedBaseCard):
     """
     _id_name = 'point_id'
     def clear(self) -> None:
+        idtype = self.model.idtype
+        fdtype = self.model.fdtype
         self._is_sorted = False
         self.n = 0
-        self.point_id = np.array([], dtype='int32')
-        self.cp = np.array([], dtype='int32')
-        self.xyz = np.zeros((0, 3), dtype='float64')
-        self._xyz_cid0 = np.zeros((0, 3), dtype='float64')
+        self.point_id = np.array([], dtype=idtype)
+        self.cp = np.array([], dtype=idtype)
+        self.xyz = np.zeros((0, 3), dtype=fdtype)
+        self._xyz_cid0 = np.zeros((0, 3), dtype=fdtype)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['point_id'].append(self.point_id)
@@ -963,10 +972,12 @@ class POINT(VectorizedBaseCard):
         if self.debug:
             self.model.log.debug('parse POINT')
 
-        point_id = np.zeros(ncards, dtype='int32')
-        cp = np.zeros(ncards, dtype='int32')
-        xyz = np.zeros((ncards, 3), dtype='float64')
-        _xyz_cid0 = np.full((ncards, 3), np.nan, dtype='float64')
+        idtype = self.model.idtype
+        fdtype = self.model.fdtype
+        point_id = np.zeros(ncards, dtype=idtype)
+        cp = np.zeros(ncards, dtype=idtype)
+        xyz = np.zeros((ncards, 3), dtype=fdtype)
+        _xyz_cid0 = np.full((ncards, 3), np.nan, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (nid, xyzi, cpi, commenti) = card

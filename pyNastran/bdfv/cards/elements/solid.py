@@ -1780,7 +1780,7 @@ class PSOLCZ(Property):
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=self.model.fdtype)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['material_id'].append(self.material_id)
@@ -1829,7 +1829,7 @@ class PSOLCZ(Property):
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
         mcid = np.zeros(ncards, dtype=idtype)
-        thickness = np.zeros(ncards, dtype='float64')
+        thickness = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, mid, mcidi, thicknessi, ifilei, commenti) = card
@@ -1911,19 +1911,20 @@ class PSOLCZ(Property):
 class PCOMPS(Property):
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
         self.psdir = np.array([], dtype='int32')
-        self.sb = np.array([], dtype='float64')
-        self.nb = np.array([], dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.sb = np.array([], dtype=fdtype)
+        self.nb = np.array([], dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
         self.global_ply_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
-        self.theta = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=fdtype)
+        self.theta = np.array([], dtype=fdtype)
 
         self.failure_theory = np.array([], dtype='|U8')
         self.interlaminar_failure_theory = np.array([], dtype='|U8')
@@ -2030,15 +2031,16 @@ class PCOMPS(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         coord_id = np.zeros(ncards, dtype='int32')
         psdir = np.zeros(ncards, dtype='int32')
-        sb = np.zeros(ncards, dtype='float64')
-        nb = np.zeros(ncards, dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        sb = np.zeros(ncards, dtype=fdtype)
+        nb = np.zeros(ncards, dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
 
         nlayer = np.zeros(ncards, dtype='int32')
         all_global_ply_ids = []
@@ -2076,8 +2078,8 @@ class PCOMPS(Property):
 
         global_ply_id = np.array(all_global_ply_ids, dtype='int32')
         material_id = np.array(all_mids, dtype='int32')
-        thickness = np.array(all_thicknesses, dtype='float64')
-        theta = np.array(all_thetas, dtype='float64')
+        thickness = np.array(all_thicknesses, dtype=fdtype)
+        theta = np.array(all_thetas, dtype=fdtype)
         failure_theory = np.array(all_failure_theories, dtype='|U8')
         interlaminar_failure_theory = np.array(all_interlaminar_failure_theories, dtype='|U8')
         sout = np.array(all_souts, dtype='|U3')
@@ -2271,13 +2273,14 @@ class PCOMPLS(Property):
     """
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
 
         #material_id = np.zeros(ncards, dtype='int32')
         self.coord_id = np.array([], dtype='int32')
         #psdir = np.zeros(ncards, dtype='int32')
-        self.sb = np.array([], dtype='float64')
+        self.sb = np.array([], dtype=fdtype)
         #nb = np.zeros(ncards, dtype='float64')
         #tref = np.zeros(ncards, dtype='float64')
         #ge = np.zeros(ncards, dtype='float64')
@@ -2286,8 +2289,8 @@ class PCOMPLS(Property):
 
         self.global_ply_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
-        self.theta = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=fdtype)
+        self.theta = np.array([], dtype=fdtype)
         self.c8 = np.array([], dtype='|U8')
         self.c20 = np.array([], dtype='|U8')
 
@@ -2402,13 +2405,14 @@ class PCOMPLS(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         #material_id = np.zeros(ncards, dtype='int32')
         coord_id = np.zeros(ncards, dtype='int32')
         #psdir = np.zeros(ncards, dtype='int32')
-        sb = np.zeros(ncards, dtype='float64')
+        sb = np.zeros(ncards, dtype=fdtype)
         #nb = np.zeros(ncards, dtype='float64')
         #tref = np.zeros(ncards, dtype='float64')
         #ge = np.zeros(ncards, dtype='float64')
@@ -2457,8 +2461,8 @@ class PCOMPLS(Property):
 
         global_ply_id = np.array(all_global_ply_ids, dtype='int32')
         material_id = np.array(all_mids, dtype='int32')
-        thickness = np.array(all_thicknesses, dtype='float64')
-        theta = np.array(all_thetas, dtype='float64')
+        thickness = np.array(all_thicknesses, dtype=fdtype)
+        theta = np.array(all_thetas, dtype=fdtype)
         #failure_theory = np.array(all_failure_theories, dtype='|U8')
         #interlaminar_failure_theory = np.array(all_interlaminar_failure_theories, dtype='|U8')
 

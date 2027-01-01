@@ -100,9 +100,10 @@ class OP2Geom(BDF, OP2GeomCommon):
     def __init__(self, make_geom: bool=True,
                  debug: bool=False, log: Any=None,
                  debug_file: Optional[str]=None,
-                 mode: str='msc', revision: str=''):
+                 mode: str='msc', revision: str='',
+                 idtype: str='int64', fdtype: str='float64'):
         """see ``pyNastran.op2.op2_geom.OP2Geom``"""
-        BDF.__init__(self, debug=debug, log=log)
+        BDF.__init__(self, debug=debug, log=log, idtype=idtype, fdtype=fdtype)
         # the shared DIT/DYNAMICS readers add pyNastran.bdf objects
         self._add_methods = OP2vAddMethods(self)
         OP2GeomCommon.__init__(self, make_geom=make_geom,
@@ -119,13 +120,15 @@ class OP2Geom(BDF, OP2GeomCommon):
                  skip_undefined_matrices: bool=False,
                  encoding: Optional[str]=None):
         """see ``OP2.read_op2``"""
+        idtype = getattr(self, 'idtype', 'int64')
+        fdtype = getattr(self, 'fdtype', 'float64')
         OP2.read_op2(self, op2_filename=op2_filename, combine=combine,
                      build_dataframe=build_dataframe,
                      skip_undefined_matrices=skip_undefined_matrices,
                      encoding=encoding)
         # the op2 reader deletes idtype/fdtype
-        self.idtype = 'int64'
-        self.fdtype = 'float64'
+        self.idtype = idtype
+        self.fdtype = fdtype
         # some readers use card.add(...) (pending) and others use
         # card._save(...) (parsed), so parse the pending cards
         self.parse_cards()

@@ -248,7 +248,7 @@ class DAREA(VectorizedBaseCard):
         #: set (in heat transfer analysis) that defines {A}. (Integer > 0)
         node_id = np.zeros(ncards, dtype=idtype)
         component = np.zeros(ncards, dtype='int32')
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=self.model.fdtype)
 
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -368,6 +368,7 @@ class TLOAD1(VectorizedBaseCard):
     _id_name = 'load_id'
 
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         #: Set identification number
         self.load_id = np.array([], dtype='int32')
@@ -383,7 +384,7 @@ class TLOAD1(VectorizedBaseCard):
         #: dynamic load entry.  See also Remark 9. (Integer >= 0,
         #: real or blank)
         self.delay_int = np.array([], dtype='int32')
-        self.delay_float = np.array([], dtype='float64')
+        self.delay_float = np.array([], dtype=fdtype)
 
         #: Defines the type of the dynamic excitation. (LOAD,DISP, VELO, ACCE)
         self.load_type = np.array([], dtype='|U4')
@@ -393,11 +394,11 @@ class TLOAD1(VectorizedBaseCard):
 
         #: Factor for initial displacements of the enforced degrees-of-freedom.
         #: (Real; Default = 0.0)
-        self.us0 = np.array([], dtype='float64')
+        self.us0 = np.array([], dtype=fdtype)
 
         #: Factor for initial velocities of the enforced degrees-of-freedom.
         #: (Real; Default = 0.0)
-        self.vs0 = np.array([], dtype='float64')
+        self.vs0 = np.array([], dtype=fdtype)
 
     def slice_card_by_index(self, i: np.ndarray) -> TLOAD1:
         load = TLOAD1(self.model)
@@ -475,6 +476,7 @@ class TLOAD1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Set identification number
@@ -491,7 +493,7 @@ class TLOAD1(VectorizedBaseCard):
         #: dynamic load entry.  See also Remark 9. (Integer >= 0,
         #: real or blank)
         delay_int = np.zeros(ncards, dtype='int32')
-        delay_float = np.full(ncards, np.nan, dtype='float64')
+        delay_float = np.full(ncards, np.nan, dtype=fdtype)
 
         #: Defines the type of the dynamic excitation. (LOAD,DISP, VELO, ACCE)
         load_type = np.zeros(ncards, dtype='|U4')
@@ -501,11 +503,11 @@ class TLOAD1(VectorizedBaseCard):
 
         #: Factor for initial displacements of the enforced degrees-of-freedom.
         #: (Real; Default = 0.0)
-        us0 = np.zeros(ncards, dtype='float64')
+        us0 = np.zeros(ncards, dtype=fdtype)
 
         #: Factor for initial velocities of the enforced degrees-of-freedom.
         #: (Real; Default = 0.0)
-        vs0 = np.zeros(ncards, dtype='float64')
+        vs0 = np.zeros(ncards, dtype=fdtype)
 
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -719,6 +721,7 @@ class TLOAD2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Set identification number
@@ -735,7 +738,7 @@ class TLOAD2(VectorizedBaseCard):
         #: dynamic load entry.  See also Remark 9. (Integer >= 0,
         #: real or blank)
         delay_int = np.zeros(ncards, dtype='int32')
-        delay_float = np.zeros(ncards, dtype='float64')
+        delay_float = np.zeros(ncards, dtype=fdtype)
 
         #: Defines the type of the dynamic excitation. (LOAD,DISP, VELO, ACCE)
         load_type = np.zeros(ncards, dtype='|U4')
@@ -745,27 +748,27 @@ class TLOAD2(VectorizedBaseCard):
 
         #: T1: Time constant. (Real >= 0.0)
         #: T2: Time constant. (Real; T2 > T1)
-        T = np.zeros((ncards, 2), dtype='float64')
+        T = np.zeros((ncards, 2), dtype=fdtype)
 
         #: Frequency in cycles per unit time. (Real >= 0.0; Default=0.0)
-        frequency = np.zeros(ncards, dtype='float64')
+        frequency = np.zeros(ncards, dtype=fdtype)
 
         #: Phase angle in degrees. (Real; Default=0.0)
-        phase = np.zeros(ncards, dtype='float64')
+        phase = np.zeros(ncards, dtype=fdtype)
 
         #: Growth coefficient. (Real; Default=0.0)
-        b = np.zeros(ncards, dtype='float64')
+        b = np.zeros(ncards, dtype=fdtype)
 
         #: Exponential coefficient. (Real; Default=0.0)
-        c = np.zeros(ncards, dtype='float64')
+        c = np.zeros(ncards, dtype=fdtype)
 
         #: Factor for initial displacements of the enforced degrees-of-freedom.
         #: (Real; Default=0.0)
-        us0 = np.zeros(ncards, dtype='float64')
+        us0 = np.zeros(ncards, dtype=fdtype)
 
         #: Factor for initial velocities of the enforced degrees-of-freedom.
         #: (Real; Default = 0.0)
-        vs0 = np.zeros(ncards, dtype='float64')
+        vs0 = np.zeros(ncards, dtype=fdtype)
 
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -990,6 +993,7 @@ class RLOAD1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         #: Set identification number
         load_id = np.zeros(ncards, dtype='int32')
@@ -1005,23 +1009,23 @@ class RLOAD1(VectorizedBaseCard):
         #: dynamic load entry.  See also Remark 9. (Integer >= 0,
         #: real or blank)
         delay_int = np.zeros(ncards, dtype='int32')
-        delay_float = np.full(ncards, np.nan, dtype='float64')
+        delay_float = np.full(ncards, np.nan, dtype=fdtype)
 
         #: Defines the type of the dynamic excitation. (LOAD,DISP, VELO, ACCE)
         load_type = np.zeros(ncards, dtype='|U4')
 
         dphase_int = np.zeros(ncards, dtype='int32')
-        dphase_float = np.full(ncards, np.nan, dtype='float64')
+        dphase_float = np.full(ncards, np.nan, dtype=fdtype)
 
         # tc : int/float; default=0
         #     TABLEDi id that defines C(f) for all degrees of freedom in EXCITEID entry
         # td : int/float; default=0
         #     TABLEDi id that defines D(f) for all degrees of freedom in EXCITEID entry
         tabled_c_int = np.zeros(ncards, dtype='int32')
-        tabled_c_float = np.full(ncards, np.nan, dtype='float64')
+        tabled_c_float = np.full(ncards, np.nan, dtype=fdtype)
 
         tabled_d_int = np.zeros(ncards, dtype='int32')
-        tabled_d_float = np.full(ncards, np.nan, dtype='float64')
+        tabled_d_float = np.full(ncards, np.nan, dtype=fdtype)
 
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -1240,6 +1244,7 @@ class RLOAD2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         #excite_id : int
             #node id where the load is applied
@@ -1278,13 +1283,13 @@ class RLOAD2(VectorizedBaseCard):
         #: dynamic load entry.  See also Remark 9. (Integer >= 0,
         #: real or blank)
         delay_int = np.zeros(ncards, dtype='int32')
-        delay_float = np.full(ncards, np.nan, dtype='float64')
+        delay_float = np.full(ncards, np.nan, dtype=fdtype)
 
         #: Defines the type of the dynamic excitation. (LOAD,DISP, VELO, ACCE)
         load_type = np.zeros(ncards, dtype='|U4')
 
         dphase_int = np.zeros(ncards, dtype='int32')
-        dphase_float = np.full(ncards, np.nan, dtype='float64')
+        dphase_float = np.full(ncards, np.nan, dtype=fdtype)
 
         # tc : int/float; default=0
         #     TABLEDi id that defines C(f) for all degrees of freedom in EXCITEID entry
@@ -1293,8 +1298,8 @@ class RLOAD2(VectorizedBaseCard):
         tabled_b_int = np.zeros(ncards, dtype='int32')
         tabled_phi_int = np.zeros(ncards, dtype='int32')
 
-        tabled_b_float = np.full(ncards, np.nan, dtype='float64')
-        tabled_phi_float = np.full(ncards, np.nan, dtype='float64')
+        tabled_b_float = np.full(ncards, np.nan, dtype=fdtype)
+        tabled_phi_float = np.full(ncards, np.nan, dtype=fdtype)
 
         #self.tabled_b_id =
         #tabled_phi_id =
@@ -1630,6 +1635,7 @@ class TIC(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         if self.debug:
             self.model.log.debug('parse TIC')
@@ -1637,8 +1643,8 @@ class TIC(VectorizedBaseCard):
         tic_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
         component = np.zeros(ncards, dtype='int32')
-        u0 = np.zeros(ncards, dtype='float64')
-        v0 = np.zeros(ncards, dtype='float64')
+        u0 = np.zeros(ncards, dtype=fdtype)
+        v0 = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (sid, nid, comp, u0i, v0i, comment) = card
@@ -1766,15 +1772,16 @@ class TF(VectorizedBaseCard):
     """
     _id_name = 'tf_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.tf_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.component = np.array([], dtype='int32')
-        self.b = np.zeros((0, 3), dtype='float64')
+        self.b = np.zeros((0, 3), dtype=fdtype)
 
         self.nodes = np.array([], dtype='int32')
         self.components = np.array([], dtype='int32')
-        self.a = np.zeros((0, 3), dtype='float64')
+        self.a = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, tf_id: int,
             nid: int, component: int,
@@ -1845,6 +1852,7 @@ class TF(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         if self.debug:
             self.model.log.debug(f'parse {self.type}')
@@ -1853,7 +1861,7 @@ class TF(VectorizedBaseCard):
         tf_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype='int32')
         component = np.zeros(ncards, dtype='int32')
-        b = np.zeros((ncards, 3), dtype='float64')
+        b = np.zeros((ncards, 3), dtype=fdtype)
         #a = np.zeros((ncards, 3), dtype='float64')
 
         a_list = []
@@ -1875,7 +1883,7 @@ class TF(VectorizedBaseCard):
             nodes_list.extend(nidsi)
             components_list.extend(componentsi)
             #self.comment[icard] = comment
-        a = np.array(a_list, dtype='float64')
+        a = np.array(a_list, dtype=fdtype)
         nodes = np.array(nodes_list, dtype='int32')
         components = np.array(components_list, dtype='int32')
         self._save(tf_id, node_id, component, b,
@@ -2090,7 +2098,7 @@ class DELAY(VectorizedBaseCard):
         delay_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype='int32')
         component = np.zeros(ncards, dtype='int32')
-        delay = np.zeros(ncards, dtype='float64')
+        delay = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (delay_idi, nodei, componenti, delayi, comment) = card
@@ -2292,7 +2300,7 @@ class DPHASE(VectorizedBaseCard):
         dphase_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
         component = np.zeros(ncards, dtype='int32')
-        phase_lead = np.zeros(ncards, dtype='float64')
+        phase_lead = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (dphase_idi, nodei, componenti, phase_leadi, comment) = card
@@ -2468,16 +2476,17 @@ class QVECT(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Set identification number
         load_id = np.zeros(ncards, dtype='int32')
         control_node = np.zeros(ncards, dtype='int32')
         nelement = np.zeros(ncards, dtype='int32')
-        q0 = np.full(ncards, np.nan, dtype='float64')
-        t_source = np.full(ncards, np.nan, dtype='float64')
+        q0 = np.full(ncards, np.nan, dtype=fdtype)
+        t_source = np.full(ncards, np.nan, dtype=fdtype)
         ce = np.zeros(ncards, dtype='int32')
-        vector = np.full((ncards, 3), np.nan, dtype='float64')
+        vector = np.full((ncards, 3), np.nan, dtype=fdtype)
         tableds = np.full((ncards, 3), 0, dtype='int32')
 
         assert ncards > 0, ncards
@@ -2597,7 +2606,7 @@ class QVECT(VectorizedBaseCard):
 
     def sum_forces_moments(self) -> np.ndarray:
         nloads = len(self.load_id)
-        force_moment = np.zeros((nloads, 6), dtype='float64')
+        force_moment = np.zeros((nloads, 6), dtype=self.model.fdtype)
         return force_moment
 
 
@@ -2692,23 +2701,24 @@ class ACSRCE(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Set identification number
         load_id = np.zeros(ncards, dtype='int32')
         excite_id = np.zeros(ncards, dtype='int32')
 
-        delay_float = np.zeros(ncards, dtype='float64')
+        delay_float = np.zeros(ncards, dtype=fdtype)
         delay_int = np.zeros(ncards, dtype='int32')
 
         dphase_int = np.zeros(ncards, dtype='int32')
-        dphase_float = np.zeros(ncards, dtype='float64')
+        dphase_float = np.zeros(ncards, dtype=fdtype)
 
         power_int = np.zeros(ncards, dtype='int32')
-        power_float = np.zeros(ncards, dtype='float64')
+        power_float = np.zeros(ncards, dtype=fdtype)
 
-        rho = np.zeros(ncards, dtype='float64')
-        b = np.zeros(ncards, dtype='float64')
+        rho = np.zeros(ncards, dtype=fdtype)
+        b = np.zeros(ncards, dtype=fdtype)
 
         assert ncards > 0, ncards
         for icard, card in enumerate(self.cards):
@@ -2915,7 +2925,7 @@ class RANDPS(VectorizedBaseCard):
         load_id = np.zeros(ncards, dtype='int32')
         subcase_excite_load = np.zeros(ncards, dtype='int32')
         subcase_applied_load = np.zeros(ncards, dtype='int32')
-        xy = np.zeros((ncards, 2), dtype='float64')
+        xy = np.zeros((ncards, 2), dtype=self.model.fdtype)
         tabrnd1_id = np.zeros(ncards, dtype='int32')
 
         assert ncards > 0, ncards
@@ -3050,11 +3060,12 @@ class RANDT1(VectorizedBaseCard):
     _id_name = 'load_id'
 
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.n_val = np.array([], dtype='int32')
-        self.t0 = np.array([], dtype='float64')
-        self.tmax = np.array([], dtype='float64')
+        self.t0 = np.array([], dtype=fdtype)
+        self.tmax = np.array([], dtype=fdtype)
 
     def add(self, sid: int, n: int, t0: float, tmax: float,
             comment: str='') -> int:
@@ -3074,11 +3085,12 @@ class RANDT1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
         n_val = np.zeros(ncards, dtype='int32')
-        t0 = np.zeros(ncards, dtype='float64')
-        tmax = np.zeros(ncards, dtype='float64')
+        t0 = np.zeros(ncards, dtype=fdtype)
+        tmax = np.zeros(ncards, dtype=fdtype)
         for icard, card in enumerate(self.cards):
             (sid, ni, t0i, tmaxi, comment) = card
             load_id[icard] = sid
@@ -3144,12 +3156,13 @@ class LOADCYN(VectorizedBaseCard):
     _id_name = 'load_id'
 
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
         self.segment_id = np.array([], dtype='int32')
         self.segment_type = np.array([], dtype='|U8')
-        self.scales = np.array([], dtype='float64')
+        self.scales = np.array([], dtype=fdtype)
         self.load_ids = np.array([], dtype='int32')
         self.nloads = np.array([], dtype='int32')
 
@@ -3191,9 +3204,10 @@ class LOADCYN(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
         segment_id = np.zeros(ncards, dtype='int32')
         segment_type = np.full(ncards, '', dtype='|U8')
         nloads = np.zeros(ncards, dtype='int32')
@@ -3208,7 +3222,7 @@ class LOADCYN(VectorizedBaseCard):
             nloads[icard] = len(scalesi)
             all_scales.extend(scalesi)
             all_load_ids.extend(load_idsi)
-        scales = np.array(all_scales, dtype='float64')
+        scales = np.array(all_scales, dtype=fdtype)
         load_ids = np.array(all_load_ids, dtype='int32')
         self._save(load_id, scale, segment_id, segment_type,
                    scales, load_ids, nloads)
@@ -3288,12 +3302,13 @@ class LOADCYH(VectorizedBaseCard):
     _id_name = 'load_id'
 
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
-        self.scale = np.array([], dtype='float64')
+        self.scale = np.array([], dtype=fdtype)
         self.hid = np.array([], dtype='int32')
         self.htype = np.array([], dtype='|U8')
-        self.scales = np.array([], dtype='float64')
+        self.scales = np.array([], dtype=fdtype)
         self.load_ids = np.array([], dtype='int32')
         self.nloads = np.array([], dtype='int32')
 
@@ -3333,9 +3348,10 @@ class LOADCYH(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
-        scale = np.zeros(ncards, dtype='float64')
+        scale = np.zeros(ncards, dtype=fdtype)
         hid = np.zeros(ncards, dtype='int32')
         htype = np.full(ncards, '', dtype='|U8')
         nloads = np.zeros(ncards, dtype='int32')
@@ -3350,7 +3366,7 @@ class LOADCYH(VectorizedBaseCard):
             nloads[icard] = len(scalesi)
             all_scales.extend(scalesi)
             all_load_ids.extend(load_idsi)
-        scales = np.array(all_scales, dtype='float64')
+        scales = np.array(all_scales, dtype=fdtype)
         load_ids = np.array(all_load_ids, dtype='int32')
         self._save(load_id, scale, hid, htype, scales, load_ids, nloads)
         self.cards = []
@@ -3432,7 +3448,7 @@ class NOLIN1(VectorizedBaseCard):
         self.load_id = np.array([], dtype='int32')
         self.gi = np.array([], dtype='int32')
         self.ci = np.array([], dtype='int32')
-        self.s = np.array([], dtype='float64')
+        self.s = np.array([], dtype=self.model.fdtype)
         self.gj = np.array([], dtype='int32')
         self.cj = np.array([], dtype='int32')
         self.tid = np.array([], dtype='int32')
@@ -3465,7 +3481,7 @@ class NOLIN1(VectorizedBaseCard):
         load_id = np.zeros(ncards, dtype=idtype)
         gi = np.zeros(ncards, dtype=idtype)
         ci = np.zeros(ncards, dtype='int32')
-        s = np.zeros(ncards, dtype='float64')
+        s = np.zeros(ncards, dtype=self.model.fdtype)
         gj = np.zeros(ncards, dtype=idtype)
         cj = np.zeros(ncards, dtype='int32')
         tid = np.zeros(ncards, dtype=idtype)
@@ -3557,7 +3573,7 @@ class NOLIN2(VectorizedBaseCard):
         self.load_id = np.array([], dtype='int32')
         self.gi = np.array([], dtype='int32')
         self.ci = np.array([], dtype='int32')
-        self.s = np.array([], dtype='float64')
+        self.s = np.array([], dtype=self.model.fdtype)
         self.gj = np.array([], dtype='int32')
         self.cj = np.array([], dtype='int32')
         self.gk = np.array([], dtype='int32')
@@ -3592,7 +3608,7 @@ class NOLIN2(VectorizedBaseCard):
         load_id = np.zeros(ncards, dtype=idtype)
         gi = np.zeros(ncards, dtype=idtype)
         ci = np.zeros(ncards, dtype='int32')
-        s = np.zeros(ncards, dtype='float64')
+        s = np.zeros(ncards, dtype=self.model.fdtype)
         gj = np.zeros(ncards, dtype=idtype)
         cj = np.zeros(ncards, dtype='int32')
         gk = np.zeros(ncards, dtype=idtype)
@@ -3675,14 +3691,15 @@ class _NOLIN34(VectorizedBaseCard):
     _id_name = 'load_id'
 
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.load_id = np.array([], dtype='int32')
         self.gi = np.array([], dtype='int32')
         self.ci = np.array([], dtype='int32')
-        self.s = np.array([], dtype='float64')
+        self.s = np.array([], dtype=fdtype)
         self.gj = np.array([], dtype='int32')
         self.cj = np.array([], dtype='int32')
-        self.a = np.array([], dtype='float64')
+        self.a = np.array([], dtype=fdtype)
 
     def add(self, sid: int, gi: int, ci: int, s: float,
             gj: int, cj: int, a: float,
@@ -3707,15 +3724,16 @@ class _NOLIN34(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype=idtype)
         gi = np.zeros(ncards, dtype=idtype)
         ci = np.zeros(ncards, dtype='int32')
-        s = np.zeros(ncards, dtype='float64')
+        s = np.zeros(ncards, dtype=fdtype)
         gj = np.zeros(ncards, dtype=idtype)
         cj = np.zeros(ncards, dtype='int32')
-        a = np.zeros(ncards, dtype='float64')
+        a = np.zeros(ncards, dtype=fdtype)
         for icard, card in enumerate(self.cards):
             sidi, gii, cii, si, gji, cji, ai, ifile, comment = card
             load_id[icard] = sidi

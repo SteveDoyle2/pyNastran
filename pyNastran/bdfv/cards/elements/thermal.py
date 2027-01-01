@@ -872,7 +872,7 @@ class CHBDYP(ThermalElement):
         #: Components of the orientation vector in coordinate system CE.
         #: The origin of the orientation vector is grid point G1.
         #: (Real or blank)
-        ce_orientation = np.zeros((ncards, 3), dtype='float64')
+        ce_orientation = np.zeros((ncards, 3), dtype=self.model.fdtype)
 
         #self.nnode = np.zeros(ncards, dtype='int32')
         #grids = []
@@ -1163,6 +1163,7 @@ class PHBDY(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Property identification number. (Unique Integer among all PHBDY
@@ -1173,11 +1174,11 @@ class PHBDY(VectorizedBaseCard):
         #: TYPE = 'POINT', TYPE = 'LINE', TYPE = 'TUBE', or
         #: TYPE = 'ELCYL'. For TYPE = 'TUBE', AF is the constant thickness
         #: of the hollow tube. (Real > 0.0 or blank)
-        area_factor = np.zeros(ncards, dtype='float64')
+        area_factor = np.zeros(ncards, dtype=fdtype)
 
         #: Diameters associated with the surface. Used with CHBDYP element
         #: TYPE='ELCYL','TUBE','FTUBE'
-        diameter =  np.zeros((ncards, 2), dtype='float64')
+        diameter =  np.zeros((ncards, 2), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, af, d1, d2, comment) = card
@@ -1441,6 +1442,7 @@ class PCONV(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         #: Convection property identification number. (Integer > 0)
@@ -1455,7 +1457,7 @@ class PCONV(VectorizedBaseCard):
 
         #: Free convection exponent as implemented within the context of the
         #: particular form that is chosen
-        exponent_free_convection = np.zeros(ncards, dtype='float64')
+        exponent_free_convection = np.zeros(ncards, dtype=fdtype)
 
         #: Formula type for various configurations of free convection
         free_convection_type = np.zeros(ncards, dtype='int32')
@@ -1466,7 +1468,7 @@ class PCONV(VectorizedBaseCard):
         table_id = np.zeros(ncards, dtype='int32')
 
         #: Characteristic length
-        characteristic_length = np.zeros(ncards, dtype='float64')
+        characteristic_length = np.zeros(ncards, dtype=fdtype)
 
         #: Grid ID of the referenced inlet point
         grid_inlet = np.zeros(ncards, dtype='int32')
@@ -1477,7 +1479,7 @@ class PCONV(VectorizedBaseCard):
 
         #: Components of the orientation vector in coordinate system CE. The
         #: origin of the orientation vector is grid point G1. (Real or blank)
-        e = np.zeros((ncards, 3), dtype='float64')
+        e = np.zeros((ncards, 3), dtype=fdtype)
 
         #assert self.pconid > 0
         #assert mid is None or self.mid > 0
@@ -1536,6 +1538,7 @@ class PCONV(VectorizedBaseCard):
         self.n = nproperties
 
     def _save_nx(self, pconv_id, material_id, form, exponent_free_convection):
+        fdtype = self.model.fdtype
         assert len(self.pconv_id) == 0
         self.pconv_id = pconv_id
         self.material_id = material_id
@@ -1545,10 +1548,10 @@ class PCONV(VectorizedBaseCard):
         nproperties = len(pconv_id)
         self.free_convection_type = np.zeros(nproperties, dtype='int32')
         self.table_id = np.zeros(nproperties, dtype='int32')
-        self.characteristic_length = np.zeros(nproperties, dtype='float64')
+        self.characteristic_length = np.zeros(nproperties, dtype=fdtype)
         self.grid_inlet = np.zeros(nproperties, dtype='int32')
         self.coord_e = np.zeros(nproperties, dtype='int32')
-        self.e = np.zeros((nproperties, 3), dtype='float64')
+        self.e = np.zeros((nproperties, 3), dtype=fdtype)
         self.n = nproperties
 
     def __apply_slice__(self, prop: PCONV, i: np.ndarray) -> None:
@@ -1737,7 +1740,7 @@ class CONVM(VectorizedBaseCard):
         #     a multiplier for the mass flow rate in case there is no
         #     point associated with the CONTROL_NODE field
         #     required if cntmdot = 0
-        mdot = np.zeros(ncards, dtype='float64')
+        mdot = np.zeros(ncards, dtype=self.model.fdtype)
 
         # comment : str; default=''
         #     a comment for the card
@@ -1762,7 +1765,7 @@ class CONVM(VectorizedBaseCard):
               ifile=None, comment=None):
         ncards = len(element_id)
         if mdot is None:
-            mdot = np.ones(ncards, dtype='float64')
+            mdot = np.ones(ncards, dtype=self.model.fdtype)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         assert len(self.element_id) == 0
@@ -1903,6 +1906,7 @@ class PCONVM(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         # Parameters
@@ -1917,7 +1921,7 @@ class PCONVM(VectorizedBaseCard):
 
         # coeff: float
         #     Constant coefficient used for forced convection
-        coefficient = np.zeros(ncards, dtype='float64')
+        coefficient = np.zeros(ncards, dtype=fdtype)
 
         # form: int; default=0
         #     Type of formula used for free convection
@@ -1930,17 +1934,17 @@ class PCONVM(VectorizedBaseCard):
 
         # expr: float; default=0.0
         #     Reynolds number convection exponent
-        expr = np.zeros(ncards, dtype='float64')
+        expr = np.zeros(ncards, dtype=fdtype)
 
         # exppi: float; default=0.0
         #     Prandtl number convection exponent for heat transfer into
         #     the working fluid
-        exppi = np.zeros(ncards, dtype='float64')
+        exppi = np.zeros(ncards, dtype=fdtype)
 
         # exppo: float; default=0.0
         #     Prandtl number convection exponent for heat transfer out of
         #     the working fluid
-        exppo = np.zeros(ncards, dtype='float64')
+        exppo = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pconid, mid, formi, flagi, coeffi, expri, exppii, exppoi, comment) = card

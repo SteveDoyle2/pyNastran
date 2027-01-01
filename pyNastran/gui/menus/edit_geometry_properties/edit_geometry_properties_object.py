@@ -164,21 +164,21 @@ class EditGeometryPropertiesObject(BaseGui):
         gui = self.gui
         geometry_properties = gui.geometry_properties
         if name is None:
-            for namei, group1 in out_data.items():
-                if namei in ['clicked_ok', 'clicked_cancel']:
-                    continue
-                group2 = geometry_properties.get(namei, None)
-                update_group2 = map_group1_results_to_group2(group1, group2)
-                self._update_ith_geometry_properties(namei, group1, lines1, render=False)
-                if update_group2:
-                    self._update_ith_geometry_properties(namei, group2, lines2, render=False)
+            names = [namei for namei in out_data
+                     if namei not in ('clicked_ok', 'clicked_cancel')]
+        elif isinstance(name, str):
+            names = [name]
         else:
-            group1 = out_data[name]
-            group2 = geometry_properties.get(name, None)
+            names = [namei for namei in name
+                     if namei not in ('clicked_ok', 'clicked_cancel') and namei in out_data]
+
+        for namei in names:
+            group1 = out_data[namei]
+            group2 = geometry_properties.get(namei, None)
             update_group2 = map_group1_results_to_group2(group1, group2)
-            self._update_ith_geometry_properties(name, group1, lines1, render=False)
+            self._update_ith_geometry_properties(namei, group1, lines1, render=False)
             if update_group2:
-                self._update_ith_geometry_properties(name, group2, lines2, render=False)
+                self._update_ith_geometry_properties(namei, group2, lines2, render=False)
 
         gui.vtk_interactor.Render()
         if write_log and lines1:

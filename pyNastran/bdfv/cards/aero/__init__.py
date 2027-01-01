@@ -538,15 +538,16 @@ class CAERO1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         igroup = np.zeros(ncards, dtype='int32')
-        p1 = np.zeros((ncards, 3), dtype='float64')
-        p4 = np.zeros((ncards, 3), dtype='float64')
-        x12 = np.zeros(ncards, dtype='float64')
-        x43 = np.zeros(ncards, dtype='float64')
+        p1 = np.zeros((ncards, 3), dtype=fdtype)
+        p4 = np.zeros((ncards, 3), dtype=fdtype)
+        x12 = np.zeros(ncards, dtype=fdtype)
+        x43 = np.zeros(ncards, dtype=fdtype)
         cp = np.zeros(ncards, dtype='int32')
 
         nspan = np.zeros(ncards, dtype='int32')
@@ -994,11 +995,12 @@ class CAERO2(VectorizedBaseCard):
     _id_name = 'element_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.igroup = np.array([], dtype='int32')
-        self.p1 = np.zeros((0, 3), dtype='float64')
-        self.x12 = np.array([], dtype='float64')
+        self.p1 = np.zeros((0, 3), dtype=fdtype)
+        self.x12 = np.array([], dtype=fdtype)
         self.cp = np.array([], dtype='int32')
 
         self.nsb = np.array([], dtype='int32')
@@ -1084,13 +1086,14 @@ class CAERO2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         igroup = np.zeros(ncards, dtype='int32')
-        p1 = np.zeros((ncards, 3), dtype='float64')
-        x12 = np.zeros(ncards, dtype='float64')
+        p1 = np.zeros((ncards, 3), dtype=fdtype)
+        x12 = np.zeros(ncards, dtype=fdtype)
         cp = np.zeros(ncards, dtype='int32')
 
         nsb = np.zeros(ncards, dtype='int32')
@@ -1404,12 +1407,13 @@ class CAERO3(VectorizedBaseCard):
     _id_name = 'element_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
-        self.p1 = np.zeros((0, 3), dtype='float64')
-        self.p4 = np.zeros((0, 3), dtype='float64')
-        self.x12 = np.array([], dtype='float64')
-        self.x43 = np.array([], dtype='float64')
+        self.p1 = np.zeros((0, 3), dtype=fdtype)
+        self.p4 = np.zeros((0, 3), dtype=fdtype)
+        self.x12 = np.array([], dtype=fdtype)
+        self.x43 = np.array([], dtype=fdtype)
         self.cp = np.array([], dtype='int32')
 
         self.list_w = np.array([], dtype='int32')
@@ -1463,14 +1467,15 @@ class CAERO3(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        p1 = np.zeros((ncards, 3), dtype='float64')
-        p4 = np.zeros((ncards, 3), dtype='float64')
-        x12 = np.zeros(ncards, dtype='float64')
-        x43 = np.zeros(ncards, dtype='float64')
+        p1 = np.zeros((ncards, 3), dtype=fdtype)
+        p4 = np.zeros((ncards, 3), dtype=fdtype)
+        x12 = np.zeros(ncards, dtype=fdtype)
+        x43 = np.zeros(ncards, dtype=fdtype)
         cp = np.zeros(ncards, dtype='int32')
 
         list_w = np.zeros(ncards, dtype='int32')
@@ -1844,14 +1849,15 @@ class CAERO4(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        p1 = np.zeros((ncards, 3), dtype='float64')
-        p4 = np.zeros((ncards, 3), dtype='float64')
-        x12 = np.zeros(ncards, dtype='float64')
-        x43 = np.zeros(ncards, dtype='float64')
+        p1 = np.zeros((ncards, 3), dtype=fdtype)
+        p4 = np.zeros((ncards, 3), dtype=fdtype)
+        x12 = np.zeros(ncards, dtype=fdtype)
+        x43 = np.zeros(ncards, dtype=fdtype)
         cp = np.zeros(ncards, dtype='int32')
         nspan = np.zeros(ncards, dtype='int32')
         lspan = np.zeros(ncards, dtype='int32')
@@ -2247,14 +2253,15 @@ class CAERO5(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        p1 = np.zeros((ncards, 3), dtype='float64')
-        p4 = np.zeros((ncards, 3), dtype='float64')
-        x12 = np.zeros(ncards, dtype='float64')
-        x43 = np.zeros(ncards, dtype='float64')
+        p1 = np.zeros((ncards, 3), dtype=fdtype)
+        p4 = np.zeros((ncards, 3), dtype=fdtype)
+        x12 = np.zeros(ncards, dtype=fdtype)
+        x43 = np.zeros(ncards, dtype=fdtype)
         cp = np.zeros(ncards, dtype='int32')
         nspan = np.zeros(ncards, dtype='int32')
         lspan = np.zeros(ncards, dtype='int32')
@@ -2660,14 +2667,15 @@ class PAERO2(PAERO):
     _id_name = 'property_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.caero_body_id = np.array([], dtype='int32')
 
         self.lrsb = np.array([], dtype='int32')
         self.lrib = np.array([], dtype='int32')
         self.lth = np.zeros((0, 2), dtype='int32')
-        self.aspect_ratio = np.array([], dtype='float64')
-        self.width = np.array([], dtype='float64')
+        self.aspect_ratio = np.array([], dtype=fdtype)
+        self.width = np.array([], dtype=fdtype)
         self.orientation = np.array([], dtype='|U4')
         self.thi = np.zeros((0, 3), dtype='int32')
         self.thn = np.zeros((0, 3), dtype='int32')
@@ -2757,6 +2765,7 @@ class PAERO2(PAERO):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
@@ -2765,8 +2774,8 @@ class PAERO2(PAERO):
         lrib = np.zeros(ncards, dtype='int32')
         lth = np.zeros((ncards, 2), dtype='int32')
 
-        aspect_ratio = np.zeros(ncards, dtype='float64')
-        width = np.zeros(ncards, dtype='float64')
+        aspect_ratio = np.zeros(ncards, dtype=fdtype)
+        width = np.zeros(ncards, dtype=fdtype)
         orientation = np.zeros(ncards, dtype='|U4')
         thi = np.zeros((ncards, 3), dtype='int32')
         thn = np.zeros((ncards, 3), dtype='int32')
@@ -2991,13 +3000,14 @@ class PAERO3(PAERO):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         nbox = np.zeros(ncards, dtype='int32')
         ncontrol_surface = np.zeros(ncards, dtype='int32')
-        x = np.full((ncards, 8), np.nan, dtype='float64')
-        y = np.full((ncards, 8), np.nan, dtype='float64')
+        x = np.full((ncards, 8), np.nan, dtype=fdtype)
+        y = np.full((ncards, 8), np.nan, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (pid, nboxi, ncontrol_surfacei, xi, yi, ifilei, commenti) = card
@@ -3437,7 +3447,7 @@ class PAERO5(PAERO):
             ntaus[icard] = ntausi
             ltaus[icard] = ltausi
 
-        caoci = np.array(caoci, dtype='float64')
+        caoci = np.array(caoci, dtype=self.model.fdtype)
         self._save(property_id, ncaoci, caoci, nalpha, lalpha, nxis, lxis, ntaus, ltaus, ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
@@ -3742,7 +3752,7 @@ class AELINK(VectorizedBaseCard):
         self.aelink_id = np.array([], dtype='int32')
         self.label = np.array([], dtype='|U8')
         self.independent_labels = np.array([], dtype='|U8')
-        self.linking_coefficients = np.array([], dtype='float64')
+        self.linking_coefficients = np.array([], dtype=self.model.fdtype)
         self.nindependent_labels = np.array([], dtype='int32')
 
     def add(self, aelink_id: int, label: str,
@@ -3832,7 +3842,7 @@ class AELINK(VectorizedBaseCard):
             nindependent_labels[icard] = len(independent_labelsi)
             #elements2.sort()
         independent_labels = np.array(independent_labels, dtype='|U8')
-        linking_coefficients = np.array(linking_coefficients, dtype='float64')
+        linking_coefficients = np.array(linking_coefficients, dtype=self.model.fdtype)
         self._save(aelink_id, label,
                    nindependent_labels, independent_labels, linking_coefficients,
                    ifile=ifile, comment=comment)
@@ -3939,7 +3949,7 @@ class AEFACT(VectorizedBaseCard):
     def clear(self) -> None:
         self.aefact_id = np.array([], dtype='int32')
         self.nfractions = np.array([], dtype='int32')
-        self.fractions = np.array([], dtype='float64')
+        self.fractions = np.array([], dtype=self.model.fdtype)
 
     #def __len__(self):
         #return len(self.aefact_id)
@@ -4001,7 +4011,7 @@ class AEFACT(VectorizedBaseCard):
             aefact_id[icard] = sid
             nfractions[icard] = len(fractions)
             all_fractions.extend(fractions)
-        fractions = np.array(all_fractions, dtype='float64')
+        fractions = np.array(all_fractions, dtype=self.model.fdtype)
         self._save(aefact_id, nfractions, fractions,
                    ifile=ifile, comment=comment)
         self.sort()
@@ -4327,21 +4337,22 @@ class AESURF(VectorizedBaseCard):
     _id_name = 'aesurf_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.aesurf_id = np.array([], dtype='int32')
 
         self.label = np.array([], dtype='|U8')
         self.coord_id = np.zeros((0, 2), dtype='int32')
         self.aelist_id = np.zeros((0, 2), dtype='int32')
-        self.eff = np.array([], dtype='float64')
+        self.eff = np.array([], dtype=fdtype)
         self.ldw = np.array([], dtype='|U3')
-        self.refc = np.array([], dtype='float64')
-        self.refs = np.array([], dtype='float64')
+        self.refc = np.array([], dtype=fdtype)
+        self.refs = np.array([], dtype=fdtype)
 
-        self.pllim = np.array([], dtype='float64')
-        self.pulim = np.array([], dtype='float64')
-        self.hmllim = np.array([], dtype='float64')
+        self.pllim = np.array([], dtype=fdtype)
+        self.pulim = np.array([], dtype=fdtype)
+        self.hmllim = np.array([], dtype=fdtype)
 
-        self.hmulim = np.array([], dtype='float64')
+        self.hmulim = np.array([], dtype=fdtype)
         self.tqllim = np.array([], dtype='int32')
         self.tqulim = np.array([], dtype='int32')
 
@@ -4448,24 +4459,25 @@ class AESURF(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         aesurf_id = np.zeros(ncards, dtype='int32')
         label = np.zeros(ncards, dtype='|U8')
         coord_id = np.zeros((ncards, 2), dtype='int32')
         aelist_id = np.zeros((ncards, 2), dtype='int32')
-        eff = np.zeros(ncards, dtype='float64')
+        eff = np.zeros(ncards, dtype=fdtype)
         ldw = np.zeros(ncards, dtype='|U3')
-        refc = np.zeros(ncards, dtype='float64')
-        refs = np.zeros(ncards, dtype='float64')
+        refc = np.zeros(ncards, dtype=fdtype)
+        refs = np.zeros(ncards, dtype=fdtype)
 
         # control surface limits
-        pllim = np.zeros(ncards, dtype='float64')
-        pulim = np.zeros(ncards, dtype='float64')
+        pllim = np.zeros(ncards, dtype=fdtype)
+        pulim = np.zeros(ncards, dtype=fdtype)
 
         # hinge moment limits
-        hmllim = np.zeros(ncards, dtype='float64')
-        hmulim = np.zeros(ncards, dtype='float64')
+        hmllim = np.zeros(ncards, dtype=fdtype)
+        hmulim = np.zeros(ncards, dtype=fdtype)
 
         # TABLED1 deflection limits
         tqllim = np.zeros(ncards, dtype='int32')

@@ -2096,14 +2096,15 @@ class SET2(VectorizedBaseCard):
     _id_name = 'set_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.set_id = np.array([], dtype='int32')
         self.macro_id = np.array([], dtype='int32')
-        self.sp1 = np.array([], dtype='float64')
-        self.sp2 = np.array([], dtype='float64')
-        self.ch1 = np.array([], dtype='float64')
-        self.ch2 = np.array([], dtype='float64')
-        self.zmax = np.array([], dtype='float64')
-        self.zmin = np.array([], dtype='float64')
+        self.sp1 = np.array([], dtype=fdtype)
+        self.sp2 = np.array([], dtype=fdtype)
+        self.ch1 = np.array([], dtype=fdtype)
+        self.ch2 = np.array([], dtype=fdtype)
+        self.zmax = np.array([], dtype=fdtype)
+        self.zmin = np.array([], dtype=fdtype)
 
     def add(self, sid: int, macro: int,
             sp1: float, sp2: float,
@@ -2142,18 +2143,19 @@ class SET2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
         ifile = np.zeros(ncards, dtype='int32')
         set_id = np.zeros(ncards, dtype=idtype)
         macro_id = np.zeros(ncards, dtype=idtype)
-        sp1 = np.zeros(ncards, dtype='float64')
-        sp2 = np.zeros(ncards, dtype='float64')
-        ch1 = np.zeros(ncards, dtype='float64')
-        ch2 = np.zeros(ncards, dtype='float64')
-        zmax = np.zeros(ncards, dtype='float64')
-        zmin = np.zeros(ncards, dtype='float64')
+        sp1 = np.zeros(ncards, dtype=fdtype)
+        sp2 = np.zeros(ncards, dtype=fdtype)
+        ch1 = np.zeros(ncards, dtype=fdtype)
+        ch2 = np.zeros(ncards, dtype=fdtype)
+        zmax = np.zeros(ncards, dtype=fdtype)
+        zmin = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):

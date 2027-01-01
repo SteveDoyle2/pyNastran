@@ -261,7 +261,7 @@ class CDAMP2(Element):
     @Element.clear_check
     def clear(self):
         self.element_id = np.array([], dtype='int32')
-        self.b = np.array([], dtype='float64')
+        self.b = np.array([], dtype=self.model.fdtype)
         self.nodes = np.zeros((0, 2), dtype='int32')
         self.components = np.zeros((0, 2), dtype='int32')
 
@@ -308,7 +308,7 @@ class CDAMP2(Element):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        b = np.zeros(ncards, dtype='float64')
+        b = np.zeros(ncards, dtype=self.model.fdtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
         components = np.zeros((ncards, 2), dtype='int32')
 
@@ -564,7 +564,7 @@ class CDAMP4(Element):
     @Element.clear_check
     def clear(self):
         self.element_id = np.array([], dtype='int32')
-        self.b = np.array([], dtype='float64')
+        self.b = np.array([], dtype=self.model.fdtype)
         self.spoints = np.zeros((0, 2), dtype='int32')
 
     def add(self, eid: int, b: float, nids: list[int],
@@ -611,7 +611,7 @@ class CDAMP4(Element):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        b = np.zeros(ncards, dtype='float64')
+        b = np.zeros(ncards, dtype=self.model.fdtype)
         spoints = np.zeros((ncards, 2), dtype=idtype)
 
         for icard, card in enumerate(self.cards):
@@ -812,7 +812,7 @@ class PDAMP(Property):
     @Property.clear_check
     def clear(self) -> None:
         self.property_id = np.array([], dtype='int32')
-        self.b = np.array([], dtype='float64')
+        self.b = np.array([], dtype=self.model.fdtype)
 
     def add(self, pid: int, b: float,
             ifile: int=0, comment: str='') -> int:
@@ -871,7 +871,7 @@ class PDAMP(Property):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
-        b = np.zeros(ncards, dtype='float64')
+        b = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, bi, ifilei, commenti) = card
@@ -946,7 +946,7 @@ class PDAMP5(Property):
     def clear(self) -> None:
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.b = np.array([], dtype='float64')
+        self.b = np.array([], dtype=self.model.fdtype)
 
     def add(self, pid: int, mid: int, b: float,
             ifile: int=0, comment: str='') -> int:
@@ -988,7 +988,7 @@ class PDAMP5(Property):
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
-        b = np.zeros(ncards, dtype='float64')
+        b = np.zeros(ncards, dtype=self.model.fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -1322,9 +1322,10 @@ class PVISC(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.cr = np.array([], dtype='float64')
-        self.ce = np.array([], dtype='float64')
+        self.cr = np.array([], dtype=fdtype)
+        self.ce = np.array([], dtype=fdtype)
 
     def add(self, pid: int, ce: float, cr: float,
             ifile: int=0, comment: str='') -> int:
@@ -1353,11 +1354,12 @@ class PVISC(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        cr = np.zeros(ncards, dtype='float64')
-        ce = np.zeros(ncards, dtype='float64')
+        cr = np.zeros(ncards, dtype=fdtype)
+        ce = np.zeros(ncards, dtype=fdtype)
         for icard, card in enumerate(self.cards):
             (pid, cei, cri, ifilei, commenti) = card
             ifile[icard] = ifilei
@@ -1445,7 +1447,7 @@ class CGAP(Element):
         self.nodes = np.zeros((0, 2), dtype='int32')
         self.coord_id = np.array([], dtype='int32')
         self.g0 = np.array([], dtype='int32')
-        self.x = np.zeros((0, 3), dtype='float64')
+        self.x = np.zeros((0, 3), dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             x: Optional[list[int]], g0: Optional[int],
@@ -1492,7 +1494,7 @@ class CGAP(Element):
         nodes = np.zeros((ncards, 2), dtype=idtype)
         coord_id = np.zeros(ncards, dtype='int32')
         g0 = np.full(ncards, -1, dtype=idtype)
-        x = np.full((ncards, 3), np.nan, dtype='float64')
+        x = np.full((ncards, 3), np.nan, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, xi, g0i, cid, ifilei, commenti) = card
@@ -1845,17 +1847,18 @@ class PGAP(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.u0 = np.array([], dtype='float64')
-        self.f0 = np.array([], dtype='float64')
-        self.ka = np.array([], dtype='float64')
-        self.kb = np.array([], dtype='float64')
-        self.kt = np.array([], dtype='float64')
-        self.mu1 = np.array([], dtype='float64')
-        self.mu2 = np.array([], dtype='float64')
-        self.tmax = np.array([], dtype='float64')
-        self.mar = np.array([], dtype='float64')
-        self.trmin = np.array([], dtype='float64')
+        self.u0 = np.array([], dtype=fdtype)
+        self.f0 = np.array([], dtype=fdtype)
+        self.ka = np.array([], dtype=fdtype)
+        self.kb = np.array([], dtype=fdtype)
+        self.kt = np.array([], dtype=fdtype)
+        self.mu1 = np.array([], dtype=fdtype)
+        self.mu2 = np.array([], dtype=fdtype)
+        self.tmax = np.array([], dtype=fdtype)
+        self.mar = np.array([], dtype=fdtype)
+        self.trmin = np.array([], dtype=fdtype)
 
     def add(self, pid: int, u0: float=0., f0: float=0.,
             ka: float=1.e8, kb: Optional[float]=None, mu1: float=0.,
@@ -1895,19 +1898,20 @@ class PGAP(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        u0 = np.zeros(ncards, dtype='float64')
-        f0 = np.zeros(ncards, dtype='float64')
-        ka = np.zeros(ncards, dtype='float64')
-        kb = np.zeros(ncards, dtype='float64')
-        kt = np.zeros(ncards, dtype='float64')
-        mu1 = np.zeros(ncards, dtype='float64')
-        mu2 = np.zeros(ncards, dtype='float64')
-        tmax = np.zeros(ncards, dtype='float64')
-        mar = np.zeros(ncards, dtype='float64')
-        trmin = np.zeros(ncards, dtype='float64')
+        u0 = np.zeros(ncards, dtype=fdtype)
+        f0 = np.zeros(ncards, dtype=fdtype)
+        ka = np.zeros(ncards, dtype=fdtype)
+        kb = np.zeros(ncards, dtype=fdtype)
+        kt = np.zeros(ncards, dtype=fdtype)
+        mu1 = np.zeros(ncards, dtype=fdtype)
+        mu2 = np.zeros(ncards, dtype=fdtype)
+        tmax = np.zeros(ncards, dtype=fdtype)
+        mar = np.zeros(ncards, dtype=fdtype)
+        trmin = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, u0i, f0i, kai, kbi, mu1i, kti, mu2i, tmaxi, mari, trmini, ifilei, commenti) = card

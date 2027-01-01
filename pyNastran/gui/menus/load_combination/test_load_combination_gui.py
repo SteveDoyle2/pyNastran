@@ -13,6 +13,8 @@ from qtpy.QtGui import QDragEnterEvent, QDropEvent
 import pyNastran
 from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.headless import create_headless_gui, load_model, load_results
+from pyNastran.gui.gui_objects.displacement_results import DisplacementResults
+from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults
 from pyNastran.gui.menus.load_combination.load_combination import (
     FACTOR, HEADERS, NAME, SOURCE,
     CombinationSpec, GeneratedCase, combine_gui_subcases, combine_into_gui,
@@ -219,11 +221,11 @@ class TestLoadCombination(unittest.TestCase):
                     gui, window.loaded_subcases, window.generated[4].factors, 5)
                 self.assertGreater(len(added5), 0)
                 disp_objs5 = [gui.result_cases[ic][0] for ic in added5
-                              if type(gui.result_cases[ic][0]).__name__ == 'DisplacementResults']
+                              if isinstance(gui.result_cases[ic][0], DisplacementResults)]
                 self.assertTrue(disp_objs5)
                 np.testing.assert_allclose(disp_objs5[0].case.data, 3. * disp0, rtol=1e-5, atol=1e-12)
                 plate_objs5 = [gui.result_cases[ic][0] for ic in added5
-                               if type(gui.result_cases[ic][0]).__name__ == 'PlateStrainStressResults'
+                               if isinstance(gui.result_cases[ic][0], PlateStrainStressResults)
                                and gui.result_cases[ic][0].is_stress]
                 self.assertTrue(plate_objs5)
                 cquad4_case5 = [c for c in plate_objs5[0].cases
@@ -314,7 +316,7 @@ class TestLoadCombination(unittest.TestCase):
             self.assertTrue(window.on_combine())
             added = sorted(set(gui.result_cases) - set(range(ncases0)))
             disp_objs = [gui.result_cases[ic][0] for ic in added
-                         if type(gui.result_cases[ic][0]).__name__ == 'DisplacementResults']
+                         if isinstance(gui.result_cases[ic][0], DisplacementResults)]
             self.assertTrue(disp_objs)
             np.testing.assert_allclose(disp_objs[0].case.data, 2.5 * disp0, rtol=1e-5, atol=1e-12)
             window.close()
@@ -334,7 +336,7 @@ class TestLoadCombination(unittest.TestCase):
                 self.assertEqual(list(window.subcases), [('model_results.h5', 1)])
                 h5_plate_icase = next(
                     ic for ic in window.loaded_subcases[('model_results.h5', 1)].entries.values()
-                    if type(gui.result_cases[ic][0]).__name__ == 'PlateStrainStressResults'
+                    if isinstance(gui.result_cases[ic][0], PlateStrainStressResults)
                     and gui.result_cases[ic][0].is_stress)
                 h5_cquad4_0 = [c for c in gui.result_cases[h5_plate_icase][0].cases
                                if c.element_type in (33, 144)][0].data.copy()
@@ -343,11 +345,11 @@ class TestLoadCombination(unittest.TestCase):
                 self.assertTrue(window.on_combine())
                 added = sorted(set(gui.result_cases) - set(range(ncases0)))
                 disp_objs = [gui.result_cases[ic][0] for ic in added
-                             if type(gui.result_cases[ic][0]).__name__ == 'DisplacementResults']
+                             if isinstance(gui.result_cases[ic][0], DisplacementResults)]
                 self.assertTrue(disp_objs)
                 np.testing.assert_allclose(disp_objs[0].case.data, 3. * disp0, rtol=1e-4, atol=1e-12)
                 plate_objs = [gui.result_cases[ic][0] for ic in added
-                              if type(gui.result_cases[ic][0]).__name__ == 'PlateStrainStressResults'
+                              if isinstance(gui.result_cases[ic][0], PlateStrainStressResults)
                               and gui.result_cases[ic][0].is_stress]
                 self.assertTrue(plate_objs)
                 cquad4_case = [c for c in plate_objs[0].cases

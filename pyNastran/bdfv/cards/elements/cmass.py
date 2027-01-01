@@ -271,7 +271,7 @@ class CMASS2(Element):
     @Element.clear_check
     def clear(self) -> None:
         self.element_id = np.array([], dtype='int32')
-        self._mass = np.array([], dtype='float64')
+        self._mass = np.array([], dtype=self.model.fdtype)
         self.nodes = np.zeros((0, 2), dtype='int32')
         self.components = np.zeros((0, 2), dtype='int32')
 
@@ -323,7 +323,7 @@ class CMASS2(Element):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        mass = np.zeros(ncards, dtype='float64')
+        mass = np.zeros(ncards, dtype=self.model.fdtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
         components = np.zeros((ncards, 2), dtype='int32')
 
@@ -546,10 +546,10 @@ class CMASS3(Element):
         used_dict['spoint_id'].append(self.spoints.ravel())
 
     def mass(self) -> np.ndarray:
-        return np.zeros(len(self.element_id), dtype='float64')
+        return np.zeros(len(self.element_id), dtype=self.model.fdtype)
 
     def center_of_mass(self) -> np.ndarray:
-        return np.zeros((len(self.element_id), 3), dtype='float64')
+        return np.zeros((len(self.element_id), 3), dtype=self.model.fdtype)
 
     def centroid(self) -> np.ndarray:
         return self.center_of_mass()
@@ -606,7 +606,7 @@ class CMASS4(Element):
     @Element.clear_check
     def clear(self) -> None:
         self.element_id = np.array([], dtype='int32')
-        self._mass = np.array([], dtype='float64')
+        self._mass = np.array([], dtype=self.model.fdtype)
         self.spoints = np.zeros((0, 2), dtype='int32')
 
     def add(self, eid: int, mass: float, nids: list[int],
@@ -653,7 +653,7 @@ class CMASS4(Element):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        mass = np.zeros(ncards, dtype='float64')
+        mass = np.zeros(ncards, dtype=self.model.fdtype)
         spoints = np.zeros((ncards, 2), dtype=idtype)
 
         for icard, card in enumerate(self.cards):
@@ -699,10 +699,10 @@ class CMASS4(Element):
                    spoint=(spoint, self.spoints), filter_node0=True)
 
     def mass(self) -> np.ndarray:
-        return np.zeros(len(self.element_id), dtype='float64')
+        return np.zeros(len(self.element_id), dtype=self.model.fdtype)
 
     def center_of_mass(self) -> np.ndarray:
-        return np.zeros((len(self.element_id), 3), dtype='float64')
+        return np.zeros((len(self.element_id), 3), dtype=self.model.fdtype)
 
     def centroid(self) -> np.ndarray:
         return self.center_of_mass()
@@ -741,7 +741,7 @@ class PMASS(Property):
     @Property.clear_check
     def clear(self) -> None:
         self.property_id = np.array([], dtype='int32')
-        self._mass = np.array([], dtype='float64')
+        self._mass = np.array([], dtype=self.model.fdtype)
 
     def add(self, pid: int, mass: float,
             ifile: int=0, comment: str='') -> int:
@@ -780,7 +780,7 @@ class PMASS(Property):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
-        mass = np.zeros(ncards, dtype='float64')
+        mass = np.zeros(ncards, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             (pid, massi, ifilei, commenti) = card
             ifile[icard] = ifilei

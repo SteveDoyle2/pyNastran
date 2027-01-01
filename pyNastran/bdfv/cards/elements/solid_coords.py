@@ -77,7 +77,7 @@ def _node_indices_T(nid: np.ndarray, nodes: np.ndarray) -> np.ndarray:
     """Map (N, nnode) node IDs to transposed contiguous (nnode, N) grid indices."""
     nodes_T = np.ascontiguousarray(nodes.T)
     if _is_contiguous_ids(nid):
-        if nodes_T.dtype == nid.dtype:
+        if nodes_T.dtype == nid.dtype and not np.shares_memory(nodes_T, nodes):
             nodes_T -= nid[0]
             return nodes_T
         return nodes_T - nid[0]

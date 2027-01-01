@@ -54,7 +54,7 @@ class FLFACT(VectorizedBaseCard):
     def clear(self) -> None:
         self.flfact_id = np.array([], dtype='int32')
         self.nfactors = np.array([], dtype='int32')
-        self.factors = np.array([], dtype='float64')
+        self.factors = np.array([], dtype=self.model.fdtype)
 
     def slice_card_by_flfact_id(self, flfact_id: np.ndarray) -> FLFACT:
         assert self.n > 0, self.n
@@ -162,7 +162,7 @@ class FLFACT(VectorizedBaseCard):
             flfact_id[icard] = sid
             nfactors[icard] = len(factors)
             all_factors.extend(factors)
-        factors = np.array(all_factors, dtype='float64')
+        factors = np.array(all_factors, dtype=self.model.fdtype)
         self._save(flfact_id, nfactors, factors,
                    ifile=ifile, comment=comment)
         self.cards = []
@@ -300,14 +300,15 @@ class GUST(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         gust_id = np.zeros(ncards, dtype='int32')
         dload_id = np.zeros(ncards, dtype='int32')
 
-        wg = np.zeros(ncards, dtype='float64')
-        x0 = np.zeros(ncards, dtype='float64')
-        V = np.zeros(ncards, dtype='float64')
+        wg = np.zeros(ncards, dtype=fdtype)
+        x0 = np.zeros(ncards, dtype=fdtype)
+        V = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (gust_idi, dloadi, wgi, x0i, Vi, ifilei, commenti) = card
@@ -476,6 +477,7 @@ class FLUTTER(VectorizedBaseCard):
     _id_name = 'flutter_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.flutter_id = np.array([], dtype='int32')
         self.method = np.array([], dtype='|U8')
         self.density_flfact_id = np.array([], dtype='int32')
@@ -483,8 +485,8 @@ class FLUTTER(VectorizedBaseCard):
         self.rfreq_velocity_flfact_id = np.array([], dtype='int32')
         self.imethod = np.array([], dtype='|U8')
         self.nvalue = np.array([], dtype='int32')
-        self.omax = np.array([], dtype='float64')
-        self.eps = np.array([], dtype='float64')
+        self.omax = np.array([], dtype=fdtype)
+        self.eps = np.array([], dtype=fdtype)
 
     #def __len__(self) -> int:
         #return len(self.name)
@@ -596,6 +598,7 @@ class FLUTTER(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         flutter_id = np.zeros(ncards, dtype='int32')
@@ -605,8 +608,8 @@ class FLUTTER(VectorizedBaseCard):
         rfreq_velocity_flfact_id = np.zeros(ncards, dtype='int32')
         imethod = np.zeros(ncards, dtype='|U8')
         nvalue = np.zeros(ncards, dtype='int32')
-        omax = np.zeros(ncards, dtype='float64')
-        epsilon = np.zeros(ncards, dtype='float64')
+        omax = np.zeros(ncards, dtype=fdtype)
+        epsilon = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (flutter_idi, methodi, imethodi,

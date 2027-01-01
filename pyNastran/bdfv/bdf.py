@@ -517,7 +517,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
     def __init__(self, debug: str | bool | None=True,
                  log: SimpleLogger | None=None,
-                 mode: str='msc') -> None:
+                 mode: str='msc',
+                 idtype: str='int64',
+                 fdtype: str='float64') -> None:
         """
         Initializes the BDF object
 
@@ -534,9 +536,15 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         mode : str; default='msc'
             the type of Nastran
             valid_modes = {'msc', 'nx', 'mystran', 'zaero'}
+        idtype : str; default='int64'
+            the default integer dtype for card IDs ('int32' or 'int64')
+        fdtype : str; default='float64'
+            the default floating-point dtype for card data ('float32' or 'float64')
 
         """
         self.log = get_logger(log=log, level=debug)
+        self.idtype = idtype
+        self.fdtype = fdtype
         super().__init__()
         #AddCards.__init__(self)
         #WriteMesh.__init__(self)
@@ -5086,7 +5094,8 @@ def read_bdf(bdf_filename: Optional[PathLike | StringIO]=None, validate: bool=Tr
              read_cards: Optional[list[str]]=None,
              encoding: Optional[str]=None,
              log: Optional[SimpleLogger]=None,
-             debug: bool=True, mode: str='msc') -> BDF:
+             debug: bool=True, mode: str='msc',
+             idtype: str='int64', fdtype: str='float64') -> BDF:
     """
     Creates the BDF object
 
@@ -5149,7 +5158,7 @@ def read_bdf(bdf_filename: Optional[PathLike | StringIO]=None, validate: bool=Tr
     .. todo:: finish this
 
     """
-    model = BDF(log=log, debug=debug, mode=mode)
+    model = BDF(log=log, debug=debug, mode=mode, idtype=idtype, fdtype=fdtype)
     if read_cards and skip_cards:
         msg = f'read_cards={read_cards} skip_cards={skip_cards} cannot be used at the same time'
         raise NotImplementedError(msg)

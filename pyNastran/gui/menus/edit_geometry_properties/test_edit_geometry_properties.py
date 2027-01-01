@@ -204,6 +204,117 @@ class TestEditGeometryProperties(UsesQApplication):
         self.assertTrue(win.merged_colors.isHidden())
         win.close()
 
+    def test_batch_hide_many_actors_renders_once(self):
+        """hiding 1000 mixed-type actors at once batches into a single Render and log call"""
+        from copy import deepcopy
+        from types import SimpleNamespace
+        from pyNastran.gui.vtk_rendering_core import vtkActor, vtkAxesActor
+        from pyNastran.gui.gui_objects.coord_properties import CoordProperties
+        from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import (
+            EditGeometryPropertiesObject,
+        )
+
+        rules = [
+            ('Coords', r'^(Global XYZ|Coord \d+)$'),
+            ('Splines', r'(?i)^(spline\d*_\d+_)'),
+            ('Bar Axes', r'^[A-Z][A-Z0-9_]*_[yz]$'),
+        ]
+        geom_props = {
+            'main': AltGeometry(None, 'main', color=(1., 0., 0.), representation='main'),
+        }
+        main_actor = vtkActor()
+        main_actor.SetVisibility(True)
+        geom_actors = {'main': main_actor}
+
+        # 250 CoordProperties (vtkAxesActor)
+        for i in range(250):
+            name = f'Coord {i + 1}'
+            geom_props[name] = CoordProperties(name, 'xyz', True, 1.0)
+            axes = vtkAxesActor()
+            axes.SetVisibility(True)
+            geom_actors[name] = axes
+
+        # 150 merged spline pairs (300 actors: toggle + point)
+        for i in range(150):
+            bname = f'spline1_{i}_boxes'
+            pname = f'spline1_{i}_structure_points'
+            mname = f'spline1_{i}'
+            geom_props[bname] = AltGeometry(
+                None, bname, color=(0., 0., 1.), line_width=2, representation='toggle',
+                is_visible=True, merge_name=mname)
+            geom_props[pname] = AltGeometry(
+                None, pname, color=(0., 0., 1.), point_size=4, representation='point',
+                is_visible=True, merge_name=mname)
+            for n in (bname, pname):
+                actor = vtkActor()
+                actor.SetVisibility(True)
+                geom_actors[n] = actor
+
+        # 100 merged bar axis pairs (200 actors: bar _y and _z)
+        for i in range(100):
+            yname = f'BAR{i}_y'
+            zname = f'BAR{i}_z'
+            mname = f'BAR{i}'
+            geom_props[yname] = AltGeometry(
+                None, yname, color=(0., 1., 0.), line_width=3, bar_scale=0.15,
+                representation='bar', is_visible=True, merge_name=mname)
+            geom_props[zname] = AltGeometry(
+                None, zname, color=(0., 0., 1.), line_width=3, bar_scale=0.15,
+                representation='bar', is_visible=True, merge_name=mname)
+            for n in (yname, zname):
+                actor = vtkActor()
+                actor.SetVisibility(True)
+                geom_actors[n] = actor
+
+        # 250 mixed AltGeometry actors (wire, point, surface, wire+point, wire+surf, point_value, label_actors)
+        reps = ['wire', 'point', 'surface', 'wire+point', 'wire+surf']
+        for i in range(250):
+            name = f'misc_{i}'
+            kwargs = {'point_value': 'mass'} if i % 10 == 0 else {}
+            prop = AltGeometry(
+                None, name, color=(0.5, 0.2, 0.8), line_width=2, point_size=3,
+                opacity=0.8, representation=reps[i % len(reps)], is_visible=True, **kwargs)
+            if i % 20 == 0:
+                lbl = vtkActor()
+                lbl.SetVisibility(True)
+                prop.label_actors = [lbl]
+            geom_props[name] = prop
+            actor = vtkActor()
+            actor.SetVisibility(True)
+            geom_actors[name] = actor
+
+        render_calls = []
+        log_calls = []
+        fake_gui = SimpleNamespace(
+            geometry_properties=geom_props,
+            geometry_actors=geom_actors,
+            vtk_interactor=SimpleNamespace(Render=lambda: render_calls.append(1)),
+            log_command=lambda msg: log_calls.append(msg),
+        )
+        gui_obj = EditGeometryPropertiesObject(fake_gui)
+
+        data = {k: deepcopy(v) for k, v in geom_props.items()}
+        data['font_size'] = 8
+        win = EditGeometryProperties(
+            data, gui_obj, is_gui=True, win_parent=None, group_rules=rules)
+
+        win.table.selectAll()
+        names = win.active_names
+        self.assertEqual(len(names), 1001)
+
+        win.checkbox_show.click()  # hide all 1001 actors at once
+        self.assertEqual(len(render_calls), 1)
+        self.assertEqual(len(log_calls), 1)
+        self.assertFalse(any(bool(geom_actors[n].GetVisibility()) for n in names))
+        self.assertFalse(any(geom_props[n].is_visible for n in names))
+
+        win.checkbox_show.click()  # show all 1001 actors at once
+        self.assertEqual(len(render_calls), 2)
+        self.assertEqual(len(log_calls), 2)
+        self.assertTrue(all(bool(geom_actors[n].GetVisibility()) for n in names))
+        self.assertTrue(all(geom_props[n].is_visible for n in names))
+        win.close()
+
 
 
 if __name__ == '__main__':  # pragma: no cover

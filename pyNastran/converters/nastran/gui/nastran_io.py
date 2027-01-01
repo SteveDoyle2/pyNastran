@@ -3395,6 +3395,9 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         gui: MainWindow = self.gui
         if hasattr(gui, 'nastran_tools_menu'):
             gui.nastran_tools_menu.setVisible(False)
+        if 'nastran_toolbar' in getattr(gui, 'modules', {}):
+            # NastranToolbarPlugin manages gui.nastran_toolbar visibility
+            return
 
         #self.menu_help.menuAction().setVisible(True)
         #self.menu_help2.menuAction().setVisible(False)
@@ -3407,6 +3410,11 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         """
         creates the Nastran toolbar when loading a Nastran file
         """
+        gui: MainWindow = self.gui
+        if 'nastran_toolbar' in getattr(gui, 'modules', {}):
+            # NastranToolbarPlugin manages gui.nastran_toolbar
+            gui.modules['nastran_toolbar'].update_toolbar()
+            return [], {}
         tools = [
             #('about_nastran', 'About Nastran GUI', 'tabout.png', 'CTRL+H',
             #'About Nastran GUI and help on shortcuts', self.about_dialog),

@@ -167,15 +167,17 @@ class TestNastranPlugins(unittest.TestCase):
                     window.close()
 
                     # -----------------------------------------------------------
-                    # mass
+                    # mass (nastranv GUI loads with fdtype='float32')
+                    mass_rtol = 1e-6 if geometry_format == 'nastranv' else 1e-10
+                    mass_atol = 1e-6 if geometry_format == 'nastranv' else 1e-12
                     window = gui.modules['mass_properties'].set_menu()
                     self.assertIsNotNone(window)
                     mass0, cg0, inertia0 = mass_properties(model0)
                     mass, cg, inertia, nelements = window.on_calculate()
                     self.assertEqual(nelements, 3)
-                    np.testing.assert_allclose(mass, mass0, rtol=1e-10)
-                    np.testing.assert_allclose(cg, cg0, rtol=1e-10)
-                    np.testing.assert_allclose(inertia, inertia0, rtol=1e-10, atol=1e-12)
+                    np.testing.assert_allclose(mass, mass0, rtol=mass_rtol)
+                    np.testing.assert_allclose(cg, cg0, rtol=mass_rtol)
+                    np.testing.assert_allclose(inertia, inertia0, rtol=mass_rtol, atol=mass_atol)
 
                     # NSM set 7
                     nsm_idx = window.nsm_combo.findData(7)
@@ -183,9 +185,9 @@ class TestNastranPlugins(unittest.TestCase):
                     window.nsm_combo.setCurrentIndex(nsm_idx)
                     mass_n, cg_n, inertia_n, unused_n = window.on_calculate()
                     mass0_n, cg0_n, inertia0_n = mass_properties_nsm(model0, nsm_id=7)
-                    np.testing.assert_allclose(mass_n, mass0_n, rtol=1e-10)
-                    np.testing.assert_allclose(cg_n, cg0_n, rtol=1e-10)
-                    np.testing.assert_allclose(inertia_n, inertia0_n, rtol=1e-10, atol=1e-12)
+                    np.testing.assert_allclose(mass_n, mass0_n, rtol=mass_rtol)
+                    np.testing.assert_allclose(cg_n, cg0_n, rtol=mass_rtol)
+                    np.testing.assert_allclose(inertia_n, inertia0_n, rtol=mass_rtol, atol=mass_atol)
                     window.nsm_combo.setCurrentIndex(0)
 
                     # Target mass delta
@@ -199,9 +201,9 @@ class TestNastranPlugins(unittest.TestCase):
                         rows = get_mass_breakdown(window.model, mode=mode)
                         self.assertGreater(len(rows), 0)
                         np.testing.assert_allclose(
-                            sum(row['mass'] for row in rows), mass0, rtol=1e-10)
+                            sum(row['mass'] for row in rows), mass0, rtol=mass_rtol)
                         np.testing.assert_allclose(
-                            sum(row['percent'] for row in rows), 100.0, rtol=1e-10)
+                            sum(row['percent'] for row in rows), 100.0, rtol=mass_rtol)
 
                     # Shown elements (hide plate 2 -> only plate 1 shown; CONM2 is on node 6 of plate 2)
                     gui.visibility_actions.hide_elements([2])
@@ -209,7 +211,7 @@ class TestNastranPlugins(unittest.TestCase):
                     mass, cg, inertia, unused_nelements = window.on_calculate()
                     mass1, cg1, inertia1 = mass_properties(model0, element_ids=[1], mass_ids=[])
                     np.testing.assert_allclose([mass, *cg, *inertia], [mass1, *cg1, *inertia1],
-                                               rtol=1e-10, atol=1e-12)
+                                               rtol=mass_rtol, atol=mass_atol)
                     gui.visibility_actions.show_all_elements()
 
                     # Group: plate2 (without and with Include nodal masses -> picks up CONM2 on node 6)
@@ -220,7 +222,7 @@ class TestNastranPlugins(unittest.TestCase):
                     mass2, cg2, inertia2 = mass_properties(model0, element_ids=[2], mass_ids=[])
                     self.assertEqual(nelements, 1)
                     np.testing.assert_allclose([mass, *cg, *inertia], [mass2, *cg2, *inertia2],
-                                               rtol=1e-10, atol=1e-12)
+                                               rtol=mass_rtol, atol=mass_atol)
 
                     window.nodal_mass_checkbox.setChecked(True)
                     mass_wm, cg_wm, inertia_wm, nelements_wm = window.on_calculate()
@@ -229,13 +231,13 @@ class TestNastranPlugins(unittest.TestCase):
                     self.assertEqual(nelements_wm, 2)
                     np.testing.assert_allclose(
                         [mass_wm, *cg_wm, *inertia_wm], [mass2_wm, *cg2_wm, *inertia2_wm],
-                        rtol=1e-10, atol=1e-12)
+                        rtol=mass_rtol, atol=mass_atol)
                     window.nodal_mass_checkbox.setChecked(False)
 
                     # Script method
                     script_mass = gui.modules['mass_properties'].mass_properties(
                         scope='All Elements', breakdown_by='Element Type')
-                    np.testing.assert_allclose(script_mass['mass'], mass0, rtol=1e-10)
+                    np.testing.assert_allclose(script_mass['mass'], mass0, rtol=mass_rtol)
                     self.assertIn('breakdown', script_mass)
 
                     # Coordinate system support (cid=1)
@@ -256,14 +258,14 @@ class TestNastranPlugins(unittest.TestCase):
                     script_mass_cid1 = gui.modules['mass_properties'].mass_properties(
                         scope='All Elements', breakdown_by='Element Type', coord_id=1)
                     self.assertEqual(script_mass_cid1['coord_id'], 1)
-                    np.testing.assert_allclose(script_mass_cid1['mass'], mass0, rtol=1e-10)
-                    np.testing.assert_allclose(script_mass_cid1['cg'], expected_cg1, rtol=1e-10, atol=1e-12)
-                    np.testing.assert_allclose(script_mass_cid1['inertia'], expected_i1, rtol=1e-10, atol=1e-12)
+                    np.testing.assert_allclose(script_mass_cid1['mass'], mass0, rtol=mass_rtol)
+                    np.testing.assert_allclose(script_mass_cid1['cg'], expected_cg1, rtol=mass_rtol, atol=mass_atol)
+                    np.testing.assert_allclose(script_mass_cid1['inertia'], expected_i1, rtol=mass_rtol, atol=mass_atol)
                     # Breakdown CGs are also transformed to cid=1
                     for row_b, row_1 in zip(script_mass['breakdown'], script_mass_cid1['breakdown']):
                         np.testing.assert_allclose(
                             row_1['cg'], beta1 @ (np.asarray(row_b['cg']) - origin1),
-                            rtol=1e-10, atol=1e-12)
+                            rtol=mass_rtol, atol=mass_atol)
 
                     self.assertEqual(
                         get_mass_summary(window.model, np.array([], dtype='int64'))[0], 0.0)

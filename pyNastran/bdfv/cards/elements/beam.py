@@ -153,21 +153,22 @@ class CBEAM(Element):
 
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id: np.ndarray = np.array([], dtype='int32')
         self.property_id: np.ndarray = np.array([], dtype='int32')
         self.nodes: np.ndarray = np.zeros((0, 2), dtype='int32')
         self.offt: np.ndarray = np.array([], dtype='|U3')
         self.bit: np.ndarray = np.array([], dtype='int32')
         self.g0: np.ndarray = np.array([], dtype='int32')
-        self.x: np.ndarray = np.zeros((0, 3), dtype='float64')
+        self.x: np.ndarray = np.zeros((0, 3), dtype=fdtype)
 
         # pin flags
         self.pa: np.ndarray = np.array([], dtype='int32')
         self.pb: np.ndarray = np.array([], dtype='int32')
 
         # offset vectors at A/B
-        self.wa: np.ndarray = np.zeros((0, 3), dtype='float64')
-        self.wb: np.ndarray = np.zeros((0, 3), dtype='float64')
+        self.wa: np.ndarray = np.zeros((0, 3), dtype=fdtype)
+        self.wb: np.ndarray = np.zeros((0, 3), dtype=fdtype)
 
         # scalar points at end A/B for warping
         self.sa: np.ndarray = np.zeros([], dtype='int32')
@@ -230,6 +231,7 @@ class CBEAM(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         cards = self.cards
         ncards = len(cards)
         idtype = self.model.idtype
@@ -240,12 +242,12 @@ class CBEAM(Element):
         offt = np.full(ncards, '', dtype='|U3')
         bit = np.full(ncards, -1, dtype='int32')
         g0 = np.zeros(ncards, dtype=idtype)
-        x = np.full((ncards, 3), np.nan, dtype='float64')
+        x = np.full((ncards, 3), np.nan, dtype=fdtype)
 
         pa = np.zeros(ncards, dtype='int32')
         pb = np.zeros(ncards, dtype='int32')
-        wa = np.zeros((ncards, 3), dtype='float64')
-        wb = np.zeros((ncards, 3), dtype='float64')
+        wa = np.zeros((ncards, 3), dtype=fdtype)
+        wb = np.zeros((ncards, 3), dtype=fdtype)
         sa = np.zeros(ncards, dtype='int32')
         sb = np.zeros(ncards, dtype='int32')
         comment = {}
@@ -401,20 +403,21 @@ class CBEAM(Element):
         """
         [L, rho, A, i1, i2, i12, j, k1, k2, s1, s2, E, G]
         """
+        fdtype = self.model.fdtype
         pid = self.property_id
         npid = len(pid)
 
-        area = np.full(npid, np.nan, dtype='float64')
-        I = np.full((npid, 3), np.nan, dtype='float64')
-        J = np.full(npid, np.nan, dtype='float64')
+        area = np.full(npid, np.nan, dtype=fdtype)
+        I = np.full((npid, 3), np.nan, dtype=fdtype)
+        J = np.full(npid, np.nan, dtype=fdtype)
 
-        k1 = np.full(npid, np.nan, dtype='float64')
-        k2 = np.full(npid, np.nan, dtype='float64')
-        s1 = np.full(npid, np.nan, dtype='float64')
-        s2 = np.full(npid, np.nan, dtype='float64')
+        k1 = np.full(npid, np.nan, dtype=fdtype)
+        k2 = np.full(npid, np.nan, dtype=fdtype)
+        s1 = np.full(npid, np.nan, dtype=fdtype)
+        s2 = np.full(npid, np.nan, dtype=fdtype)
 
-        E = np.full(npid, np.nan, dtype='float64')
-        G = np.full(npid, np.nan, dtype='float64')
+        E = np.full(npid, np.nan, dtype=fdtype)
+        G = np.full(npid, np.nan, dtype=fdtype)
         for prop in self.allowed_properties:
             i_lookup, i_all = searchsorted_filter(prop.property_id, pid, msg='')
             if len(i_lookup) == 0:
@@ -986,6 +989,7 @@ class CBEAM(Element):
 
     def center_of_mass(self) -> np.ndarray:
         #self.check_missing(self.property_id)
+        fdtype = self.model.fdtype
         log = self.model.log
 
         xyz1, xyz2 = self.get_xyz()
@@ -1004,9 +1008,9 @@ class CBEAM(Element):
         centroid = (p1 + p2) / 2.
         # ----------------------------------
         # now some mass properties :(
-        mass_per_length = np.full(neids, np.nan, dtype='float64')
-        nsm_per_length = np.full(neids, np.nan, dtype='float64')
-        nsm_centroid = np.full((neids, 3), np.nan, dtype='float64')
+        mass_per_length = np.full(neids, np.nan, dtype=fdtype)
+        nsm_per_length = np.full(neids, np.nan, dtype=fdtype)
+        nsm_centroid = np.full((neids, 3), np.nan, dtype=fdtype)
 
         #log.debug(f'property_id = {self.property_id}')
         for prop in self.allowed_properties:
@@ -1174,7 +1178,7 @@ class CBEAM(Element):
 
     def area(self) -> np.ndarray:
         pid = self.property_id
-        area = np.full(len(pid), np.nan, dtype='float64')
+        area = np.full(len(pid), np.nan, dtype=self.model.fdtype)
         log = self.model.log
         for prop in self.allowed_properties:
             i_lookup, i_all = searchsorted_filter(prop.property_id, pid, msg='')
@@ -1254,46 +1258,47 @@ class PBEAM(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id: np.ndarray = np.array([], dtype='int32')
         self.material_id: np.ndarray = np.array([], dtype='int32')
         self.nstation = np.array([], dtype='int32')
 
-        self.s1 = np.array([], dtype='float64')
-        self.s2 = np.array([], dtype='float64')
-        self.k1 = np.array([], dtype='float64')
-        self.k2 = np.array([], dtype='float64')
+        self.s1 = np.array([], dtype=fdtype)
+        self.s2 = np.array([], dtype=fdtype)
+        self.k1 = np.array([], dtype=fdtype)
+        self.k2 = np.array([], dtype=fdtype)
 
-        self.nsia = np.array([], dtype='float64')
-        self.nsib = np.array([], dtype='float64')
-        self.cwa = np.array([], dtype='float64')
-        self.cwb = np.array([], dtype='float64')
+        self.nsia = np.array([], dtype=fdtype)
+        self.nsib = np.array([], dtype=fdtype)
+        self.cwa = np.array([], dtype=fdtype)
+        self.cwb = np.array([], dtype=fdtype)
 
-        self.m1a = np.array([], dtype='float64')
-        self.m2a = np.array([], dtype='float64')
-        self.m1b = np.array([], dtype='float64')
-        self.m2b = np.array([], dtype='float64')
-        self.n1a = np.array([], dtype='float64')
-        self.n2a = np.array([], dtype='float64')
-        self.n1b = np.array([], dtype='float64')
-        self.n2b = np.array([], dtype='float64')
+        self.m1a = np.array([], dtype=fdtype)
+        self.m2a = np.array([], dtype=fdtype)
+        self.m1b = np.array([], dtype=fdtype)
+        self.m2b = np.array([], dtype=fdtype)
+        self.n1a = np.array([], dtype=fdtype)
+        self.n2a = np.array([], dtype=fdtype)
+        self.n1b = np.array([], dtype=fdtype)
+        self.n2b = np.array([], dtype=fdtype)
 
-        self.xxb = np.array([], dtype='float64')
+        self.xxb = np.array([], dtype=fdtype)
         self.so = np.array([], dtype='|U4')
-        self.A = np.array([], dtype='float64')
-        self.J = np.array([], dtype='float64')
-        self.I1 = np.array([], dtype='float64')
-        self.I2 = np.array([], dtype='float64')
-        self.I12 = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
+        self.A = np.array([], dtype=fdtype)
+        self.J = np.array([], dtype=fdtype)
+        self.I1 = np.array([], dtype=fdtype)
+        self.I2 = np.array([], dtype=fdtype)
+        self.I12 = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
 
-        self.c1 = np.array([], dtype='float64')
-        self.c2 = np.array([], dtype='float64')
-        self.d1 = np.array([], dtype='float64')
-        self.d2 = np.array([], dtype='float64')
-        self.e1 = np.array([], dtype='float64')
-        self.e2 = np.array([], dtype='float64')
-        self.f1 = np.array([], dtype='float64')
-        self.f2 = np.array([], dtype='float64')
+        self.c1 = np.array([], dtype=fdtype)
+        self.c2 = np.array([], dtype=fdtype)
+        self.d1 = np.array([], dtype=fdtype)
+        self.d2 = np.array([], dtype=fdtype)
+        self.e1 = np.array([], dtype=fdtype)
+        self.e2 = np.array([], dtype=fdtype)
+        self.f1 = np.array([], dtype=fdtype)
+        self.f2 = np.array([], dtype=fdtype)
 
     def add(self, pid, mid, xxb, so, area, i1, i2, i12, j, nsm=None,
             c1=None, c2=None, d1=None, d2=None,
@@ -1621,6 +1626,7 @@ class PBEAM(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -1644,24 +1650,24 @@ class PBEAM(Property):
         f2_list = []
         nstation = np.zeros(ncards, dtype='int32')
 
-        s1 = np.zeros(ncards, dtype='float64')
-        s2 = np.zeros(ncards, dtype='float64')
-        k1 = np.zeros(ncards, dtype='float64')
-        k2 = np.zeros(ncards, dtype='float64')
+        s1 = np.zeros(ncards, dtype=fdtype)
+        s2 = np.zeros(ncards, dtype=fdtype)
+        k1 = np.zeros(ncards, dtype=fdtype)
+        k2 = np.zeros(ncards, dtype=fdtype)
 
-        nsia = np.zeros(ncards, dtype='float64')
-        nsib = np.zeros(ncards, dtype='float64')
-        cwa = np.zeros(ncards, dtype='float64')
-        cwb = np.zeros(ncards, dtype='float64')
+        nsia = np.zeros(ncards, dtype=fdtype)
+        nsib = np.zeros(ncards, dtype=fdtype)
+        cwa = np.zeros(ncards, dtype=fdtype)
+        cwb = np.zeros(ncards, dtype=fdtype)
 
-        m1a = np.zeros(ncards, dtype='float64')
-        m2a = np.zeros(ncards, dtype='float64')
-        m1b = np.zeros(ncards, dtype='float64')
-        m2b = np.zeros(ncards, dtype='float64')
-        n1a = np.zeros(ncards, dtype='float64')
-        n2a = np.zeros(ncards, dtype='float64')
-        n1b = np.zeros(ncards, dtype='float64')
-        n2b = np.zeros(ncards, dtype='float64')
+        m1a = np.zeros(ncards, dtype=fdtype)
+        m2a = np.zeros(ncards, dtype=fdtype)
+        m1b = np.zeros(ncards, dtype=fdtype)
+        m2b = np.zeros(ncards, dtype=fdtype)
+        n1a = np.zeros(ncards, dtype=fdtype)
+        n2a = np.zeros(ncards, dtype=fdtype)
+        n1b = np.zeros(ncards, dtype=fdtype)
+        n2b = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (pid, mid,
@@ -1774,23 +1780,23 @@ class PBEAM(Property):
                 #nsia, nsib, cwa, cwb, m1a,
                 #m2a, m1b, m2b, n1a, n2a, n1b, n2b,
                 #comment=comment)
-        xxb = np.array(xxb_list, dtype='float64')
+        xxb = np.array(xxb_list, dtype=fdtype)
         so = np.array(so_list, dtype='|U4')
-        A = np.array(A_list, dtype='float64')
-        J = np.array(J_list, dtype='float64')
-        I1 = np.array(I1_list, dtype='float64')
-        I2 = np.array(I2_list, dtype='float64')
-        I12 = np.array(I12_list, dtype='float64')
-        nsm = np.array(nsm_list, dtype='float64')
+        A = np.array(A_list, dtype=fdtype)
+        J = np.array(J_list, dtype=fdtype)
+        I1 = np.array(I1_list, dtype=fdtype)
+        I2 = np.array(I2_list, dtype=fdtype)
+        I12 = np.array(I12_list, dtype=fdtype)
+        nsm = np.array(nsm_list, dtype=fdtype)
 
-        c1 = np.array(c1_list, dtype='float64')
-        c2 = np.array(c2_list, dtype='float64')
-        d1 = np.array(d1_list, dtype='float64')
-        d2 = np.array(d2_list, dtype='float64')
-        e1 = np.array(e1_list, dtype='float64')
-        e2 = np.array(e2_list, dtype='float64')
-        f1 = np.array(f1_list, dtype='float64')
-        f2 = np.array(f2_list, dtype='float64')
+        c1 = np.array(c1_list, dtype=fdtype)
+        c2 = np.array(c2_list, dtype=fdtype)
+        d1 = np.array(d1_list, dtype=fdtype)
+        d2 = np.array(d2_list, dtype=fdtype)
+        e1 = np.array(e1_list, dtype=fdtype)
+        e2 = np.array(e2_list, dtype=fdtype)
+        f1 = np.array(f1_list, dtype=fdtype)
+        f2 = np.array(f2_list, dtype=fdtype)
         self._save(property_id, material_id,
                    nstation, xxb, so,
                    A, J, I1, I2, I12, nsm,
@@ -2036,7 +2042,7 @@ class PBEAM(Property):
     def mass_per_length(self) -> np.ndarray:
         nproperties = len(self.property_id)
         rho = self.rho()
-        mass_per_length = np.zeros(nproperties, dtype='float64')
+        mass_per_length = np.zeros(nproperties, dtype=self.model.fdtype)
         if rho.max() == 0. and rho.min() == 0. and self._nsm.max() == 0. and self._nsm.min() == 0.:
             return mass_per_length
 
@@ -2054,11 +2060,12 @@ class PBEAM(Property):
         return mass_per_length
 
     def rhoarea_nsm(self) -> tuple[np.ndarray, np.ndarray]:
+        fdtype = self.model.fdtype
         nproperties = len(self.property_id)
         rho = self.rho()
 
-        nsm_per_length = np.zeros(nproperties, dtype='float64')
-        rho_area = np.zeros(nproperties, dtype='float64')
+        nsm_per_length = np.zeros(nproperties, dtype=fdtype)
+        rho_area = np.zeros(nproperties, dtype=fdtype)
         if rho.max() == 0. and rho.min() == 0. and self._nsm.max() == 0. and self._nsm.min() == 0.:
             return rho_area, nsm_per_length
 
@@ -2424,7 +2431,7 @@ class PBEAM(Property):
 
     def area(self) -> np.ndarray:
         nproperties = len(self.property_id)
-        areas = np.zeros(nproperties, dtype='float64')
+        areas = np.zeros(nproperties, dtype=self.model.fdtype)
         for i, istation in zip(count(), self.istation):
             istation0, istation1 = istation
             assert istation1 > istation0
@@ -2438,7 +2445,7 @@ class PBEAM(Property):
     def inertia(self) -> np.ndarray:
         """i1, i2, i12, j"""
         nproperties = len(self.property_id)
-        inertias = np.zeros((nproperties, 4), dtype='float64')
+        inertias = np.zeros((nproperties, 4), dtype=self.model.fdtype)
         for i, istation in zip(count(), self.istation):
             istation0, istation1 = istation
             assert istation1 > istation0
@@ -2518,12 +2525,13 @@ class PBEAML(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.Type = np.array([], dtype='|U8')
         self.group = np.array([], dtype='|U8')
-        self._nsm = np.array([], dtype='float64')
-        self.dims = np.zeros([], dtype='float64')
+        self._nsm = np.array([], dtype=fdtype)
+        self.dims = np.zeros([], dtype=fdtype)
         self.ndim = np.array([], dtype='int32')
         self.nstation = np.array([], dtype='int32')
 
@@ -2656,6 +2664,7 @@ class PBEAML(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -2710,10 +2719,10 @@ class PBEAML(Property):
             #idim0 = idim1
             #istation0 = istation1
 
-        xxb = np.array(all_xxb, dtype='float64')
-        dims = np.array(all_dims, dtype='float64')
+        xxb = np.array(all_xxb, dtype=fdtype)
+        dims = np.array(all_dims, dtype=fdtype)
         so = np.array(all_so, dtype='|U4')
-        nsm = np.array(all_nsm, dtype='float64')
+        nsm = np.array(all_nsm, dtype=fdtype)
         #ndim_total = self.ndim.sum()
         self._save(
             property_id, material_id,
@@ -3008,7 +3017,7 @@ class PBEAML(Property):
 
     def area(self) -> np.ndarray:
         nproperties = len(self.property_id)
-        area = np.zeros(nproperties, dtype='float64')
+        area = np.zeros(nproperties, dtype=self.model.fdtype)
         for i, pid, beam_type, ndim, idim, nstation, istation in zip(count(), self.property_id, self.Type,
                                                                      self.ndim, self.idim,
                                                                      self.nstation, self.istation,):
@@ -3041,7 +3050,7 @@ class PBEAML(Property):
 
     def nsm(self) -> np.ndarray:
         nproperties = len(self.property_id)
-        nsm = np.zeros(nproperties, dtype='float64')
+        nsm = np.zeros(nproperties, dtype=self.model.fdtype)
         for i, beam_type, ndim, idim, nstation, istation in zip(count(), self.Type,
                                                                 self.ndim, self.idim,
                                                                 self.nstation, self.istation,):
@@ -3111,22 +3120,23 @@ class PBCOMP(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self._area = np.array([], dtype='float64')
-        self.j = np.array([], dtype='float64')
-        self.i1 = np.array([], dtype='float64')
-        self.i2 = np.array([], dtype='float64')
-        self.i12 = np.array([], dtype='float64')
-        self.nsm = np.array([], dtype='float64')
-        self.k = np.array([], dtype='float64')
-        self.m1 = np.array([], dtype='float64')
-        self.n1 = np.array([], dtype='float64')
-        self.m2 = np.array([], dtype='float64')
-        self.n2 = np.array([], dtype='float64')
-        self.y = np.array([], dtype='float64')
-        self.z = np.array([], dtype='float64')
-        self.c = np.array([], dtype='float64')
+        self._area = np.array([], dtype=fdtype)
+        self.j = np.array([], dtype=fdtype)
+        self.i1 = np.array([], dtype=fdtype)
+        self.i2 = np.array([], dtype=fdtype)
+        self.i12 = np.array([], dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
+        self.k = np.array([], dtype=fdtype)
+        self.m1 = np.array([], dtype=fdtype)
+        self.n1 = np.array([], dtype=fdtype)
+        self.m2 = np.array([], dtype=fdtype)
+        self.n2 = np.array([], dtype=fdtype)
+        self.y = np.array([], dtype=fdtype)
+        self.z = np.array([], dtype=fdtype)
+        self.c = np.array([], dtype=fdtype)
         self.material_ids = np.array([], dtype='int32')
 
     def add(self, pid: int, mid: int, y: list[float], z: list[float],
@@ -3234,23 +3244,24 @@ class PBCOMP(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         property_id = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
         symopt = np.zeros(ncards, dtype='int32')
-        area = np.zeros(ncards, dtype='float64')
-        j = np.zeros(ncards, dtype='float64')
-        inertia = np.zeros((ncards, 3), dtype='float64')
+        area = np.zeros(ncards, dtype=fdtype)
+        j = np.zeros(ncards, dtype=fdtype)
+        inertia = np.zeros((ncards, 3), dtype=fdtype)
         #i1 = np.zeros(ncards, dtype='float64')
         #i2 = np.zeros(ncards, dtype='float64')
         #i12 = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
-        k = np.zeros((ncards, 2), dtype='float64')
+        nsm = np.zeros(ncards, dtype=fdtype)
+        k = np.zeros((ncards, 2), dtype=fdtype)
 
-        m1 = np.zeros(ncards, dtype='float64')
-        m2 = np.zeros(ncards, dtype='float64')
-        n1 = np.zeros(ncards, dtype='float64')
-        n2 = np.zeros(ncards, dtype='float64')
+        m1 = np.zeros(ncards, dtype=fdtype)
+        m2 = np.zeros(ncards, dtype=fdtype)
+        n1 = np.zeros(ncards, dtype=fdtype)
+        n2 = np.zeros(ncards, dtype=fdtype)
         #y = np.array([], dtype='float64')
         #z = np.array([], dtype='float64')
         #c = np.array([], dtype='float64')
@@ -3258,8 +3269,8 @@ class PBCOMP(Property):
 
         nstation = np.zeros(ncards, dtype='int32')
 
-        k1 = np.zeros(ncards, dtype='float64')
-        k2 = np.zeros(ncards, dtype='float64')
+        k1 = np.zeros(ncards, dtype=fdtype)
+        k2 = np.zeros(ncards, dtype=fdtype)
 
         y_list = []
         z_list = []
@@ -3295,9 +3306,9 @@ class PBCOMP(Property):
             c_list.extend(ci)
             mids_list.extend(mids)
 
-        y = np.array(y_list, dtype='float64')
-        z = np.array(z_list, dtype='float64')
-        c = np.array(c_list, dtype='float64')
+        y = np.array(y_list, dtype=fdtype)
+        z = np.array(z_list, dtype=fdtype)
+        c = np.array(c_list, dtype=fdtype)
         #assert len(y_list) > 0, y_list
         material_ids = np.array(mids_list, dtype='int32')
         #=====================================
@@ -3645,18 +3656,19 @@ class CBEAM3(Element):
     _skip_equal_check = ['allowed_properties', 'all_properties']
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id: np.array = np.array([], dtype='int32')
         self.property_id: np.array = np.array([], dtype='int32')
         self.nodes: np.array = np.zeros((0, 2), dtype='int32')
         self.g0: np.array = np.array([], dtype='int32')
-        self.x: np.array = np.zeros((0, 3), dtype='float64')
+        self.x: np.array = np.zeros((0, 3), dtype=fdtype)
 
         # offset vectors at A/B/C
-        self.wa: np.array = np.zeros((0, 3), dtype='float64')
-        self.wb: np.array = np.zeros((0, 3), dtype='float64')
-        self.wc: np.array = np.zeros((0, 3), dtype='float64')
+        self.wa: np.array = np.zeros((0, 3), dtype=fdtype)
+        self.wb: np.array = np.zeros((0, 3), dtype=fdtype)
+        self.wc: np.array = np.zeros((0, 3), dtype=fdtype)
 
-        self.tw: np.array = np.zeros((0, 3), dtype='float64')
+        self.tw: np.array = np.zeros((0, 3), dtype=fdtype)
 
         # scalar points at A/B/C for warping
         self.wc: np.array = np.zeros((0, 3), dtype='int32')
@@ -3731,6 +3743,7 @@ class CBEAM3(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -3738,12 +3751,12 @@ class CBEAM3(Element):
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 3), dtype=idtype)
         g0 = np.zeros(ncards, dtype=idtype)
-        x = np.full((ncards, 3), np.nan, dtype='float64')
+        x = np.full((ncards, 3), np.nan, dtype=fdtype)
 
-        wa = np.zeros((ncards, 3), dtype='float64')
-        wb = np.zeros((ncards, 3), dtype='float64')
-        wc = np.zeros((ncards, 3), dtype='float64')
-        tw = np.zeros((ncards, 3), dtype='float64')
+        wa = np.zeros((ncards, 3), dtype=fdtype)
+        wb = np.zeros((ncards, 3), dtype=fdtype)
+        wc = np.zeros((ncards, 3), dtype=fdtype)
+        tw = np.zeros((ncards, 3), dtype=fdtype)
         s = np.zeros((ncards, 3), dtype='int32')
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -3977,7 +3990,7 @@ class CBEAM3(Element):
 
         nelement = len(property_id)
         assert nelement > 0, property_id
-        area = np.full(nelement, np.nan, dtype='float64')
+        area = np.full(nelement, np.nan, dtype=self.model.fdtype)
         assert len(allowed_properties) > 0, allowed_properties
 
         for prop in allowed_properties:
@@ -4505,35 +4518,36 @@ class PBEAM3(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.zeros((0, 4), dtype='int32')
 
         self.so = np.zeros((0, 3), dtype='|U4')
-        self.cy = np.zeros(0, dtype='float64')
-        self.cz = np.zeros(0, dtype='float64')
+        self.cy = np.zeros(0, dtype=fdtype)
+        self.cz = np.zeros(0, dtype=fdtype)
 
-        self.cy = np.zeros(0, dtype='float64')
-        self.cz = np.zeros(0, dtype='float64')
+        self.cy = np.zeros(0, dtype=fdtype)
+        self.cz = np.zeros(0, dtype=fdtype)
 
-        self.area = np.zeros(0, dtype='float64')
-        self.iy = np.zeros(0, dtype='float64')
-        self.iz = np.zeros(0, dtype='float64')
-        self.iyz = np.zeros(0, dtype='float64')
-        self.nsm = np.zeros(0, dtype='float64')
+        self.area = np.zeros(0, dtype=fdtype)
+        self.iy = np.zeros(0, dtype=fdtype)
+        self.iz = np.zeros(0, dtype=fdtype)
+        self.iyz = np.zeros(0, dtype=fdtype)
+        self.nsm = np.zeros(0, dtype=fdtype)
 
-        self.dy = np.zeros(0, dtype='float64')
-        self.dz = np.zeros(0, dtype='float64')
+        self.dy = np.zeros(0, dtype=fdtype)
+        self.dz = np.zeros(0, dtype=fdtype)
 
-        self.ey = np.zeros(0, dtype='float64')
-        self.ez = np.zeros(0, dtype='float64')
+        self.ey = np.zeros(0, dtype=fdtype)
+        self.ez = np.zeros(0, dtype=fdtype)
 
-        self.fy = np.zeros(0, dtype='float64')
-        self.fz = np.zeros(0, dtype='float64')
+        self.fy = np.zeros(0, dtype=fdtype)
+        self.fz = np.zeros(0, dtype=fdtype)
 
         #spots = ('C', 'D', 'E', 'F')
-        self.w = np.zeros((0, 4), dtype='float64')
-        self.wy = np.zeros((0, 4), dtype='float64')
-        self.wz = np.zeros((0, 4), dtype='float64')
+        self.w = np.zeros((0, 4), dtype=fdtype)
+        self.wy = np.zeros((0, 4), dtype=fdtype)
+        self.wz = np.zeros((0, 4), dtype=fdtype)
 
     def add(self, pid: int, mid: int,
             area, iz, iy, iyz=None, j=None, nsm=None,
@@ -4563,68 +4577,69 @@ class PBEAM3(Property):
             a comment for the card
 
         """
+        fdtype = self.model.fdtype
         if so is None:
             so = np.array(['YES', 'YES', 'YES'], dtype='|U4')
         if cy is None:
-            cy = np.zeros(3, dtype='float64')
+            cy = np.zeros(3, dtype=fdtype)
         if cz is None:
-            cz = np.zeros(3, dtype='float64')
+            cz = np.zeros(3, dtype=fdtype)
 
         if cy is None:
-            cy = np.zeros(3, dtype='float64')
+            cy = np.zeros(3, dtype=fdtype)
         if cz is None:
-            cz = np.zeros(3, dtype='float64')
+            cz = np.zeros(3, dtype=fdtype)
 
         if iy is None:
-            iy = np.zeros(3, dtype='float64')
+            iy = np.zeros(3, dtype=fdtype)
         if iz is None:
-            iz = np.zeros(3, dtype='float64')
+            iz = np.zeros(3, dtype=fdtype)
         if iyz is None:
-            iyz = np.zeros(3, dtype='float64')
+            iyz = np.zeros(3, dtype=fdtype)
         if nsm is None:
-            nsm = np.zeros(3, dtype='float64')
+            nsm = np.zeros(3, dtype=fdtype)
 
         if dy is None:
-            dy = np.zeros(3, dtype='float64')
+            dy = np.zeros(3, dtype=fdtype)
         if dz is None:
-            dz = np.zeros(3, dtype='float64')
+            dz = np.zeros(3, dtype=fdtype)
 
         if ey is None:
-            ey = np.zeros(3, dtype='float64')
+            ey = np.zeros(3, dtype=fdtype)
         if ez is None:
-            ez = np.zeros(3, dtype='float64')
+            ez = np.zeros(3, dtype=fdtype)
 
         if fy is None:
-            fy = np.zeros(3, dtype='float64')
+            fy = np.zeros(3, dtype=fdtype)
         if fz is None:
-            fz = np.zeros(3, dtype='float64')
+            fz = np.zeros(3, dtype=fdtype)
 
         if cw is None:
-            cw = np.zeros(3, dtype='float64')
+            cw = np.zeros(3, dtype=fdtype)
 
         if ny is None:
-            ny = np.zeros(3, dtype='float64')
+            ny = np.zeros(3, dtype=fdtype)
         if nz is None:
-            nz = np.zeros(3, dtype='float64')
+            nz = np.zeros(3, dtype=fdtype)
         if my is None:
-            my = np.zeros(3, dtype='float64')
+            my = np.zeros(3, dtype=fdtype)
         if mz is None:
-            mz = np.zeros(3, dtype='float64')
+            mz = np.zeros(3, dtype=fdtype)
 
         if nsiy is None:
-            nsiy = np.zeros(3, dtype='float64')
+            nsiy = np.zeros(3, dtype=fdtype)
         if nsiz is None:
-            nsiz = np.zeros(3, dtype='float64')
+            nsiz = np.zeros(3, dtype=fdtype)
         if nsiyz is None:
-            nsiyz = np.zeros(3, dtype='float64')
+            nsiyz = np.zeros(3, dtype=fdtype)
 
         #spots = ('C', 'D', 'E', 'F')
         if w is None:
-            w = np.zeros((3, 4), dtype='float64')
+            w = np.zeros((3, 4), dtype=fdtype)
         if wy is None:
-            wy = np.zeros((3, 4), dtype='float64')
+            wy = np.zeros((3, 4), dtype=fdtype)
         if wz is None:
-            wz = np.zeros((3, 4), dtype='float64')
+            wz = np.zeros((3, 4), dtype=fdtype)
 
         # self.cards.append((pid, mid, A, iz, iy, iyz, j, nsm,
         #                    cy, cz, dy, dz, ey, ez, fy, fz,
@@ -4646,6 +4661,7 @@ class PBEAM3(Property):
 
     def add_card(self, card: BDFCard, ifile: int,
                  comment: str='') -> int:
+        fdtype = self.model.fdtype
         if self.debug:
             self.model.log.debug(f'adding card {card}')
         """
@@ -4785,9 +4801,9 @@ class PBEAM3(Property):
         # WZE(C) WF(C)  WYF(C) WZF(C)
 
         spots = ('C', 'D', 'E', 'F')
-        w = np.zeros((3, 4), dtype='float64')
-        wy = np.zeros((3, 4), dtype='float64')
-        wz = np.zeros((3, 4), dtype='float64')
+        w = np.zeros((3, 4), dtype=fdtype)
+        wy = np.zeros((3, 4), dtype=fdtype)
+        wz = np.zeros((3, 4), dtype=fdtype)
         for iloc, location in enumerate(locations):
             for ispot, spot in enumerate(spots):
                 wi = double_or_blank(card, ifield, 'W%s(%s)' % (spot, location), default=0.0)
@@ -4822,41 +4838,42 @@ class PBEAM3(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
-        ky = np.zeros(ncards, dtype='float64')
-        kz = np.zeros(ncards, dtype='float64')
+        ky = np.zeros(ncards, dtype=fdtype)
+        kz = np.zeros(ncards, dtype=fdtype)
 
         # area, iz, iy, iyz, j, nsm,
         # so, cy, cz, dy, dz, ey, ez, fy, fz,
         # ky, kz,
         # ny, nz, my, mz,
-        area = np.zeros((ncards, 3), dtype='float64')
-        iy = np.zeros((ncards, 3), dtype='float64')
-        iz = np.zeros((ncards, 3), dtype='float64')
-        iyz = np.zeros((ncards, 3), dtype='float64')
-        j = np.zeros((ncards, 3), dtype='float64')
-        nsm = np.zeros((ncards, 3), dtype='float64')
+        area = np.zeros((ncards, 3), dtype=fdtype)
+        iy = np.zeros((ncards, 3), dtype=fdtype)
+        iz = np.zeros((ncards, 3), dtype=fdtype)
+        iyz = np.zeros((ncards, 3), dtype=fdtype)
+        j = np.zeros((ncards, 3), dtype=fdtype)
+        nsm = np.zeros((ncards, 3), dtype=fdtype)
 
-        cw = np.zeros((ncards, 3), dtype='float64')
+        cw = np.zeros((ncards, 3), dtype=fdtype)
         sout = np.zeros((ncards, 3), dtype='|U8')
 
-        ny = np.zeros((ncards, 3), dtype='float64')
-        nz = np.zeros((ncards, 3), dtype='float64')
-        my = np.zeros((ncards, 3), dtype='float64')
-        mz = np.zeros((ncards, 3), dtype='float64')
+        ny = np.zeros((ncards, 3), dtype=fdtype)
+        nz = np.zeros((ncards, 3), dtype=fdtype)
+        my = np.zeros((ncards, 3), dtype=fdtype)
+        mz = np.zeros((ncards, 3), dtype=fdtype)
 
         stress = np.zeros(ncards, dtype='|U8')
-        w = np.zeros((ncards, 12), dtype='float64')
-        wy = np.zeros((ncards, 12), dtype='float64')
-        wz = np.zeros((ncards, 12), dtype='float64')
+        w = np.zeros((ncards, 12), dtype=fdtype)
+        wy = np.zeros((ncards, 12), dtype=fdtype)
+        wz = np.zeros((ncards, 12), dtype=fdtype)
 
-        nsiy = np.zeros((ncards, 3), dtype='float64')
-        nsiz = np.zeros((ncards, 3), dtype='float64')
-        nsiyz = np.zeros((ncards, 3), dtype='float64')
+        nsiy = np.zeros((ncards, 3), dtype=fdtype)
+        nsiz = np.zeros((ncards, 3), dtype=fdtype)
+        nsiyz = np.zeros((ncards, 3), dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (pid, mid, areai, izi, iyi, iyzi, ji, nsmi,
@@ -5223,7 +5240,7 @@ class CBEND(Element):
         self.property_id: np.array = np.array([], dtype='int32')
         self.nodes: np.array = np.zeros((0, 2), dtype='int32')
         self.g0: np.array = np.array([], dtype='int32')
-        self.x: np.array = np.zeros((0, 3), dtype='float64')
+        self.x: np.array = np.zeros((0, 3), dtype=self.model.fdtype)
         self.geom_flag: np.array = np.array([], dtype='int32')
 
     def add(self, eid: int, pid: int, nids: list[int],
@@ -5264,7 +5281,7 @@ class CBEND(Element):
             g0 = None
             x = np.array([double_or_blank(card, 5, 'x1', 0.0),
                           double_or_blank(card, 6, 'x2', 0.0),
-                          double_or_blank(card, 7, 'x3', 0.0)], dtype='float64')
+                          double_or_blank(card, 7, 'x3', 0.0)], dtype=self.model.fdtype)
             if np.linalg.norm(x) == 0.0:
                 msg = 'G0 vector defining plane 1 is not defined.\n'
                 msg += 'G0 = %s\n' % g0
@@ -5289,7 +5306,7 @@ class CBEND(Element):
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
         g0 = np.zeros(ncards, dtype=idtype)
-        x = np.full((ncards, 3), np.nan, dtype='float64')
+        x = np.full((ncards, 3), np.nan, dtype=self.model.fdtype)
         geom_flag = np.zeros(ncards, dtype='int32')
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -5465,6 +5482,7 @@ class CBEND(Element):
            NX UFM 5004, so it raises
          - GEOM=2 can exceed 180 degrees (tangent-chord angle = theta_b/2)
         """
+        fdtype = self.model.fdtype
         nelement = self.n
         geom = self.geom_flag
         igeom_flag_no = ~np.isin(geom, [1, 2, 3, 4])
@@ -5488,10 +5506,10 @@ class CBEND(Element):
             raise RuntimeError(f'CBEND element_id={eids} have coincident GA/GB')
         i_chord = chord / chord_length[:, np.newaxis]
 
-        center = np.full((nelement, 3), np.nan, dtype='float64')
-        z_axis = np.full((nelement, 3), np.nan, dtype='float64')
-        radius = np.full(nelement, np.nan, dtype='float64')
-        theta_b = np.full(nelement, np.nan, dtype='float64')
+        center = np.full((nelement, 3), np.nan, dtype=fdtype)
+        z_axis = np.full((nelement, 3), np.nan, dtype=fdtype)
+        radius = np.full(nelement, np.nan, dtype=fdtype)
+        theta_b = np.full(nelement, np.nan, dtype=fdtype)
 
         # GEOM=1: center of curvature lies on line AO (or its extension)
         i1 = (geom == 1)
@@ -5606,6 +5624,7 @@ class CBEND(Element):
         Third-order section moments are neglected (QRG PBEND remark 6).
         This matches NX Nastran 2412 OGPWG (mass, cg and inertia).
         """
+        fdtype = self.model.fdtype
         pbend, ipid = self._property_index()
         center, r_a, z_axis, unused_radius, theta_b, rc = self.get_arc_geometry()
         zc = np.nan_to_num(pbend.zc[ipid])
@@ -5632,13 +5651,13 @@ class CBEND(Element):
         int_rr_2 = (theta_b - sin_t) / 2.
 
         q_radial = (rho * (area * rc ** 2 + i1) + nsm * rc ** 2) * int_r
-        xbar = np.zeros(self.n, dtype='float64')
+        xbar = np.zeros(self.n, dtype=fdtype)
         imass = (mass != 0.)
         xbar[imass] = q_radial[imass] / mass[imass]
 
         # second moments about the center of curvature: S = int(p p^T dm)
         c3 = rho * (area * rc ** 3 + 3. * rc * i1) + nsm * rc ** 3
-        s_local = np.zeros((self.n, 3, 3), dtype='float64')
+        s_local = np.zeros((self.n, 3, 3), dtype=fdtype)
         s_local[:, 0, 0] = c3 * int_rr_1
         s_local[:, 1, 1] = c3 * int_rr_2
         s_local[:, 2, 2] = (rho * rc * (i2 + area * zc ** 2) + nsm * rc * zc ** 2) * theta_b
@@ -5722,7 +5741,7 @@ class CBEND(Element):
 
     def area(self) -> np.ndarray:
         pid = self.property_id
-        area = np.full(len(pid), np.nan, dtype='float64')
+        area = np.full(len(pid), np.nan, dtype=self.model.fdtype)
         model = self.model
         log = model.log
         for prop in self.allowed_properties:
@@ -5796,39 +5815,40 @@ class PBEND(Property):
     _skip_equal_check = ['allowed_materials']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id: np.array = np.array([], dtype='int32')
         self.material_id: np.array = np.array([], dtype='int32')
         self.beam_type: np.array = np.array([], dtype='int32')
 
-        self._nsm = np.array([], dtype='float64')
+        self._nsm = np.array([], dtype=fdtype)
 
         #: Bend radius of the line of centroids.
-        self.rb = np.array([], dtype='float64')
+        self.rb = np.array([], dtype=fdtype)
 
         #------------------------------------------------------
         ## beam_type = 1
 
         #: Arc angle of element
-        self.theta_b = np.array([], dtype='float64')
+        self.theta_b = np.array([], dtype=fdtype)
 
         #: Shear stiffness factor K in K*A*G for plane 1 and plane 2.
-        self.k1 = np.array([], dtype='float64')
-        self.k2 = np.array([], dtype='float64')
+        self.k1 = np.array([], dtype=fdtype)
+        self.k2 = np.array([], dtype=fdtype)
 
-        self.A = np.array([], dtype='float64')
-        self.J = np.array([], dtype='float64')
-        self.I1 = np.array([], dtype='float64')
-        self.I2 = np.array([], dtype='float64')
+        self.A = np.array([], dtype=fdtype)
+        self.J = np.array([], dtype=fdtype)
+        self.I1 = np.array([], dtype=fdtype)
+        self.I2 = np.array([], dtype=fdtype)
 
         #: The r,z locations from the geometric centroid for stress data recovery.
-        self.c1 = np.array([], dtype='float64')
-        self.c2 = np.array([], dtype='float64')
-        self.d1 = np.array([], dtype='float64')
-        self.d2 = np.array([], dtype='float64')
-        self.e1 = np.array([], dtype='float64')
-        self.e2 = np.array([], dtype='float64')
-        self.f1 = np.array([], dtype='float64')
-        self.f2 = np.array([], dtype='float64')
+        self.c1 = np.array([], dtype=fdtype)
+        self.c2 = np.array([], dtype=fdtype)
+        self.d1 = np.array([], dtype=fdtype)
+        self.d2 = np.array([], dtype=fdtype)
+        self.e1 = np.array([], dtype=fdtype)
+        self.e2 = np.array([], dtype=fdtype)
+        self.f1 = np.array([], dtype=fdtype)
+        self.f2 = np.array([], dtype=fdtype)
 
         #------------------------------------------------------
         ## beam_type = 2
@@ -5839,40 +5859,40 @@ class PBEND(Property):
         self.fsi = np.array([], dtype='int32')
 
         #: Internal pressure.
-        self.p = np.array([], dtype='float64')
+        self.p = np.array([], dtype=fdtype)
 
         #: Wall thickness of the curved pipe.
-        self.t = np.array([], dtype='float64')
+        self.t = np.array([], dtype=fdtype)
 
         #: Mean cross-sectional radius of the curved pipe.
-        self.rm = np.array([], dtype='float64')
+        self.rm = np.array([], dtype=fdtype)
 
         #: Miter spacing at center line (SACL), one-half miter angle,
         #: number of flanges (FSI=5; 0 = blank)
-        self.centerline_spacing = np.array([], dtype='float64')
-        self.alpha = np.array([], dtype='float64')
+        self.centerline_spacing = np.array([], dtype=fdtype)
+        self.alpha = np.array([], dtype=fdtype)
         self.flange = np.array([], dtype='int32')
 
         #: Radial/out-of-plane offsets of the geometric centroid
-        self.rc = np.array([], dtype='float64')
-        self.zc = np.array([], dtype='float64')
+        self.rc = np.array([], dtype=fdtype)
+        self.zc = np.array([], dtype=fdtype)
 
         #: Radial offset of the neutral axis (blank=nan -> NX default)
-        self.delta_n = np.array([], dtype='float64')
+        self.delta_n = np.array([], dtype=fdtype)
 
         #: For FSI=6, the user defined flexibility factor for the:
         #  - X: torsional moment
         #  - Y: out-of-plane bending moment
         #  - Z: in-plane bending moment
-        self.kx = np.array([], dtype='float64')
-        self.ky = np.array([], dtype='float64')
-        self.kz = np.array([], dtype='float64')
+        self.kx = np.array([], dtype=fdtype)
+        self.ky = np.array([], dtype=fdtype)
+        self.kz = np.array([], dtype=fdtype)
 
         #: For FSI=6, the user defined stress intensificatation factor for the:
         #  - Y: out-of-plane bending moment
         #  - Z: in-plane bending moment
-        self.sy = np.array([], dtype='float64')
-        self.sz = np.array([], dtype='float64')
+        self.sy = np.array([], dtype=fdtype)
+        self.sz = np.array([], dtype=fdtype)
 
     #def add(self, pid, mid, xxb, so, area, i1, i2, i12, j, nsm=None,
             #c1=None, c2=None, d1=None, d2=None,
@@ -6238,23 +6258,24 @@ class PBEND(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
         def nans() -> np.ndarray:
-            return np.full(ncards, np.nan, dtype='float64')
+            return np.full(ncards, np.nan, dtype=fdtype)
 
         # common; blank (None) floats are stored as nan
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
-        nsm = np.zeros(ncards, dtype='float64')
+        nsm = np.zeros(ncards, dtype=fdtype)
         beam_type = np.zeros(ncards, dtype='int32')
         fsi = np.zeros(ncards, dtype='int32')
         rb = nans()
         theta_b = nans()
-        rc = np.zeros(ncards, dtype='float64')
-        zc = np.zeros(ncards, dtype='float64')
+        rc = np.zeros(ncards, dtype=fdtype)
+        zc = np.zeros(ncards, dtype=fdtype)
 
         # beam_type = 1
         A = nans()

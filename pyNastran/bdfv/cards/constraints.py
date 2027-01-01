@@ -54,7 +54,7 @@ class SPC(VectorizedBaseCard):
         self.spc_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.components = np.array([], dtype='int32')
-        self.enforced = np.array([], dtype='float64')
+        self.enforced = np.array([], dtype=self.model.fdtype)
 
     #def slice_card_by_index(self, i: np.ndarray, **kwargs) -> SPC:
         #spc = SPC(self.model)
@@ -163,7 +163,7 @@ class SPC(VectorizedBaseCard):
         spc_id = np.array(spc_id_, dtype=idtype)
         node_id = np.array(node_id_, dtype=idtype)
         components = np.array(components_, dtype='int32')
-        enforced = np.array(enforced_, dtype='float64')
+        enforced = np.array(enforced_, dtype=self.model.fdtype)
         self._save(spc_id, node_id, components, enforced,
                    ifile=ifile, comment=comment)
         assert len(self.spc_id) == len(self.node_id)
@@ -386,7 +386,7 @@ class SPC1(VectorizedBaseCard):
         self.node_id = np.array([], dtype='int32')
         self.components = np.array([], dtype='int32')
         self.nnodes = np.array([], dtype='int32')
-        self.enforced = np.array([], dtype='float64')
+        self.enforced = np.array([], dtype=self.model.fdtype)
 
     def slice_card_by_id(self, spc_id: int, **kwargs) -> SPC1:
         i = np.where(spc_id == self.spc_id)[0]
@@ -765,7 +765,7 @@ class MPC(VectorizedBaseCard):
 
         node_id = np.array(all_nodes, dtype=idtype)
         components = np.array(all_components, dtype='int32')
-        coefficients = np.array(all_coefficients, dtype='float64')
+        coefficients = np.array(all_coefficients, dtype=self.model.fdtype)
         self._save(mpc_id, nnode, node_id, components, coefficients)
         #assert len(self.mpc_id) == len(self.node_id)
         #assert len(self.mpc_id) == len(self.components)

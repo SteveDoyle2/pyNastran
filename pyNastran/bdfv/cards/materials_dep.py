@@ -321,14 +321,15 @@ class MATS1(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
         self.table_id = np.array([], dtype='int32')
         self.Type = np.array([], dtype='|U8')
-        self.hardening_slope = np.array([], dtype='float64')
+        self.hardening_slope = np.array([], dtype=fdtype)
         self.hr = np.array([], dtype='int32')
         self.yf = np.array([], dtype='int32')
-        self.limit1 = np.array([], dtype='float64')
-        self.limit2 = np.array([], dtype='float64')
+        self.limit1 = np.array([], dtype=fdtype)
+        self.limit2 = np.array([], dtype=fdtype)
         self.stress_strain_measure = np.array([], dtype='|U8')
 
     def add(self, mid: int, nonlinear_type: str,
@@ -401,16 +402,17 @@ class MATS1(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
         table_id = np.zeros(ncards, dtype='int32')
         nonlinear_type = np.zeros(ncards, dtype='|U8')
-        hardening_slope = np.zeros(ncards, dtype='float64')
+        hardening_slope = np.zeros(ncards, dtype=fdtype)
         hr = np.zeros(ncards, dtype='int32')
         yf = np.zeros(ncards, dtype='int32')
-        limit1 = np.zeros(ncards, dtype='float64')
-        limit2 = np.zeros(ncards, dtype='float64')
+        limit1 = np.zeros(ncards, dtype=fdtype)
+        limit2 = np.zeros(ncards, dtype=fdtype)
         stress_strain_measure = np.zeros(ncards, dtype='|U8')
         comment = {}
         for icard, card in enumerate(self.cards):

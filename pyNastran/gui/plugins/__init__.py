@@ -15,6 +15,8 @@ if TYPE_CHECKING:  # pragma: no cover
 PLUGIN_DIR = os.path.dirname(__file__)
 plugin_name_to_path = [
     # Nastran tools (Module.formats = ('nastran',) / ('nastran', 'nastranv'))
+    ('nastran_toolbar', os.path.join(PLUGIN_DIR, 'nastran_toolbar.py'),
+     'NastranToolbarPlugin'),
     ('run_nastran', os.path.join(PLUGIN_DIR, '..', 'menus', 'run_nastran', 'run_nastran_object.py'),
      'RunNastranPlugin'),
     ('run_test_bdf', os.path.join(PLUGIN_DIR, '..', 'menus', 'run_test_bdf', 'run_test_bdf.py'),

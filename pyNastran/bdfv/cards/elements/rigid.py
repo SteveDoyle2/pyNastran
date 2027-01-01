@@ -36,7 +36,7 @@ class RigidElement(VectorizedBaseCard):
     _id_name = 'element_id'
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
         pass
@@ -85,7 +85,7 @@ class RBAR(RigidElement):
     """
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def add(self, eid: int, nids: list[int],
             cna: int, cnb: int,
@@ -139,6 +139,7 @@ class RBAR(RigidElement):
 
     @RigidElement.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -146,8 +147,8 @@ class RBAR(RigidElement):
         nodes = np.zeros((ncards, 2), dtype=idtype)
         dependent_dof = np.zeros((ncards, 2), dtype='int32')
         independent_dof = np.zeros((ncards, 2), dtype='int32')
-        tref = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, nodesi, cn, cm, alphai, trefi, ifilei, comment) = card
@@ -162,11 +163,12 @@ class RBAR(RigidElement):
         self.cards = []
 
     def _save(self, element_id, nodes, independent_dof, dependent_dof, alpha, tref):
+        fdtype = self.model.fdtype
         nelements = len(element_id)
         if alpha is None:
-            alpha = np.zeros(nelements, dtype='float64')
+            alpha = np.zeros(nelements, dtype=fdtype)
         if tref is None:
-            tref = np.zeros(nelements, dtype='float64')
+            tref = np.zeros(nelements, dtype=fdtype)
 
         if len(self.element_id):
             element_id = np.hstack([self.element_id, element_id])
@@ -251,7 +253,7 @@ class RROD(RigidElement):
     """
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def add(self, eid, nids, cma='', cmb='', alpha=0.0,
             ifile: int=0, comment: str='') -> int:
@@ -302,7 +304,7 @@ class RROD(RigidElement):
         dependent_dof = np.zeros((ncards, 2), dtype='int32')
         #independent_dof = np.zeros((ncards, 2), dtype='int32')
         #tref = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
+        alpha = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, nodesi, cm, alphai, ifilei, comment) = card
@@ -320,7 +322,7 @@ class RROD(RigidElement):
         assert element_id.min() > 0, element_id
         assert nodes.min() > 0, nodes
         if alpha is None:
-            alpha = np.zeros(nelements, dtype='float64')
+            alpha = np.zeros(nelements, dtype=self.model.fdtype)
         if len(self.element_id):
             element_id = np.hstack([self.element_id, element_id])
             nodes = np.vstack([self.nodes, nodes])
@@ -394,7 +396,7 @@ class RBAR1(RigidElement):
     """
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def add(self, eid: int, nids: list[int],
             cb: str='123456', alpha: float=0.0,
@@ -445,7 +447,7 @@ class RBAR1(RigidElement):
         dependent_dof = np.zeros(ncards, dtype='int32')
         #independent_dof = np.zeros((ncards, 2), dtype='int32')
         #tref = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
+        alpha = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, nodesi, cb, alphai, ifilei, comment) = card
@@ -463,7 +465,7 @@ class RBAR1(RigidElement):
         assert element_id.min() > 0, element_id
         assert nodes.min() > 0, nodes
         if alpha is None:
-            alpha = np.zeros(ncards, dtype='float64')
+            alpha = np.zeros(ncards, dtype=self.model.fdtype)
         if len(self.element_id):
             element_id = np.hstack([self.element_id, element_id])
             nodes = np.vstack([self.nodes, nodes])
@@ -543,7 +545,7 @@ class RBE1(RigidElement):
     """
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def add(self, eid: int,
             Gni: list[int], Cni: list[int],
@@ -612,14 +614,15 @@ class RBE1(RigidElement):
 
     @RigidElement.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         ndependent = np.zeros(ncards, dtype='int32')
         nindependent = np.zeros(ncards, dtype='int32')
-        tref = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros(ncards, dtype=fdtype)
 
         all_dependent_nodes = []
         all_dependent_dofs = []
@@ -781,7 +784,7 @@ class RBE2(RigidElement):
     """
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def __apply_slice__(self, element: RBE2, i: np.ndarray):
         element.element_id = self.element_id[i]
@@ -833,14 +836,15 @@ class RBE2(RigidElement):
 
     @RigidElement.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         independent_node = np.zeros(ncards, dtype=idtype)
         independent_dof = np.zeros(ncards, dtype='int32')
-        tref = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros(ncards, dtype=fdtype)
         nnode = np.zeros(ncards, dtype='int32')
 
         dependent_nodes = []
@@ -1077,7 +1081,7 @@ class RBE3(RigidElement):
     """
     def clear(self) -> None:
         self.n = 0
-        self.element_id = np.array([])
+        self.element_id = np.array([], dtype=self.model.idtype)
 
     def __apply_slice__(self, element: RBE2, i: np.ndarray):
         element.element_id = self.element_id[i]
@@ -1210,6 +1214,7 @@ class RBE3(RigidElement):
 
     @RigidElement.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         # basic
         idtype = self.model.idtype
@@ -1217,8 +1222,8 @@ class RBE3(RigidElement):
         element_id = np.zeros(ncards, dtype=idtype)
         ref_grid = np.zeros(ncards, dtype=idtype)
         ref_component = np.zeros(ncards, dtype='int32')
-        tref = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros(ncards, dtype=fdtype)
         #self.nnode = np.zeros(ncards, dtype='int32')
 
         # weight/components/Gij
@@ -1270,7 +1275,7 @@ class RBE3(RigidElement):
         #element_id = cast_ints(element_id, dtype='int32')
         #ref_grid = cast_ints(ref_grid, dtype='int32')
 
-        weight = np.array(all_weights, dtype='float64')
+        weight = np.array(all_weights, dtype=fdtype)
         independent_nodes = cast_ints(independent_nodes, dtype='int32')
         independent_dofs = np.array(independent_dofs, dtype='int32')
         ngrid_per_weight = np.array(ngrid_per_weight, dtype='int32')
@@ -1375,6 +1380,7 @@ class RBE3(RigidElement):
         Salinas- Theory Manual
         https://www.osti.gov/servlets/purl/1031884
         """
+        fdtype = self.model.fdtype
         nrbe3 = len(self)
         nind = len(self.independent_nodes)
         d = len(self.ref_grid) # nrbe3
@@ -1392,8 +1398,8 @@ class RBE3(RigidElement):
         xyz_cid0 = grid.xyz_cid0()
         xyz_dep = xyz_cid0[igrid_dep, :]
         xyz_ind = xyz_cid0[igrid_ind, :]
-        Rdd = np.zeros((d, d), dtype='float64')
-        Rdn = np.zeros((d, nind), dtype='float64')
+        Rdd = np.zeros((d, d), dtype=fdtype)
+        Rdn = np.zeros((d, nind), dtype=fdtype)
         #--------------------------------------
         iweight0_for_grids = 0
         igrid0 = 0
@@ -1410,8 +1416,8 @@ class RBE3(RigidElement):
             comps = self.independent_dofs[iweight0:iweight1]
             Gijs = []
 
-            weight_ind6 = np.zeros(6, dtype='float64')
-            Rdi = np.zeros((6, 6), dtype='float64')
+            weight_ind6 = np.zeros(6, dtype=fdtype)
+            Rdi = np.zeros((6, 6), dtype=fdtype)
             xyz_depi = xyz_dep[ieid, :]
 
             #wtotal = weights.sum()
@@ -1440,7 +1446,7 @@ class RBE3(RigidElement):
                 assert len(lxyzs) == ngrid
                 S_list = []
                 weights_list.extend([weight]*6*ngrid)
-                Siq = np.eye(6, dtype='float64')
+                Siq = np.eye(6, dtype=fdtype)
                 wtotal += weight * ngrid
                 for gij, dxyz in zip(Gij, dxyzs):
                     (dxi, dyi, dzi) = dxyz
@@ -1563,7 +1569,7 @@ class RBE3(RigidElement):
         COMP = [123, 123, 123]
         WT = [1.0, 1.0, 1.0]
 
-        WT6 = np.zeros(6, dtype='float64')
+        WT6 = np.zeros(6, dtype=fdtype)
 
         # Get coords of the reference grid (AGRID_D) in basic coord system
         for i in range(3):
@@ -1837,7 +1843,7 @@ class RSPLINE(RigidElement):
     def clear(self) -> None:
         self.n = 0
         self.element_id = np.array([], dtype='int32')
-        self.diameter_ratio = np.array([], dtype='float64')
+        self.diameter_ratio = np.array([], dtype=self.model.fdtype)
         self.nnode = np.array([], dtype='int32')
         self.nodes = np.array([], dtype='int32')
         self.components = np.array([], dtype='int32')
@@ -1892,7 +1898,7 @@ class RSPLINE(RigidElement):
         ncards = len(self.cards)
         idtype = self.model.idtype
         element_id = np.zeros(ncards, dtype=idtype)
-        diameter_ratio = np.zeros(ncards, dtype='float64')
+        diameter_ratio = np.zeros(ncards, dtype=self.model.fdtype)
         nnode = np.zeros(ncards, dtype='int32')
         all_nodes = []
         all_components = []

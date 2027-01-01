@@ -104,7 +104,7 @@ class MODTRAK(VectorizedBaseCard):
         self.modtrak_id = np.array([], dtype='int32')
         self.low_range = np.array([], dtype='int32')
         self.high_range = np.array([], dtype='int32')
-        self.mt_filter = np.array([], dtype='float64')
+        self.mt_filter = np.array([], dtype=self.model.fdtype)
 
     def add(self, modtrak_id: int, low_range: int, high_range: int,
             mt_filter: float, comment: str='') -> int:
@@ -129,7 +129,7 @@ class MODTRAK(VectorizedBaseCard):
         modtrak_id = np.zeros(ncards, dtype='int32')
         low_range = np.zeros(ncards, dtype='int32')
         high_range = np.zeros(ncards, dtype='int32')
-        mt_filter = np.zeros(ncards, dtype='float64')
+        mt_filter = np.zeros(ncards, dtype=self.model.fdtype)
         for icard, card in enumerate(self.cards):
             modtrak_idi, low_rangei, high_rangei, mt_filteri, comment = card
             modtrak_id[icard] = modtrak_idi
@@ -200,13 +200,14 @@ class DESVAR(VectorizedBaseCard):
     """
     _id_name = 'desvar_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.desvar_id = np.array([], dtype='int32')
         self.label = np.array([], dtype='|U8')
-        self.xinit = np.array([], dtype='float64')
-        self.xlb = np.array([], dtype='float64')
-        self.xub = np.array([], dtype='float64')
-        self.delx = np.array([], dtype='float64')
+        self.xinit = np.array([], dtype=fdtype)
+        self.xlb = np.array([], dtype=fdtype)
+        self.xub = np.array([], dtype=fdtype)
+        self.delx = np.array([], dtype=fdtype)
         self.ddval = np.array([], dtype='int32')
 
     def add(self, desvar_id: int, label: str, xinit: float,
@@ -263,14 +264,15 @@ class DESVAR(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         desvar_id = np.zeros(ncards, dtype='int32')
         #: user-defined name for printing purposes
         label = np.zeros(ncards, dtype='|U8')
-        xinit = np.zeros(ncards, dtype='float64')
-        xlb = np.zeros(ncards, dtype='float64')
-        xub = np.zeros(ncards, dtype='float64')
-        delx = np.zeros(ncards, dtype='float64')
+        xinit = np.zeros(ncards, dtype=fdtype)
+        xlb = np.zeros(ncards, dtype=fdtype)
+        xub = np.zeros(ncards, dtype=fdtype)
+        delx = np.zeros(ncards, dtype=fdtype)
         ddval = np.zeros(ncards, dtype='int32')
         for icard, card in enumerate(self.cards):
             desvar_idi, labeli, xiniti, xlbi, xubi, delxi, ddvali, comment = card
@@ -420,7 +422,7 @@ class DDVAL(VectorizedBaseCard):
         self.n = 0
         self.ddval_id = np.array([], dtype='int32')
         self.nddval = np.array([], dtype='int32')
-        self.value = np.array([], dtype='float64')
+        self.value = np.array([], dtype=self.model.fdtype)
 
     def add(self, ddval_id: int, values: list[float],
             comment: str='') -> int:
@@ -485,7 +487,7 @@ class DDVAL(VectorizedBaseCard):
             all_values_list.extend(values2)
             nddval[icard] = len(values2)
 
-        all_values = np.array(all_values_list, dtype='float64')
+        all_values = np.array(all_values_list, dtype=self.model.fdtype)
         self._save(ddval_id, nddval, all_values)
         self.sort()
         self.cards = []
@@ -566,13 +568,14 @@ class DLINK(VectorizedBaseCard):
     _id_name = 'dlink_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.dlink_id = np.array([], dtype='int32')
         self.dependent_desvar = np.array([], dtype='int32')
-        self.c0 = np.array([], dtype='float64')
-        self.cmult = np.array([], dtype='float64')
+        self.c0 = np.array([], dtype=fdtype)
+        self.cmult = np.array([], dtype=fdtype)
         self.nindependent_desvars = np.array([], dtype='int32')
         self.independent_desvars = np.array([], dtype='int32')
-        self.coefficients = np.array([], dtype='float64')
+        self.coefficients = np.array([], dtype=fdtype)
 
     def add(self, dlink_id: int, dependent_desvar: int,
             independent_desvars: list[int],
@@ -646,13 +649,14 @@ class DLINK(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dlink_id = np.zeros(ncards, dtype='int32')
         dependent_desvar = np.zeros(ncards, dtype='int32')
         nindependent_desvars = np.zeros(ncards, dtype='int32')
 
-        c0 = np.zeros(ncards, dtype='float64')
-        cmult = np.zeros(ncards, dtype='float64')
+        c0 = np.zeros(ncards, dtype=fdtype)
+        cmult = np.zeros(ncards, dtype=fdtype)
         all_coefficients = []
         all_independent_desvars = []
         for icard, card in enumerate(self.cards):
@@ -668,7 +672,7 @@ class DLINK(VectorizedBaseCard):
             c0[icard] = c0i
             cmult[icard] = cmulti
 
-        coefficients = np.array(all_coefficients, dtype='float64')
+        coefficients = np.array(all_coefficients, dtype=fdtype)
 
         independent_desvars = np.array(all_independent_desvars, dtype='int32')
         self._save(dlink_id, dependent_desvar, c0, cmult,
@@ -761,12 +765,13 @@ class DVGRID(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.desvar_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.coefficient = np.array([], dtype='float64')
-        self.dxyz = np.zeros((0, 3), dtype='float64')
+        self.coefficient = np.array([], dtype=fdtype)
+        self.dxyz = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, desvar_id: int, nid: int, dxyz,
             cid: int=0, coeff: float=1.0, comment: str='') -> int:
@@ -820,13 +825,14 @@ class DVGRID(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         desvar_id = np.zeros(ncards, dtype='int32')
         node_id = np.zeros(ncards, dtype=idtype)
         coord_id = np.zeros(ncards, dtype='int32')
-        coefficient = np.zeros(ncards, dtype='float64')
-        dxyz = np.zeros((ncards, 3), dtype='float64')
+        coefficient = np.zeros(ncards, dtype=fdtype)
+        dxyz = np.zeros((ncards, 3), dtype=fdtype)
         for icard, card in enumerate(self.cards):
             desvar_idi, nid, cid, coeff, dxyzi, comment = card
             desvar_id[icard] = desvar_idi
@@ -1069,6 +1075,7 @@ class DRESP1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dresp_id = np.zeros(ncards, dtype='int32')
 
@@ -1081,12 +1088,12 @@ class DRESP1(VectorizedBaseCard):
 
         atta_type = np.zeros(ncards, dtype='|U1')
         atta_int = np.zeros(ncards, dtype='int32')
-        atta_float = np.full(ncards, np.nan, dtype='float64')
+        atta_float = np.full(ncards, np.nan, dtype=fdtype)
         atta_str = np.zeros(ncards, dtype='|U8')
 
         attb_type = np.zeros(ncards, dtype='|U1')
         attb_int = np.zeros(ncards, dtype='int32')
-        attb_float = np.full(ncards, np.nan, dtype='float64')
+        attb_float = np.full(ncards, np.nan, dtype=fdtype)
         attb_str = np.zeros(ncards, dtype='|U8')
 
         atti_type = np.full(ncards, 'i', dtype='|U1')
@@ -1165,7 +1172,7 @@ class DRESP1(VectorizedBaseCard):
 
 
         idtype = self.model.idtype
-        atti_float = np.array(atti_floats, dtype='float64')
+        atti_float = np.array(atti_floats, dtype=fdtype)
         atti_int = np.array(atti_ints, dtype=idtype)
         atti_str = np.array(atti_strs, dtype='U8')
         ##xinit = np.clip(xinit, xlb, xub)
@@ -1467,6 +1474,7 @@ class DRESP2(VectorizedBaseCard):
     """
     _id_name = 'dresp_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.dresp_id = np.array([], dtype='int32')
 
@@ -1476,9 +1484,9 @@ class DRESP2(VectorizedBaseCard):
         self.dequation_str = np.array([], dtype='|U8')
         self.region = np.array([], dtype='int32')
         self.method = np.array([], dtype='|U8')
-        self.c1 = np.array([], dtype='float64')
-        self.c2 = np.array([], dtype='float64')
-        self.c3 = np.array([], dtype='float64')
+        self.c1 = np.array([], dtype=fdtype)
+        self.c2 = np.array([], dtype=fdtype)
+        self.c3 = np.array([], dtype=fdtype)
 
         self.nparams = np.array([], dtype='int32')
         self.param_type = np.array([], dtype='|U8')
@@ -1607,6 +1615,7 @@ class DRESP2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dresp_id = np.zeros(ncards, dtype='int32')
 
@@ -1618,9 +1627,9 @@ class DRESP2(VectorizedBaseCard):
         region = np.zeros(ncards, dtype='int32')
 
         method = np.zeros(ncards, dtype='|U8')
-        c1 = np.zeros(ncards, dtype='float64')
-        c2 = np.zeros(ncards, dtype='float64')
-        c3 = np.zeros(ncards, dtype='float64')
+        c1 = np.zeros(ncards, dtype=fdtype)
+        c2 = np.zeros(ncards, dtype=fdtype)
+        c3 = np.zeros(ncards, dtype=fdtype)
 
         nparams = np.zeros(ncards, dtype='int32')
         param_type_list = []
@@ -1909,18 +1918,19 @@ class DCONSTR(VectorizedBaseCard):
     """
     _id_name = 'dconstr_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.dconstr_id = np.array([], dtype='int32')
         self.dresp_id = np.array([], dtype='int32')
 
-        self.lower_allowable = np.array([], dtype='float64')
+        self.lower_allowable = np.array([], dtype=fdtype)
         self.lower_table = np.array([], dtype='int32')
 
-        self.upper_allowable = np.array([], dtype='float64')
+        self.upper_allowable = np.array([], dtype=fdtype)
         self.upper_table = np.array([], dtype='int32')
 
-        self.low_frequency = np.array([], dtype='float64')
-        self.high_frequency = np.array([], dtype='float64')
+        self.low_frequency = np.array([], dtype=fdtype)
+        self.high_frequency = np.array([], dtype=fdtype)
 
     def add(self, dconstr_id: int, dresp_id: int,
             lid: float=-1.e20, uid: float=1.e20,
@@ -1961,18 +1971,19 @@ class DCONSTR(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dconstr_id = np.zeros(ncards, dtype='int32')
         dresp_id = np.zeros(ncards, dtype='int32')
 
-        lower_allowable = np.full(ncards, np.nan, dtype='float64')
+        lower_allowable = np.full(ncards, np.nan, dtype=fdtype)
         lower_table = np.full(ncards, 0, dtype='int32')
 
-        upper_allowable = np.full(ncards, np.nan, dtype='float64')
+        upper_allowable = np.full(ncards, np.nan, dtype=fdtype)
         upper_table = np.full(ncards, 0, dtype='int32')
 
-        low_frequency = np.zeros(ncards, dtype='float64')
-        high_frequency = np.zeros(ncards, dtype='float64')
+        low_frequency = np.zeros(ncards, dtype=fdtype)
+        high_frequency = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (dconstr_idi, dresp_idi, lid, uid, lowfq, highfq, comment) = card
@@ -2070,19 +2081,20 @@ class DVPREL1(VectorizedBaseCard):
     """
     _id_name = 'dvprel_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.dvprel_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.property_type = np.array([], dtype='|U8')
-        self.property_name = np.array([], dtype='float64')
+        self.property_name = np.array([], dtype=fdtype)
         self.field_num = np.array([], dtype='int32')
-        self.p_min = np.array([], dtype='float64')
-        self.p_max = np.array([], dtype='float64')
-        self.c0 = np.array([], dtype='float64')
+        self.p_min = np.array([], dtype=fdtype)
+        self.p_max = np.array([], dtype=fdtype)
+        self.c0 = np.array([], dtype=fdtype)
 
         self.ndesvar = np.array([], dtype='int32')
         self.desvar_id = np.array([], dtype='int32')
-        self.coefficients = np.array([], dtype='float64')
+        self.coefficients = np.array([], dtype=fdtype)
 
     def add(self, oid: int, prop_type: str, pid: int, pname_fid: int | str,
             desvar_ids: list[int],
@@ -2197,6 +2209,7 @@ class DVPREL1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         dvprel_id = np.zeros(ncards, dtype='int32')
@@ -2204,9 +2217,9 @@ class DVPREL1(VectorizedBaseCard):
         property_type = np.zeros(ncards, dtype='|U8')
         property_name = np.zeros(ncards, dtype='|U8')
         field_num = np.zeros(ncards, dtype='int32')
-        p_min = np.zeros(ncards, dtype='float64')
-        p_max = np.zeros(ncards, dtype='float64')
-        c0 = np.zeros(ncards, dtype='float64')
+        p_min = np.zeros(ncards, dtype=fdtype)
+        p_max = np.zeros(ncards, dtype=fdtype)
+        c0 = np.zeros(ncards, dtype=fdtype)
         ndesvar = np.zeros(ncards, dtype='int32')
 
         all_desvars = []
@@ -2238,7 +2251,7 @@ class DVPREL1(VectorizedBaseCard):
         except TypeError:
             print(all_desvars)
             raise
-        coefficients = np.array(all_coeffs, dtype='float64')
+        coefficients = np.array(all_coeffs, dtype=fdtype)
         self._save(dvprel_id, property_id, property_type,
                    property_name, field_num,
                    p_min, p_max, c0, ndesvar,
@@ -2395,15 +2408,16 @@ class DVPREL2(VectorizedBaseCard):
     """
     _id_name = 'dvprel_id'
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.n = 0
         self.dvprel_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.property_type = np.array([], dtype='|U8')
-        self.property_name = np.array([], dtype='float64')
+        self.property_name = np.array([], dtype=fdtype)
         self.deqatn_id = np.array([], dtype='int32')
         self.field_num = np.array([], dtype='int32')
-        self.p_min = np.array([], dtype='float64')
-        self.p_max = np.array([], dtype='float64')
+        self.p_min = np.array([], dtype=fdtype)
+        self.p_max = np.array([], dtype=fdtype)
 
         self.ndesvar = np.array([], dtype='int32')
         self.desvar_ids = np.array([], dtype='int32')
@@ -2538,6 +2552,7 @@ class DVPREL2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dvprel_id = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
@@ -2545,8 +2560,8 @@ class DVPREL2(VectorizedBaseCard):
         property_name = np.zeros(ncards, dtype='|U8')
         field_num = np.zeros(ncards, dtype='int32')
         deqatn_id = np.zeros(ncards, dtype='int32')
-        p_min = np.zeros(ncards, dtype='float64')
-        p_max = np.zeros(ncards, dtype='float64')
+        p_min = np.zeros(ncards, dtype=fdtype)
+        p_max = np.zeros(ncards, dtype=fdtype)
         ndesvar = np.zeros(ncards, dtype='int32')
         ndtable = np.zeros(ncards, dtype='int32')
 
@@ -2716,18 +2731,19 @@ class DVMREL1(VectorizedBaseCard):
     _id_name = 'dvmrel_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.dvmrel_id = np.array([], dtype='int32')
 
         self.material_id = np.array([], dtype='int32')
         self.material_type = np.array([], dtype='|U8')
-        self.material_name = np.array([], dtype='float64')
-        self.mp_min = np.array([], dtype='float64')
-        self.mp_max = np.array([], dtype='float64')
-        self.c0 = np.array([], dtype='float64')
+        self.material_name = np.array([], dtype=fdtype)
+        self.mp_min = np.array([], dtype=fdtype)
+        self.mp_max = np.array([], dtype=fdtype)
+        self.c0 = np.array([], dtype=fdtype)
 
         self.ndesvar = np.array([], dtype='int32')
         self.desvar_id = np.array([], dtype='int32')
-        self.coefficients = np.array([], dtype='float64')
+        self.coefficients = np.array([], dtype=fdtype)
 
     def add(self, dvmrel_id: int, mat_type: str, mid: int, mp_name: str,
             desvar_ids: list[int], coeffs: list[float],
@@ -2830,14 +2846,15 @@ class DVMREL1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dvmrel_id = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
         material_type = np.zeros(ncards, dtype='|U8')
         material_name = np.zeros(ncards, dtype='|U8')
-        mp_min = np.zeros(ncards, dtype='float64')
-        mp_max = np.zeros(ncards, dtype='float64')
-        c0 = np.zeros(ncards, dtype='float64')
+        mp_min = np.zeros(ncards, dtype=fdtype)
+        mp_max = np.zeros(ncards, dtype=fdtype)
+        c0 = np.zeros(ncards, dtype=fdtype)
         ndesvar = np.zeros(ncards, dtype='int32')
 
         all_desvars = []
@@ -2858,7 +2875,7 @@ class DVMREL1(VectorizedBaseCard):
             all_desvars.extend(desvar_idsi)
             all_coeffs.extend(coeffsi)
         desvar_id = np.array(all_desvars, dtype='int32')
-        coefficients = np.array(all_coeffs, dtype='float64')
+        coefficients = np.array(all_coeffs, dtype=fdtype)
         self._save(dvmrel_id, material_id, material_type, material_name,
                    mp_min, mp_max, c0, ndesvar, desvar_id, coefficients)
         self.cards = []
@@ -2989,18 +3006,19 @@ class DVMREL2(VectorizedBaseCard):
     _id_name = 'dvmrel_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.dvmrel_id = np.array([], dtype='int32')
 
         self.material_id = np.array([], dtype='int32')
         self.material_type = np.array([], dtype='|U8')
-        self.material_name = np.array([], dtype='float64')
-        self.mp_min = np.array([], dtype='float64')
-        self.mp_max = np.array([], dtype='float64')
-        self.deqatn_id = np.array([], dtype='float64')
+        self.material_name = np.array([], dtype=fdtype)
+        self.mp_min = np.array([], dtype=fdtype)
+        self.mp_max = np.array([], dtype=fdtype)
+        self.deqatn_id = np.array([], dtype=fdtype)
 
         self.ndesvar = np.array([], dtype='int32')
         self.desvar_ids = np.array([], dtype='int32')
-        self.coefficients = np.array([], dtype='float64')
+        self.coefficients = np.array([], dtype=fdtype)
 
     def add(self, dvmrel_id: int, mat_type: str, mid: int, mp_name: str,
             deqatn_id: int, desvar_ids: list[int], labels: list[str],
@@ -3137,13 +3155,14 @@ class DVMREL2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         dvmrel_id = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
         material_type = np.zeros(ncards, dtype='|U8')
         material_name = np.zeros(ncards, dtype='|U8')
-        mp_min = np.zeros(ncards, dtype='float64')
-        mp_max = np.zeros(ncards, dtype='float64')
+        mp_min = np.zeros(ncards, dtype=fdtype)
+        mp_max = np.zeros(ncards, dtype=fdtype)
         deqatn_id = np.zeros(ncards, dtype='int32')
         ndesvar = np.zeros(ncards, dtype='int32')
         nlabel = np.zeros(ncards, dtype='int32')
@@ -3315,18 +3334,19 @@ class DVCREL1(VectorizedBaseCard):
     _id_name = 'dvcrel_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.dvcrel_id = np.array([], dtype='int32')
 
         self.element_id = np.array([], dtype='int32')
         self.element_type = np.array([], dtype='|U8')
         self.cp_name = np.array([], dtype='|U8')
-        self.cp_min = np.array([], dtype='float64')
-        self.cp_max = np.array([], dtype='float64')
-        self.c0 = np.array([], dtype='float64')
+        self.cp_min = np.array([], dtype=fdtype)
+        self.cp_max = np.array([], dtype=fdtype)
+        self.c0 = np.array([], dtype=fdtype)
 
         self.ndesvar = np.array([], dtype='int32')
         self.desvar_id = np.array([], dtype='int32')
-        self.coefficients = np.array([], dtype='float64')
+        self.coefficients = np.array([], dtype=fdtype)
 
     def add(self, dvcrel_id: int, element_type: str, eid: int, cp_name: str,
             desvar_ids: list[int], coeffs: list[float],
@@ -3423,15 +3443,16 @@ class DVCREL1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         dvcrel_id = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         element_type = np.zeros(ncards, dtype='|U8')
         cp_name = np.zeros(ncards, dtype='|U8')
-        cp_min = np.zeros(ncards, dtype='float64')
-        cp_max = np.zeros(ncards, dtype='float64')
-        c0 = np.zeros(ncards, dtype='float64')
+        cp_min = np.zeros(ncards, dtype=fdtype)
+        cp_max = np.zeros(ncards, dtype=fdtype)
+        c0 = np.zeros(ncards, dtype=fdtype)
         ndesvar = np.zeros(ncards, dtype='int32')
 
         all_desvars = []
@@ -3453,7 +3474,7 @@ class DVCREL1(VectorizedBaseCard):
             all_desvars.extend(desvar_idsi)
             all_coeffs.extend(coeffsi)
         desvar_id = np.array(all_desvars, dtype='int32')
-        coefficients = np.array(all_coeffs, dtype='float64')
+        coefficients = np.array(all_coeffs, dtype=fdtype)
         self._save(dvcrel_id, element_id, element_type, cp_name,
                    cp_min, cp_max, c0, ndesvar, desvar_id, coefficients)
         self.cards = []
@@ -3585,14 +3606,15 @@ class DVCREL2(VectorizedBaseCard):
     _id_name = 'dvcrel_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.dvcrel_id = np.array([], dtype='int32')
 
         self.element_id = np.array([], dtype='int32')
         self.element_type = np.array([], dtype='|U8')
-        self.cp_name = np.array([], dtype='float64')
-        self.cp_min = np.array([], dtype='float64')
-        self.cp_max = np.array([], dtype='float64')
-        self.deqatn_id = np.array([], dtype='float64')
+        self.cp_name = np.array([], dtype=fdtype)
+        self.cp_min = np.array([], dtype=fdtype)
+        self.cp_max = np.array([], dtype=fdtype)
+        self.deqatn_id = np.array([], dtype=fdtype)
 
         self.ndesvar = np.array([], dtype='int32')
         self.desvar_ids = np.array([], dtype='int32')
@@ -3720,14 +3742,15 @@ class DVCREL2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         dvcrel_id = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         element_type = np.zeros(ncards, dtype='|U8')
         cp_name = np.zeros(ncards, dtype='|U8')
-        cp_min = np.zeros(ncards, dtype='float64')
-        cp_max = np.zeros(ncards, dtype='float64')
+        cp_min = np.zeros(ncards, dtype=fdtype)
+        cp_max = np.zeros(ncards, dtype=fdtype)
         deqatn_id = np.zeros(ncards, dtype='int32')
         ndesvar = np.zeros(ncards, dtype='int32')
         nlabel = np.zeros(ncards, dtype='int32')
@@ -3902,7 +3925,7 @@ class DSCREEN(VectorizedBaseCard):
     def clear(self) -> None:
         self.dscreen_id = np.array([], dtype='int32')
         self.response_type = np.array([], dtype='|U8')
-        self.trs = np.array([], dtype='float64')
+        self.trs = np.array([], dtype=self.model.fdtype)
         self.nstr = np.array([], dtype='int32')
 
     def add(self, response_type: str, trs: float=-0.5, nstr: int=20,
@@ -3954,7 +3977,7 @@ class DSCREEN(VectorizedBaseCard):
         dscreen_id = np.zeros(ncards, dtype='int32')
         #: user-defined name for printing purposes
         response_type = np.zeros(ncards, dtype='|U8')
-        trs = np.zeros(ncards, dtype='float64')
+        trs = np.zeros(ncards, dtype=self.model.fdtype)
         nstr = np.zeros(ncards, dtype='int32')
         for icard, card in enumerate(self.cards):
             response_typei, trsi, nstri, comment = card

@@ -324,7 +324,7 @@ class DIVERG(VectorizedBaseCard):
             nroots[icard] = nrootsi
             nmach[icard] = len(machsi)
             machs_list.extend(machsi)
-        machs = np.array(machs_list, dtype='float64')
+        machs = np.array(machs_list, dtype=self.model.fdtype)
         self._save(diverg_id, nroots, machs, nmach,
                    ifile=ifile, comment=comment)
         self.sort()
@@ -420,13 +420,14 @@ class TRIM(VectorizedBaseCard):
     _id_name = 'trim_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.trim_id = np.array([], dtype='int32')
-        self.mach = np.array([], dtype='float64')
-        self.q = np.array([], dtype='float64')
-        self.aeqr = np.array([], dtype='float64')
+        self.mach = np.array([], dtype=fdtype)
+        self.q = np.array([], dtype=fdtype)
+        self.aeqr = np.array([], dtype=fdtype)
         self.nlabel = np.array([], dtype='int32')
         self.label = np.array([], dtype='|U8')
-        self.ux = np.array([], dtype='float64')
+        self.ux = np.array([], dtype=fdtype)
 
     def add(self, sid: int, mach: float, q: float,
             labels: list[str], uxs: list[float], aeqr: float=1.0,
@@ -543,12 +544,13 @@ class TRIM(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         trim_id = np.zeros(ncards, dtype='int32')
-        mach = np.zeros(ncards, dtype='float64')
-        q = np.zeros(ncards, dtype='float64')
-        aeqr = np.zeros(ncards, dtype='float64')
+        mach = np.zeros(ncards, dtype=fdtype)
+        q = np.zeros(ncards, dtype=fdtype)
+        aeqr = np.zeros(ncards, dtype=fdtype)
         nlabel = np.zeros(ncards, dtype='int32')
         label = []
         ux = []
@@ -566,7 +568,7 @@ class TRIM(VectorizedBaseCard):
             label.extend(labelsi)
             ux.extend(uxsi)
         label = np.array(label, dtype='|U8')
-        ux = np.array(ux, dtype='float64')
+        ux = np.array(ux, dtype=fdtype)
         self._save(trim_id, mach, q, aeqr, nlabel, label, ux,
                    ifile=ifile, comment=comment)
         self.sort()
@@ -931,13 +933,14 @@ class TRIM2(VectorizedBaseCard):
     _id_name = 'trim_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.trim_id = np.array([], dtype='int32')
-        self.mach = np.array([], dtype='float64')
-        self.q = np.array([], dtype='float64')
-        self.aeqr = np.array([], dtype='float64')
+        self.mach = np.array([], dtype=fdtype)
+        self.q = np.array([], dtype=fdtype)
+        self.aeqr = np.array([], dtype=fdtype)
         self.nlabel = np.array([], dtype='int32')
         self.label = np.array([], dtype='|U8')
-        self.ux = np.array([], dtype='float64')
+        self.ux = np.array([], dtype=fdtype)
 
     def add(self, sid: int, mach: float, q: float,
             labels: list[str], uxs: list[float], aeqr: float=1.0,
@@ -971,12 +974,13 @@ class TRIM2(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         trim_id = np.zeros(ncards, dtype='int32')
-        mach = np.zeros(ncards, dtype='float64')
-        q = np.zeros(ncards, dtype='float64')
-        aeqr = np.zeros(ncards, dtype='float64')
+        mach = np.zeros(ncards, dtype=fdtype)
+        q = np.zeros(ncards, dtype=fdtype)
+        aeqr = np.zeros(ncards, dtype=fdtype)
         nlabel = np.zeros(ncards, dtype='int32')
         label = []
         ux = []
@@ -994,7 +998,7 @@ class TRIM2(VectorizedBaseCard):
             label.extend(labelsi)
             ux.extend(uxsi)
         label = np.array(label, dtype='|U8')
-        ux = np.array(ux, dtype='float64')
+        ux = np.array(ux, dtype=fdtype)
         self._save(trim_id, mach, q, aeqr, nlabel, label, ux,
                    ifile=ifile, comment=comment)
         self.sort()
@@ -1086,7 +1090,7 @@ class AEFORCE(VectorizedBaseCard):
     _id_name = 'ux_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
-        self.mach = np.array([], dtype='float64')
+        self.mach = np.array([], dtype=self.model.fdtype)
         self.sym_xz = np.array([], dtype='|U8')
         self.sym_xy = np.array([], dtype='|U8')
         self.ux_id = np.array([], dtype='int32')
@@ -1120,7 +1124,7 @@ class AEFORCE(VectorizedBaseCard):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
-        mach = np.zeros(ncards, dtype='float64')
+        mach = np.zeros(ncards, dtype=self.model.fdtype)
         sym_xz = np.empty(ncards, dtype='|U8')
         sym_xy = np.empty(ncards, dtype='|U8')
         ux_id = np.zeros(ncards, dtype='int32')
@@ -1232,7 +1236,7 @@ class UXVEC(VectorizedBaseCard):
         self.uxvec_id = np.array([], dtype='int32')
         self.nlabel = np.array([], dtype='int32')
         self.label = np.array([], dtype='|U8')
-        self.ux = np.array([], dtype='float64')
+        self.ux = np.array([], dtype=self.model.fdtype)
 
     def add(self, sid: int, labels: list[str], uxs: list[float],
             ifile: int=0, comment: str='') -> int:
@@ -1279,7 +1283,7 @@ class UXVEC(VectorizedBaseCard):
             label.extend(labelsi)
             ux.extend(uxsi)
         label = np.array(label, dtype='|U8')
-        ux = np.array(ux, dtype='float64')
+        ux = np.array(ux, dtype=self.model.fdtype)
         self._save(uxvec_id, nlabel, label, ux,
                    ifile=ifile, comment=comment)
         self.sort()
@@ -1358,7 +1362,7 @@ class AeroParametricLoad(VectorizedBaseCard):
     _id_name = 'ux_id'
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
-        self.mach = np.array([], dtype='float64')
+        self.mach = np.array([], dtype=self.model.fdtype)
         self.sym_xz = np.array([], dtype='|U8')
         self.sym_xy = np.array([], dtype='|U8')
         self.ux_id = np.array([], dtype='int32')
@@ -1404,7 +1408,7 @@ class AeroParametricLoad(VectorizedBaseCard):
     def parse_cards(self) -> None:
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
-        mach = np.zeros(ncards, dtype='float64')
+        mach = np.zeros(ncards, dtype=self.model.fdtype)
         sym_xz = np.empty(ncards, dtype='|U8')
         sym_xy = np.empty(ncards, dtype='|U8')
         ux_id = np.zeros(ncards, dtype='int32')

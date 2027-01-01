@@ -213,7 +213,7 @@ class AltGeometry:
 
     @property
     def color_float(self) -> ColorFloat:
-        return tuple([i/255. for i in self._color])
+        return tuple([i/255. for i in self.color])
 
     @property
     def color_int(self) -> ColorInt:

@@ -178,7 +178,7 @@ class NSMi(VectorizedBaseCard):
             # pid_eid[icard] = pid_eidi
             # value[icard] = valuei
         pid_eid = np.array(pid_eids, dtype="int32")
-        value = np.array(values, dtype="float64")
+        value = np.array(values, dtype=self.model.fdtype)
         self._save(nsm_id, nsm_type, pid_eid, value, nvalues)
         self.sort()
         self.cards = []
@@ -440,7 +440,7 @@ class NSM1i(VectorizedBaseCard):
         nsm_type = np.zeros(ncards, dtype="|U7")
         pid_eid_list = []
         npid_eid = np.zeros(ncards, dtype="int32")
-        value = np.zeros(ncards, dtype="float64")
+        value = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (sid, nsm_typei, pid_eidi, valuei, comment) = card

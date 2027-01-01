@@ -475,6 +475,86 @@ class TestGuiInputs(unittest.TestCase):
                 for expected in expected_msgs:
                     self.assertIn(expected, output)
 
+    def test_startup_with_nastran_disabled(self) -> None:
+        """
+        Starting MainWindow with 'nastran' disabled in format_enabled must
+        succeed: 'min' and 'max' toolbar actions are format-independent,
+        Nastran toolbar actions ('caero', etc.) are registered iff 'nastran'
+        or 'nastranv' is enabled, and 'nastran_aero' is disabled (in both
+        MainWindow and Preferences) when neither 'nastran' nor 'nastranv'
+        is enabled.
+        """
+        gui0 = create_headless_gui(200, 200, default_settings=True)  # makes the QApplication
+        MainWindow = type(gui0)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for format_enabled, expect_nastran_tools in [
+                ({'nastran': False}, True),
+                ({'nastran': False, 'nastranv': False}, False),
+            ]:
+                settings_filename = os.path.join(tmp_dir, 'tmp_settings.json')
+                with open(settings_filename, 'w', encoding='utf-8') as file_obj:
+                    json.dump({'format_enabled': format_enabled}, file_obj)
+                inputs = get_inputs(argv=[])
+                inputs['is_gui'] = False
+                inputs['settings_filename'] = settings_filename
+                inputs['quit_on_close'] = False
+                win = MainWindow(inputs)
+                try:
+                    self.assertNotIn('nastran', win.fmt_order)
+                    self.assertIn('min', win.actions)
+                    self.assertIn('max', win.actions)
+                    if expect_nastran_tools:
+                        self.assertIn('caero', win.actions)
+                        self.assertIn('nastran_aero', win.fmt_order)
+                    else:
+                        self.assertNotIn('caero', win.actions)
+                        self.assertNotIn('nastran_aero', win.fmt_order)
+                        self.assertFalse(win.is_format_enabled('nastran_aero'))
+
+                    # Preferences Formats tab disables/unchecks nastran_aero without a source
+                    from pyNastran.gui.menus.preferences.preferences import PreferencesWindow
+                    pref_data = win.preferences_obj.get_preferences_data()
+                    pref_win = PreferencesWindow(pref_data, win_parent=win)
+                    try:
+                        aero_cb = pref_win.format_checkboxes['nastran_aero']
+                        nastran_cb = pref_win.format_checkboxes['nastran']
+                        nastranv_cb = pref_win.format_checkboxes['nastranv']
+                        self.assertEqual(aero_cb.isEnabled(), expect_nastran_tools)
+                        if not expect_nastran_tools:
+                            self.assertFalse(aero_cb.isChecked())
+                            nastranv_cb.setChecked(True)
+                            self.assertTrue(aero_cb.isEnabled())
+                            nastranv_cb.setChecked(False)
+                            self.assertFalse(aero_cb.isEnabled())
+                            self.assertFalse(aero_cb.isChecked())
+                        else:
+                            self.assertTrue(aero_cb.isChecked())
+                            nastran_cb.setChecked(False)
+                            nastranv_cb.setChecked(False)
+                            self.assertFalse(aero_cb.isEnabled())
+                            self.assertFalse(aero_cb.isChecked())
+                    finally:
+                        pref_win.close()
+                finally:
+                    win.close()
+
+            # CLI / auto-detected 'nastran' falls back to 'nastranv' when nastran is disabled
+            bdf_filename = os.path.join(tmp_dir, 'plate.bdf')
+            _plate_model().write_bdf(bdf_filename)
+            settings_filename = os.path.join(tmp_dir, 'tmp_fallback_settings.json')
+            with open(settings_filename, 'w', encoding='utf-8') as file_obj:
+                json.dump({'format_enabled': {'nastran': False}}, file_obj)
+            inputs = get_inputs(argv=['pyNastranGUI', bdf_filename])
+            inputs['is_gui'] = False
+            inputs['settings_filename'] = settings_filename
+            inputs['quit_on_close'] = False
+            win = MainWindow(inputs)
+            try:
+                self.assertEqual(win.format, 'nastranv')
+                self.assertEqual(win.nelements, 6)
+            finally:
+                win.close()
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

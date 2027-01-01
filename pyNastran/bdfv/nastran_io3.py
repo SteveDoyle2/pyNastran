@@ -69,6 +69,63 @@ if TYPE_CHECKING:  # pragma: no cover
     SolidElement = CTETRA | CPENTA | CHEXA | CPYRAM
 
 
+#: (group_name, regex) pairs for the Edit Geometry Properties menu in NastranV.
+#: Mirrors NASTRAN_GROUP_RULES in pyNastran/converters/nastran/gui/geometry_groups.py;
+#: the first matching rule wins, and groups with only 1 actor are dissolved by
+#: group_geometry_names(min_group_size=2).
+NASTRANV_GROUP_RULES: list[tuple[str, str]] = [
+    # tool_actions.py: 'Global XYZ' / 'Coord 1' / 'Coord 10'
+    ('Coords', r'^(Coord\s+\S+|Global XYZ)$'),
+
+    # alt_actor_builder.py: 'conm2', 'All CONM2s CG ...', 'All CONM2s mass=...', 'CONM2 100 ...'
+    ('CONM2s', r'^(conm2$|All CONM2s\b|CONM2\s+)'),
+
+    # alt_actor_builder.py: 'CBAR y axis', 'CBEAM z axis', 'CBUSH y axis', 'CGAP z axis'
+    # plus classic NastranIO 'BAR_y', 'TUBE_z'
+    ('Element Vectors', r'^(?:[A-Z][A-Z0-9_]*_[yz]|(?:CBAR|CBEAM|CBUSH|CGAP)\s+[yz]\s+axis)$'),
+
+    # alt_actor_builder.py: 'All SPCs id=1; dof=123456', 'All SPCs id=2', 'SPCs id=2; DOF=123',
+    # 'All SPCADD id=1; dof=123456', 'All SPCADD id=2', 'SPCADD id=2; DOF=123'
+    # plus classic NastranIO 'SPC=100', 'spc_id=100'
+    ('SPCs', r'^(SPC=|spc_id=|(All\s+)?SPC(s|ADD)\s+id=)'),
+
+    # 'MPC=3_lines', 'mpc_id=3_dependent'
+    ('MPCs', r'^(MPC=|mpc_id=)'),
+
+    # 'SUPORT', 'suport1_id=5'
+    ('SUPORTs', r'^(SUPORT$|suport1_id=)'),
+
+    # alt_actor_builder.py: 'RBE2 independents', 'RBE2 dependents', 'RBE2 lines',
+    # 'RBE2 10 independent (dof=123456)', 'RBE2 10 dependent',
+    # 'RBE3 independents', 'RBE3 Reference dependents', 'RBE3 UM dependents', 'RBE3_eid=10 ...'
+    # plus classic NastranIO 'rigid_dependent', 'rigid_independent', 'rigid_lines'
+    ('Rigid Elements', r'^(rigid_(dependent|independent|lines)$|RBE\d+[\s_]|RBAR\d*[\s_]|RROD[\s_])'),
+
+    # 'caero', 'caero_boxes', 'caero_control_surfaces', 'zaero_body7'
+    ('CAEROs', r'^(caero|zaero_body7$)'),
+
+    # 'spline1_600000_boxes', 'spline1_600000_structure_points',
+    # 'all_spline_points', 'all_spline_boxes', 'SPLINE1 ...'
+    ('Splines', r'(?i)^(spline\d*[\s_]|all_spline_(points|boxes)$)'),
+
+    # 'flap_control_surface cid=100', 'ELEV_control_surface', 'aesurfz_FLAP'
+    ('Control Surfaces', r'(_control_surface(\s|$)|^aesurfz_)'),
+
+    # 'MONPNT1: WING xyz; cp=0', 'MONPNT1: WING GRIDs', 'MONPNT1: WING AELIST'
+    ('MONPNTs', r'^MONPNT\d*\s*:'),
+
+    # 'shell eleement_coord i axis', 'shell material_coord j axis',
+    # 'element coord', 'material coord', 'mcid ply=3'
+    ('Element Coords', r'^(element coord|material coord|mcid ply=|shell\s+\w+_coord\s+[ij]\s+axis$)'),
+
+    ('Microphones', r'^MICPNT-'),
+    ('AML Regions', r'^AMLREG-'),
+
+    # shear-moment-torque / cutting plane: 'smt_plane', 'smt_vector', ...
+    ('Cutting Plane', r'^smt_'),
+]
+
+
 class NastranV:
     """doesn't have object bleedover like NastranIO"""
     def __init__(self, gui: MainWindow):
@@ -89,7 +146,10 @@ class NastranV:
         # TODO:  - all vs. any filter
         self.materials_filter = np.array([], dtype='int32')
 
-        self.model = BDF(debug=True, log=None, mode='msc')
+        self.idtype = 'int32'
+        self.fdtype = 'float32'
+        self.model = BDF(debug=True, log=None, mode='msc',
+                         idtype=self.idtype, fdtype=self.fdtype)
         #self.model.is_strict_card_parser = False
 
         # the set of element types that are supported
@@ -102,6 +162,11 @@ class NastranV:
         # dictionary of filename to boolean (???)
         self.card_index = {}
 
+    def on_point_scale_changed(self, name: str, scale: str) -> None:
+        """Persists the mass point-scale setting when changed in Edit Geometry Properties."""
+        if name == 'conm2':
+            self.gui.settings.nastran_settings.mass_scale = scale
+
     def write_h5(self, h5_group) -> None:
         """Writes the underlying vectorized BDF model to an HDF5 group."""
         self.model.write_h5(h5_group, write_ifile=True, write_comments=True)
@@ -111,13 +176,30 @@ class NastranV:
 
     def load_h5(self, h5_group) -> None:
         """Loads the underlying vectorized BDF model from an HDF5 group."""
-        self.model = BDF(debug=False, log=self.gui.log)
+        self.model = BDF(debug=False, log=self.gui.log,
+                         idtype=self.idtype, fdtype=self.fdtype)
         self.model.load_h5(h5_group)
         if 'nastran_format' in h5_group.attrs:
             nfmt = h5_group.attrs['nastran_format']
             if isinstance(nfmt, (bytes, np.bytes_)):
                 nfmt = bytes(nfmt).decode('utf-8')
             self.model._nastran_format = str(nfmt)
+
+    def get_nastranv_geometry_group_rules(self) -> list[tuple[str, str]]:
+        """
+        Groups the actors NastranV creates (CONM2s, rigid elements, splines,
+        SPCs, element vectors, coords, ...) in the Edit Geometry Properties menu.
+
+        Returns
+        -------
+        rules : list[(str, str)]
+            ``(group_name, regex)`` pairs, first match wins
+        """
+        return NASTRANV_GROUP_RULES
+
+    def get_nastran_aero_geometry_group_rules(self) -> list[tuple[str, str]]:
+        """Grouping rules when NastranV is used for the nastran_aero format."""
+        return NASTRANV_GROUP_RULES
 
     def get_nastranv_wildcard_geometry_results_functions(self) -> tuple:
         """
@@ -233,6 +315,7 @@ class NastranV:
         if not hasattr(self, 'xyz_cid0'):
             log.error('cant find xyz_cid0')
         self.xyz_cid0
+        self.gui.format = 'nastran_aero' if is_aero else 'nastranv'
         #log.info('xyz_cid0 exists...')
         return geo
 
@@ -253,8 +336,10 @@ class NastranV:
                           name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
         """loads geometry from an op2 file"""
         assert isinstance(op2_filename, (str, PurePath)), op2_filename
-        model = OP2Geom(debug=True, log=None, mode='msc')
+        model = OP2Geom(debug=True, log=None, mode='msc',
+                        idtype=self.idtype, fdtype=self.fdtype)
         idtype = model.idtype
+        fdtype = model.fdtype
         log = model.log
 
         if not str(op2_filename).lower().endswith('.op2'):
@@ -263,6 +348,7 @@ class NastranV:
         def _read_op2_geom() -> None:
             model.read_op2(op2_filename)
             model.idtype = idtype
+            model.fdtype = fdtype
             model.setup(run_geom_check=False)
 
         self.gui.run_in_background(
@@ -343,7 +429,8 @@ class NastranV:
     def load_h5_geometry(self, h5_filename: PathLike,
                          name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
         """loads a geometry only an h5 file"""
-        model = OP2Geom(debug=True, log=None, mode='msc')
+        model = OP2Geom(debug=True, log=None, mode='msc',
+                        idtype=self.idtype, fdtype=self.fdtype)
         self.gui.run_in_background(
             model.read_h5, h5_filename,
             message=f'Loading {os.path.basename(str(h5_filename))}...',
@@ -465,16 +552,22 @@ class NastranV:
 
     def get_bdf_geometry(self, bdf_filename: PathLike | BDF,
                          log=None,
-                         mode: Optional[str]=None) -> BDF:
+                         mode: Optional[str]=None,
+                         idtype: Optional[str]=None,
+                         fdtype: Optional[str]=None) -> BDF:
         if isinstance(bdf_filename, BDF):
             model = bdf_filename
         else:
             if mode is None:
                 mode = _detect_bdf_mode(bdf_filename)
-            model = BDF(debug=True, log=log, mode=mode)
+            if idtype is None:
+                idtype = self.idtype
+            if fdtype is None:
+                fdtype = self.fdtype
+            model = BDF(debug=True, log=log, mode=mode,
+                        idtype=idtype, fdtype=fdtype)
             model.is_strict_card_parser = False
             model.allow_overwrites_set = {'GRID', 'CONM2'}
-            model.idtype = 'int64'
             model.read_bdf(bdf_filename)
 
         for prop in model.property_cards + model.aero_property_cards:
@@ -539,7 +632,7 @@ class NastranV:
         elif aero_xyz is not None and len(aero_xyz):
             bbox_xyz = aero_xyz
         else:
-            bbox_xyz = np.zeros((1, 3), dtype='float64')
+            bbox_xyz = np.zeros((1, 3), dtype=model.fdtype)
 
         mmax = bbox_xyz.max(axis=0)
         mmin = bbox_xyz.min(axis=0)
@@ -1108,8 +1201,8 @@ def _collect_superelement_nodes(model: BDF) -> tuple[
             se_entries.append((seid, se, None, None))
 
     if not nid_parts:
-        empty_i = np.array([], dtype='int32')
-        empty_xyz = np.zeros((0, 3), dtype='float64')
+        empty_i = np.array([], dtype=model.idtype)
+        empty_xyz = np.zeros((0, 3), dtype=model.fdtype)
         return empty_i, empty_xyz, empty_i, empty_i, se_entries
 
     node_id = np.hstack(nid_parts)

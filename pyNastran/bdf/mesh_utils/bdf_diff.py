@@ -215,7 +215,9 @@ class BDFDiffResult:
                             rem = len(cat.field_diffs) - shown
                             lines.append(f'    ... ({rem} more modified entries)')
                             break
-                        diff_str = ', '.join(f'{fn}: {v1!r} -> {v2!r}' for fn, v1, v2 in diffs)
+                        diff_str = ', '.join(
+                            f'{fn}: {format_diff_value(v1)} -> {format_diff_value(v2)}'
+                            for fn, v1, v2 in diffs)
                         lines.append(f'    id={key}: {diff_str}')
                         shown += 1
         return '\n'.join(lines)
@@ -239,6 +241,51 @@ class BDFDiffResult:
     def write_json(self, json_filename: PathLike) -> None:
         with open(json_filename, 'w', encoding='utf-8') as f:
             json.dump(self.to_dict(), f, indent=2)
+
+
+def format_float_eng(fv: float, sig: int=16) -> str:
+    """
+    Formats a finite float rounded to ``sig`` significant digits, stripping
+    trailing zeros and using power-of-3 scientific notation for values
+    outside ``[1e-3, 1e3)``.
+    """
+    if not np.isfinite(fv):
+        return str(fv)
+    if fv == 0.0:
+        return '0.0'
+    rounded = float(f'{fv:.{sig}g}')
+    if rounded == 0.0:
+        return '0.0'
+    mag = abs(rounded)
+    if 1e-3 <= mag < 1e3:
+        return str(rounded)
+    exp3 = int(np.floor(np.log10(mag) / 3.0)) * 3
+    mant = float(f'{rounded / (10.0 ** exp3):.{sig}g}')
+    if abs(mant) >= 1000.0:
+        mant = float(f'{mant / 1000.0:.{sig}g}')
+        exp3 += 3
+    if exp3 == 0:
+        return str(mant)
+    return f'{mant}e{exp3:+d}'
+
+
+def format_diff_value(val: Any) -> str:
+    """Formats a BDF diff field value with 16-digit precision (7 for float32) and power-of-3 scientific notation."""
+    if isinstance(val, (bool, np.bool_)):
+        return repr(bool(val))
+    if isinstance(val, (int, np.integer)):
+        return str(int(val))
+    if isinstance(val, np.float32):
+        return format_float_eng(float(val), sig=7)
+    if isinstance(val, (float, np.floating)):
+        return format_float_eng(float(val), sig=16)
+    if isinstance(val, np.ndarray):
+        return '[' + ', '.join(format_diff_value(x) for x in val.tolist()) + ']'
+    if isinstance(val, list):
+        return '[' + ', '.join(format_diff_value(x) for x in val) + ']'
+    if isinstance(val, tuple):
+        return '(' + ', '.join(format_diff_value(x) for x in val) + ')'
+    return repr(val)
 
 
 def _json_safe(val: Any) -> Any:

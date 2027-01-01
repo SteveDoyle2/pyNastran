@@ -184,7 +184,7 @@ class CONM1(Element):
         self.element_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self._mass = np.zeros((0, 6, 6), dtype='float64')
+        self._mass = np.zeros((0, 6, 6), dtype=self.model.fdtype)
 
     def add(self, eid: int, nid: int, mass_matrix: np.ndarray,
             cid: int=0,
@@ -221,7 +221,7 @@ class CONM1(Element):
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
-        m = np.zeros((6, 6), dtype='float64')
+        m = np.zeros((6, 6), dtype=self.model.fdtype)
         eid = integer(card, 1, 'eid')
         nid = integer(card, 2, 'nid')
         cid = integer_or_blank(card, 3, 'cid', default=0)
@@ -257,7 +257,7 @@ class CONM1(Element):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        _mass = np.zeros((ncards, 6, 6), dtype='float64')
+        _mass = np.zeros((ncards, 6, 6), dtype=self.model.fdtype)
         coord_id = np.zeros(ncards, dtype=idtype)
         node_id = np.zeros(ncards, dtype=idtype)
         for icard, card in enumerate(self.cards):
@@ -321,7 +321,7 @@ class CONM1(Element):
         i21 = imatrix[:, 0, 1] # i2 * i1
         i31 = imatrix[:, 0, 2] # i3 * i1
         i32 = imatrix[:, 1, 2] # i3 * i2
-        zero = np.zeros(len(self.element_id), dtype='float64')
+        zero = np.zeros(len(self.element_id), dtype=self.model.fdtype)
         is_same = (
             np.array_equal(i21, zero) and
             np.array_equal(i31, zero) and
@@ -451,12 +451,13 @@ class CONM2(Element):
     """
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
-        self._mass = np.array([], dtype='float64')
-        self.coord_id = np.array([], dtype='float64')
+        self._mass = np.array([], dtype=fdtype)
+        self.coord_id = np.array([], dtype=fdtype)
         self.node_id = np.array([], dtype='int32')
-        self.xyz_offset = np.zeros((0, 3), dtype='float64')
-        self.inertia = np.zeros((0, 6), dtype='float64')
+        self.xyz_offset = np.zeros((0, 3), dtype=fdtype)
+        self.inertia = np.zeros((0, 6), dtype=fdtype)
 
     def add(self, eid: int, nid: int, mass: float, cid: int=0,
             X: Optional[list[float]]=None, I: Optional[list[float]]=None,
@@ -526,16 +527,17 @@ class CONM2(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        mass = np.zeros(ncards, dtype='float64')
+        mass = np.zeros(ncards, dtype=fdtype)
         coord_id = np.zeros(ncards, dtype=idtype)
         node_id = np.zeros(ncards, dtype=idtype)
-        xyz_offset = np.zeros((ncards, 3), dtype='float64')
+        xyz_offset = np.zeros((ncards, 3), dtype=fdtype)
         #I11, I21, I22, I31, I32, I33 = I
-        inertia = np.zeros((ncards, 6), dtype='float64')
+        inertia = np.zeros((ncards, 6), dtype=fdtype)
         for icard, card in enumerate(self.cards):
             (eid, nid, cid, massi, X, I, ifilei, comment) = card
             ifile[icard] = ifilei
@@ -834,7 +836,7 @@ class CONM2(Element):
             R = self.model.coord.xyz_to_global_transform[int(cid)]  # (3, 3): v_basic = v_local @ R
             im = inertia[mask]
             n_masked = im.shape[0]
-            I_mat = np.zeros((n_masked, 3, 3), dtype='float64')
+            I_mat = np.zeros((n_masked, 3, 3), dtype=self.model.fdtype)
             I_mat[:, 0, 0] = im[:, 0]
             I_mat[:, 1, 1] = im[:, 2]
             I_mat[:, 2, 2] = im[:, 5]

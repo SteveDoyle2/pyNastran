@@ -115,7 +115,7 @@ class BAROR(BaseCard):
                 field5,
                 fdouble_or_blank(card, 6, 'x2', default=0.),
                 fdouble_or_blank(card, 7, 'x3', default=0.)],
-                dtype='float64')
+                dtype=model.fdtype)
         else:  # pragma: no cover
             raise NotImplementedError('BAROR field5 = %r' % field5)
         offt = integer_string_or_blank(card, 8, 'offt', default=OFFT_DEFAULT)
@@ -289,18 +289,19 @@ class CBAR(Element):
     _skip_equal_check = ['allowed_properties']
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         idtype = self.model.idtype
         self.element_id = np.array([], dtype=idtype)
         self.property_id = np.array([], dtype=idtype)
         self.nodes = np.zeros((0, 2), dtype=idtype)
         self.offt = np.array([], dtype='|U3')
         self.g0 = np.array([], dtype=idtype)
-        self.x = np.full((0, 3), np.nan, dtype='float64')
+        self.x = np.full((0, 3), np.nan, dtype=fdtype)
 
         self.pa = np.array([], dtype='int32')
         self.pb = np.array([], dtype='int32')
-        self.wa = np.zeros((0, 3), dtype='float64')
-        self.wb = np.zeros((0, 3), dtype='float64')
+        self.wa = np.zeros((0, 3), dtype=fdtype)
+        self.wb = np.zeros((0, 3), dtype=fdtype)
 
     def slice_card_by_property_id(self, property_id: np.ndarray):
         return slice_element_by_property_id(self, property_id)
@@ -365,6 +366,7 @@ class CBAR(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         cards = self.cards
         ncards = len(cards)
         idtype = self.model.idtype
@@ -378,12 +380,12 @@ class CBAR(Element):
         )
         offt = np.full(ncards, '', dtype=f'|U{max(3, max_offt_len)}')
         g0 = np.zeros(ncards, dtype=idtype)
-        x = np.full((ncards, 3), np.nan, dtype='float64')
+        x = np.full((ncards, 3), np.nan, dtype=fdtype)
 
         pa = np.zeros(ncards, dtype='int32')
         pb = np.zeros(ncards, dtype='int32')
-        wa = np.zeros((ncards, 3), dtype='float64')
-        wb = np.zeros((ncards, 3), dtype='float64')
+        wa = np.zeros((ncards, 3), dtype=fdtype)
+        wb = np.zeros((ncards, 3), dtype=fdtype)
 
         for icard, card in enumerate(cards):
             (eid, pid, _nids, xi, g0i, offti, pai, pbi, wai, wbi, ifilei, comment) = card
@@ -852,7 +854,7 @@ class CBAR(Element):
 
     def mass(self) -> np.ndarray:
         pid = self.property_id
-        mass_per_length = np.full(len(pid), np.nan, dtype='float64')
+        mass_per_length = np.full(len(pid), np.nan, dtype=self.model.fdtype)
         for prop in self.allowed_properties:
             i_lookup, i_all = searchsorted_filter(prop.property_id, pid, msg='')
             if len(i_lookup) == 0:
@@ -869,11 +871,12 @@ class CBAR(Element):
         """
         [L, rho, A, nsm, mpl, mass]
         """
+        fdtype = self.model.fdtype
         pid = self.property_id
-        rho = np.full(len(pid), np.nan, dtype='float64')
-        area = np.full(len(pid), np.nan, dtype='float64')
-        nsm = np.full(len(pid), np.nan, dtype='float64')
-        mass_per_length = np.full(len(pid), np.nan, dtype='float64')
+        rho = np.full(len(pid), np.nan, dtype=fdtype)
+        area = np.full(len(pid), np.nan, dtype=fdtype)
+        nsm = np.full(len(pid), np.nan, dtype=fdtype)
+        mass_per_length = np.full(len(pid), np.nan, dtype=fdtype)
         for prop in self.allowed_properties:
             i_lookup, i_all = searchsorted_filter(prop.property_id, pid, msg='')
             if len(i_lookup) == 0:
@@ -895,18 +898,19 @@ class CBAR(Element):
         """
         [L, A, I1, I2, I12, J, k1, k2, E, G]
         """
+        fdtype = self.model.fdtype
         pid = self.property_id
         npid = len(pid)
 
-        area = np.full(npid, np.nan, dtype='float64')
-        I = np.full((npid, 3), np.nan, dtype='float64')
-        J = np.full(npid, np.nan, dtype='float64')
+        area = np.full(npid, np.nan, dtype=fdtype)
+        I = np.full((npid, 3), np.nan, dtype=fdtype)
+        J = np.full(npid, np.nan, dtype=fdtype)
 
-        k1 = np.full(npid, np.nan, dtype='float64')
-        k2 = np.full(npid, np.nan, dtype='float64')
+        k1 = np.full(npid, np.nan, dtype=fdtype)
+        k2 = np.full(npid, np.nan, dtype=fdtype)
 
-        E = np.full(npid, np.nan, dtype='float64')
-        G = np.full(npid, np.nan, dtype='float64')
+        E = np.full(npid, np.nan, dtype=fdtype)
+        G = np.full(npid, np.nan, dtype=fdtype)
         for prop in self.allowed_properties:
             i_lookup, i_all = searchsorted_filter(prop.property_id, pid, msg='')
             if len(i_lookup) == 0:
@@ -936,7 +940,7 @@ class CBAR(Element):
 
     def area(self) -> np.ndarray:
         pid = self.property_id
-        area = np.full(len(pid), np.nan, dtype='float64')
+        area = np.full(len(pid), np.nan, dtype=self.model.fdtype)
         for prop in self.allowed_properties:
             i_lookup, i_all = searchsorted_filter(prop.property_id, pid, msg='')
             if len(i_lookup) == 0:
@@ -1197,20 +1201,21 @@ class PBAR(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
 
-        self.A = np.array([], dtype='float64')
-        self.J = np.array([], dtype='float64')
+        self.A = np.array([], dtype=fdtype)
+        self.J = np.array([], dtype=fdtype)
 
-        self.c = np.zeros((0, 2), dtype='float64')
-        self.d = np.zeros((0, 2), dtype='float64')
-        self.e = np.zeros((0, 2), dtype='float64')
-        self.f = np.zeros((0, 2), dtype='float64')
+        self.c = np.zeros((0, 2), dtype=fdtype)
+        self.d = np.zeros((0, 2), dtype=fdtype)
+        self.e = np.zeros((0, 2), dtype=fdtype)
+        self.f = np.zeros((0, 2), dtype=fdtype)
 
-        self.I = np.zeros((0, 3), dtype='float64')
-        self.k = np.zeros((0, 2), dtype='float64')
-        self.nsm = np.array([], dtype='float64')
+        self.I = np.zeros((0, 3), dtype=fdtype)
+        self.k = np.zeros((0, 2), dtype=fdtype)
+        self.nsm = np.array([], dtype=fdtype)
 
     def add(self, pid: int, mid: int, area: float=0.,
             i1: float=0., i2: float=0., i12: float=0., j: float=0.,
@@ -1270,6 +1275,7 @@ class PBAR(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -1280,17 +1286,17 @@ class PBAR(Property):
 
         #material_id[icard] = mid
         #group[icard] = group
-        A = np.zeros(ncards, dtype='float64')
-        J = np.zeros(ncards, dtype='float64')
+        A = np.zeros(ncards, dtype=fdtype)
+        J = np.zeros(ncards, dtype=fdtype)
 
-        c = np.zeros((ncards, 2), dtype='float64')
-        d = np.zeros((ncards, 2), dtype='float64')
-        e = np.zeros((ncards, 2), dtype='float64')
-        f = np.zeros((ncards, 2), dtype='float64')
+        c = np.zeros((ncards, 2), dtype=fdtype)
+        d = np.zeros((ncards, 2), dtype=fdtype)
+        e = np.zeros((ncards, 2), dtype=fdtype)
+        f = np.zeros((ncards, 2), dtype=fdtype)
 
-        I = np.zeros((ncards, 3), dtype='float64')
-        k = np.zeros((ncards, 2), dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
+        I = np.zeros((ncards, 3), dtype=fdtype)
+        k = np.zeros((ncards, 2), dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, mid, Ai, i1, i2, i12, j, nsmi, c1, c2, d1, d2,
@@ -1819,13 +1825,14 @@ class PBARL(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.ndim = np.array([], dtype='int32')
         self.Type = np.array([], dtype='|U8')
         self.group = np.array([], dtype='|U8')
-        self.nsm = np.array([], dtype='float64')
-        self.dims = np.array([], dtype='float64')
+        self.nsm = np.array([], dtype=fdtype)
+        self.dims = np.array([], dtype=fdtype)
 
     def slice_card_by_property_id(self, property_id: np.ndarray) -> PBARL:
         """uses a property_id to extract PBARLs"""
@@ -1958,6 +1965,7 @@ class PBARL(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -1966,7 +1974,7 @@ class PBARL(Property):
         ndim = np.zeros(ncards, dtype='int32')
         Type = np.full(ncards, '', dtype='|U8')
         group = np.full(ncards, '', dtype='|U8')
-        nsm = np.zeros(ncards, dtype='float64')
+        nsm = np.zeros(ncards, dtype=fdtype)
         dims = []
 
         for icard, card in enumerate(self.cards):
@@ -1981,7 +1989,7 @@ class PBARL(Property):
             nsm[icard] = nsmi
             assert ndimi > 0, f'PBARL: property_id={pid} dims={dims}'
             dims.extend(dim)
-        dims_array = np.array(dims, dtype='float64')
+        dims_array = np.array(dims, dtype=fdtype)
         self._save(property_id, material_id, ndim, Type, group, nsm, dims_array, ifile)
         self.sort()
         self.cards = []
@@ -2287,7 +2295,7 @@ class PBARL(Property):
 
     def area(self) -> np.ndarray:
         nproperties = len(self.property_id)
-        area = np.zeros(nproperties, dtype='float64')
+        area = np.zeros(nproperties, dtype=self.model.fdtype)
         for beam_type, sel, dims_2d in self._iter_type_dims():
             area[sel] = _bar_areaL_vectorized(beam_type, dims_2d)[0]
         return area
@@ -2299,7 +2307,7 @@ class PBARL(Property):
     def area_inertia(self, include_j: bool=True) -> np.ndarray:
         """A, I1, I2, I12, J"""
         nprop = len(self.property_id)
-        area_inertia = np.full((nprop, 5), np.nan, dtype='float64')
+        area_inertia = np.full((nprop, 5), np.nan, dtype=self.model.fdtype)
         for beam_type, sel, dims_2d in self._iter_type_dims():
             A, I1, I2, I12 = _bar_areaL_vectorized(beam_type, dims_2d)
             area_inertia[sel, 0] = A
@@ -2492,7 +2500,7 @@ class CBARAO(Element):
         self.scale = np.array([], dtype='|U3')
         self.g0 = np.array([], dtype='int32')
         # self.x = np.array([], dtype='float64')
-        self.station = np.array([], dtype='float64')
+        self.station = np.array([], dtype=self.model.fdtype)
 
     def add(self, eid: int, scale: str, x: list[float],
             ifile: int=0, comment: str='') -> int:

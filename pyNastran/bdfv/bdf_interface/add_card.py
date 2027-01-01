@@ -5788,6 +5788,13 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
                 try:
                     card.parse_cards()
                     # log.info(class_name)
+                except OverflowError:
+                    if self.idtype == 'int32':
+                        log.warning(f'{class_name} overflowed int32; switching model.idtype to int64')
+                        self.idtype = 'int64'
+                        card.parse_cards()
+                    else:
+                        raise
                 except Exception as error:
                     log.error(str(error))
                     log.error(class_name)

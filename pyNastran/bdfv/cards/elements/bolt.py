@@ -560,7 +560,7 @@ class BOLTFOR(VectorizedBaseCard):
         idtype = self.model.idtype
 
         bolt_id = np.zeros(ncards, dtype='int32')
-        preload_force = np.zeros(ncards, dtype='float64')
+        preload_force = np.zeros(ncards, dtype=self.model.fdtype)
         num_ids = np.zeros(ncards, dtype='int32')
         all_ids = []
         for icard, card in enumerate(self.cards):
@@ -679,13 +679,14 @@ class BOLTFRC(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
         bolt_id = np.zeros(ncards, dtype='int32')
         preload_type = np.zeros(ncards, dtype='|U8')
-        preload = np.zeros(ncards, dtype='float64')
-        length = np.zeros(ncards, dtype='float64')
+        preload = np.zeros(ncards, dtype=fdtype)
+        length = np.zeros(ncards, dtype=fdtype)
         bolt_id = np.zeros(ncards, dtype='int32')
         bolt_id = np.zeros(ncards, dtype='int32')
 

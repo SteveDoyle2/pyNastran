@@ -237,7 +237,7 @@ class CELAS2(Element):
     @Element.clear_check
     def clear(self):
         self.element_id = np.array([], dtype='int32')
-        self.k = np.array([], dtype='float64')
+        self.k = np.array([], dtype=self.model.fdtype)
         self.nodes = np.zeros((0, 2), dtype='int32')
         self.components = np.zeros((0, 2), dtype='int32')
 
@@ -290,15 +290,16 @@ class CELAS2(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        k = np.zeros(ncards, dtype='float64')
+        k = np.zeros(ncards, dtype=fdtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
         components = np.zeros((ncards, 2), dtype='int32')
-        ge = np.zeros(ncards, dtype='float64')
-        s = np.zeros(ncards, dtype='float64')
+        ge = np.zeros(ncards, dtype=fdtype)
+        s = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, ki, nids, c1, c2, gei, si, ifilei, comment) = card
@@ -586,7 +587,7 @@ class CELAS4(Element):
     @Element.clear_check
     def clear(self):
         self.element_id = np.array([], dtype='int32')
-        self.k = np.array([], dtype='float64')
+        self.k = np.array([], dtype=self.model.fdtype)
         self.spoints = np.zeros((0, 2), dtype='int32')
 
     def add(self, eid: int, k: float, nids: list[int],
@@ -626,7 +627,7 @@ class CELAS4(Element):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        k = np.zeros(ncards, dtype='float64')
+        k = np.zeros(ncards, dtype=self.model.fdtype)
         spoints = np.zeros((ncards, 2), dtype=idtype)
 
         for icard, card in enumerate(self.cards):
@@ -696,10 +697,11 @@ class PELAS(Property):
     """
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.k = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
-        self.s = np.array([], dtype='float64')
+        self.k = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
+        self.s = np.array([], dtype=fdtype)
 
     def add(self, pid: int, k: float, ge: float=0., s: float=0.,
             ifile: int=0, comment: str='') -> int:
@@ -748,12 +750,13 @@ class PELAS(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
-        k = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
-        s = np.zeros(ncards, dtype='float64')
+        k = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
+        s = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, ki, gei, si, ifilei, comment) = card

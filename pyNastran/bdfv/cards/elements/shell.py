@@ -91,7 +91,7 @@ class SNORM(VectorizedBaseCard):
         self.n = 0
         self.node_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.normal = np.zeros((0, 3), dtype='float64')
+        self.normal = np.zeros((0, 3), dtype=self.model.fdtype)
 
     def add(self, nid: int, normal: list[float], cid: int=0,
             ifile: int=0, comment: str='') -> int:
@@ -117,7 +117,7 @@ class SNORM(VectorizedBaseCard):
             the index of the card
 
         """
-        normal = np.asarray(normal, dtype='float64')
+        normal = np.asarray(normal, dtype=self.model.fdtype)
         assert normal.shape == (3,), f'SNORM nid={nid}: normal={normal}'
         self.cards.append((nid, cid, normal, ifile, comment))
         self.n += 1
@@ -141,7 +141,7 @@ class SNORM(VectorizedBaseCard):
         cid = integer_or_blank(card, 2, 'cid', default=0)
         normal = np.array(
             doubles_or_blank(card, 3, 6, ('n1', 'n2', 'n3'), default=0.0),
-            dtype='float64',
+            dtype=self.model.fdtype,
         )
         assert len(card) <= 6, f'len(SNORM card) = {len(card):d}\ncard={card}'
         self.cards.append((nid, cid, normal, ifile, comment))
@@ -153,7 +153,7 @@ class SNORM(VectorizedBaseCard):
         ncards = len(self.cards)
         node_id = np.zeros(ncards, dtype='int32')
         coord_id = np.zeros(ncards, dtype='int32')
-        normal = np.zeros((ncards, 3), dtype='float64')
+        normal = np.zeros((ncards, 3), dtype=self.model.fdtype)
         ifile = np.zeros(ncards, dtype='int32')
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -670,14 +670,14 @@ class ShellElement(Element):
         self.nodes = nodes
 
         if zoffset is None:
-            zoffset = np.full(ncards, np.nan, dtype='float64')
+            zoffset = np.full(ncards, np.nan, dtype=self.model.fdtype)
         assert zoffset is not None
         fdtype = zoffset.dtype.name
         assert zoffset.dtype.name in NUMPY_FLOATS, zoffset.dtype.name
         self.zoffset = zoffset
 
         if theta is None:
-            theta = np.full(ncards, np.nan, dtype='float64')
+            theta = np.full(ncards, np.nan, dtype=fdtype)
         self.theta = theta
 
         if mcid is None:
@@ -778,14 +778,15 @@ class CTRIA3(ShellElement):
     """
     @Element.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 3), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
-        self.zoffset = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
+        self.zoffset = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 3), dtype='float64')
+        self.T = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             theta_mcid: int|float=0.0, zoffset: float=0.,
@@ -836,6 +837,7 @@ class CTRIA3(ShellElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -844,9 +846,9 @@ class CTRIA3(ShellElement):
         nodes = np.zeros((ncards, 3), dtype=idtype)
         tflag = np.zeros(ncards, dtype='int8')
         mcid = np.full(ncards, -1, dtype=idtype)
-        theta = np.full(ncards, np.nan, dtype='float64')
-        zoffset = np.full(ncards, np.nan, dtype='float64')
-        T = np.zeros((ncards, 3), dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=fdtype)
+        zoffset = np.full(ncards, np.nan, dtype=fdtype)
+        T = np.zeros((ncards, 3), dtype=fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids,
              theta_mcid, zoffseti,
@@ -1239,14 +1241,15 @@ class CTRIAR(ShellElement):
 
     @Element.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 3), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
-        self.zoffset = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
+        self.zoffset = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 3), dtype='float64')
+        self.T = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             theta_mcid: int|float=0.0, zoffset: float=0.,
@@ -1320,6 +1323,7 @@ class CTRIAR(ShellElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -1328,9 +1332,9 @@ class CTRIAR(ShellElement):
         nodes = np.zeros((ncards, 3), dtype=idtype)
         tflag = np.zeros(ncards, dtype='int8')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
-        zoffset = np.full(ncards, np.nan, dtype='float64')
-        T = np.zeros((ncards, 3), dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=fdtype)
+        zoffset = np.full(ncards, np.nan, dtype=fdtype)
+        T = np.zeros((ncards, 3), dtype=fdtype)
         for icard, card in enumerate(self.cards):
             (eid, pid, nids,
              theta_mcid, zoffseti,
@@ -1630,14 +1634,15 @@ class CQUAD4(ShellElement):
     """
     @Element.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 4), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
-        self.zoffset = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
+        self.zoffset = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 4), dtype='float64')
+        self.T = np.zeros((0, 4), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             theta_mcid: int|float=0.0, zoffset: float=np.nan,
@@ -1685,6 +1690,7 @@ class CQUAD4(ShellElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype=idtype)
@@ -1693,9 +1699,9 @@ class CQUAD4(ShellElement):
         nodes = np.zeros((ncards, 4), dtype=idtype)
         tflag = np.zeros(ncards, dtype='int8')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
-        zoffset = np.full(ncards, np.nan, dtype='float64')
-        T = np.zeros((ncards, 4), dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=fdtype)
+        zoffset = np.full(ncards, np.nan, dtype=fdtype)
+        T = np.zeros((ncards, 4), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids,
@@ -2227,14 +2233,15 @@ class CQUADR(ShellElement):
     """
     @Element.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 4), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
-        self.zoffset = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
+        self.zoffset = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 4), dtype='float64')
+        self.T = np.zeros((0, 4), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             theta_mcid: int|float=0.0, zoffset: float=0., tflag: int=0,
@@ -2311,6 +2318,7 @@ class CQUADR(ShellElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -2319,9 +2327,9 @@ class CQUADR(ShellElement):
         nodes = np.zeros((ncards, 4), dtype=idtype)
         tflag = np.zeros(ncards, dtype='int8')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
-        zoffset = np.full(ncards, np.nan, dtype='float64')
-        T = np.zeros((ncards, 4), dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=fdtype)
+        zoffset = np.full(ncards, np.nan, dtype=fdtype)
+        T = np.zeros((ncards, 4), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, theta_mcid, zoffseti, tflagi, Ti, ifilei, comment) = card
@@ -2604,14 +2612,15 @@ class CTRIA6(ShellElement):
     """
     @Element.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 6), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
-        self.zoffset = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
+        self.zoffset = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 3), dtype='float64')
+        self.T = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             theta_mcid: float=0., zoffset: float=0.,
@@ -2714,6 +2723,7 @@ class CTRIA6(ShellElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -2722,9 +2732,9 @@ class CTRIA6(ShellElement):
         nodes = np.zeros((ncards, 6), dtype=idtype)
         tflag = np.zeros(ncards, dtype='int8')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
-        zoffset = np.full(ncards, np.nan, dtype='float64')
-        T = np.zeros((ncards, 3), dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=fdtype)
+        zoffset = np.full(ncards, np.nan, dtype=fdtype)
+        T = np.zeros((ncards, 3), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, theta_mcid, zoffseti,
@@ -2753,6 +2763,7 @@ class CTRIA6(ShellElement):
               zoffset=None, theta=None, mcid=None,
               tflag=None, T=None,
               ifile=None, comment=None):
+        fdtype = self.model.fdtype
         assert element_id.min() >= 0, element_id
         assert property_id.min() >= 0, property_id
         assert nodes.min() >= 0, nodes
@@ -2764,15 +2775,15 @@ class CTRIA6(ShellElement):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if zoffset is None:
-            zoffset = np.full(ncards, np.nan, dtype='float64')
+            zoffset = np.full(ncards, np.nan, dtype=fdtype)
         if theta is None:
-            theta = np.full(ncards, 0., dtype='float64')
+            theta = np.full(ncards, 0., dtype=fdtype)
         if mcid is None:
             mcid = np.full(ncards, -1, dtype='int32')
         if tflag is None:
             tflag = np.zeros(ncards, dtype='int32')
         if T is None:
-            T = np.full((ncards, 4), np.nan, dtype='float64')
+            T = np.full((ncards, 4), np.nan, dtype=fdtype)
 
         if len(self.element_id) != 0:
             ifile = np.hstack([self.ifile, ifile])
@@ -3093,14 +3104,15 @@ class CQUAD8(ShellElement):
     """
     @Element.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 8), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
-        self.zoffset = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
+        self.zoffset = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 4), dtype='float64')
+        self.T = np.zeros((0, 4), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int],
             theta_mcid: int|float=0.0, zoffset: float=0.,
@@ -3202,6 +3214,7 @@ class CQUAD8(ShellElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -3210,9 +3223,9 @@ class CQUAD8(ShellElement):
         nodes = np.zeros((ncards, 8), dtype=idtype)
         tflag = np.zeros(ncards, dtype='int8')
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
-        zoffset = np.full(ncards, np.nan, dtype='float64')
-        T = np.zeros((ncards, 4), dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=fdtype)
+        zoffset = np.full(ncards, np.nan, dtype=fdtype)
+        T = np.zeros((ncards, 4), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, theta_mcid, zoffseti,
@@ -3268,6 +3281,7 @@ class CQUAD8(ShellElement):
     def _save(self, element_id, property_id, nodes,
               zoffset=None, theta=None, mcid=None,
               tflag=None, T=None, ifile=None, comment=None):
+        fdtype = self.model.fdtype
         assert element_id.min() >= 0, element_id
         assert property_id.min() >= 0, property_id
         assert nodes.min() >= 0, nodes
@@ -3279,15 +3293,15 @@ class CQUAD8(ShellElement):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if zoffset is None:
-            zoffset = np.full(ncards, np.nan, dtype='float64')
+            zoffset = np.full(ncards, np.nan, dtype=fdtype)
         if theta is None:
-            theta = np.full(ncards, 0., dtype='float64')
+            theta = np.full(ncards, 0., dtype=fdtype)
         if mcid is None:
             mcid = np.full(ncards, -1, dtype='int32')
         if tflag is None:
             tflag = np.zeros(ncards, dtype='int32')
         if T is None:
-            T = np.full((ncards, 4), np.nan, dtype='float64')
+            T = np.full((ncards, 4), np.nan, dtype=fdtype)
 
         if len(self.element_id) != 0:
             ifile = np.hstack([self.ifile, ifile])
@@ -3657,7 +3671,7 @@ class CQUAD(ShellElement):
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 9), dtype='int32')
         self.mcid = np.array([], dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=self.model.fdtype)
 
         # fake
         self.tflag = None
@@ -3729,7 +3743,7 @@ class CQUAD(ShellElement):
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 9), dtype=idtype)
         mcid = np.full(ncards, -1, dtype='int32')
-        theta = np.full(ncards, np.nan, dtype='float64')
+        theta = np.full(ncards, np.nan, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, theta_mcid, ifilei, comment) = card

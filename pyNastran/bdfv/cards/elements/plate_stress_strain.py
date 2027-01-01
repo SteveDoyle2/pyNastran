@@ -188,12 +188,13 @@ class CPLSTS3(PlateStressElement):
     """
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 3), dtype='int32')
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 3), dtype='float64')
-        self.theta = np.array([], dtype='float64')
+        self.T = np.zeros((0, 3), dtype=fdtype)
+        self.theta = np.array([], dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             tflag: int=0, T1=None, T2=None, T3=None,
@@ -253,16 +254,17 @@ class CPLSTS3(PlateStressElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 3), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=fdtype)
 
         tflag = np.zeros(ncards, dtype='int32')
-        T = np.zeros((ncards, 3), dtype='float64')
+        T = np.zeros((ncards, 3), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, tflagi, ti, ifilei, comment) = card
@@ -370,12 +372,13 @@ class CPLSTS4(PlateStressElement):
     """
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 4), dtype='int32')
         self.tflag = np.array([], dtype='int32')
-        self.T = np.zeros((0, 4), dtype='float64')
-        self.theta = np.array([], dtype='float64')
+        self.T = np.zeros((0, 4), dtype=fdtype)
+        self.theta = np.array([], dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             tflag: int=0, T1=None, T2=None, T3=None, T4=None,
@@ -436,16 +439,17 @@ class CPLSTS4(PlateStressElement):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 4), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=fdtype)
 
         tflag = np.zeros(ncards, dtype='int32')
-        T = np.zeros((ncards, 4), dtype='float64')
+        T = np.zeros((ncards, 4), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, tflagi, ti, ifilei, comment) = card
@@ -547,7 +551,7 @@ class PPLANE(Property):
         self.material_id = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
         self.stress_strain_output_location = np.array([], dtype='|U4')
-        self.thickness = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=self.model.fdtype)
 
     #def add(self, pid: int, mid1: int=None, t: float=None,
             #mid2: int=None, twelveIt3: float=1.0,
@@ -629,12 +633,13 @@ class PPLANE(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         property_id = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
         formulation_option = np.zeros(ncards, dtype='int32')
-        thickness = np.zeros(ncards, dtype='float64')
-        nsm = np.zeros(ncards, dtype='float64')
+        thickness = np.zeros(ncards, dtype=fdtype)
+        nsm = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, mid, t, nsmi, formulation_optioni, comment) = card
@@ -790,15 +795,16 @@ class PGPLSN(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.control_grid_id = np.array([], dtype='int32')
-        self.thickness = np.array([], dtype='float64')
-        self.kn = np.array([], dtype='float64')
+        self.thickness = np.array([], dtype=fdtype)
+        self.kn = np.array([], dtype=fdtype)
         self.kn_table = np.array([], dtype='int32')
-        self.kr1 = np.array([], dtype='float64')
+        self.kr1 = np.array([], dtype=fdtype)
         self.kr1_table = np.array([], dtype='int32')
-        self.kr2 = np.array([], dtype='float64')
+        self.kr2 = np.array([], dtype=fdtype)
         self.kr2_table = np.array([], dtype='int32')
 
     def add(self, pid: int, mid: int, cgid: int, t: float,
@@ -825,18 +831,19 @@ class PGPLSN(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
         control_grid_id = np.zeros(ncards, dtype=idtype)
-        thickness = np.zeros(ncards, dtype='float64')
-        kn = np.zeros(ncards, dtype='float64')
+        thickness = np.zeros(ncards, dtype=fdtype)
+        kn = np.zeros(ncards, dtype=fdtype)
         kn_table = np.zeros(ncards, dtype=idtype)
-        kr1 = np.zeros(ncards, dtype='float64')
+        kr1 = np.zeros(ncards, dtype=fdtype)
         kr1_table = np.zeros(ncards, dtype=idtype)
-        kr2 = np.zeros(ncards, dtype='float64')
+        kr2 = np.zeros(ncards, dtype=fdtype)
         kr2_table = np.zeros(ncards, dtype=idtype)
         comment = {}
 
@@ -1122,7 +1129,7 @@ class CPLSTN3(PlateStrainElement):
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 3), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             ifile: int=0, comment: str='') -> int:
@@ -1166,7 +1173,7 @@ class CPLSTN3(PlateStrainElement):
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 3), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
@@ -1274,7 +1281,7 @@ class CPLSTN4(PlateStrainElement):
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 4), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             ifile: int=0, comment: str='') -> int:
@@ -1320,7 +1327,7 @@ class CPLSTN4(PlateStrainElement):
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 4), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
@@ -1416,7 +1423,7 @@ class CPLSTN6(PlateStrainElement):
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 6), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             ifile: int=0, comment: str='') -> int:
@@ -1463,7 +1470,7 @@ class CPLSTN6(PlateStrainElement):
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 6), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
@@ -1553,7 +1560,7 @@ class CPLSTN8(PlateStrainElement):
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 8), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             ifile: int=0, comment: str='') -> int:
@@ -1602,7 +1609,7 @@ class CPLSTN8(PlateStrainElement):
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 8), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=self.model.fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, ifilei, comment) = card
@@ -1689,19 +1696,20 @@ class CPLSTS6(PlateStrainElement):
     """
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 6), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.thickness = np.zeros((0, 6), dtype='float64')
+        self.thickness = np.zeros((0, 6), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             tflag: int=0, thickness=None,
             ifile: int=0, comment: str='') -> int:
         """Creates a CPLSTS6 card"""
         if thickness is None:
-            thickness = np.full(6, np.nan, dtype='float64')
+            thickness = np.full(6, np.nan, dtype=self.model.fdtype)
         self.cards.append((eid, pid, nids, theta, tflag, thickness, ifile, comment))
         self.n += 1
         return self.n - 1
@@ -1744,22 +1752,23 @@ class CPLSTS6(PlateStrainElement):
         else:
             theta = 0.0
             tflag = 0
-            thickness = np.full(6, np.nan, dtype='float64')
+            thickness = np.full(6, np.nan, dtype=self.model.fdtype)
         self.cards.append((eid, pid, nids, theta, tflag, thickness, ifile, comment))
         self.n += 1
         return self.n - 1
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 6), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=fdtype)
         tflag = np.zeros(ncards, dtype='int32')
-        thickness = np.zeros((ncards, 6), dtype='float64')
+        thickness = np.zeros((ncards, 6), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, tflagi, thicknessi, ifilei, comment) = card
@@ -1859,19 +1868,20 @@ class CPLSTS8(PlateStrainElement):
     """
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.nodes = np.zeros((0, 8), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
         self.tflag = np.array([], dtype='int32')
-        self.thickness = np.zeros((0, 8), dtype='float64')
+        self.thickness = np.zeros((0, 8), dtype=fdtype)
 
     def add(self, eid: int, pid: int, nids: list[int], theta: float=0.0,
             tflag: int=0, thickness=None,
             ifile: int=0, comment: str='') -> int:
         """Creates a CPLSTS8 card"""
         if thickness is None:
-            thickness = np.full(8, np.nan, dtype='float64')
+            thickness = np.full(8, np.nan, dtype=self.model.fdtype)
         self.cards.append((eid, pid, nids, theta, tflag, thickness, ifile, comment))
         self.n += 1
         return self.n - 1
@@ -1916,22 +1926,23 @@ class CPLSTS8(PlateStrainElement):
         else:
             theta = 0.0
             tflag = 0
-            thickness = np.full(8, np.nan, dtype='float64')
+            thickness = np.full(8, np.nan, dtype=self.model.fdtype)
         self.cards.append((eid, pid, nids, theta, tflag, thickness, ifile, comment))
         self.n += 1
         return self.n - 1
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype=idtype)
         nodes = np.zeros((ncards, 8), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=fdtype)
         tflag = np.zeros(ncards, dtype='int32')
-        thickness = np.zeros((ncards, 8), dtype='float64')
+        thickness = np.zeros((ncards, 8), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (eid, pid, nids, thetai, tflagi, thicknessi, ifilei, comment) = card

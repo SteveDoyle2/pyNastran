@@ -151,9 +151,10 @@ class TestShellThicknessGui(unittest.TestCase):
     def _verify_format(self, fmt: str) -> None:
         with tempfile.TemporaryDirectory() as dirname:
             bdf_path = _write_shell_and_caero_bdf(Path(dirname) / 'shells.bdf')
-            gui = create_headless_gui()
+            gui = create_headless_gui(default_settings=True)
             try:
                 gui.on_load_geometry(str(bdf_path), geometry_format=fmt)
+                self.assertEqual(gui.format, fmt)
 
                 # Lazy registration: flag is set, provider not yet evaluated, 3D grid not built
                 main_prop = gui.geometry_properties['main']

@@ -107,14 +107,15 @@ class CAERO7(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype='int32')
         label = np.zeros(ncards, dtype='|U8')
-        p1 = np.zeros((ncards, 3), dtype='float64')
-        p4 = np.zeros((ncards, 3), dtype='float64')
-        x12 = np.zeros(ncards, dtype='float64')
-        x43 = np.zeros(ncards, dtype='float64')
+        p1 = np.zeros((ncards, 3), dtype=fdtype)
+        p4 = np.zeros((ncards, 3), dtype=fdtype)
+        x12 = np.zeros(ncards, dtype=fdtype)
+        x43 = np.zeros(ncards, dtype=fdtype)
         cp = np.zeros(ncards, dtype='int32')
 
         nspan = np.zeros(ncards, dtype='int32')

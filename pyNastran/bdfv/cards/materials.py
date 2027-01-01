@@ -44,17 +44,18 @@ class MAT1(Material):
     ]
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.E = np.array([], dtype='float64')
-        self.G = np.array([], dtype='float64')
-        self.nu = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
-        self.alpha = np.array([], dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
-        self.St = np.array([], dtype='float64')
-        self.Sc = np.array([], dtype='float64')
-        self.Ss = np.array([], dtype='float64')
+        self.E = np.array([], dtype=fdtype)
+        self.G = np.array([], dtype=fdtype)
+        self.nu = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
+        self.alpha = np.array([], dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
+        self.St = np.array([], dtype=fdtype)
+        self.Sc = np.array([], dtype=fdtype)
+        self.Ss = np.array([], dtype=fdtype)
         self.mcsid = np.array([], dtype='int32')
 
     def add(self, mid: int, E: float, G: float, nu: float,
@@ -177,19 +178,20 @@ class MAT1(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        E = np.zeros(ncards, dtype='float64')
-        G = np.zeros(ncards, dtype='float64')
-        nu = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros(ncards, dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
-        Ss = np.zeros(ncards, dtype='float64')
-        St = np.zeros(ncards, dtype='float64')
-        Sc = np.zeros(ncards, dtype='float64')
+        E = np.zeros(ncards, dtype=fdtype)
+        G = np.zeros(ncards, dtype=fdtype)
+        nu = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros(ncards, dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
+        Ss = np.zeros(ncards, dtype=fdtype)
+        St = np.zeros(ncards, dtype=fdtype)
+        Sc = np.zeros(ncards, dtype=fdtype)
         mcsid = np.zeros(ncards, dtype='int32')
         comment = {}
 
@@ -536,7 +538,7 @@ class MAT1(Material):
 
     def s66(self) -> np.ndarray:
         nmaterial = len(self.material_id)
-        s66 = np.zeros((nmaterial, 6, 6), dtype='float64')
+        s66 = np.zeros((nmaterial, 6, 6), dtype=self.model.fdtype)
         E = self.E
         nu = self.nu
         # G = self.G
@@ -558,7 +560,7 @@ class MAT1(Material):
         ]
         """
         nmaterial = len(self.material_id)
-        s33 = np.zeros((nmaterial, 3, 3), dtype='float64')
+        s33 = np.zeros((nmaterial, 3, 3), dtype=self.model.fdtype)
         s33[:, 0, 0] = s33[:, 1, 1] = 1 / self.E
         s33[:, 1, 0] = s33[:, 0, 1] = -self.nu / self.E
         s33[:, 2, 2] = 1 / self.G
@@ -583,23 +585,24 @@ class MAT2(Material):
     """
     @Material.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.G11 = np.array([], dtype='float64')
-        self.G12 = np.array([], dtype='float64')
-        self.G13 = np.array([], dtype='float64')
-        self.G22 = np.array([], dtype='float64')
-        self.G23 = np.array([], dtype='float64')
-        self.G33 = np.array([], dtype='float64')
+        self.G11 = np.array([], dtype=fdtype)
+        self.G12 = np.array([], dtype=fdtype)
+        self.G13 = np.array([], dtype=fdtype)
+        self.G22 = np.array([], dtype=fdtype)
+        self.G23 = np.array([], dtype=fdtype)
+        self.G33 = np.array([], dtype=fdtype)
 
-        self.rho = np.array([], dtype='float64')
-        self.alpha = np.zeros((0, 3), dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
-        self.Ss = np.array([], dtype='float64')
-        self.St = np.array([], dtype='float64')
-        self.Sc = np.array([], dtype='float64')
+        self.rho = np.array([], dtype=fdtype)
+        self.alpha = np.zeros((0, 3), dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
+        self.Ss = np.array([], dtype=fdtype)
+        self.St = np.array([], dtype=fdtype)
+        self.Sc = np.array([], dtype=fdtype)
         self.mcsid = np.array([], dtype='int32')
-        self.ge_matrix = np.zeros((0, 6), dtype='float64')
+        self.ge_matrix = np.zeros((0, 6), dtype=fdtype)
 
     def add(self, mid: float,
             G11: float, G12: float, G13: float,
@@ -675,25 +678,26 @@ class MAT2(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        G11 = np.zeros(ncards, dtype='float64')
-        G12 = np.zeros(ncards, dtype='float64')
-        G13 = np.zeros(ncards, dtype='float64')
-        G22 = np.zeros(ncards, dtype='float64')
-        G23 = np.zeros(ncards, dtype='float64')
-        G33 = np.zeros(ncards, dtype='float64')
+        G11 = np.zeros(ncards, dtype=fdtype)
+        G12 = np.zeros(ncards, dtype=fdtype)
+        G13 = np.zeros(ncards, dtype=fdtype)
+        G22 = np.zeros(ncards, dtype=fdtype)
+        G23 = np.zeros(ncards, dtype=fdtype)
+        G33 = np.zeros(ncards, dtype=fdtype)
 
-        rho = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros((ncards, 3), dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
-        Ss = np.zeros(ncards, dtype='float64')
-        St = np.zeros(ncards, dtype='float64')
-        Sc = np.zeros(ncards, dtype='float64')
+        rho = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros((ncards, 3), dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
+        Ss = np.zeros(ncards, dtype=fdtype)
+        St = np.zeros(ncards, dtype=fdtype)
+        Sc = np.zeros(ncards, dtype=fdtype)
         mcsid = np.zeros(ncards, dtype='int32')
-        ge_matrix = np.full((ncards, 6), np.nan, dtype='float64')
+        ge_matrix = np.full((ncards, 6), np.nan, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -742,7 +746,7 @@ class MAT2(Material):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if ge_matrix is None:
-            ge_matrix = np.full((ncards, 6), np.nan, dtype='float64')
+            ge_matrix = np.full((ncards, 6), np.nan, dtype=self.model.fdtype)
 
         if len(self.material_id) != 0 and not force:
             ifile = np.hstack([self.ifile, ifile])
@@ -1051,21 +1055,22 @@ class MAT3(Material):
     """
     @Material.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.ex = np.array([], dtype='float64')
-        self.eth = np.array([], dtype='float64')
-        self.ez = np.array([], dtype='float64')
-        self.nuxth = np.array([], dtype='float64')
-        self.nuthz = np.array([], dtype='float64')
-        self.nuzx = np.array([], dtype='float64')
-        self.gzx = np.array([], dtype='float64')
+        self.ex = np.array([], dtype=fdtype)
+        self.eth = np.array([], dtype=fdtype)
+        self.ez = np.array([], dtype=fdtype)
+        self.nuxth = np.array([], dtype=fdtype)
+        self.nuthz = np.array([], dtype=fdtype)
+        self.nuzx = np.array([], dtype=fdtype)
+        self.gzx = np.array([], dtype=fdtype)
 
-        self.rho = np.array([], dtype='float64')
-        self.ax = np.array([], dtype='float64')
-        self.ath = np.array([], dtype='float64')
-        self.az = np.array([], dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.rho = np.array([], dtype=fdtype)
+        self.ax = np.array([], dtype=fdtype)
+        self.ath = np.array([], dtype=fdtype)
+        self.az = np.array([], dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
     def add(self, mid: int, ex: float, eth: float, ez: float,
             nuxth: float, nuthz: float, nuzx: float,
@@ -1103,24 +1108,25 @@ class MAT3(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = 'int32'
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
-        ex = np.zeros(ncards, dtype='float64')
-        eth = np.zeros(ncards, dtype='float64')
-        ez = np.zeros(ncards, dtype='float64')
-        nuxth = np.zeros(ncards, dtype='float64')
-        nuthz = np.zeros(ncards, dtype='float64')
-        nuzx = np.zeros(ncards, dtype='float64')
-        gzx = np.zeros(ncards, dtype='float64')
+        ex = np.zeros(ncards, dtype=fdtype)
+        eth = np.zeros(ncards, dtype=fdtype)
+        ez = np.zeros(ncards, dtype=fdtype)
+        nuxth = np.zeros(ncards, dtype=fdtype)
+        nuthz = np.zeros(ncards, dtype=fdtype)
+        nuzx = np.zeros(ncards, dtype=fdtype)
+        gzx = np.zeros(ncards, dtype=fdtype)
 
-        rho = np.zeros(ncards, dtype='float64')
-        ax = np.zeros(ncards, dtype='float64')
-        ath = np.zeros(ncards, dtype='float64')
-        az = np.zeros(ncards, dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        rho = np.zeros(ncards, dtype=fdtype)
+        ax = np.zeros(ncards, dtype=fdtype)
+        ath = np.zeros(ncards, dtype=fdtype)
+        az = np.zeros(ncards, dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -1251,18 +1257,19 @@ class MAT4(Material):
     """
     @Material.clear_check
     def clear(self):
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.k = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
+        self.k = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
 
-        self.cp = np.array([], dtype='float64')
-        self.H = np.array([], dtype='float64')
-        self.mu = np.array([], dtype='float64')
-        self.hgen = np.array([], dtype='float64')
-        self.ref_enthalpy = np.array([], dtype='float64')
-        self.tch = np.array([], dtype='float64')
-        self.tdelta = np.array([], dtype='float64')
-        self.qlat = np.array([], dtype='float64')
+        self.cp = np.array([], dtype=fdtype)
+        self.H = np.array([], dtype=fdtype)
+        self.mu = np.array([], dtype=fdtype)
+        self.hgen = np.array([], dtype=fdtype)
+        self.ref_enthalpy = np.array([], dtype=fdtype)
+        self.tch = np.array([], dtype=fdtype)
+        self.tdelta = np.array([], dtype=fdtype)
+        self.qlat = np.array([], dtype=fdtype)
 
     def add(self, mid: int, k: float, cp: float=0.0, rho: float=1.0,
             H: Optional[float]=None, mu: Optional[float]=None, hgen: float=1.0,
@@ -1295,21 +1302,22 @@ class MAT4(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         idtype = 'int32'
         material_id = np.zeros(ncards, dtype=idtype)
-        k = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
+        k = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
 
-        cp = np.zeros(ncards, dtype='float64')
-        H = np.zeros(ncards, dtype='float64')
-        mu = np.zeros(ncards, dtype='float64')
-        hgen = np.zeros(ncards, dtype='float64')
-        ref_enthalpy = np.zeros(ncards, dtype='float64')
-        tch = np.zeros(ncards, dtype='float64')
-        tdelta = np.zeros(ncards, dtype='float64')
-        qlat = np.zeros(ncards, dtype='float64')
+        cp = np.zeros(ncards, dtype=fdtype)
+        H = np.zeros(ncards, dtype=fdtype)
+        mu = np.zeros(ncards, dtype=fdtype)
+        hgen = np.zeros(ncards, dtype=fdtype)
+        ref_enthalpy = np.zeros(ncards, dtype=fdtype)
+        tch = np.zeros(ncards, dtype=fdtype)
+        tdelta = np.zeros(ncards, dtype=fdtype)
+        qlat = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -1424,15 +1432,16 @@ class MAT5(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
-        self.kxx = np.zeros(0, dtype='float64')
-        self.kxy = np.zeros(0, dtype='float64')
-        self.kxz = np.zeros(0, dtype='float64')
-        self.kyy = np.zeros(0, dtype='float64')
-        self.kyz = np.zeros(0, dtype='float64')
-        self.kzz = np.zeros(0, dtype='float64')
-        self.cp = np.zeros(0, dtype='float64')
-        self.rho = np.zeros(0, dtype='float64')
-        self.hgen = np.zeros(0, dtype='float64')
+        fdtype = self.model.fdtype
+        self.kxx = np.zeros(0, dtype=fdtype)
+        self.kxy = np.zeros(0, dtype=fdtype)
+        self.kxz = np.zeros(0, dtype=fdtype)
+        self.kyy = np.zeros(0, dtype=fdtype)
+        self.kyz = np.zeros(0, dtype=fdtype)
+        self.kzz = np.zeros(0, dtype=fdtype)
+        self.cp = np.zeros(0, dtype=fdtype)
+        self.rho = np.zeros(0, dtype=fdtype)
+        self.hgen = np.zeros(0, dtype=fdtype)
 
     def add(self, mid: int, kxx: float=0., kxy: float=0., kxz: float=0.,
             kyy: float=0., kyz: float=0., kzz: float=0., cp: float=0.,
@@ -1464,20 +1473,21 @@ class MAT5(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         idtype = 'int32'
         material_id = np.zeros(ncards, dtype=idtype)
-        kxx = np.zeros(ncards, dtype='float64')
-        kxy = np.zeros(ncards, dtype='float64')
-        kxz = np.zeros(ncards, dtype='float64')
-        kyy = np.zeros(ncards, dtype='float64')
-        kyz = np.zeros(ncards, dtype='float64')
-        kzz = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
+        kxx = np.zeros(ncards, dtype=fdtype)
+        kxy = np.zeros(ncards, dtype=fdtype)
+        kxz = np.zeros(ncards, dtype=fdtype)
+        kyy = np.zeros(ncards, dtype=fdtype)
+        kyz = np.zeros(ncards, dtype=fdtype)
+        kzz = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
 
-        cp = np.zeros(ncards, dtype='float64')
-        hgen = np.zeros(ncards, dtype='float64')
+        cp = np.zeros(ncards, dtype=fdtype)
+        hgen = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (mid, kxxi, kxyi, kxzi, kyyi, kyzi, kzzi, cpi, rhoi, hgeni,
@@ -1607,26 +1617,27 @@ class MAT8(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.E11 = np.array([], dtype='float64')
-        self.E22 = np.array([], dtype='float64')
-        self.G12 = np.array([], dtype='float64')
-        self.G13 = np.array([], dtype='float64')
-        self.G23 = np.array([], dtype='float64')
-        self.nu12 = np.array([], dtype='float64')
+        self.E11 = np.array([], dtype=fdtype)
+        self.E22 = np.array([], dtype=fdtype)
+        self.G12 = np.array([], dtype=fdtype)
+        self.G13 = np.array([], dtype=fdtype)
+        self.G23 = np.array([], dtype=fdtype)
+        self.nu12 = np.array([], dtype=fdtype)
 
-        self.rho = np.array([], dtype='float64')
-        self.alpha = np.zeros((0, 2), dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.rho = np.array([], dtype=fdtype)
+        self.alpha = np.zeros((0, 2), dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
-        self.Xt = np.array([], dtype='float64')
-        self.Xc = np.array([], dtype='float64')
-        self.Yt = np.array([], dtype='float64')
-        self.Yc = np.array([], dtype='float64')
-        self.S = np.array([], dtype='float64')
-        self.f12 = np.array([], dtype='float64')
-        self.strn = np.array([], dtype='float64')
+        self.Xt = np.array([], dtype=fdtype)
+        self.Xc = np.array([], dtype=fdtype)
+        self.Yt = np.array([], dtype=fdtype)
+        self.Yc = np.array([], dtype=fdtype)
+        self.S = np.array([], dtype=fdtype)
+        self.f12 = np.array([], dtype=fdtype)
+        self.strn = np.array([], dtype=fdtype)
 
     def add(self, mid: int, e11: float, e22: float, nu12: float,
             g12: float=0.0, g1z: float=1e8, g2z: float=1e8,
@@ -1782,33 +1793,34 @@ class MAT8(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
 
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype=idtype)
-        E11 = np.zeros(ncards, dtype='float64')
-        E22 = np.zeros(ncards, dtype='float64')
-        G12 = np.zeros(ncards, dtype='float64')
-        G13 = np.zeros(ncards, dtype='float64')
-        G23 = np.zeros(ncards, dtype='float64')
-        nu12 = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros((ncards, 2), dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        E11 = np.zeros(ncards, dtype=fdtype)
+        E22 = np.zeros(ncards, dtype=fdtype)
+        G12 = np.zeros(ncards, dtype=fdtype)
+        G13 = np.zeros(ncards, dtype=fdtype)
+        G23 = np.zeros(ncards, dtype=fdtype)
+        nu12 = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros((ncards, 2), dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
 
-        Xt = np.zeros(ncards, dtype='float64')
-        Xc = np.zeros(ncards, dtype='float64')
-        Yt = np.zeros(ncards, dtype='float64')
-        Yc = np.zeros(ncards, dtype='float64')
-        S = np.zeros(ncards, dtype='float64')
-        f12 = np.zeros(ncards, dtype='float64')
-        strn = np.zeros(ncards, dtype='float64')
+        Xt = np.zeros(ncards, dtype=fdtype)
+        Xc = np.zeros(ncards, dtype=fdtype)
+        Yt = np.zeros(ncards, dtype=fdtype)
+        Yc = np.zeros(ncards, dtype=fdtype)
+        S = np.zeros(ncards, dtype=fdtype)
+        f12 = np.zeros(ncards, dtype=fdtype)
+        strn = np.zeros(ncards, dtype=fdtype)
 
-        hf = np.full((ncards, 6), np.nan, dtype='float64')
-        ht = np.full((ncards, 9), np.nan, dtype='float64')
-        hfb = np.full((ncards, 9), np.nan, dtype='float64')
+        hf = np.full((ncards, 6), np.nan, dtype=fdtype)
+        ht = np.full((ncards, 9), np.nan, dtype=fdtype)
+        hfb = np.full((ncards, 9), np.nan, dtype=fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (mid, e11, e22, nu12i, g12, g1z, g2z, rhoi, alphai, trefi,
@@ -1854,13 +1866,14 @@ class MAT8(Material):
               Xt, Xc, Yt, Yc, S, f12, strn, hf=None, ht=None, hfb=None,
               ifile=None, comment: Optional[dict[int, str]]=None,
               force: bool=False):
+        fdtype = self.model.fdtype
         ncards = len(material_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if hf is None:
-            hf = np.full((ncards, 6), np.nan, dtype='float64')
-            ht = np.full((ncards, 9), np.nan, dtype='float64')
-            hfb = np.full((ncards, 9), np.nan, dtype='float64')
+            hf = np.full((ncards, 6), np.nan, dtype=fdtype)
+            ht = np.full((ncards, 9), np.nan, dtype=fdtype)
+            hfb = np.full((ncards, 9), np.nan, dtype=fdtype)
 
         if len(self.material_id) != 0:
             ifile = np.hstack([self.ifile, ifile])
@@ -1994,7 +2007,7 @@ class MAT8(Material):
         ]
         """
         nmaterial = len(self.material_id)
-        s33 = np.zeros((nmaterial, 3, 3), dtype='float64')
+        s33 = np.zeros((nmaterial, 3, 3), dtype=self.model.fdtype)
         s33[:, 0, 0] = 1 / self.E11
         s33[:, 1, 1] = 1 / self.E22
         s33[:, 1, 0] = s33[:, 0, 1] = -self.nu21 / self.E22
@@ -2157,36 +2170,37 @@ class MAT9(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.G11 = np.array([], dtype='float64')
-        self.G12 = np.array([], dtype='float64')
-        self.G13 = np.array([], dtype='float64')
-        self.G14 = np.array([], dtype='float64')
-        self.G15 = np.array([], dtype='float64')
-        self.G16 = np.array([], dtype='float64')
-        self.G22 = np.array([], dtype='float64')
-        self.G23 = np.array([], dtype='float64')
-        self.G24 = np.array([], dtype='float64')
-        self.G25 = np.array([], dtype='float64')
-        self.G26 = np.array([], dtype='float64')
+        self.G11 = np.array([], dtype=fdtype)
+        self.G12 = np.array([], dtype=fdtype)
+        self.G13 = np.array([], dtype=fdtype)
+        self.G14 = np.array([], dtype=fdtype)
+        self.G15 = np.array([], dtype=fdtype)
+        self.G16 = np.array([], dtype=fdtype)
+        self.G22 = np.array([], dtype=fdtype)
+        self.G23 = np.array([], dtype=fdtype)
+        self.G24 = np.array([], dtype=fdtype)
+        self.G25 = np.array([], dtype=fdtype)
+        self.G26 = np.array([], dtype=fdtype)
 
-        self.G33 = np.array([], dtype='float64')
-        self.G34 = np.array([], dtype='float64')
-        self.G35 = np.array([], dtype='float64')
-        self.G36 = np.array([], dtype='float64')
+        self.G33 = np.array([], dtype=fdtype)
+        self.G34 = np.array([], dtype=fdtype)
+        self.G35 = np.array([], dtype=fdtype)
+        self.G36 = np.array([], dtype=fdtype)
 
-        self.G44 = np.array([], dtype='float64')
-        self.G45 = np.array([], dtype='float64')
-        self.G46 = np.array([], dtype='float64')
+        self.G44 = np.array([], dtype=fdtype)
+        self.G45 = np.array([], dtype=fdtype)
+        self.G46 = np.array([], dtype=fdtype)
 
-        self.G55 = np.array([], dtype='float64')
-        self.G56 = np.array([], dtype='float64')
-        self.G66 = np.array([], dtype='float64')
+        self.G55 = np.array([], dtype=fdtype)
+        self.G56 = np.array([], dtype=fdtype)
+        self.G66 = np.array([], dtype=fdtype)
 
-        self.rho = np.array([], dtype='float64')
-        self.alpha = np.zeros((0, 6), dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.rho = np.array([], dtype=fdtype)
+        self.alpha = np.zeros((0, 6), dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
     def add(self, mid: int,
             G11=0., G12=0., G13=0., G14=0., G15=0., G16=0.,
@@ -2249,39 +2263,40 @@ class MAT9(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        G11 = np.zeros(ncards, dtype='float64')
-        G12 = np.zeros(ncards, dtype='float64')
-        G13 = np.zeros(ncards, dtype='float64')
-        G14 = np.zeros(ncards, dtype='float64')
-        G15 = np.zeros(ncards, dtype='float64')
-        G16 = np.zeros(ncards, dtype='float64')
-        G22 = np.zeros(ncards, dtype='float64')
-        G23 = np.zeros(ncards, dtype='float64')
-        G24 = np.zeros(ncards, dtype='float64')
-        G25 = np.zeros(ncards, dtype='float64')
-        G26 = np.zeros(ncards, dtype='float64')
+        G11 = np.zeros(ncards, dtype=fdtype)
+        G12 = np.zeros(ncards, dtype=fdtype)
+        G13 = np.zeros(ncards, dtype=fdtype)
+        G14 = np.zeros(ncards, dtype=fdtype)
+        G15 = np.zeros(ncards, dtype=fdtype)
+        G16 = np.zeros(ncards, dtype=fdtype)
+        G22 = np.zeros(ncards, dtype=fdtype)
+        G23 = np.zeros(ncards, dtype=fdtype)
+        G24 = np.zeros(ncards, dtype=fdtype)
+        G25 = np.zeros(ncards, dtype=fdtype)
+        G26 = np.zeros(ncards, dtype=fdtype)
 
-        G33 = np.zeros(ncards, dtype='float64')
-        G34 = np.zeros(ncards, dtype='float64')
-        G35 = np.zeros(ncards, dtype='float64')
-        G36 = np.zeros(ncards, dtype='float64')
+        G33 = np.zeros(ncards, dtype=fdtype)
+        G34 = np.zeros(ncards, dtype=fdtype)
+        G35 = np.zeros(ncards, dtype=fdtype)
+        G36 = np.zeros(ncards, dtype=fdtype)
 
-        G44 = np.zeros(ncards, dtype='float64')
-        G45 = np.zeros(ncards, dtype='float64')
-        G46 = np.zeros(ncards, dtype='float64')
+        G44 = np.zeros(ncards, dtype=fdtype)
+        G45 = np.zeros(ncards, dtype=fdtype)
+        G46 = np.zeros(ncards, dtype=fdtype)
 
-        G55 = np.zeros(ncards, dtype='float64')
-        G56 = np.zeros(ncards, dtype='float64')
-        G66 = np.zeros(ncards, dtype='float64')
+        G55 = np.zeros(ncards, dtype=fdtype)
+        G56 = np.zeros(ncards, dtype=fdtype)
+        G66 = np.zeros(ncards, dtype=fdtype)
 
-        rho = np.zeros(ncards, dtype='float64')
-        alpha = np.zeros((ncards, 6), dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        rho = np.zeros(ncards, dtype=fdtype)
+        alpha = np.zeros((ncards, 6), dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -2645,12 +2660,13 @@ class MAT10(Material):
 
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.bulk = np.array([], dtype='float64')
-        self.c  = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
-        self.alpha_gamma = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.bulk = np.array([], dtype=fdtype)
+        self.c  = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
+        self.alpha_gamma = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
         self.table_id_bulk = np.array([], dtype='int32')
         self.table_id_rho = np.array([], dtype='int32')
         self.table_id_ge = np.array([], dtype='int32')
@@ -2731,14 +2747,15 @@ class MAT10(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        bulk = np.zeros(ncards, dtype='float64')
-        c  = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
-        alpha_gamma = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        bulk = np.zeros(ncards, dtype=fdtype)
+        c  = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
+        alpha_gamma = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
         table_id_bulk = np.zeros(ncards, dtype='int32')
         table_id_rho = np.zeros(ncards, dtype='int32')
         table_id_ge = np.zeros(ncards, dtype='int32')
@@ -3058,28 +3075,29 @@ class MAT11(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.bulk = np.array([], dtype='float64')
+        self.bulk = np.array([], dtype=fdtype)
 
-        self.e1 = np.array([], dtype='float64')
-        self.e2 = np.array([], dtype='float64')
-        self.e3 = np.array([], dtype='float64')
+        self.e1 = np.array([], dtype=fdtype)
+        self.e2 = np.array([], dtype=fdtype)
+        self.e3 = np.array([], dtype=fdtype)
 
-        self.nu12 = np.array([], dtype='float64')
-        self.nu13 = np.array([], dtype='float64')
-        self.nu23 = np.array([], dtype='float64')
+        self.nu12 = np.array([], dtype=fdtype)
+        self.nu13 = np.array([], dtype=fdtype)
+        self.nu23 = np.array([], dtype=fdtype)
 
-        self.g12 = np.array([], dtype='float64')
-        self.g13 = np.array([], dtype='float64')
-        self.g23 = np.array([], dtype='float64')
+        self.g12 = np.array([], dtype=fdtype)
+        self.g13 = np.array([], dtype=fdtype)
+        self.g23 = np.array([], dtype=fdtype)
 
-        self.alpha1 = np.array([], dtype='float64')
-        self.alpha2 = np.array([], dtype='float64')
-        self.alpha3 = np.array([], dtype='float64')
+        self.alpha1 = np.array([], dtype=fdtype)
+        self.alpha2 = np.array([], dtype=fdtype)
+        self.alpha3 = np.array([], dtype=fdtype)
 
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
 
     def add(self, mid: int, e1: float, e2: float, e3: float,
             nu12: float, nu13: float, nu23: float,
@@ -3123,30 +3141,31 @@ class MAT11(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        bulk = np.zeros(ncards, dtype='float64')
+        bulk = np.zeros(ncards, dtype=fdtype)
 
-        e1 = np.zeros(ncards, dtype='float64')
-        e2 = np.zeros(ncards, dtype='float64')
-        e3 = np.zeros(ncards, dtype='float64')
+        e1 = np.zeros(ncards, dtype=fdtype)
+        e2 = np.zeros(ncards, dtype=fdtype)
+        e3 = np.zeros(ncards, dtype=fdtype)
 
-        nu12 = np.zeros(ncards, dtype='float64')
-        nu13 = np.zeros(ncards, dtype='float64')
-        nu23 = np.zeros(ncards, dtype='float64')
+        nu12 = np.zeros(ncards, dtype=fdtype)
+        nu13 = np.zeros(ncards, dtype=fdtype)
+        nu23 = np.zeros(ncards, dtype=fdtype)
 
-        g12 = np.zeros(ncards, dtype='float64')
-        g13 = np.zeros(ncards, dtype='float64')
-        g23 = np.zeros(ncards, dtype='float64')
+        g12 = np.zeros(ncards, dtype=fdtype)
+        g13 = np.zeros(ncards, dtype=fdtype)
+        g23 = np.zeros(ncards, dtype=fdtype)
 
-        alpha1 = np.zeros(ncards, dtype='float64')
-        alpha2 = np.zeros(ncards, dtype='float64')
-        alpha3 = np.zeros(ncards, dtype='float64')
+        alpha1 = np.zeros(ncards, dtype=fdtype)
+        alpha2 = np.zeros(ncards, dtype=fdtype)
+        alpha3 = np.zeros(ncards, dtype=fdtype)
 
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -3658,27 +3677,28 @@ class MATPOR(Material):
 
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
         self.model_type = np.array([], dtype='|U7')
-        self.rho = np.array([], dtype='float64')
-        self.c = np.array([], dtype='float64')
-        self.resistivity = np.array([], dtype='float64')
-        self.porosity = np.array([], dtype='float64')
-        self.tortuosity = np.array([], dtype='float64')
+        self.rho = np.array([], dtype=fdtype)
+        self.c = np.array([], dtype=fdtype)
+        self.resistivity = np.array([], dtype=fdtype)
+        self.porosity = np.array([], dtype=fdtype)
+        self.tortuosity = np.array([], dtype=fdtype)
         self.frame = np.array([], dtype='|U8')
-        self.gamma = np.array([], dtype='float64')
-        self.prandtl_number = np.array([], dtype='float64')
-        self.mu = np.array([], dtype='float64')
-        self.density = np.array([], dtype='float64')
-        self.L1 = np.array([], dtype='float64')
-        self.L2 = np.array([], dtype='float64')
-        self.e = np.array([], dtype='float64')
-        self.nu = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.gamma = np.array([], dtype=fdtype)
+        self.prandtl_number = np.array([], dtype=fdtype)
+        self.mu = np.array([], dtype=fdtype)
+        self.density = np.array([], dtype=fdtype)
+        self.L1 = np.array([], dtype=fdtype)
+        self.L2 = np.array([], dtype=fdtype)
+        self.e = np.array([], dtype=fdtype)
+        self.nu = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
         self.e_table = np.array([], dtype='int32')
         self.nu_table = np.array([], dtype='int32')
         self.ge_table = np.array([], dtype='int32')
-        self.freqref = np.array([], dtype='float64')
+        self.freqref = np.array([], dtype=fdtype)
 
     def add(self, mid: int, model: str, rho: float, c: float,
             resistivity: float, porosity: float, tortuosity: float=1.0,
@@ -3781,7 +3801,7 @@ class MATPOR(Material):
         frame = np.zeros(ncards, dtype='|U8')
         # rho, c, resistivity, porosity, tortuosity, gamma, prandtl_number,
         # mu, density, L1, L2, e, nu, ge, freqref
-        values = np.full((ncards, 15), np.nan, dtype='float64')
+        values = np.full((ncards, 15), np.nan, dtype=self.model.fdtype)
         # e, nu, ge
         tables = np.zeros((ncards, 3), dtype='int32')
         comment = {}
@@ -3981,24 +4001,25 @@ class MATORT(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.E1 = np.zeros([], dtype='float64')
-        self.E2 = np.zeros([], dtype='float64')
-        self.E3 = np.zeros([], dtype='float64')
+        self.E1 = np.zeros([], dtype=fdtype)
+        self.E2 = np.zeros([], dtype=fdtype)
+        self.E3 = np.zeros([], dtype=fdtype)
 
-        self.G12 = np.array([], dtype='float64')
-        self.G23 = np.array([], dtype='float64')
-        self.G31 = np.array([], dtype='float64')
+        self.G12 = np.array([], dtype=fdtype)
+        self.G23 = np.array([], dtype=fdtype)
+        self.G31 = np.array([], dtype=fdtype)
 
-        self.nu = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
+        self.nu = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
 
-        self.alpha1 = np.array([], dtype='float64')
-        self.alpha2 = np.array([], dtype='float64')
-        self.alpha3 = np.array([], dtype='float64')
+        self.alpha1 = np.array([], dtype=fdtype)
+        self.alpha2 = np.array([], dtype=fdtype)
+        self.alpha3 = np.array([], dtype=fdtype)
 
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
     def add(self, mid: int, E1: float, E2: float, E3: float,
             nu12: float, nu23: float, nu31: float,
@@ -4092,40 +4113,41 @@ class MATORT(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        E1 = np.zeros(ncards, dtype='float64')
-        E2 = np.zeros(ncards, dtype='float64')
-        E3 = np.zeros(ncards, dtype='float64')
-        G12 = np.zeros(ncards, dtype='float64')
-        G23 = np.zeros(ncards, dtype='float64')
-        G31 = np.zeros(ncards, dtype='float64')
+        E1 = np.zeros(ncards, dtype=fdtype)
+        E2 = np.zeros(ncards, dtype=fdtype)
+        E3 = np.zeros(ncards, dtype=fdtype)
+        G12 = np.zeros(ncards, dtype=fdtype)
+        G23 = np.zeros(ncards, dtype=fdtype)
+        G31 = np.zeros(ncards, dtype=fdtype)
 
-        nu12 = np.zeros(ncards, dtype='float64')
-        nu23 = np.zeros(ncards, dtype='float64')
-        nu31 = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
-        alpha1 = np.zeros(ncards, dtype='float64')
-        alpha2 = np.zeros(ncards, dtype='float64')
-        alpha3 = np.zeros(ncards, dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        nu12 = np.zeros(ncards, dtype=fdtype)
+        nu23 = np.zeros(ncards, dtype=fdtype)
+        nu31 = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
+        alpha1 = np.zeros(ncards, dtype=fdtype)
+        alpha2 = np.zeros(ncards, dtype=fdtype)
+        alpha3 = np.zeros(ncards, dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
 
         iyield = np.zeros(ncards, dtype='int32')
         ihard = np.zeros(ncards, dtype='int32')
-        sy = np.zeros(ncards, dtype='float64')
-        y1 = np.zeros(ncards, dtype='float64')
-        y2 = np.zeros(ncards, dtype='float64')
-        y3 = np.zeros(ncards, dtype='float64')
-        yshear1 = np.zeros(ncards, dtype='float64')
-        yshear2 = np.zeros(ncards, dtype='float64')
-        yshear3 = np.zeros(ncards, dtype='float64')
+        sy = np.zeros(ncards, dtype=fdtype)
+        y1 = np.zeros(ncards, dtype=fdtype)
+        y2 = np.zeros(ncards, dtype=fdtype)
+        y3 = np.zeros(ncards, dtype=fdtype)
+        yshear1 = np.zeros(ncards, dtype=fdtype)
+        yshear2 = np.zeros(ncards, dtype=fdtype)
+        yshear3 = np.zeros(ncards, dtype=fdtype)
         option = np.zeros(ncards, dtype='|U8')
         file_ = np.zeros(ncards, dtype='|U8')
 
-        xyz1 = np.zeros((ncards, 3), dtype='float64')
-        xyz2 = np.zeros((ncards, 3), dtype='float64')
+        xyz1 = np.zeros((ncards, 3), dtype=fdtype)
+        xyz2 = np.zeros((ncards, 3), dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -4329,43 +4351,44 @@ class MATORT(Material):
 class MATHP(Material):
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
-        self.a10 = np.array([], dtype='float64')
-        self.a01 = np.array([], dtype='float64')
-        self.d1 = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
-        self.av = np.array([], dtype='float64')
-        self.tref = np.array([], dtype='float64')
-        self.ge = np.array([], dtype='float64')
+        self.a10 = np.array([], dtype=fdtype)
+        self.a01 = np.array([], dtype=fdtype)
+        self.d1 = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
+        self.av = np.array([], dtype=fdtype)
+        self.tref = np.array([], dtype=fdtype)
+        self.ge = np.array([], dtype=fdtype)
 
         self.na = np.array([], dtype='int32')
         self.nd = np.array([], dtype='int32')
 
-        self.a20 = np.array([], dtype='float64')
-        self.a11 = np.array([], dtype='float64')
-        self.a02 = np.array([], dtype='float64')
-        self.d2 = np.array([], dtype='float64')
+        self.a20 = np.array([], dtype=fdtype)
+        self.a11 = np.array([], dtype=fdtype)
+        self.a02 = np.array([], dtype=fdtype)
+        self.d2 = np.array([], dtype=fdtype)
 
-        self.a30 = np.array([], dtype='float64')
-        self.a21 = np.array([], dtype='float64')
-        self.a12 = np.array([], dtype='float64')
-        self.a03 = np.array([], dtype='float64')
-        self.d3 = np.array([], dtype='float64')
+        self.a30 = np.array([], dtype=fdtype)
+        self.a21 = np.array([], dtype=fdtype)
+        self.a12 = np.array([], dtype=fdtype)
+        self.a03 = np.array([], dtype=fdtype)
+        self.d3 = np.array([], dtype=fdtype)
 
-        self.a40 = np.array([], dtype='float64')
-        self.a31 = np.array([], dtype='float64')
-        self.a22 = np.array([], dtype='float64')
-        self.a13 = np.array([], dtype='float64')
-        self.a04 = np.array([], dtype='float64')
-        self.d4 = np.array([], dtype='float64')
+        self.a40 = np.array([], dtype=fdtype)
+        self.a31 = np.array([], dtype=fdtype)
+        self.a22 = np.array([], dtype=fdtype)
+        self.a13 = np.array([], dtype=fdtype)
+        self.a04 = np.array([], dtype=fdtype)
+        self.d4 = np.array([], dtype=fdtype)
 
-        self.a50 = np.array([], dtype='float64')
-        self.a41 = np.array([], dtype='float64')
-        self.a32 = np.array([], dtype='float64')
-        self.a23 = np.array([], dtype='float64')
-        self.a14 = np.array([], dtype='float64')
-        self.a05 = np.array([], dtype='float64')
-        self.d5 = np.array([], dtype='float64')
+        self.a50 = np.array([], dtype=fdtype)
+        self.a41 = np.array([], dtype=fdtype)
+        self.a32 = np.array([], dtype=fdtype)
+        self.a23 = np.array([], dtype=fdtype)
+        self.a14 = np.array([], dtype=fdtype)
+        self.a05 = np.array([], dtype=fdtype)
+        self.d5 = np.array([], dtype=fdtype)
 
         self.tab1 = np.array([], dtype='int32')
         self.tab2 = np.array([], dtype='int32')
@@ -4463,45 +4486,46 @@ class MATHP(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        a10 = np.zeros(ncards, dtype='float64')
-        a01 = np.zeros(ncards, dtype='float64')
-        d1 = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
-        av = np.zeros(ncards, dtype='float64')
-        tref = np.zeros(ncards, dtype='float64')
-        ge = np.zeros(ncards, dtype='float64')
+        a10 = np.zeros(ncards, dtype=fdtype)
+        a01 = np.zeros(ncards, dtype=fdtype)
+        d1 = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
+        av = np.zeros(ncards, dtype=fdtype)
+        tref = np.zeros(ncards, dtype=fdtype)
+        ge = np.zeros(ncards, dtype=fdtype)
 
         na = np.zeros(ncards, dtype='int32')
         nd = np.zeros(ncards, dtype='int32')
 
-        a20 = np.zeros(ncards, dtype='float64')
-        a11 = np.zeros(ncards, dtype='float64')
-        a02 = np.zeros(ncards, dtype='float64')
-        d2 = np.zeros(ncards, dtype='float64')
+        a20 = np.zeros(ncards, dtype=fdtype)
+        a11 = np.zeros(ncards, dtype=fdtype)
+        a02 = np.zeros(ncards, dtype=fdtype)
+        d2 = np.zeros(ncards, dtype=fdtype)
 
-        a30 = np.zeros(ncards, dtype='float64')
-        a21 = np.zeros(ncards, dtype='float64')
-        a12 = np.zeros(ncards, dtype='float64')
-        a03 = np.zeros(ncards, dtype='float64')
-        d3 = np.zeros(ncards, dtype='float64')
+        a30 = np.zeros(ncards, dtype=fdtype)
+        a21 = np.zeros(ncards, dtype=fdtype)
+        a12 = np.zeros(ncards, dtype=fdtype)
+        a03 = np.zeros(ncards, dtype=fdtype)
+        d3 = np.zeros(ncards, dtype=fdtype)
 
-        a40 = np.zeros(ncards, dtype='float64')
-        a31 = np.zeros(ncards, dtype='float64')
-        a22 = np.zeros(ncards, dtype='float64')
-        a13 = np.zeros(ncards, dtype='float64')
-        a04 = np.zeros(ncards, dtype='float64')
-        d4 = np.zeros(ncards, dtype='float64')
+        a40 = np.zeros(ncards, dtype=fdtype)
+        a31 = np.zeros(ncards, dtype=fdtype)
+        a22 = np.zeros(ncards, dtype=fdtype)
+        a13 = np.zeros(ncards, dtype=fdtype)
+        a04 = np.zeros(ncards, dtype=fdtype)
+        d4 = np.zeros(ncards, dtype=fdtype)
 
-        a50 = np.zeros(ncards, dtype='float64')
-        a41 = np.zeros(ncards, dtype='float64')
-        a32 = np.zeros(ncards, dtype='float64')
-        a23 = np.zeros(ncards, dtype='float64')
-        a14 = np.zeros(ncards, dtype='float64')
-        a05 = np.zeros(ncards, dtype='float64')
-        d5 = np.zeros(ncards, dtype='float64')
+        a50 = np.zeros(ncards, dtype=fdtype)
+        a41 = np.zeros(ncards, dtype=fdtype)
+        a32 = np.zeros(ncards, dtype=fdtype)
+        a23 = np.zeros(ncards, dtype=fdtype)
+        a14 = np.zeros(ncards, dtype=fdtype)
+        a05 = np.zeros(ncards, dtype=fdtype)
+        d5 = np.zeros(ncards, dtype=fdtype)
 
         tab1 = np.zeros(ncards, dtype='int32')
         tab2 = np.zeros(ncards, dtype='int32')
@@ -4762,26 +4786,27 @@ class MATHE(Material):
     """
     @Material.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.material_id = np.array([], dtype='int32')
         self.hyperelastic_model = np.array([], dtype='|U8')
-        self.k = np.array([], dtype='float64')
-        self.rho = np.array([], dtype='float64')
-        self.texp = np.array([], dtype='float64')
-        self.c10 = np.array([], dtype='float64')
-        self.c01 = np.array([], dtype='float64')
+        self.k = np.array([], dtype=fdtype)
+        self.rho = np.array([], dtype=fdtype)
+        self.texp = np.array([], dtype=fdtype)
+        self.c10 = np.array([], dtype=fdtype)
+        self.c01 = np.array([], dtype=fdtype)
 
-        self.c20 = np.array([], dtype='float64')
-        self.c11 = np.array([], dtype='float64')
-        self.c02 = np.array([], dtype='float64')
+        self.c20 = np.array([], dtype=fdtype)
+        self.c11 = np.array([], dtype=fdtype)
+        self.c02 = np.array([], dtype=fdtype)
 
-        self.c20 = np.array([], dtype='float64')
-        self.c11 = np.array([], dtype='float64')
-        self.c02 = np.array([], dtype='float64')
+        self.c20 = np.array([], dtype=fdtype)
+        self.c11 = np.array([], dtype=fdtype)
+        self.c02 = np.array([], dtype=fdtype)
 
-        self.c30 = np.array([], dtype='float64')
-        self.c21 = np.array([], dtype='float64')
-        self.c12 = np.array([], dtype='float64')
-        self.c03 = np.array([], dtype='float64')
+        self.c30 = np.array([], dtype=fdtype)
+        self.c21 = np.array([], dtype=fdtype)
+        self.c12 = np.array([], dtype=fdtype)
+        self.c03 = np.array([], dtype=fdtype)
 
     def add_mooney(self, mid: int, k: float,
                    rho=0., texp=0.,
@@ -4853,24 +4878,25 @@ class MATHE(Material):
 
     @Material.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
         hyperelastic_model = np.zeros(ncards, dtype='|U8')
-        k = np.zeros(ncards, dtype='float64')
-        rho = np.zeros(ncards, dtype='float64')
-        texp = np.zeros(ncards, dtype='float64')
-        c10 = np.zeros(ncards, dtype='float64')
-        c01 = np.zeros(ncards, dtype='float64')
+        k = np.zeros(ncards, dtype=fdtype)
+        rho = np.zeros(ncards, dtype=fdtype)
+        texp = np.zeros(ncards, dtype=fdtype)
+        c10 = np.zeros(ncards, dtype=fdtype)
+        c01 = np.zeros(ncards, dtype=fdtype)
 
-        c20 = np.zeros(ncards, dtype='float64')
-        c11 = np.zeros(ncards, dtype='float64')
-        c02 = np.zeros(ncards, dtype='float64')
+        c20 = np.zeros(ncards, dtype=fdtype)
+        c11 = np.zeros(ncards, dtype=fdtype)
+        c02 = np.zeros(ncards, dtype=fdtype)
 
-        c30 = np.zeros(ncards, dtype='float64')
-        c21 = np.zeros(ncards, dtype='float64')
-        c12 = np.zeros(ncards, dtype='float64')
-        c03 = np.zeros(ncards, dtype='float64')
+        c30 = np.zeros(ncards, dtype=fdtype)
+        c21 = np.zeros(ncards, dtype=fdtype)
+        c12 = np.zeros(ncards, dtype=fdtype)
+        c03 = np.zeros(ncards, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):

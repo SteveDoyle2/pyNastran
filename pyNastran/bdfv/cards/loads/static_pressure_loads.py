@@ -98,7 +98,7 @@ class PLOAD(Load):
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
-        pressure = np.zeros(ncards, dtype='float64')
+        pressure = np.zeros(ncards, dtype=self.model.fdtype)
         node_id = np.zeros((ncards, 4), dtype=idtype)
 
         for icard, card in enumerate(self.cards):
@@ -269,6 +269,7 @@ class PLOAD(Load):
         return
 
     def sum_forces_moments(self) -> np.ndarray:
+        fdtype = self.model.fdtype
         nloads = len(self.load_id)
         grid = self.model.grid
         xyz_cid0 = grid.xyz_cid0()
@@ -284,8 +285,8 @@ class PLOAD(Load):
         xyz2 = xyz_cid0[in2, :]
         xyz3 = xyz_cid0[in3, :]
 
-        area_normal = np.full((nloads, 3), np.nan, dtype='float64')
-        centroid = np.full((nloads, 3), np.nan, dtype='float64')
+        area_normal = np.full((nloads, 3), np.nan, dtype=fdtype)
+        centroid = np.full((nloads, 3), np.nan, dtype=fdtype)
         if np.any(is_tri):
             area_normali = np.cross(xyz2[is_tri, :]-xyz1[is_tri, :], xyz3[is_tri, :]-xyz1[is_tri, :])
             centroidi = (xyz1[is_tri, :] + xyz2[is_tri, :] + xyz3[is_tri, :]) / 3.
@@ -393,14 +394,15 @@ class PLOAD1(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         load_id = np.zeros(ncards, dtype='int32')
         idtype = self.model.idtype
         element_id = np.zeros(ncards, dtype=idtype)
         load_type = np.zeros(ncards, dtype='|U8')
         scale = np.zeros(ncards, dtype='|U8')
-        x = np.zeros((ncards, 2), dtype='float64')
-        pressure = np.zeros((ncards, 2), dtype='float64')
+        x = np.zeros((ncards, 2), dtype=fdtype)
+        pressure = np.zeros((ncards, 2), dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (sid, eid, load_typei, scalei, x12, pressurei, comment) = card
@@ -574,14 +576,15 @@ class PLOAD1(Load):
               the shear center offset is ignored.
 
         """
+        fdtype = self.model.fdtype
         log = self.model.log
         nloads = len(self.load_id)
         load_type = self.load_type
         scale = self.scale
 
-        end_a = np.full((nloads, 3), np.nan, dtype='float64')
-        end_b = np.full((nloads, 3), np.nan, dtype='float64')
-        vector = np.full((nloads, 3), np.nan, dtype='float64')
+        end_a = np.full((nloads, 3), np.nan, dtype=fdtype)
+        end_b = np.full((nloads, 3), np.nan, dtype=fdtype)
+        vector = np.full((nloads, 3), np.nan, dtype=fdtype)
         for card in self.line_elements:
             i_lookup, i_all = searchsorted_filter(
                 card.element_id, self.element_id, msg=f'{card.type} eids')
@@ -613,7 +616,7 @@ class PLOAD1(Load):
         khat /= np.linalg.norm(khat, axis=1)[:, np.newaxis]
         jhat = np.cross(khat, ihat)
 
-        direction = np.zeros((nloads, 3), dtype='float64')
+        direction = np.zeros((nloads, 3), dtype=fdtype)
         for axis, iaxis in [('X', 0), ('Y', 1), ('Z', 2)]:
             for kind in 'FM':
                 direction[load_type == kind + axis, iaxis] = 1.
@@ -660,8 +663,8 @@ class PLOAD1(Load):
         total_b[is_missing] = 0.
 
         is_force = np.array([load_typei[0] == 'F' for load_typei in load_type], dtype='bool')
-        force = np.zeros((nloads, 3), dtype='float64')
-        moment = np.zeros((nloads, 3), dtype='float64')
+        force = np.zeros((nloads, 3), dtype=fdtype)
+        moment = np.zeros((nloads, 3), dtype=fdtype)
         force[is_force, :] = total[is_force, np.newaxis] * direction[is_force, :]
         moment[is_force, :] = (
             np.cross(end_a[is_force, :], force[is_force, :]) +
@@ -743,7 +746,7 @@ class PLOAD2(Load):
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
-        pressure = np.zeros(ncards, dtype='float64')
+        pressure = np.zeros(ncards, dtype=self.model.fdtype)
         nelement = np.zeros(ncards, dtype='int32')
 
         element_ids_ = []
@@ -872,6 +875,7 @@ class PLOAD2(Load):
 
     def sum_forces_moments(self) -> np.ndarray:
         #log = self.model.log
+        fdtype = self.model.fdtype
         load_ids = np.unique(self.load_id)
         nloads = len(self.load_id)
         grid = self.model.grid
@@ -881,9 +885,9 @@ class PLOAD2(Load):
         pressure = self.pressure[ithru_result]
 
         nelement = self.nelement.sum()
-        area = np.full(nelement, np.nan, dtype='float64')
-        centroid = np.full((nelement, 3), np.nan, dtype='float64')
-        normal = np.full((nelement, 3), np.nan, dtype='float64')
+        area = np.full(nelement, np.nan, dtype=fdtype)
+        centroid = np.full((nelement, 3), np.nan, dtype=fdtype)
+        normal = np.full((nelement, 3), np.nan, dtype=fdtype)
         #pressure = np.full(nelement, np.nan, dtype='float64')
         for card in self.shell_elements:
             i_lookup, i_all = searchsorted_filter(card.element_id, self.element_ids, msg=f'{card.type} eids', debug=True)
@@ -1035,16 +1039,17 @@ class PLOAD4(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
         coord_id = np.full(ncards, -1, dtype='int32')
-        pressure = np.zeros((ncards, 4), dtype='float64')
+        pressure = np.zeros((ncards, 4), dtype=fdtype)
         nodes_g1_g34 = np.zeros((ncards, 2), dtype=idtype)
 
         surf_or_line = np.full(ncards, '', dtype='|U8')
         line_load_dir = np.full(ncards, '', dtype='|U8')
-        nvector = np.zeros((ncards, 3), dtype='float64')
+        nvector = np.zeros((ncards, 3), dtype=fdtype)
         nelement = np.zeros(ncards, dtype='int32')
         element_ids = []
         for icard, card in enumerate(self.cards):
@@ -1410,6 +1415,7 @@ class PLOAD4(Load):
         Gets the face,area, centroid, normal, and pressure.
         The normal acts in the direction of the pressure.
         """
+        fdtype = self.model.fdtype
         log = self.model.log
 
         xyz_cid0 = self.model.grid.xyz_cid0()
@@ -1443,11 +1449,11 @@ class PLOAD4(Load):
         assert nvector_.shape == (nloads, 3)
 
         nelement = self.nelement.sum()
-        area = np.full(nelement, np.nan, dtype='float64')
-        centroid = np.full((nelement, 3), np.nan, dtype='float64')
-        normal = np.full((nelement, 3), np.nan, dtype='float64')
+        area = np.full(nelement, np.nan, dtype=fdtype)
+        centroid = np.full((nelement, 3), np.nan, dtype=fdtype)
+        normal = np.full((nelement, 3), np.nan, dtype=fdtype)
         #pressure = np.full((nelement, 4), np.nan, dtype='float64')
-        mean_pressure = np.full(nelement, np.nan, dtype='float64')
+        mean_pressure = np.full(nelement, np.nan, dtype=fdtype)
 
         ithru_load, ithru_result = _get_ithru(self.nelement)
 
@@ -2005,11 +2011,12 @@ class PLOADX1(Load):
 
     @Load.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.load_id = np.array([], dtype='int32')
         self.element_id = np.array([], dtype='int32')
-        self.surface_traction = np.zeros((0, 2), dtype='float64')
+        self.surface_traction = np.zeros((0, 2), dtype=fdtype)
         self.nodes = np.zeros((0, 2), dtype='int32')
-        self.theta = np.array([], dtype='float64')
+        self.theta = np.array([], dtype=fdtype)
 
     def add(self, sid: int, eid: int, pa: float, pb: float,
             ga: int, gb: int, theta: float=0.0,
@@ -2035,13 +2042,14 @@ class PLOADX1(Load):
 
     @Load.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         load_id = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        surface_traction = np.zeros((ncards, 2), dtype='float64')
+        surface_traction = np.zeros((ncards, 2), dtype=fdtype)
         nodes = np.zeros((ncards, 2), dtype=idtype)
-        theta = np.zeros(ncards, dtype='float64')
+        theta = np.zeros(ncards, dtype=fdtype)
         for icard, card in enumerate(self.cards):
             (sid, eid, pai, pbi, gai, gbi, thetai, comment) = card
             load_id[icard] = sid

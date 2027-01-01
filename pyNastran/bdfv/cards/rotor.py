@@ -355,7 +355,7 @@ class PBEAR(Property):
         self.property_id = np.array([], dtype='int32')
         self.nrow = np.array([], dtype='int32')
         self.flags = np.array([], dtype='|U4')
-        self.values = np.zeros((0, 6), dtype='float64')
+        self.values = np.zeros((0, 6), dtype=self.model.fdtype)
         self.tables = np.zeros((0, 6), dtype='int32')
 
     def add(self, pid: int, rows: list[tuple[str, list[float | int | None]]],
@@ -438,7 +438,7 @@ class PBEAR(Property):
                 comment[pid] = commenti
 
         flags = np.array(flags_list, dtype='|U4')
-        values = np.array(values_list, dtype='float64').reshape(-1, 6)
+        values = np.array(values_list, dtype=self.model.fdtype).reshape(-1, 6)
         tables = np.array(tables_list, dtype=idtype).reshape(-1, 6)
         self._save(property_id, nrow, flags, values, tables, ifile=ifile, comment=comment)
         self.sort()
@@ -481,7 +481,7 @@ class PBEAR(Property):
             prop.values = np.vstack([self.values[i0:i1] for i0, i1 in irow[i]])
             prop.tables = np.vstack([self.tables[i0:i1] for i0, i1 in irow[i]])
         else:
-            prop.values = np.zeros((0, 6), dtype='float64')
+            prop.values = np.zeros((0, 6), dtype=self.model.fdtype)
             prop.tables = np.zeros((0, 6), dtype=self.tables.dtype)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
@@ -548,30 +548,31 @@ class ROTORD(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.sid = np.array([], dtype='int32')
-        self.rstart = np.array([], dtype='float64')
-        self.rstep = np.array([], dtype='float64')
+        self.rstart = np.array([], dtype=fdtype)
+        self.rstep = np.array([], dtype=fdtype)
         self.numstep = np.array([], dtype='int32')
         self.refsys = np.array([], dtype='|U4')
-        self.cmout = np.array([], dtype='float64')
+        self.cmout = np.array([], dtype=fdtype)
         self.runit = np.array([], dtype='|U4')
         self.funit = np.array([], dtype='|U4')
         self.zstein = np.array([], dtype='|U4')
-        self.orbeps = np.array([], dtype='float64')
+        self.orbeps = np.array([], dtype=fdtype)
         self.rotprt = np.array([], dtype='int32')
         self.sync = np.array([], dtype='int32')
         self.etype = np.array([], dtype='int32')
-        self.eorder = np.array([], dtype='float64')
-        self.threshold = np.array([], dtype='float64')
+        self.eorder = np.array([], dtype=fdtype)
+        self.threshold = np.array([], dtype=fdtype)
         self.maxiter = np.array([], dtype='int32')
         self.nrotor = np.array([], dtype='int32')
         self.rid = np.array([], dtype='int32')
         self.rset = np.array([], dtype='int32')
-        self.rspeed = np.array([], dtype='float64')
+        self.rspeed = np.array([], dtype=fdtype)
         self.rspeed_table = np.array([], dtype='int32')
         self.rcord = np.array([], dtype='int32')
-        self.w3 = np.array([], dtype='float64')
-        self.w4 = np.array([], dtype='float64')
+        self.w3 = np.array([], dtype=fdtype)
+        self.w4 = np.array([], dtype=fdtype)
         self.rforce = np.array([], dtype='int32')
         self.brgset = np.array([], dtype='int32')
 
@@ -663,24 +664,25 @@ class ROTORD(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         sid = np.zeros(ncards, dtype=idtype)
-        rstart = np.zeros(ncards, dtype='float64')
-        rstep = np.zeros(ncards, dtype='float64')
+        rstart = np.zeros(ncards, dtype=fdtype)
+        rstep = np.zeros(ncards, dtype=fdtype)
         numstep = np.zeros(ncards, dtype='int32')
         refsys = np.zeros(ncards, dtype='|U4')
-        cmout = np.zeros(ncards, dtype='float64')
+        cmout = np.zeros(ncards, dtype=fdtype)
         runit = np.zeros(ncards, dtype='|U4')
         funit = np.zeros(ncards, dtype='|U4')
         zstein = np.zeros(ncards, dtype='|U4')
-        orbeps = np.zeros(ncards, dtype='float64')
+        orbeps = np.zeros(ncards, dtype=fdtype)
         rotprt = np.zeros(ncards, dtype='int32')
         sync = np.zeros(ncards, dtype='int32')
         etype = np.zeros(ncards, dtype='int32')
-        eorder = np.zeros(ncards, dtype='float64')
-        threshold = np.zeros(ncards, dtype='float64')
+        eorder = np.zeros(ncards, dtype=fdtype)
+        threshold = np.zeros(ncards, dtype=fdtype)
         maxiter = np.zeros(ncards, dtype='int32')
         nrotor = np.zeros(ncards, dtype='int32')
 
@@ -740,11 +742,11 @@ class ROTORD(VectorizedBaseCard):
             nrotor,
             np.array(rid_list, dtype='int32'),
             np.array(rset_list, dtype=idtype),
-            np.array(rspeed_list, dtype='float64'),
+            np.array(rspeed_list, dtype=fdtype),
             np.array(rspeed_table_list, dtype=idtype),
             np.array(rcord_list, dtype=idtype),
-            np.array(w3_list, dtype='float64'),
-            np.array(w4_list, dtype='float64'),
+            np.array(w3_list, dtype=fdtype),
+            np.array(w4_list, dtype=fdtype),
             np.array(rforce_list, dtype=idtype),
             np.array(brgset_list, dtype=idtype),
             ifile=ifile, comment=comment,
@@ -946,7 +948,7 @@ class ROTPARM(VectorizedBaseCard):
         self.value_types = np.array([], dtype='|U1')
         self.str_values = np.array([], dtype='|U8')
         self.int_values = np.array([], dtype='int32')
-        self.float_values = np.array([], dtype='float64')
+        self.float_values = np.array([], dtype=self.model.fdtype)
 
     def add(self, sid: int, params: dict[str, int | float | str] | list[tuple[str, int | float | str]],
             ifile: int=0, comment: str='') -> int:
@@ -1020,7 +1022,7 @@ class ROTPARM(VectorizedBaseCard):
             np.array(vtypes, dtype='|U1'),
             np.array(svals, dtype='|U8'),
             np.array(ivals, dtype=idtype),
-            np.array(fvals, dtype='float64'),
+            np.array(fvals, dtype=self.model.fdtype),
             ifile=ifile, comment=comment,
         )
         self.sort()
@@ -1264,7 +1266,7 @@ class PBEAR2(Property):
         self.value_types = np.array([], dtype='|U1')
         self.str_values = np.array([], dtype='|U8')
         self.int_values = np.array([], dtype='int32')
-        self.float_values = np.array([], dtype='float64')
+        self.float_values = np.array([], dtype=self.model.fdtype)
 
     def add(self, pid: int, bear_type: str,
             params: dict[str, int | float | str] | list[tuple[str, int | float | str]],
@@ -1332,7 +1334,7 @@ class PBEAR2(Property):
             np.array(vtypes, dtype='|U1'),
             np.array(svals, dtype='|U8'),
             np.array(ivals, dtype=idtype),
-            np.array(fvals, dtype='float64'),
+            np.array(fvals, dtype=self.model.fdtype),
             ifile=ifile, comment=comment,
         )
         self.sort()
@@ -1429,9 +1431,10 @@ class OMEGA1(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.sid = np.array([], dtype='int32')
-        self.omega1 = np.array([], dtype='float64')
-        self.domega = np.array([], dtype='float64')
+        self.omega1 = np.array([], dtype=fdtype)
+        self.domega = np.array([], dtype=fdtype)
         self.ndomega = np.array([], dtype='int32')
 
     def add(self, sid: int, omega1: float, domega: float, ndomega: int=1,
@@ -1454,12 +1457,13 @@ class OMEGA1(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         sid = np.zeros(ncards, dtype=idtype)
-        omega1 = np.zeros(ncards, dtype='float64')
-        domega = np.zeros(ncards, dtype='float64')
+        omega1 = np.zeros(ncards, dtype=fdtype)
+        domega = np.zeros(ncards, dtype=fdtype)
         ndomega = np.zeros(ncards, dtype='int32')
         comment = {}
 

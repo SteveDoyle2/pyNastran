@@ -59,7 +59,7 @@ class CWELD(Element):
         self.nodes = np.zeros((0, 2), dtype='int32')
         self.mcid = np.array([], dtype='int32')
         self.ids = np.zeros((0, 2), dtype='int32')
-        self.xyz = np.zeros((0, 3), dtype='float64')
+        self.xyz = np.zeros((0, 3), dtype=self.model.fdtype)
 
     def add(self, eid: int, pid: int | None, gs: int | None,
             connect_type: str, ga: int | None=None, gb: int | None=None,
@@ -139,7 +139,7 @@ class CWELD(Element):
         nodes = np.zeros((ncards, 2), dtype=idtype)
         mcid = np.full(ncards, -1, dtype=idtype)
         ids = np.zeros((ncards, 2), dtype=idtype)
-        xyz = np.full((ncards, 3), np.nan, dtype='float64')
+        xyz = np.full((ncards, 3), np.nan, dtype=self.model.fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):
@@ -296,13 +296,14 @@ class PWELD(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
-        self.diameter = np.array([], dtype='float64')
+        self.diameter = np.array([], dtype=fdtype)
         self.mset = np.array([], dtype='|U3')
         self.connect_type = np.array([], dtype='|U4')
-        self.ldmin = np.array([], dtype='float64')
-        self.ldmax = np.array([], dtype='float64')
+        self.ldmin = np.array([], dtype=fdtype)
+        self.ldmax = np.array([], dtype=fdtype)
 
     def add(self, pid: int, mid: int, d: float,
             mset: str='OFF', connect_type: str='',
@@ -333,16 +334,17 @@ class PWELD(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
-        diameter = np.zeros(ncards, dtype='float64')
+        diameter = np.zeros(ncards, dtype=fdtype)
         mset = np.zeros(ncards, dtype='|U3')
         connect_type = np.zeros(ncards, dtype='|U4')
-        ldmin = np.full(ncards, np.nan, dtype='float64')
-        ldmax = np.full(ncards, np.nan, dtype='float64')
+        ldmin = np.full(ncards, np.nan, dtype=fdtype)
+        ldmax = np.full(ncards, np.nan, dtype=fdtype)
         comment = {}
 
         for icard, card in enumerate(self.cards):

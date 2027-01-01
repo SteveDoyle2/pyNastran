@@ -68,15 +68,16 @@ class GENEL(Element):
 
     @Element.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.element_id = np.array([], dtype='int32')
         self.ns = np.array([], dtype='int32')
         self.nud = np.array([], dtype='int32')
         self.nul = np.array([], dtype='int32')
         self.nz = np.array([], dtype='int32')
         self.nk = np.array([], dtype='int32')
-        self.k = np.array([], dtype='float64')
-        self.z = np.array([], dtype='float64')
-        self.s = np.array([], dtype='float64')
+        self.k = np.array([], dtype=fdtype)
+        self.z = np.array([], dtype=fdtype)
+        self.s = np.array([], dtype=fdtype)
         self.ul = np.zeros((0, 2), dtype='int32')
         self.ud = np.zeros((0, 2), dtype='int32')
         #self.property_id = np.array([], dtype='int32')
@@ -229,6 +230,7 @@ class GENEL(Element):
 
     @Element.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -260,9 +262,9 @@ class GENEL(Element):
             z_list.append(zi)
             ul_list.append(uli)
             ud_list.append(udi)
-        k = hstack_empty(k_list, dtype_default='float64')
-        z = hstack_empty(z_list, dtype_default='float64')
-        s = hstack_empty(s_list, dtype_default='float64')
+        k = hstack_empty(k_list, dtype_default=fdtype)
+        z = hstack_empty(z_list, dtype_default=fdtype)
+        s = hstack_empty(s_list, dtype_default=fdtype)
         ul = vstack_empty(ul_list, default_shape=(0, 2), dtype_default='int32')
         ud = vstack_empty(ud_list, default_shape=(0, 2), dtype_default='int32')
         self._save(element_id, ns, nud, nul, nz, nk, k, z, s, ul, ud)

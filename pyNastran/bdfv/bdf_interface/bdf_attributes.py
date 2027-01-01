@@ -242,8 +242,10 @@ class BDFAttributes:
         # may be removed at some point
         self.run_testing_checks = False
         # ---------------------------------------------------------------------
-        self.fdtype = 'float64'
-        self.idtype = 'int64'
+        if not hasattr(self, 'fdtype'):
+            self.fdtype = 'float64'
+        if not hasattr(self, 'idtype'):
+            self.idtype = 'int64'
         self.punch = None
         self._encoding = None
         self.save_file_structure = False

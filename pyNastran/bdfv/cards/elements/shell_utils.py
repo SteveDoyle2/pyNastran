@@ -154,7 +154,13 @@ def quad_area_centroid_normal(grid: GRID, nodes: np.ndarray) -> tuple[np.ndarray
     centroid = (xyz1 + xyz2 + xyz3 + xyz4) / 4.
     assert centroid.shape[0] == nelements
 
-    unit_normal = np.column_stack([nx, ny, nz]) / norm[:, np.newaxis]
+    normal = np.column_stack([nx, ny, nz])
+    ipos = norm > 0.
+    if np.all(ipos):
+        unit_normal = normal / norm[:, np.newaxis]
+    else:
+        unit_normal = np.full(normal.shape, np.nan, dtype=normal.dtype)
+        unit_normal[ipos, :] = normal[ipos, :] / norm[ipos, np.newaxis]
     assert unit_normal.shape == (nelements, 3)
     return area, centroid, unit_normal
 

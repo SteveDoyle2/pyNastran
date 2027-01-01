@@ -161,7 +161,7 @@ class CHACBR(SolidElement):
         #if rho.max() == 0. and rho.min() == 0.:
         #return np.zeros(len(rho), rho.dtype)
         #mass = rho * self.volume()
-        mass = np.zeros(len(self.element_id), dtype='float64')
+        mass = np.zeros(len(self.element_id), dtype=self.model.fdtype)
         return mass
 
     def mass_material_id(self) -> np.ndarray:
@@ -294,7 +294,7 @@ class CHACAB(SolidElement):
         #if rho.max() == 0. and rho.min() == 0.:
         #return np.zeros(len(rho), rho.dtype)
         #mass = rho * self.volume()
-        mass = np.zeros(len(self.element_id), dtype='float64')
+        mass = np.zeros(len(self.element_id), dtype=self.model.fdtype)
         return mass
 
     def mass_material_id(self) -> np.ndarray:
@@ -325,12 +325,13 @@ class PACBAR(Property):
                         'freq_resonant', 'k_resonant']
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
-        self.mass_backing = np.array([], dtype='float64')
-        self.mass_septum = np.array([], dtype='float64')
+        self.mass_backing = np.array([], dtype=fdtype)
+        self.mass_septum = np.array([], dtype=fdtype)
 
-        self.freq_resonant = np.array([], dtype='float64')
-        self.k_resonant = np.array([], dtype='float64')
+        self.freq_resonant = np.array([], dtype=fdtype)
+        self.k_resonant = np.array([], dtype=fdtype)
 
     def __apply_slice__(self, prop: PACBAR, i: np.ndarray) -> None:  # ignore[override]
         prop.property_id = self.property_id[i]
@@ -361,13 +362,14 @@ class PACBAR(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
 
         property_id = np.zeros(ncards, dtype='int32')
-        mass_backing = np.zeros(ncards, dtype='float64')
-        mass_septum = np.zeros(ncards, dtype='float64')
-        freq_resonant = np.zeros(ncards, dtype='float64')
-        k_resonant = np.zeros(ncards, dtype='float64')
+        mass_backing = np.zeros(ncards, dtype=fdtype)
+        mass_septum = np.zeros(ncards, dtype=fdtype)
+        freq_resonant = np.zeros(ncards, dtype=fdtype)
+        k_resonant = np.zeros(ncards, dtype=fdtype)
 
         for icard, card in enumerate(self.cards):
             (pid, mass_backingi, mass_septumi, freq_resonanti, k_resonanti,
@@ -485,15 +487,16 @@ class PACABS(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.synth = np.array([], dtype='bool')
         self.table_resistance = np.array([], dtype='int32')
         self.table_reactance = np.array([], dtype='int32')
         self.table_weight = np.array([], dtype='int32')
-        self.cutoff_freq = np.array([], dtype='float64')
-        self.b = np.array([], dtype='float64')
-        self.k = np.array([], dtype='float64')
-        self.m = np.array([], dtype='float64')
+        self.cutoff_freq = np.array([], dtype=fdtype)
+        self.b = np.array([], dtype=fdtype)
+        self.k = np.array([], dtype=fdtype)
+        self.m = np.array([], dtype=fdtype)
 
     def add(self, pid: int, cutfr: float,
             b: float=np.nan, k: float=np.nan, m: float=np.nan,
@@ -550,7 +553,7 @@ class PACABS(Property):
         property_id = np.zeros(ncards, dtype='int32')
         synth = np.zeros(ncards, dtype='bool')
         tables = np.zeros((ncards, 3), dtype='int32')
-        values = np.zeros((ncards, 4), dtype='float64')
+        values = np.zeros((ncards, 4), dtype=self.model.fdtype)
         comment = {}
         for icard, card in enumerate(self.cards):
             (pid, synthi, tid1, tid2, tid3, cutfr, b, k, m, ifilei, commenti) = card
@@ -723,7 +726,7 @@ class PMIC(Property):
         pass
 
     def _zeros(self) -> np.ndarray:
-        return np.zeros(len(self.property_id), dtype='float64')
+        return np.zeros(len(self.property_id), dtype=self.model.fdtype)
 
     @property
     def nsm(self) -> np.ndarray:
@@ -790,11 +793,12 @@ class PAABSF1(Property):
 
     @Property.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.ptype = np.array([], dtype='|U3')
         self.form = np.array([], dtype='|U5')
-        self.zr = np.array([], dtype='float64')
-        self.zi = np.array([], dtype='float64')
+        self.zr = np.array([], dtype=fdtype)
+        self.zi = np.array([], dtype=fdtype)
         self.zr_table = np.array([], dtype='int32')
         self.zi_table = np.array([], dtype='int32')
 
@@ -840,13 +844,14 @@ class PAABSF1(Property):
 
     @Property.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype='int32')
         ptype = np.zeros(ncards, dtype='|U3')
         form = np.zeros(ncards, dtype='|U5')
-        zr = np.zeros(ncards, dtype='float64')
-        zi = np.zeros(ncards, dtype='float64')
+        zr = np.zeros(ncards, dtype=fdtype)
+        zi = np.zeros(ncards, dtype=fdtype)
         zr_table = np.zeros(ncards, dtype='int32')
         zi_table = np.zeros(ncards, dtype='int32')
         comment = {}
@@ -981,20 +986,21 @@ class ACMODL(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.acmodl_id = np.array([], dtype='int32')
         self.version = np.array([], dtype='|U3')
         self.inter = np.array([], dtype='|U8')
         self.infor = np.array([], dtype='|U8')
         self.fset = np.array([], dtype='int32')
         self.sset = np.array([], dtype='int32')
-        self.normal = np.array([], dtype='float64')
+        self.normal = np.array([], dtype=fdtype)
         self.method = np.array([], dtype='|U8')
-        self.sk_neps = np.array([], dtype='float64')
-        self.dsk_neps = np.array([], dtype='float64')
-        self.intol = np.array([], dtype='float64')
+        self.sk_neps = np.array([], dtype=fdtype)
+        self.dsk_neps = np.array([], dtype=fdtype)
+        self.intol = np.array([], dtype=fdtype)
         self.all_set = np.array([], dtype='|U8')
         self.search_unit = np.array([], dtype='|U8')
-        self.olvpang = np.array([], dtype='float64')
+        self.olvpang = np.array([], dtype=fdtype)
         self.area_op = np.array([], dtype='int32')
         self.ctype = np.array([], dtype='|U8')
 
@@ -1062,6 +1068,7 @@ class ACMODL(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         nold = len(self.acmodl_id)
         # NX/MSC: only one ACMODL is allowed
@@ -1075,10 +1082,10 @@ class ACMODL(VectorizedBaseCard):
         self._save(acmodl_id, np.array(version, dtype='|U3'),
                    np.array(inter, dtype='|U8'), np.array(infor, dtype='|U8'),
                    np.array(fset, dtype='int32'), np.array(sset, dtype='int32'),
-                   np.array(normal, dtype='float64'), np.array(method, dtype='|U8'),
-                   np.array(sk_neps, dtype='float64'), np.array(dsk_neps, dtype='float64'),
-                   np.array(intol, dtype='float64'), np.array(all_set, dtype='|U8'),
-                   np.array(search_unit, dtype='|U8'), np.array(olvpang, dtype='float64'),
+                   np.array(normal, dtype=fdtype), np.array(method, dtype='|U8'),
+                   np.array(sk_neps, dtype=fdtype), np.array(dsk_neps, dtype=fdtype),
+                   np.array(intol, dtype=fdtype), np.array(all_set, dtype='|U8'),
+                   np.array(search_unit, dtype='|U8'), np.array(olvpang, dtype=fdtype),
                    np.array(area_op, dtype='int32'), np.array(ctype, dtype='|U8'),
                    ifile=np.array(ifile, dtype='int32'), comment=comment)
         self.cards = []
@@ -1860,15 +1867,16 @@ class PACDUCT(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.property_id = np.array([], dtype='int32')
         self.bid = np.array([], dtype='int32')
-        self.offset = np.array([], dtype='float64')
+        self.offset = np.array([], dtype=fdtype)
         self.gtype = np.array([], dtype='|U8')
-        self.dim = np.zeros((0, 2), dtype='float64')
+        self.dim = np.zeros((0, 2), dtype=fdtype)
         self.did = np.array([], dtype='int32')
         self.coord_id = np.array([], dtype='int32')
-        self.loc = np.zeros((0, 3), dtype='float64')
-        self.vec = np.zeros((0, 3), dtype='float64')
+        self.loc = np.zeros((0, 3), dtype=fdtype)
+        self.vec = np.zeros((0, 3), dtype=fdtype)
 
     def add(self, pid: int, bid: int, dim1: float, dim2: float=0.0,
             offset: float=0.0, gtype: str='CIRCULAR', did: int=0, coord_id: int=0,
@@ -1906,18 +1914,19 @@ class PACDUCT(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         bid = np.zeros(ncards, dtype=idtype)
-        offset = np.zeros(ncards, dtype='float64')
+        offset = np.zeros(ncards, dtype=fdtype)
         gtype = np.full(ncards, '', dtype='|U8')
-        dim = np.zeros((ncards, 2), dtype='float64')
+        dim = np.zeros((ncards, 2), dtype=fdtype)
         did = np.zeros(ncards, dtype='int32')
         coord_id = np.zeros(ncards, dtype='int32')
-        loc = np.zeros((ncards, 3), dtype='float64')
-        vec = np.zeros((ncards, 3), dtype='float64')
+        loc = np.zeros((ncards, 3), dtype=fdtype)
+        vec = np.zeros((ncards, 3), dtype=fdtype)
         comment = {}
         for icard, (pidi, bidi, offseti, gtypei, dimi, didi, cidi, loci, veci, ifilei, commenti) in enumerate(self.cards):
             ifile[icard] = ifilei
@@ -2155,7 +2164,7 @@ class PACFAN(VectorizedBaseCard):
     def clear(self) -> None:
         self.property_id = np.array([], dtype='int32')
         self.fan_type = np.array([], dtype='|U8')
-        self.rpm = np.array([], dtype='float64')
+        self.rpm = np.array([], dtype=self.model.fdtype)
         self.nblades = np.array([], dtype='int32')
 
     def add(self, pid: int, fan_type: str='TONAL', rpm: float=0.0, nblades: int=1,
@@ -2182,7 +2191,7 @@ class PACFAN(VectorizedBaseCard):
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         fan_type = np.full(ncards, '', dtype='|U8')
-        rpm = np.zeros(ncards, dtype='float64')
+        rpm = np.zeros(ncards, dtype=self.model.fdtype)
         nblades = np.zeros(ncards, dtype='int32')
         comment = {}
         for icard, (pidi, ftypei, rpmi, nbi, ifilei, commenti) in enumerate(self.cards):
@@ -2594,10 +2603,11 @@ class ACTEMP(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.actemp_id = np.array([], dtype='int32')
-        self.R = np.array([], dtype='float64')
-        self.gamma = np.array([], dtype='float64')
-        self.pressure = np.array([], dtype='float64')
+        self.R = np.array([], dtype=fdtype)
+        self.gamma = np.array([], dtype=fdtype)
+        self.pressure = np.array([], dtype=fdtype)
         self.unit = np.array([], dtype='int32')
         self.datacode = np.array([], dtype='|U8')
         self.tid1 = np.array([], dtype='int32')
@@ -2627,13 +2637,14 @@ class ACTEMP(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         actemp_id = np.zeros(ncards, dtype=idtype)
-        R = np.zeros(ncards, dtype='float64')
-        gamma = np.zeros(ncards, dtype='float64')
-        pressure = np.zeros(ncards, dtype='float64')
+        R = np.zeros(ncards, dtype=fdtype)
+        gamma = np.zeros(ncards, dtype=fdtype)
+        pressure = np.zeros(ncards, dtype=fdtype)
         unit = np.zeros(ncards, dtype='int32')
         datacode = np.full(ncards, '', dtype='|U8')
         tid1 = np.zeros(ncards, dtype='int32')
@@ -2729,13 +2740,14 @@ class ACTRAD(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.sid = np.array([], dtype='int32')
         self.property_id = np.array([], dtype='int32')
         self.bids = np.array([], dtype='int32')
         self.bidt = np.array([], dtype='int32')
-        self.area = np.array([], dtype='float64')
-        self.sdist = np.array([], dtype='float64')
-        self.angle = np.array([], dtype='float64')
+        self.area = np.array([], dtype=fdtype)
+        self.sdist = np.array([], dtype=fdtype)
+        self.angle = np.array([], dtype=fdtype)
 
     def add(self, sid: int, pid: int=0, bids: int=0, bidt: int=0,
             area: float=0.0, sdist: float=0.0, angle: float=0.0,
@@ -2759,6 +2771,7 @@ class ACTRAD(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -2766,9 +2779,9 @@ class ACTRAD(VectorizedBaseCard):
         property_id = np.zeros(ncards, dtype=idtype)
         bids = np.zeros(ncards, dtype=idtype)
         bidt = np.zeros(ncards, dtype=idtype)
-        area = np.zeros(ncards, dtype='float64')
-        sdist = np.zeros(ncards, dtype='float64')
-        angle = np.zeros(ncards, dtype='float64')
+        area = np.zeros(ncards, dtype=fdtype)
+        sdist = np.zeros(ncards, dtype=fdtype)
+        angle = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, (sidi, pidi, bsi, bti, areai, sdi, angi, ifilei, commenti) in enumerate(self.cards):
             ifile[icard] = ifilei
@@ -3230,7 +3243,7 @@ class ACVPO4(VectorizedBaseCard):
         self.samp = np.array([], dtype='|U4')
         self.smin = np.array([], dtype='int32')
         self.smax = np.array([], dtype='int32')
-        self.trunc = np.array([], dtype='float64')
+        self.trunc = np.array([], dtype=self.model.fdtype)
 
     def add(self, sid: int, pid: int, set1_id: int, samp: str='NO',
             smin: int=1, smax: int=1000, trunc: float=0.0,
@@ -3263,7 +3276,7 @@ class ACVPO4(VectorizedBaseCard):
         samp = np.full(ncards, '', dtype='|U4')
         smin = np.zeros(ncards, dtype='int32')
         smax = np.zeros(ncards, dtype='int32')
-        trunc = np.zeros(ncards, dtype='float64')
+        trunc = np.zeros(ncards, dtype=self.model.fdtype)
         comment = {}
         for icard, (sidi, pidi, s1i, sampi, smini, smaxi, trunci, ifilei, commenti) in enumerate(self.cards):
             ifile[icard] = ifilei
@@ -3471,13 +3484,14 @@ class ACVSTT(VectorizedBaseCard):
 
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
+        fdtype = self.model.fdtype
         self.sid = np.array([], dtype='int32')
         self.material_id = np.array([], dtype='int32')
         self.method = np.array([], dtype='|U4')
         self.set_id = np.array([], dtype='int32')
         self.section = np.array([], dtype='|U8')
-        self.dim = np.zeros((0, 2), dtype='float64')
-        self.maxfreq = np.array([], dtype='float64')
+        self.dim = np.zeros((0, 2), dtype=fdtype)
+        self.maxfreq = np.array([], dtype=fdtype)
 
     def add(self, sid: int, mid: int, set_id: int, method: str='LRF',
             section: str='SLIT', dim1: float=0.0, dim2: float=0.0, maxfreq: float=0.0,
@@ -3503,6 +3517,7 @@ class ACVSTT(VectorizedBaseCard):
 
     @VectorizedBaseCard.parse_cards_check
     def parse_cards(self) -> None:
+        fdtype = self.model.fdtype
         ncards = len(self.cards)
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
@@ -3511,8 +3526,8 @@ class ACVSTT(VectorizedBaseCard):
         method = np.full(ncards, '', dtype='|U4')
         set_id = np.zeros(ncards, dtype=idtype)
         section = np.full(ncards, '', dtype='|U8')
-        dim = np.zeros((ncards, 2), dtype='float64')
-        maxfreq = np.zeros(ncards, dtype='float64')
+        dim = np.zeros((ncards, 2), dtype=fdtype)
+        maxfreq = np.zeros(ncards, dtype=fdtype)
         comment = {}
         for icard, (sidi, midi, methi, seti, seci, dimi, mfi, ifilei, commenti) in enumerate(self.cards):
             ifile[icard] = ifilei

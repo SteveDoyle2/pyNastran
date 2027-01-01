@@ -1305,9 +1305,10 @@ class EditGeometryProperties(PyDialog):
         if (passed or force) and self.allow_update and self.is_gui:
             #print('obj = %s' % self.out_data[self.active_key])
             names = getattr(self, 'active_names', None) or [self.active_key]
-            for name in names:
-                if name in self.out_data:
-                    self.gui_obj.on_update_geometry_properties(self.out_data, name=name)
+            names = [name for name in names if name in self.out_data]
+            if names:
+                name_arg = names[0] if len(names) == 1 else names
+                self.gui_obj.on_update_geometry_properties(self.out_data, name=name_arg)
         return passed
 
     def on_cancel(self):
