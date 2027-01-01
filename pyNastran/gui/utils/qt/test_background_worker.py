@@ -3,6 +3,11 @@ import os
 import time
 import unittest
 from pathlib import Path
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
 
 from qtpy import QtCore
 from qtpy.QtWidgets import QApplication, QMainWindow
@@ -90,6 +95,7 @@ class TestBackgroundWorker(unittest.TestCase):
         finally:
             win.close()
 
+    @unittest.skipUnless(IS_SCIPY, 'requires scipy')
     def test_main_window_logging_reentrancy_close_and_real_load(self) -> None:
         from pyNastran.gui.arg_handling import get_inputs
         from pyNastran.gui.main_window import MainWindow

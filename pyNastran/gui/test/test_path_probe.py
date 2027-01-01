@@ -18,7 +18,11 @@ import tempfile
 import unittest
 
 import numpy as np
-import matplotlib.pyplot as plt
+try:
+    import matplotlib.pyplot as plt
+    IS_MATPLOTLIB = True
+except ModuleNotFoundError:
+    IS_MATPLOTLIB = False
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.gui_objects.gui_result import GuiResult
@@ -30,7 +34,8 @@ from pyNastran.gui.utils.path_probe import (
     probe_path,
     remove_path_probe_actors,
 )
-from pyNastran.gui.menus.path_probe import PathProbeObject, PathProbeWindow
+if IS_MATPLOTLIB:
+    from pyNastran.gui.menus.path_probe import PathProbeObject, PathProbeWindow
 
 
 def _build_cylinder_bdf(
@@ -290,6 +295,7 @@ class TestPathProbeCylinder(unittest.TestCase):
         finally:
             self.gui.icase_fringe = prev
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_draw_actors_and_csv_png_export_no_leaks(self) -> None:
         """draw_path_probe adds/removes VTK actors cleanly; CSV & PNG exports succeed with zero plt leaks."""
         plt.close('all')
@@ -331,6 +337,7 @@ class TestPathProbeCylinder(unittest.TestCase):
         n_after_remove = self.gui.rend.GetActors().GetNumberOfItems()
         self.assertEqual(n_after_remove, n_before)
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_interactive_window_and_controller(self) -> None:
         """PathProbeObject + PathProbeWindow probe, sync hover 3D marker, export, and clear cleanly."""
         n_before = self.gui.rend.GetActors().GetNumberOfItems()

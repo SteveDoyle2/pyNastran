@@ -21,6 +21,7 @@ from pyNastran.bdfv.mesh_utils.test.test_vector_mirror import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_topology import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_extract_bodies import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_cut_moi import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_mesh_check import *
 #from pyNastran.bdfv.mesh_utils.test.test_sum_loads import *
 #from pyNastran.bdfv.mesh_utils.test.test_refine import *
 #from pyNastran.bdfv.mesh_utils.test.test_flutter import *

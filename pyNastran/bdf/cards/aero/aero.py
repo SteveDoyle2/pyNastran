@@ -2635,7 +2635,7 @@ class CAERO1(BaseCard):
 
         # Area (cross product magnitude of diagonals / 2, or average chord * span)
         diag1 = p_ote - p_ile
-        diag2 = p_ite - p_ole
+        diag2 = p_ole - p_ite
         cross = np.cross(diag1, diag2)
         areas = 0.5 * np.linalg.norm(cross, axis=1)
 
@@ -4000,7 +4000,7 @@ class CAERO4(BaseCard):
         """
         p1, p2, p3, p4 = self.get_points()
         x, y = self.xy
-        return points_elements_from_quad_points(p1, p2, p3, p4, x, y, dtype='int32')
+        return points_elements_from_quad_points(p1, p4, p3, p2, y, x, dtype='int32')
 
     def plot(self, ax: AxesSubplot) -> None:
         """plots the panels"""

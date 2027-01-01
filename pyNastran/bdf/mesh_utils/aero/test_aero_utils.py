@@ -727,6 +727,41 @@ class TestGetSKJAgainstNastran(unittest.TestCase):
         arms = np.array([skj[2*j+1, j] / skj[2*j, j] for j in range(225)])
         assert np.all(arms >= 0)
 
+    def test_export_caero_mesh_dmij_panel_eids(self):
+        """DMIJ rows are keyed by panel EID (not 0-based j-set index)."""
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.bdf_filename = 'caero1_dmij'
+        eid = 1000
+        pid = 11
+        model.add_caero1(eid, pid, igroup=1,
+                         p1=[0., 0., 0.], x12=1.0,
+                         p4=[0., 2., 0.], x43=1.0,
+                         nspan=2, nchord=2)
+        model.add_paero1(pid)
+        model.add_aero(velocity=0., cref=1.0, rho_ref=1.0)
+        # Panel-EID indexed DMIJ (W2GJ)
+        from pyNastran.bdf.cards.dmig import DMIJ
+        box_eids = [1000, 1001, 1002, 1003]
+        angles_rad = [np.radians(1.0), np.radians(2.0), np.radians(3.0), np.radians(4.0)]
+        model.dmij['W2GJ'] = DMIJ(
+            'W2GJ', matrix_form=2, tin=1, ncols=1,
+            GCj=[(1, 0)] * 4,
+            GCi=[(beid, 3) for beid in box_eids],
+            Real=angles_rad, tout=0, polar=0)
+
+        buf = io.StringIO()
+        export_caero_mesh(model, caero_bdf_filename=buf, is_aerobox_model=True,
+                          write_panel_xyz=False)
+        buf.seek(0)
+        exported = read_bdf(buf, log=log)
+        pload2s = exported.loads[1]
+        assert len(pload2s) == 4
+        eid_to_p = {card.eids[0]: card.pressure for card in pload2s}
+        for beid, expected_deg in zip(box_eids, [1.0, 2.0, 3.0, 4.0]):
+            assert beid in eid_to_p, eid_to_p
+            np.testing.assert_allclose(eid_to_p[beid], expected_deg, atol=1e-5)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

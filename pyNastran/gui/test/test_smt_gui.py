@@ -4,9 +4,13 @@ import os
 import tempfile
 import unittest
 
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+try:
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    IS_MATPLOTLIB = True
+except ModuleNotFoundError:
+    IS_MATPLOTLIB = False
 import numpy as np
 
 import pyNastran
@@ -24,6 +28,7 @@ BDF_PATH = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.
 OP2_PATH = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
 
 
+@unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
 class TestSmtGui(unittest.TestCase):
     """Tests ResultsSidebar SMT controls, ShearMomentTorqueWindow tabs/presets, and run_quick_smt."""
 
@@ -43,7 +48,8 @@ class TestSmtGui(unittest.TestCase):
         self.gui.shear_moment_torque_obj.on_clear_plane_actors(render=False)
         if hasattr(self.gui, 'clipping_obj') and self.gui.clipping_obj.is_clipped:
             self.gui.clipping_obj.clear_clipping()
-        plt.close('all')
+        if IS_MATPLOTLIB:
+            plt.close('all')
 
     def _make_smt_window(self) -> ShearMomentTorqueWindow:
         gui = self.gui

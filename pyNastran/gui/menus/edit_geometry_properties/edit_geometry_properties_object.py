@@ -411,7 +411,10 @@ class EditGeometryPropertiesObject(BaseGui):
         #     xyz1 is the centroid
         #     xyz2 is the end point of the axis with a length_xyz with a bar_scale of 1.0
         model_obj = getattr(getattr(gui, 'load_actions', None), 'model_objs', {}).get('main')
-        owner = model_obj if (model_obj is not None and hasattr(model_obj, 'bar_lines')) else gui
+        if model_obj is not None and name in getattr(model_obj, 'bar_lines', {}):
+            owner = model_obj
+        else:
+            owner = gui
         bar_y = owner.bar_lines[name]
 
         #dy = c - yaxis

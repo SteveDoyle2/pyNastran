@@ -1,6 +1,11 @@
 from io import StringIO
 import unittest
 import numpy as np
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
 
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf import read_bdf as read_bdf_classic
@@ -109,6 +114,14 @@ class TestVectorMeshCheckAndBreakdowns(unittest.TestCase):
 
     def test_mesh_check(self):
         mv = read_bdf(StringIO(_sample_deck()), debug=False)
+        unconn = find_unconnected_nodes(mv)
+        self.assertEqual(unconn.tolist(), [5, 6])
+
+        dups = find_duplicate_elements(mv)
+        self.assertEqual(dups.tolist(), [[101, 102]])
+
+        if not IS_SCIPY:
+            return
         pairs, dists, tol = find_coincident_nodes(mv, tol=1e-6)
         # (1, 5), (1, 11), (5, 11) are all at/near (0,0,0)
         pair_set = {tuple(p) for p in pairs.tolist()}
@@ -116,12 +129,6 @@ class TestVectorMeshCheckAndBreakdowns(unittest.TestCase):
         self.assertIn((1, 11), pair_set)
         self.assertAlmostEqual(tol, 1e-6)
         self.assertEqual(len(dists), len(pairs))
-
-        unconn = find_unconnected_nodes(mv)
-        self.assertEqual(unconn.tolist(), [5, 6])
-
-        dups = find_duplicate_elements(mv)
-        self.assertEqual(dups.tolist(), [[101, 102]])
 
         mc = mesh_check(mv, coincident_tol=1e-6, free_edges=True, quality=True)
         self.assertEqual(mc['ngrids'], 14)

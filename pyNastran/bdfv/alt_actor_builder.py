@@ -373,10 +373,8 @@ def create_alt_axes(self: NastranIO,
 
     """
     assert gui is not None
-    if not hasattr(gui, 'bar_eids') or gui.bar_eids is None:
-        gui.bar_eids = {}
-    if not hasattr(gui, 'bar_lines') or gui.bar_lines is None:
-        gui.bar_lines = {}
+    self.bar_eids = {}
+    self.bar_lines = {}
     #from pyNastran.utils import object_attributes
     #print('gui attrs', object_attributes(gui))
     #print('gui type = ', type(gui))
@@ -432,13 +430,13 @@ def _create_shell_axes(self: NastranIO,
 
         if imax.sum():
             xyz_lines = np.column_stack([p1, p2])[imax, :]
-            _add_nastran_bar_vectors_to_grid(gui, name_i, xyz_lines, element_id[imax])
+            _add_nastran_bar_vectors_to_grid(self, gui, name_i, xyz_lines, element_id[imax])
         else:
             model.log.error('nan shell i')
 
         if jmax.sum():
             xyz_lines = np.column_stack([p1, p3])[jmax, :]
-            _add_nastran_bar_vectors_to_grid(gui, name_j, xyz_lines, element_id[jmax])
+            _add_nastran_bar_vectors_to_grid(self, gui, name_j, xyz_lines, element_id[jmax])
         else:
             model.log.error('nan shell j')
 
@@ -480,16 +478,17 @@ def _create_alt_axes(self: NastranIO,
     length = elem.length()
     del v, ihat, wa, wb
 
-    if elem.type in {'CBUSH', 'CGAP'} and np.isnan(length.max()):
-        try:
-            mean_length = np.nanmean(length)
-        except:
-            ## TODO: should be based on the mean edge length of the model
-            mean_length = 1.0
-            raise
-        inan = np.isnan(length)
-        length[inan] = mean_length
-        del mean_length, inan
+    if elem.type in {'CBUSH', 'CGAP'}:
+        ibad = np.isnan(length) | (length == 0.0)
+        if np.any(ibad):
+            valid = length[~ibad]
+            if len(valid):
+                default_length = float(np.mean(valid))
+            else:
+                dim_max = float((xyz_cid0.max(axis=0) - xyz_cid0.min(axis=0)).max()) if len(xyz_cid0) else 0.0
+                default_length = dim_max * 0.02 if dim_max > 0.0 else 1.0
+            length = length.copy()
+            length[ibad] = default_length
 
     p1 = centroid
     p2 = centroid + jhat * length[:, np.newaxis] / 2
@@ -514,20 +513,21 @@ def _create_alt_axes(self: NastranIO,
         gui.create_alternate_vtk_grid(
             name_bar_y, color=GREEN_FLOAT, line_width=5, opacity=1.,
             point_size=5, representation='bar', bar_scale=scale, is_visible=False)
-        _add_nastran_bar_vectors_to_grid(gui, name_bar_y, xyz_lines, eids)
+        _add_nastran_bar_vectors_to_grid(self, gui, name_bar_y, xyz_lines, eids)
 
     xyz_lines = np.column_stack([p1, p3])
     if len(xyz_lines):
         gui.create_alternate_vtk_grid(
             name_bar_z, color=BLUE_FLOAT, line_width=5, opacity=1.,
             point_size=5, representation='bar', bar_scale=scale, is_visible=False)
-        _add_nastran_bar_vectors_to_grid(gui, name_bar_z, xyz_lines, eids)
+        _add_nastran_bar_vectors_to_grid(self, gui, name_bar_z, xyz_lines, eids)
 
     #gui._add_nastran_lines_xyz_to_grid(name_bar_y, xyz_lines, eids)
     #gui.bar_lines[name] = bar_lines
     #eids = elem.element_id
 
-def _add_nastran_bar_vectors_to_grid(gui: MainWindow,
+def _add_nastran_bar_vectors_to_grid(self: NastranIO,
+                                     gui: MainWindow,
                                      name: str,
                                      lines: np.ndarray,
                                      eids: np.ndarray) -> None:
@@ -558,8 +558,8 @@ def _add_nastran_bar_vectors_to_grid(gui: MainWindow,
     #bar_eids = gui.bar_eids
     #bar_lines = gui.bar_lines
 
-    gui.bar_eids[name] = bar_eids_array
-    gui.bar_lines[name] = bar_lines_array
+    self.bar_eids[name] = bar_eids_array
+    self.bar_lines[name] = bar_lines_array
 
     nodes = bar_lines_array.reshape(nlines * 2, 3)
     points = numpy_to_vtk_points(nodes)
@@ -787,7 +787,7 @@ def create_caero(gui: MainWindow,
             x = np.linspace(0., 1., nchord + 1)
 
         if nspan == 0:
-            lspan_ref = aefact.slice_card_by_id(lchord)
+            lspan_ref = aefact.slice_card_by_id(lspan)
             #log.warning(f'CAERO1: eid={eid} nspan=0')
             #raise RuntimeError(f'CAERO1: eid={eid} nspan=0')
             #continue

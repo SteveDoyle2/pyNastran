@@ -12,6 +12,11 @@ from unittest.mock import MagicMock
 
 import numpy as np
 from cpylog import SimpleLogger
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
 
 import pyNastran
 from pyNastran.op2.op2 import OP2
@@ -557,6 +562,7 @@ class TestResultTableFixes(unittest.TestCase):
 class TestMatrixOptGpdtFixes(unittest.TestCase):
     """Tests for read_matrix, read_optimization, and gpdt fixes."""
 
+    @unittest.skipUnless(IS_SCIPY, 'requires scipy')
     def test_cast_matrix_mat_dense_fallback_no_nameerror(self) -> None:
         log = SimpleLogger(level='error')
         # Out-of-bounds Fortran row index (10 > mrows=2) forces coo ValueError -> dense fallback

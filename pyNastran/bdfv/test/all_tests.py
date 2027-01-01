@@ -23,6 +23,9 @@ from pyNastran.bdfv.test.test_to_bdf import *
 from pyNastran.bdfv.test.test_vector_numpy_utils import *
 from pyNastran.bdfv.test.test_vector_nodal_averaging import *
 from pyNastran.bdfv.test.test_vector_result_transforms import *
+from pyNastran.bdfv.test.test_bdf_dtypes import *
+from pyNastran.bdfv.test.test_bdfv_diff import *
+from pyNastran.bdfv.test.test_ifile_iline import *
 
 from pyNastran.bdfv.cards.test.all_tests import *
 

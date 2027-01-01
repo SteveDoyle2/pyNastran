@@ -218,6 +218,72 @@ class TestCAERO1PanelGeometry(unittest.TestCase):
                 err_msg=f'Box {i}: sending point x mismatch'
             )
 
+    def test_bdf_dlm_box_properties_normal_points_up(self):
+        """bdf.CAERO1.get_dlm_box_properties() normals point +z for flat x-y panels."""
+        from pyNastran.bdf.bdf import BDF as BDF_unvec
+        log = SimpleLogger(level='warning')
+        model = BDF_unvec(log=log)
+        model.add_caero1(101, 1, 1,
+                         p1=[0., 0., 0.], x12=1.0,
+                         p4=[0.2, 2.0, 0.], x43=0.8,
+                         nspan=3, nchord=4)
+        model.add_paero1(1)
+        model.add_aeros(1.0, 2.0, 2.0)
+        model.cross_reference()
+
+        props = model.caeros[101].get_dlm_box_properties()
+        np.testing.assert_allclose(props['normals'][:, 2], 1.0, atol=1e-12)
+
+    def test_caero4_panel_points_elements_bdf_vs_bdfv(self):
+        """bdf and bdfv CAERO4.panel_points_elements() match in node & corner order."""
+        from pyNastran.bdf.bdf import BDF as BDF_unvec
+        log = SimpleLogger(level='warning')
+        model_b = BDF_unvec(log=log)
+        model_b.add_caero4(201, 2, p1=[0., 0., 0.], x12=1.0,
+                           p4=[0.5, 3.0, 0.], x43=0.5, nspan=3)
+        model_b.add_paero4(2, [], [], [])
+        model_b.add_aeros(1.0, 3.0, 3.0)
+        model_b.cross_reference()
+        pts_b, elems_b = model_b.caeros[201].panel_points_elements()
+
+        model_v = BDF(log=log)
+        model_v.add_caero4(201, 2, p1=[0., 0., 0.], x12=1.0,
+                           p4=[0.5, 3.0, 0.], x43=0.5, nspan=3)
+        model_v.add_paero4(2, [], [], [])
+        model_v.add_aeros(1.0, 3.0, 3.0)
+        model_v.setup()
+        pts_v_list, elems_v_list = model_v.caero4.panel_points_elements()
+
+        np.testing.assert_allclose(pts_b, pts_v_list[0], atol=1e-6)
+        np.testing.assert_array_equal(elems_b, elems_v_list[0])
+
+    def test_bdfv_caero5_panel_points_elements(self):
+        """bdfv CAERO5.panel_points_elements() does not mutate p4 and matches bdf."""
+        from pyNastran.bdf.bdf import BDF as BDF_unvec
+        log = SimpleLogger(level='warning')
+        p1 = [0., 0., 0.]
+        p4 = [0.2, 2.0, 0.]
+        x12, x43 = 1.0, 0.8
+
+        model_b = BDF_unvec(log=log)
+        model_b.add_caero5(301, 3, p1=p1, x12=x12, p4=p4, x43=x43, nspan=2)
+        model_b.add_paero5(3, caoci=[])
+        model_b.add_aeros(1.0, 2.0, 2.0)
+        model_b.cross_reference()
+        pts_b, elems_b = model_b.caeros[301].panel_points_elements()
+
+        model_v = BDF(log=log)
+        model_v.add_caero5(301, 3, p1=p1, x12=x12, p4=p4, x43=x43, nspan=2)
+        model_v.add_paero5(3, caoci=[])
+        model_v.add_aeros(1.0, 2.0, 2.0)
+        model_v.setup()
+        p4_before = model_v.caero5.p4.copy()
+        pts_v_list, elems_v_list = model_v.caero5.panel_points_elements()
+
+        np.testing.assert_allclose(model_v.caero5.p4, p4_before, atol=1e-12)
+        np.testing.assert_allclose(pts_b, pts_v_list[0], atol=1e-6)
+        np.testing.assert_array_equal(elems_b, elems_v_list[0])
+
 
 if __name__ == '__main__':
     unittest.main()

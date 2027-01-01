@@ -505,8 +505,7 @@ def _write_subcases_loads(model: BDF,
             print(f'data = {data}; n={len(data)}')
             for irow, value in zip(rows, data):
                 row = rows[irow]   # row = (1000,3)
-                idi = row[0]
-                eid = aero_eid_map[idi]
+                eid = row[0]
                 loads += f'PLOAD2,{isubcase},{value[0]},{eid}\n'
             isubcase += 1
         else:  # pragma: no cover

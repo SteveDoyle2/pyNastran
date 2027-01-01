@@ -372,9 +372,11 @@ def _aero_deflection(displacements_dict: dict,
 
     # 1: statics
     # 2: real modes
+    # 5: frequency
+    # 6: transient
     # 9: complex modes
-    is_real = (disp_case.analysis_code in {1, 2})
-    is_complex = (disp_case.analysis_code == 9)
+    is_real = (disp_case.analysis_code in {1, 2, 6})
+    is_complex = (disp_case.analysis_code in {5, 9})
     assert is_real or is_complex, (disp_case.data_code, disp_case.get_stats())
 
     for itime in range(ntimes):
@@ -391,7 +393,7 @@ def _aero_deflection(displacements_dict: dict,
         # formii = (title1, icase, [])
         # form_dict[(key, itime)].append(formii)
         wordi = f'Aero {resname}'
-        if resname == 'Eigenvector':
+        if resname == 'Eigenvector' or disp_case.analysis_code in {5, 6}:
             wordi += f'; {header}'
         cases[icase] = (deflection_res, (itime, wordi))
         form.append((wordi, icase, []))

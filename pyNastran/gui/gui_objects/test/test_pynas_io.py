@@ -347,14 +347,14 @@ class TestPynasIO(unittest.TestCase):
         bdf_path = os.path.abspath(
             os.path.join(os.path.dirname(pyNastran.__file__), '..', 'models', 'bwb', 'bwb_saero.bdf')
         )
-        gui = create_headless_gui()
+        gui = create_headless_gui(default_settings=True)
         gui.on_load_geometry(bdf_path, geometry_format='nastran')
 
         with tempfile.TemporaryDirectory() as tmpdir:
             pynas_path = os.path.join(tmpdir, 'nastran_classic.pynas')
             gui.on_save_pynas(pynas_path)
 
-            gui2 = create_headless_gui()
+            gui2 = create_headless_gui(default_settings=True)
             gui2.on_load_pynas(pynas_path)
             self.assertEqual(gui2.format, 'nastran')
             self.assertIsNotNone(gui2.model)
@@ -404,8 +404,8 @@ class TestPynasIO(unittest.TestCase):
                 if hasattr(o2, 'coords'):
                     self.assertIn(0, o2.coords)
 
-            for expected in ('DisplacementResults', 'ForceResults', 'GridPointForceResult',
-                             'CompositeStrainStressResults', 'SimpleTableResults',
+            for expected in ('DisplacementResultsGui', 'ForceResultsGui', 'GridPointForceResult',
+                             'CompositeStrainStressResultsGui', 'SimpleTableResults',
                              'PlateForceTableResults'):
                 self.assertIn(expected, seen_classes)
 
@@ -443,7 +443,7 @@ class TestPynasIO(unittest.TestCase):
             self.assertEqual(l_warns, [])
             self.assertEqual(len(gui2.result_cases), len(gui.result_cases))
 
-            for expected in ('DisplacementResults', 'ForceResults', 'LayeredTableResults',
+            for expected in ('DisplacementResultsGui', 'ForceResultsGui', 'LayeredTableResults',
                              'SimpleTableResults', 'PlateForceTableResults'):
                 self.assertIn(expected, phased_icases)
 
@@ -461,7 +461,8 @@ class TestPynasIO(unittest.TestCase):
                 f1 = o1.get_fringe_result(i1, r1)
                 f2 = o2.get_fringe_result(i2, r2)
                 self.assertTrue(np.allclose(f1, f2, equal_nan=True))
-                if type(o1).__name__ in ('DisplacementResults', 'ForceResults'):
+                if type(o1).__name__ in ('DisplacementResults', 'ForceResults',
+                                         'DisplacementResultsGui', 'ForceResultsGui'):
                     _, v1 = o1.get_vector_result(i1, r1)
                     _, v2 = o2.get_vector_result(i2, r2)
                     self.assertTrue(np.allclose(v1, v2, equal_nan=True))
@@ -497,7 +498,7 @@ class TestPynasIO(unittest.TestCase):
                 if f1 is not None:
                     self.assertTrue(np.allclose(f1, f2, equal_nan=True))
 
-            for expected in ('PlateStrainStressResults', 'SolidStrainStressResults',
+            for expected in ('PlateStrainStressResultsGui', 'SolidStrainStressResultsGui',
                              'CentroidalNodalGuiResult'):
                 self.assertIn(expected, seen_classes)
 

@@ -11,6 +11,11 @@ import tempfile
 import unittest
 
 import numpy as np
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
 
 import pyNastran
 from pyNastran.gui.headless import create_headless_gui, load_model, load_results
@@ -69,6 +74,7 @@ class TestSceneHelpers(unittest.TestCase):
             sweep_fractions(0)
 
 
+@unittest.skipUnless(IS_SCIPY, 'requires scipy')
 class TestSceneAnimators(unittest.TestCase):
     """Tests TurntableAnimator, ClipSweepAnimator, and ExplodeSweepAnimator on a real headless GUI."""
 
@@ -209,12 +215,12 @@ class TestSceneAnimators(unittest.TestCase):
             kw = _check_animation(
                 gui, {'type': 'clip', 'axis': 'x', 'keep': '>', 'clip_mode': 'cut',
                       'show_clip_outlines': True, 'round_trip': True,
-                      'time': 0.5, 'fps': 8},
+                      'time': 0.5, 'fps': 10},
                 icase=icase_fringe, icase_disp=None, deflection_scale=None, png_filename=gif3)
             assert isinstance(kw['scene_animator'], ClipSweepAnimator)
             _save_animation(gui, gif3, kw, magnify=1)
             assert os.path.exists(gif3)
-            assert imageio3.imread(gif3).shape[0] == 4
+            assert imageio3.imread(gif3).shape[0] == 5
             assert not gui.clipping_obj.is_clipped
 
             # 4. Headless _check_animation + _save_animation: explode_sweep (with static fringe)

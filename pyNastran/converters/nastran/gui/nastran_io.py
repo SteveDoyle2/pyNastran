@@ -3149,6 +3149,10 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             print(sout)
         return icase
 
+    def load_nastran_aero_results(self, results_filename: str) -> None:
+        """Loads the Nastran aero results into the GUI"""
+        return self.load_nastran_results(results_filename)
+
     def load_nastran_results(self, results_filename: str) -> None:
         """
         Loads the Nastran results into the GUI

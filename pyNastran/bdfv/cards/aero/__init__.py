@@ -2424,7 +2424,7 @@ class CAERO5(VectorizedBaseCard):
             p2 = p1.copy()
             p3 = p4.copy()
         p2[:, 0] = p2[:, 0] + self.x12
-        p4[:, 0] = p4[:, 0] + self.x43
+        p3[:, 0] = p3[:, 0] + self.x43
 
         x, y = self.xy
         ipoint = 0

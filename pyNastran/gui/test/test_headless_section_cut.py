@@ -5,9 +5,13 @@ import os
 import tempfile
 import unittest
 
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
+try:
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    IS_MATPLOTLIB = True
+except ModuleNotFoundError:
+    IS_MATPLOTLIB = False
 import numpy as np
 
 import pyNastran
@@ -74,6 +78,7 @@ class TestHeadlessSectionCut(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_section_cut_options(zaxis=[0., 0., 0.], method='Vector')
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_section_cut_loads_multi_station(self) -> None:
         figs_before = set(plt.get_fignums())
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -165,6 +170,7 @@ class TestHeadlessSectionCut(unittest.TestCase):
                 zaxis=[1., 0., 0.],
             )
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_section_cut_loads_single_station(self) -> None:
         figs_before = set(plt.get_fignums())
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -219,6 +225,7 @@ class TestHeadlessSectionCut(unittest.TestCase):
         self.assertEqual(len(res_s1['stations']), 1)
         self.assertAlmostEqual(res_s1['origins'][0][2], 0.0, places=5)
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_section_cut_result_nodal_and_centroidal(self) -> None:
         figs_before = set(plt.get_fignums())
         with tempfile.TemporaryDirectory() as tmpdir:

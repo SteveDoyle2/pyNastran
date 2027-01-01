@@ -11,8 +11,15 @@ from pyNastran.op2.tables.test.test_grid_point_forces import *
 from pyNastran.op2.tables.test.test_oug import *
 from pyNastran.op2.tables.test.test_vectorized_complex import *
 from pyNastran.op2.tables.test.test_sort2_vectorized import *
+from pyNastran.op2.tables.test.test_add_cases import *
+from pyNastran.op2.tables.test.test_nodal_other_vectorized import *
+from pyNastran.op2.tables.test.test_oef_vectorized import *
+from pyNastran.op2.tables.test.test_oes_complex_vectorized import *
+from pyNastran.op2.tables.test.test_oes_random_sort2_vectorized import *
+from pyNastran.op2.tables.test.test_oes_real_vectorized import *
 from pyNastran.op2.tables.acoustic.test_oac import *
 from pyNastran.op2.writer.test_op2_writer import *
+from pyNastran.op2.writer.test_op2_sort2_writer import *
 from pyNastran.op2.op2_interface.test.test_results_set import *
 from pyNastran.op2.op2_interface.test.test_matpool import *
 from pyNastran.op2.op2_interface.test.test_op2_pyyeti_features import *
@@ -22,6 +29,8 @@ from pyNastran.op2.test.test_op2_bugfixes import *
 from pyNastran.op2.test.test_fast_op2 import *
 from pyNastran.op2.test.test_op2_fmt64 import *
 from pyNastran.op2.test.test_trmbu_trmbd import *
+from pyNastran.op2.test.test_op2_parsing_audit import *
+from pyNastran.op2.test.test_random_op2_roundtrip import *
 
 
 if __name__ == "__main__":  # pragma: no cover

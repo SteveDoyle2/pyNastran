@@ -880,3 +880,51 @@ ENDDATA
             })
             # Single Global XYZ is not compressed into Coords
             self.assertNotIn('Coords', live_groups)
+
+    def test_nastranv_bar_and_zero_length_cbush_scale(self):
+        """Resizing CBAR/CBUSH axis actors works when model_obj is separate from gui,
+        and zero-length CBUSH elements get a non-zero default axis length."""
+        import tempfile
+        from types import SimpleNamespace
+        from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import (
+            EditGeometryPropertiesObject,
+        )
+
+        bdf_text = '\n'.join([
+            'SOL 101',
+            'CEND',
+            'BEGIN BULK',
+            'GRID,1,,0.,0.,0.',
+            'GRID,2,,10.,0.,0.',
+            'GRID,3,,5.,0.,0.',
+            'GRID,4,,5.,0.,0.',
+            'MAT1,1,1.+7,,.3,1.-4',
+            'PBAR,1,1,1.,1.,1.,1.',
+            'PBUSH,3,K,1.+5,1.+5,1.+5',
+            'CBAR,10,1,1,2,0.,1.,0.',
+            'CBUSH,30,3,3,4,,,,0',
+            'ENDDATA',
+        ])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bdf_path = os.path.join(tmpdir, 'bar_cbush_scale.bdf')
+            with open(bdf_path, 'w') as f:
+                f.write(bdf_text)
+
+            gui = FakeGUIMethods(inputs={'debug': False})
+            model_obj = NastranV(gui)
+            gui.load_actions = SimpleNamespace(model_objs={'main': model_obj})
+            model_obj.load_nastranv_geometry(bdf_path)
+
+            edit_obj = EditGeometryPropertiesObject(gui)
+            for name in ('CBAR y axis', 'CBAR z axis', 'CBUSH y axis', 'CBUSH z axis'):
+                self.assertIn(name, model_obj.bar_lines)
+                lines = model_obj.bar_lines[name]
+                dxyz = lines[:, 3:] - lines[:, :3]
+                lengths = np.linalg.norm(dxyz, axis=1)
+                self.assertTrue(np.all(lengths > 0.0), f'{name} has zero length: {lengths}')
+
+                edit_obj.set_bar_scale(name, 2.5)
+                pts = gui.alt_grids[name].GetPoints()
+                p1 = np.array(pts.GetPoint(0))
+                p2 = np.array(pts.GetPoint(1))
+                np.testing.assert_allclose(p2 - p1, 2.5 * dxyz[0], rtol=1e-5, atol=1e-6)

@@ -221,19 +221,23 @@ class TestNodalOtherVectorized(unittest.TestCase):
                     np.testing.assert_allclose(res.data, values, rtol=rtol)
 
     def test_write_matpool_vectorized(self):
+        from pyNastran.bdf.cards.dmig import DMIG
         # Construct a value whose float64 bits contain 0xFFFFFFFF in a 32-bit half
         bad_32 = np.array([-1, 0x3FF00000], dtype=np.int32).view(np.float64)[0]
         gcj = np.array([[1, 1], [1, 1], [2, 3], [5, 2], [5, 2]], dtype='int64')
         gci = np.array([[1, 1], [2, 1], [2, 3], [1, 2], [5, 2]], dtype='int64')
         values = np.array([1.25, bad_32, -4.5, 0.0, 9.75], dtype='float64')
+        dmig = DMIG(
+            name='KAAX', ifo=6, tin=2, tout=2, polar=0, ncols=3,
+            GCj=gcj, GCi=gci, Real=values, Complex=None, finalize=True,
+        )
 
         for size in (4, 8):
             with self.subTest(size=size):
                 with tempfile.TemporaryDirectory() as tmpdir:
                     op2_path = os.path.join(tmpdir, f'matpool_{size}.op2')
                     with OP2StreamWriter(op2_path, nastran_format='nx', size=size) as writer:
-                        writer.write_matpool(
-                            'KAAX', form=6, gcj=gcj, gci=gci, values=values, ncols=3)
+                        writer.write(dmig)
 
                     m = OP2(debug=False, mode='nx')
                     m.read_op2(op2_path)

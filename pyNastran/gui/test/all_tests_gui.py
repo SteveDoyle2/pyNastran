@@ -11,6 +11,11 @@ try:
     IS_SCIPY = True
 except ModuleNotFoundError:
     IS_SCIPY = False
+try:
+    from pyNastran.utils import h5_tables  # type: ignore
+    IS_TABLES = True
+except ModuleNotFoundError:
+    IS_TABLES = False
 from pyNastran.gui.menus.test.test_about import *
 from pyNastran.gui.menus.cfd_regions.test_cfd_regions import *
 from pyNastran.gui.test.test_formats import *
@@ -25,6 +30,26 @@ if IS_SCIPY:
 from pyNastran.gui.utils.vtk.test_shell_thickness import *
 from pyNastran.gui.utils.vtk.test_split_mesh import *
 from pyNastran.gui.utils.vtk.test_vector_glyphs_gui import *
+from pyNastran.gui.utils.vtk.test_vtk_cell_arrays import *
+from pyNastran.gui.utils.qt.test_background_worker import *
+from pyNastran.gui.test.test_ruler import *
+from pyNastran.gui.test.test_scene_animations import *
+if IS_TABLES:
+    from pyNastran.gui.gui_objects.test.test_pynas_model_h5 import *
+    if IS_SCIPY:
+        from pyNastran.gui.gui_objects.test.test_pynas_io import *
+if IS_SCIPY:
+    from pyNastran.gui.plugins.test_nastran_toolbar import *
+    from pyNastran.gui.test.test_export_3d import *
+    from pyNastran.gui.test.test_groups_enhanced import *
+    from pyNastran.gui.test.test_headless_section_cut import *
+    from pyNastran.gui.test.test_headless_threshold import *
+    from pyNastran.gui.test.test_path_probe import *
+    from pyNastran.gui.test.test_recipe_validation import *
+    if IS_MATPLOTLIB:
+        from pyNastran.gui.test.test_smt_gui import *
+    from pyNastran.gui.test.test_split_view_gui import *
+    from pyNastran.gui.test.test_stage2_integration import *
 from pyNastran.gui.test.test_user_tools import *
 from pyNastran.gui.test.test_edges import *
 from pyNastran.gui.test.test_pixel_utils_gui import *

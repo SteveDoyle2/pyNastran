@@ -9,6 +9,16 @@ import unittest
 
 import numpy as np
 from cpylog import SimpleLogger
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
+try:
+    import pandas
+    IS_PANDAS = True
+except ModuleNotFoundError:
+    IS_PANDAS = False
 
 import pyNastran
 from pyNastran.utils import h5_tables
@@ -90,6 +100,7 @@ class TestPynasModelH5(unittest.TestCase):
         self.assertIsInstance(dst.grouped, defaultdict)
         np.testing.assert_array_equal(dst.grouped[10][0], np.array([7, 8]))
 
+    @unittest.skipUnless(IS_SCIPY and IS_PANDAS, 'requires scipy and pandas')
     def test_all_format_classes_have_write_and_load_h5(self):
         """Every GUI format IO class in FORMAT_MODULES must expose write_h5 and load_h5."""
         dummy_gui = _DummyGui()
@@ -126,6 +137,7 @@ class TestPynasModelH5(unittest.TestCase):
                         obj2.load_h5(grp)
                         idx += 1
 
+    @unittest.skipUnless(IS_SCIPY, 'requires scipy')
     def test_pynas_roundtrip_other_gui_formats(self):
         """Full headless GUI load -> write_pynas -> load_pynas round-trip for converter formats."""
         format_cases = [

@@ -6,6 +6,11 @@ import tempfile
 import unittest
 
 import numpy as np
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import create_headless_gui, load_model
@@ -76,6 +81,7 @@ class TestRulerHelpers(unittest.TestCase):
         self.assertEqual(format_scale_label(float('nan'), 'in'), '0 in')
 
 
+@unittest.skipUnless(IS_SCIPY, 'requires scipy')
 class TestRulerGUI(unittest.TestCase):
     """Integration tests for Ruler inside a real headless pyNastranGUI."""
 

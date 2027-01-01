@@ -8,6 +8,11 @@ import json
 import os
 import tempfile
 import unittest
+try:
+    import matplotlib
+    IS_MATPLOTLIB = True
+except ModuleNotFoundError:
+    IS_MATPLOTLIB = False
 
 import pyNastran
 from pyNastran.gui import headless
@@ -40,6 +45,7 @@ class TestStage2Integration(unittest.TestCase):
         cls.gui = create_headless_gui(240, 180, default_settings=True)
         load_model(cls.gui, STATIC_BDF, STATIC_OP2)
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_reexports_and_gui_menus(self) -> None:
         """Module-level re-exports and interactive GUI menu actions exist."""
         for fn in (
@@ -59,6 +65,7 @@ class TestStage2Integration(unittest.TestCase):
         self.assertIn(self.gui.actions['path_probe'], self.gui.menu_tools.actions())
         self.assertNotIn(self.gui.actions['path_probe'], self.gui.menu_view.actions())
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_save_views_stage2_all_together_and_restore(self) -> None:
         """save_views combines ruler, section_cuts, path_probes, and export_3d and restores state."""
         gui = self.gui
@@ -150,6 +157,7 @@ class TestStage2Integration(unittest.TestCase):
         finally:
             gui.settings.set_ruler(show=False, units='', render=False, quiet=True)
 
+    @unittest.skipUnless(IS_MATPLOTLIB, 'requires matplotlib')
     def test_recipe_stage2_queries_and_shot(self) -> None:
         """run_recipe executes Stage 2 shot options and section_cut/path_probe queries."""
         gui = self.gui

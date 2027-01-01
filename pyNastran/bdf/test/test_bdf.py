@@ -1747,7 +1747,7 @@ def run_fem2(bdf_model: str, out_model: str, xref: bool, punch: bool,
                 fem2, p0, sol_base, subcase_keys, subcases, sol_200_map,
                 sum_load=sum_load,
                 ierror=ierror, nerrors=nerrors,
-                stop_on_failure=stop_on_failure)
+                stop_on_failure=stop_on_failure, quiet=quiet)
 
     if mesh_form is not None:
         fem2.write_bdf(out_model_2, interspersed=False,
@@ -1788,6 +1788,7 @@ def _validate_case_control(fem: BDF, p0: Any, sol_base: int,
                            subcases: Any, unused_sol_200_map: dict[str, str],
                            sum_load: bool=True,
                            stop_on_failure: bool=True,
+                           quiet: bool=False,
                            ierror: int=0, nerrors: int=100) -> int:
     if len(subcase_keys) > 1:
         subcase_keys = subcase_keys[1:]  # drop isubcase = 0
@@ -1816,7 +1817,7 @@ def _validate_case_control(fem: BDF, p0: Any, sol_base: int,
             sol_base, subcase, fem, p0, isubcase, subcases,
             sum_load=sum_load,
             ierror=ierror, nerrors=nerrors,
-            stop_on_failure=stop_on_failure)
+            stop_on_failure=stop_on_failure, quiet=quiet)
     return ierror
 
 
@@ -1977,7 +1978,8 @@ def check_case(sol: int,
                subcases: dict[int, Subcase],
                sum_load: bool =True,
                ierror: int=0, nerrors: int=100,
-               stop_on_failure: bool=True) -> int:
+               stop_on_failure: bool=True,
+               quiet: bool=False) -> int:
     """
     Checks to see if the case has all the required case control fields
     and that they are valid.
@@ -2150,7 +2152,8 @@ def check_case(sol: int,
 
     elif sol in {200, 'DESOPT'}:
         ierror = _check_case_sol_200(sol, subcase, fem2, p0, isubcase, subcases, log,
-                            ierror=ierror, nerrors=nerrors, stop_on_failure=stop_on_failure)
+                            ierror=ierror, nerrors=nerrors,
+                                     stop_on_failure=stop_on_failure, quiet=quiet)
     elif sol in [114, 116, 118]:
         # cyclic statics, buckling, frequency
         pass
@@ -2194,7 +2197,7 @@ def check_case(sol: int,
         subcase, fem2, p0, isubcase, sol,
         sum_load=sum_load,
         ierror=ierror, nerrors=nerrors,
-        stop_on_failure=stop_on_failure)
+        stop_on_failure=stop_on_failure, quiet=quiet)
     assert isinstance(ierror, int)
     return ierror
 
@@ -2332,7 +2335,8 @@ def _check_case_sol_200(sol: int | str,
                         subcases: dict[int, Subcase],
                         log: SimpleLogger,
                         ierror: int=0, nerrors: int=100,
-                        stop_on_failure: bool=True) -> int:
+                        stop_on_failure: bool=True,
+                        quiet: bool=False) -> int:
     """
     helper method for ``check_case``
 
@@ -2420,7 +2424,7 @@ def _check_case_sol_200(sol: int | str,
         solution = 146
     ierror = check_case(solution, subcase, fem2, p0, isubcase, subcases,
                         ierror=ierror, nerrors=nerrors,
-                        stop_on_failure=stop_on_failure)
+                        stop_on_failure=stop_on_failure, quiet=quiet)
     return ierror
 
 
@@ -2469,7 +2473,8 @@ def _check_case_parameters(subcase: Subcase,
                            isubcase: int, sol: int,
                            sum_load: bool=True,
                            ierror: int=0, nerrors: int=100,
-                           stop_on_failure: bool=True) -> int:
+                           stop_on_failure: bool=True,
+                           quiet: bool=False) -> int:
     """helper method for ``check_case``"""
     log = fem.log
     if any(subcase.has_parameter('TIME', 'TSTEP')):
@@ -2493,7 +2498,8 @@ def _check_case_parameters(subcase: Subcase,
 
     ierror = _check_case_parameters_aero(
         subcase, fem, sol,
-        ierror=ierror, nerrors=nerrors, stop_on_failure=stop_on_failure)
+        ierror=ierror, nerrors=nerrors, stop_on_failure=stop_on_failure,
+        quiet=quiet)
 
     if 'METHOD' in subcase:  # or 'CMETHOD' in subcase:
         method_id = subcase.get_int_parameter('METHOD')
@@ -2566,7 +2572,8 @@ def _check_case_parameters(subcase: Subcase,
                 cid=cid_new, include_grav=False)
             assert np.allclose(force, force2), 'force=%s force2=%s' % (force, force2)
             assert np.allclose(moment, moment2), 'moment=%s moment2=%s' % (moment, moment2)
-            print('  isubcase=%i F=%s M=%s%s' % (isubcase, force, moment, cid_msg))
+            if not quiet:
+                print('  isubcase=%i F=%s M=%s%s' % (isubcase, force, moment, cid_msg))
         allowed_sols = [
             1, 5, 24, 38, 61, 64, 66, 100, 101, 103, 105, 106, 107,
             108, 109, 110, 111, 112, 114, 144, 145, 153, 200, 400, 401, 600, 601,
@@ -2574,7 +2581,7 @@ def _check_case_parameters(subcase: Subcase,
         ]
         ierror = check_sol(sol, subcase, allowed_sols, 'LOAD', log, ierror, nerrors)
     else:
-        # print('is_load =', subcase.has_parameter('LOAD'))
+        #print('is_load =', subcase.has_parameter('LOAD'))
         pass
 
     if 'FREQUENCY' in subcase and is_not_acoustic:
@@ -2695,7 +2702,7 @@ def _check_case_parameters(subcase: Subcase,
             # 112-
             fem.log.warning(f'solution={sol}; DLOAD is not supported')
 
-        # print(loads)
+        #print(loads)
     if 'NLPARM' in subcase:
         allowed_sols = [66, 101, 106, 153, 400, 600, 700]
         ierror = check_sol(sol, subcase, allowed_sols, 'NLPARM', log, ierror, nerrors)
@@ -2764,7 +2771,8 @@ def _check_initial_conditions(fem: BDF, subcase: Subcase, sol: int | str,
 
 def _check_case_parameters_aero(subcase: Subcase, fem: BDF, sol: int,
                                 ierror: int=0, nerrors: int=100,
-                                stop_on_failure: bool=True) -> int:
+                                stop_on_failure: bool=True,
+                                quiet: bool=False) -> int:
     """helper method for ``_check_case_parameters``"""
     #assert isinstance(sol, int), sol
     log = fem.log
@@ -3250,22 +3258,22 @@ def _check_argparse_options(usage: str, options: str, dev_options: str) -> None:
         if not line.startswith('-'):
             continue
         base = line.split('  ', 1)[0]
-        # print(f'base = {base!r}')
+        #print(f'base = {base!r}')
         if ',' in base:
             sline = [basei.strip() for basei in base.split(',')]
-            # print(f'  sline = {sline!r}')
+            #print(f'  sline = {sline!r}')
             flags = []
             for slinei in sline:
                 if ' ' in slinei:
                     sline2 = slinei.split(' ')
-                    # print(f'  slinei = {slinei!r}')
-                    # print(f'    sline2 = {sline2}')
+                    #print(f'  slinei = {slinei!r}')
+                    #print(f'    sline2 = {sline2}')
                     flags.append(sline2[0])
                 else:
                     flags.append(slinei)
         else:
             flags = base.split(' ')[0]
-        # print(f'  flags = {flags!r}')
+        #print(f'  flags = {flags!r}')
 
         for flag in flags:
             if flag in usage:
@@ -3289,8 +3297,13 @@ def main(argv: Optional[list[str]]=None, cleanup: bool=False) -> None:
         argv = sys.argv
 
     data = parse_args(argv)
-    for key, value in sorted(data.items()):
-        print("%-12s = %r" % (key.strip('--'), value))
+    debug = True
+    quiet = data['quiet']
+    if quiet:
+        debug = None
+    else:
+        for key, value in sorted(data.items()):
+            print("%-12s = %r" % (key.strip('--'), value))
 
     import time
     time0 = time.time()
@@ -3330,9 +3343,6 @@ def main(argv: Optional[list[str]]=None, cleanup: bool=False) -> None:
     # e.g., --crash GRIDG,CGEN -> crash when those cards are found
     crash_cards = _get_cards(data, 'crash')
 
-    debug = True
-    if data['quiet']:
-        debug = None
     run_kwargs = {
         'debug': debug,
         'xref': data['xref'],
@@ -3360,7 +3370,7 @@ def main(argv: Optional[list[str]]=None, cleanup: bool=False) -> None:
         'allow_tabs': allow_tabs,
         'stop': data['stop'],
         'nocomments': nocomments,
-        'quiet': data['quiet'],
+        'quiet': quiet,
         'dumplines': data['dumplines'],
         'dictsort': data['dictsort'],
         'nerrors': data['nerrors'],
@@ -3390,7 +3400,8 @@ def main(argv: Optional[list[str]]=None, cleanup: bool=False) -> None:
         stats.print_stats(40)
     else:
         run_bdf('.', bdf_filename, **run_kwargs)
-    print("total time:  %.2f sec" % (time.time() - time0))
+    if quiet:
+        print("total time:  %.2f sec" % (time.time() - time0))
 
 
 # command-line / helper functions, not pytest tests (pytest collects any

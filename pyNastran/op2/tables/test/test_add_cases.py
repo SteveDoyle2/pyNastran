@@ -299,7 +299,7 @@ class TestAddCases(unittest.TestCase):
                 op2_path = os.path.join(tmpdir, f'mat_{size}.op2')
                 with OP2StreamWriter(op2_path, nastran_format=fmt, size=size, debug=False) as w:
                     w.write_results(oef1, mat)  # Matrix has no isubcase -> sid=0 -> written first
-                    w.write_matrix('MGG', arr * 2.0, form=6)
+                    w.write(Matrix('MGG', form=6, data=arr * 2.0))
                 self.assertEqual(w.table_names, ['KGG', 'OEF1X', 'MGG'])
                 m = read_op2(op2_path, debug=False)
                 np.testing.assert_allclose(m.matrices['KGG'].data.toarray(), arr)

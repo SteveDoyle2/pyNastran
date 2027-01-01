@@ -25,6 +25,10 @@ class NastranToolbarPlugin(Module):
     formats = ('nastran', 'nastranv', 'nastran_aero')
 
     def get_tools_checkables(self):
+        gui = self.gui
+        if hasattr(gui, 'is_format_enabled') and not any(
+                gui.is_format_enabled(fmt) for fmt in self.formats):
+            return [], {}
         tools = [
             ('caero', 'Show/Hide CAERO Panels', '', None,
              'Show/Hide CAERO Panel Outlines', self.toggle_caero_panels),

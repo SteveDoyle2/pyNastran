@@ -687,6 +687,11 @@ class NastranV:
 
         ugrid.SetPoints(points)
         ugrid.Modified()
+        if hasattr(gui, 'duplicate_alternate_vtk_grid'):
+            gui.duplicate_alternate_vtk_grid(
+                'main_copy', name, color=(0., 0., 0.), line_width=5,
+                opacity=0.1, is_visible=False)
+            gui._add_alt_actors({'main_copy': gui.alt_grids['main_copy']})
 
         gui.scalar_bar_actor.VisibilityOn()
         gui.scalar_bar_actor.Modified()

@@ -2,12 +2,18 @@
 import pathlib
 import unittest
 import numpy as np
+try:
+    import scipy
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
 
 import pyNastran
 from pyNastran.op2.op2 import read_op2
-from pyNastran.gui.testing_methods import FakeGUIMethods
-from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-from pyNastran.bdfv.nastran_io3 import NastranV
+if IS_SCIPY:
+    from pyNastran.gui.testing_methods import FakeGUIMethods
+    from pyNastran.converters.nastran.gui.nastran_io import NastranIO
+    from pyNastran.bdfv.nastran_io3 import NastranV
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
     SimpleTableResults)
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import (
@@ -17,27 +23,28 @@ PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models'
 
 
-class _ClassicNastranGUI(FakeGUIMethods):
-    def __init__(self):
-        FakeGUIMethods.__init__(self, inputs={'debug': False})
-        self.nastran_io = NastranIO(self)
-        self.nastran_io.stop_on_failure = True
-        self.stop_on_failure = True
-        self.build_fmts(['nastran'], stop_on_failure=True)
+if IS_SCIPY:
+    class _ClassicNastranGUI(FakeGUIMethods):
+        def __init__(self):
+            FakeGUIMethods.__init__(self, inputs={'debug': False})
+            self.nastran_io = NastranIO(self)
+            self.nastran_io.stop_on_failure = True
+            self.stop_on_failure = True
+            self.build_fmts(['nastran'], stop_on_failure=True)
 
-    def load_nastran_geometry(self, *args, **kwargs):
-        return self.nastran_io.load_nastran_geometry(*args, **kwargs)
+        def load_nastran_geometry(self, *args, **kwargs):
+            return self.nastran_io.load_nastran_geometry(*args, **kwargs)
 
-    def load_nastran_results(self, *args, **kwargs):
-        return self.nastran_io.load_nastran_results(*args, **kwargs)
+        def load_nastran_results(self, *args, **kwargs):
+            return self.nastran_io.load_nastran_results(*args, **kwargs)
 
 
-class _VectorNastranGUI(NastranV, FakeGUIMethods):
-    def __init__(self):
-        FakeGUIMethods.__init__(self, inputs={'debug': False})
-        NastranV.__init__(self, self)
-        self.stop_on_failure = True
-        self.build_fmts(['nastranv'], stop_on_failure=True)
+    class _VectorNastranGUI(NastranV, FakeGUIMethods):
+        def __init__(self):
+            FakeGUIMethods.__init__(self, inputs={'debug': False})
+            NastranV.__init__(self, self)
+            self.stop_on_failure = True
+            self.build_fmts(['nastranv'], stop_on_failure=True)
 
 
 def _load_both(bdf_rel: str, op2_rel: str):
@@ -116,6 +123,7 @@ class TestComplexTableResults(unittest.TestCase):
         np.testing.assert_allclose(res.get_magnitude(1, name_l)[0], 2.0, rtol=1e-6)
 
 
+@unittest.skipUnless(IS_SCIPY, 'requires scipy')
 class TestComplexAndRandomOp2Gui(unittest.TestCase):
     def test_complex_freq_solid_shell_bar(self):
         gui_classic, gui_vec = _load_both(

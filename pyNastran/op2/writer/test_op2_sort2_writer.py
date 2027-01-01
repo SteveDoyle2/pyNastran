@@ -283,7 +283,7 @@ class TestOP2Sort2Writer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             op2_path = os.path.join(tmpdir, 'stream_sort2.op2')
             with OP2StreamWriter(op2_path, nastran_format='nx', size=4) as writer:
-                writer.write_result(disp)
+                writer.write(disp)
                 with writer.open_table(rod_s.op2_table_name) as tbl:
                     tbl.write_result(rod_s)
                 with writer.open_table(rod_f.op2_table_name) as tbl:
