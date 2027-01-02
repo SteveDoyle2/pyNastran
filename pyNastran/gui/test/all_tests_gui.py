@@ -21,6 +21,7 @@ from pyNastran.gui.menus.cfd_regions.test_cfd_regions import *
 from pyNastran.gui.test.test_formats import *
 from pyNastran.gui.test.test_user_formats import *
 from pyNastran.gui.test.test_gui_api import *
+from pyNastran.gui.test.test_gui_process_gui import *
 from pyNastran.gui.test.test_load_geometry_stress_gui import *
 from pyNastran.gui.test.test_headless import *
 from pyNastran.gui.test.test_headless_batch_gui import *

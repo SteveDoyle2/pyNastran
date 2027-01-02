@@ -134,7 +134,7 @@ class TestUserFormatsMenu(UsesQApplication):
             self.assertTrue(window.format_checkboxes['nastran'].isEnabled())
 
             from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-            from pyNastran.bdfv.nastran_io3 import NastranV
+            from pyNastran.bdfv.nastranv_io import NastranV
             self.assertEqual(gui.resolve_format_class('nastran_aero'), (True, NastranIO))
 
             # disable nastran and stl; flip a dev format

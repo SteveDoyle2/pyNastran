@@ -57,7 +57,7 @@ class TestFormats(unittest.TestCase):
         self.assertIs(CLASS_MAP['nastran_aero'], NastranIO)
         self.assertEqual(FORMAT_MODULES['nastran_aero'], [
             ('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO'),
-            ('pyNastran.bdfv.nastran_io3', 'NastranV'),
+            ('pyNastran.bdfv.nastranv_io', 'NastranV'),
         ])
         self.assertNotIn('fake_format', CLASS_MAP)
         with self.assertRaises(KeyError):

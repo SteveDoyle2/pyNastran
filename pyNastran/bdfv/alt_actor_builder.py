@@ -40,7 +40,7 @@ if TYPE_CHECKING:  # pragma: no cover
     )
     from pyNastran.gui.main_window import MainWindow
     from pyNastran.gui.gui_objects.settings import NastranSettings # Settings,
-    from .nastran_io3 import NastranV as NastranIO
+    from .nastranv_io import NastranV as NastranIO
 
 
 def create_alt_spcs(gui: MainWindow,

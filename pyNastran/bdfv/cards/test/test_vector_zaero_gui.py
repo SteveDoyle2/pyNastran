@@ -11,7 +11,7 @@ class TestVectorZaeroGui(unittest.TestCase):
     def test_zaero_vectorized_gui(self):
         """Load ZAERO decks (structural+aero and pure-aero) into NastranV GUI."""
         from pyNastran.gui.testing_methods import FakeGUIMethods
-        from pyNastran.bdfv.nastran_io3 import NastranV
+        from pyNastran.bdfv.nastranv_io import NastranV
 
         class _ZaeroGUI(NastranV, FakeGUIMethods):
             def __init__(self):

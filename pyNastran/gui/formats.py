@@ -27,7 +27,7 @@ FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
     'nastran': [('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO')],
     'nastran_aero': [
         ('pyNastran.converters.nastran.gui.nastran_io', 'NastranIO'),
-        ('pyNastran.bdfv.nastran_io3', 'NastranV'),
+        ('pyNastran.bdfv.nastranv_io', 'NastranV'),
     ],
     'nastranv': [('pyNastran.bdfv.nastranv_io', 'NastranV')],
     'abaqus': [('pyNastran.converters.abaqus.abaqus_io', 'AbaqusIO')],

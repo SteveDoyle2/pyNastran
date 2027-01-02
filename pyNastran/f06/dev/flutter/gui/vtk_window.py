@@ -92,7 +92,7 @@ from qtpy.QtCore import QTimer, Qt
 from pyNastran.utils import PathLike, set_log_level
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdfv.bdf import BDF
-from pyNastran.bdfv.nastran_io3 import (
+from pyNastran.bdfv.nastranv_io import (
     NastranV, DisplacementResults)
 from pyNastran.f06.dev.flutter.gui.actions_builder import (
     Actions, Action, build_menus)

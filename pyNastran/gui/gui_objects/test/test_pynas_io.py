@@ -399,7 +399,8 @@ class TestPynasIO(unittest.TestCase):
                 f1 = o1.get_fringe_result(i1, r1)
                 f2 = o2.get_fringe_result(i2, r2)
                 if f1 is not None:
-                    self.assertTrue(np.allclose(f1, f2, equal_nan=True))
+                    with np.errstate(under='ignore'):
+                        self.assertTrue(np.allclose(f1, f2, equal_nan=True))
                 # Parent coords / geometry wired back on reload
                 if hasattr(o2, 'coords'):
                     self.assertIn(0, o2.coords)
@@ -496,7 +497,8 @@ class TestPynasIO(unittest.TestCase):
                 f1 = o1.get_fringe_result(i1, r1)
                 f2 = o2.get_fringe_result(i2, r2)
                 if f1 is not None:
-                    self.assertTrue(np.allclose(f1, f2, equal_nan=True))
+                    with np.errstate(under='ignore'):
+                        self.assertTrue(np.allclose(f1, f2, equal_nan=True))
 
             for expected in ('PlateStrainStressResultsGui', 'SolidStrainStressResultsGui',
                              'CentroidalNodalGuiResult'):
