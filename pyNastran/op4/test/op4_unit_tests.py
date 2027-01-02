@@ -675,6 +675,48 @@ class TestOP4Fast(unittest.TestCase):
                     if os.path.exists(op4_filename):
                         os.remove(op4_filename)
 
+    def test_ascii_header_adjacent_fields(self):
+        """ASCII OP4 readers parse fixed-width 4I8 headers with no space between fields"""
+        # Example from issue #293: 7-digit ncols adjacent to negative 7-digit nrows
+        n = 9552018
+        content = (
+            ' 9552018-9552018       6       1KAA     1P,3E22.15\n'
+            '       1       0       2\n'
+            '       2       1\n'
+            ' 2.500000000000000E+00\n'
+            f'{n + 1:8d}       1       1\n'
+            ' 1.000000000000000E+00\n'
+            ' 9552018-9552018       6       1KBB     1P,3E22.15\n'
+            '       2       0       2\n'
+            '       2       2\n'
+            ' 4.250000000000000E+00\n'
+            f'{n + 1:8d}       1       1\n'
+            ' 1.000000000000000E+00\n'
+        )
+        op4_filename = os.path.join(OP4_PATH, 'roundtrip_adjacent_header.op4')
+        try:
+            with open(op4_filename, 'w', encoding='ascii') as f:
+                f.write(content)
+            for label, reader in [('read_op4', read_op4), ('read_op4_fast', read_op4_fast)]:
+                with self.subTest(reader=label):
+                    matrices = reader(op4_filename)
+                    self.assertEqual(sorted(matrices.keys()), ['KAA', 'KBB'])
+                    kaa = matrices['KAA']
+                    self.assertEqual(kaa.form, 6)
+                    self.assertEqual(kaa.data.shape, (n, n))
+                    self.assertEqual(kaa.data.nnz, 1)
+                    self.assertEqual((int(kaa.data.row[0]), int(kaa.data.col[0])), (0, 0))
+                    self.assertAlmostEqual(float(kaa.data.data[0]), 2.5)
+                    kbb = matrices['KBB']
+                    self.assertEqual(kbb.form, 6)
+                    self.assertEqual(kbb.data.shape, (n, n))
+                    self.assertEqual(kbb.data.nnz, 1)
+                    self.assertEqual((int(kbb.data.row[0]), int(kbb.data.col[0])), (1, 1))
+                    self.assertAlmostEqual(float(kbb.data.data[0]), 4.25)
+        finally:
+            if os.path.exists(op4_filename):
+                os.remove(op4_filename)
+
 
 def get_matrices():
     """creates dummy matrices"""
