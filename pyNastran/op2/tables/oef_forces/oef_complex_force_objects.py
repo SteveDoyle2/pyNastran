@@ -46,6 +46,7 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CTUBE': 3,
 
     'CSHEAR': 4,
+    'CVISC': 24,
 
     'CBAR': 34,
     'CWELDC': 117,
@@ -1257,6 +1258,27 @@ class ComplexViscForceArray(ComplexForceObject):
         self.nelements = 0  # result specific
 
         # SORT1 and SORT2 supported
+
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element, data, isubcase,
+                      freqs,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        num_wide = 5
+        assert isinstance(element_name, str), f'element_name={element_name} and should be a string; type={str(type(element_name))}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        element_type = ELEMENT_NAME_TO_ELEMENT_TYPE[element_name.upper()]
+        data_code['element_name'] = element_name.upper()
+        data_code['element_type'] = element_type
+        return set_freq_case(cls, is_sort1, isubcase, data_code,
+                             set_element_case, (element, data), freqs)
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):

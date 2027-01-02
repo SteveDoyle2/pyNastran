@@ -115,11 +115,9 @@ class ComplexShearArray(OES_Object):
                   table_name, element_name, isubcase,
                   is_sort1, is_random, is_msc,
                   random_code, title, subtitle, label):
-        is_strain = 'Strain' in cls.__name__
-        assert isinstance(is_strain, bool), is_strain
+        is_strain = cls.is_strain
         assert isinstance(element_name, str), element_name
-        is_strain = 'Strain' in cls.__name__
-        num_wide = 3
+        num_wide = 5
         data_code = oes_complex_data_code(
             table_name,
             element_name, num_wide,

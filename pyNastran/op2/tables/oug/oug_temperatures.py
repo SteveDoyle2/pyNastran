@@ -7,8 +7,13 @@ from pyNastran.op2.result_objects.scalar6_table_object import RealScalarTableArr
 
 
 class RealTemperatureArray(RealScalarTableArray):
+    table_code = 1
+    thermal = 1
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
+        data_code['thermal'] = 1
         RealScalarTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
+        self.thermal = 1
 
     def h5_table_dict(self) -> dict:
         from tables import Int64Col, Float64Col

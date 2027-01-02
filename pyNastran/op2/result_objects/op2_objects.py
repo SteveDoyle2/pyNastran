@@ -1125,6 +1125,17 @@ def set_as_sort1(obj):
     data = getattr(obj, 'data', None)
     if times is not None and data is not None and data.ndim > 1 and data.shape[0] == len(times):
         obj.ntimes = len(times)
+        if hasattr(obj, 'ntotal'):
+            obj.ntotal = data.shape[1]
+        if hasattr(obj, 'nelements'):
+            if getattr(obj, 'element_cid', None) is not None:
+                obj.nelements = len(obj.element_cid)
+            elif getattr(obj, 'element_node', None) is not None:
+                obj.nelements = len(np.unique(obj.element_node[:, 0]))
+            elif getattr(obj, 'element_layer', None) is not None:
+                obj.nelements = len(np.unique(obj.element_layer[:, 0]))
+            elif getattr(obj, 'element', None) is not None:
+                obj.nelements = len(np.unique(obj.element))
 
     if analysis_method != 'N/A':
         obj.data_names[0] = analysis_method

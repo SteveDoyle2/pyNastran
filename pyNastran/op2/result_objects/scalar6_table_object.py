@@ -17,13 +17,16 @@ from pyNastran.op2.op2_interface.write_utils import (
 from pyNastran.bdf import MAX_32_BIT_INT
 from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
-from pyNastran.op2.result_objects.table_object import append_sort1_sort2, slice_nids_by_index
+from pyNastran.op2.result_objects.table_object import (
+    append_sort1_sort2, slice_nids_by_index, oug_data_code, set_real_table)
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
+    set_static_case, set_transient_case)
 from pyNastran.f06.f06_formatting import write_floats_13e, write_float_12e
 from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
 from pyNastran.op2.writer.utils import fix_table3_types
 
-float_types = (float, np.float32)
+float_types = (float, np.float32, np.float64)
 integer_types = (int, np.int32)
 
 
@@ -360,8 +363,52 @@ class ScalarTableArray(ScalarObject):  # displacement style table
 
 
 class RealScalarTableArray(ScalarTableArray):  # temperature style table
+    table_code: int = 1
+    thermal: int = 0
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         ScalarTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
+
+    @classmethod
+    def add_static_case(cls, table_name: str, node_gridtype, data, isubcase: int,
+                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                        table_code: int=0,
+                        random_code: int=0, title: str='', subtitle: str='', label: str='',
+                        acoustic_flag: int | float=0):
+        if table_code == 0:
+            table_code = cls.table_code
+        data_code = oug_data_code(
+            table_name,
+            is_real=True,
+            is_sort1=is_sort1, is_random=is_random,
+            table_code=table_code,
+            random_code=random_code,
+            title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc,
+            thermal=cls.thermal, acoustic_flag=acoustic_flag)
+        return set_static_case(cls, is_sort1, isubcase, data_code,
+                               set_real_table, (node_gridtype, data))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, node_gridtype, data, isubcase: int,
+                           times,
+                           is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                           table_code: int=0,
+                           random_code: int=0, title: str='', subtitle: str='', label: str='',
+                           acoustic_flag: int | float=0):
+        if table_code == 0:
+            table_code = cls.table_code
+        data_code = oug_data_code(
+            table_name,
+            is_real=True,
+            is_sort1=is_sort1, is_random=is_random,
+            table_code=table_code,
+            random_code=random_code,
+            title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc,
+            thermal=cls.thermal, acoustic_flag=acoustic_flag)
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  set_real_table, (node_gridtype, data), times)
 
     @property
     def is_real(self) -> bool:
@@ -429,7 +476,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         random_code = self.random_code
         format_code = 1
         num_wide = self.num_wide
-        acoustic_flag = 0
+        acoustic_flag = getattr(self, 'acoustic_flag', 0)
         thermal = self.thermal
         title, subtitle, label = get_title_subtitle_label(
             self.title, self.subtitle, self.label,
@@ -439,6 +486,8 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
 
         field6 = 0
         field7 = 0
+        if isinstance(acoustic_flag, float_types):
+            ftable3 = set_table3_field(ftable3, 13, b'f')  # word 13 (0-based 12)
         if self.analysis_code == 1:
             field5 = self.lsdvmns[itime]
         #elif self.analysis_code == 2:
@@ -491,7 +540,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         table3 = [
             approach_code, table_code, 0, isubcase, field5,
             field6, field7, random_code, format_code, num_wide,
-            oCode, acoustic_flag, 0, 0, 0,
+            oCode, 0, acoustic_flag, 0, 0,
             0, 0, 0, 0, 0,
             0, 0, thermal, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

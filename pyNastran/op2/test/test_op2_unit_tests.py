@@ -384,6 +384,153 @@ class TestOP2Unit(Tester):
             is_msc=False)
         obj1.assert_equal(obj1, rtol=1.e-5, atol=1.e-8)
 
+    def test_op2_format_code_thermal_and_acoustic_flag(self):
+        """Tests format_code=2 on complex tables, RealTemperatureArray thermal=1, and acoustic_flag."""
+        from pyNastran.op2.tables.oug.oug_displacements import ComplexDisplacementArray
+        from pyNastran.op2.tables.oug.oug_eigenvectors import RealEigenvectorArray
+        from pyNastran.op2.tables.oug.oug_temperatures import RealTemperatureArray
+        from pyNastran.op2.tables.oes_stressStrain.complex.oes_plates import ComplexPlateStressArray
+        from pyNastran.op2.tables.oef_forces.oef_complex_force_objects import ComplexRodForceArray
+
+        log = SimpleLogger(level='warning')
+        node_gridtype = np.array([[1, 1], [2, 1]], dtype='int32')
+        freqs = np.array([10.0, 20.0], dtype='float32')
+
+        # 1. ComplexTableArray sets format_code=2 and writes format_code=2 in Table 3
+        cdata = np.ones((2, 2, 6), dtype='complex64') * (1.0 + 2.0j)
+        cdisp = ComplexDisplacementArray.add_freq_case(
+            'OUGV1', node_gridtype, cdata, isubcase=1, freqs=freqs, is_msc=False)
+        self.assertEqual(cdisp.format_code, 2)
+
+        # Complex OES and OEF data_code helpers set format_code=2
+        en = np.array([[10, 0], [10, 0]], dtype='int32')
+        fiber = np.array([-0.5, 0.5], dtype='float32')
+        plate_data = np.ones((2, 2, 3), dtype='complex64')
+        cplate = ComplexPlateStressArray.add_freq_case(
+            'OES1X', 'CTRIA3', en, fiber, plate_data, isubcase=1, freqs=freqs)
+        self.assertEqual(cplate.format_code, 2)
+
+        eids = np.array([10, 20], dtype='int32')
+        rod_data = np.ones((2, 2, 2), dtype='complex64')
+        crod = ComplexRodForceArray.add_freq_case(
+            'OEF1X', 'CROD', eids, rod_data, isubcase=1, freqs=freqs)
+        self.assertEqual(crod.format_code, 2)
+
+        # 2. RealTemperatureArray hardcodes thermal=1 (static & transient)
+        temp_ng = np.array([[1, 2], [2, 2]], dtype='int32')
+        temp_data = np.zeros((1, 2, 6), dtype='float32')
+        temp_data[0, :, 0] = [100.0, 200.0]
+        temp_static = RealTemperatureArray.add_static_case(
+            'OUGV1', temp_ng, temp_data, isubcase=2, is_msc=False)
+        self.assertEqual(temp_static.thermal, 1)
+        self.assertEqual(temp_static.data_code['thermal'], 1)
+
+        times = np.array([0.5, 1.0], dtype='float32')
+        temp_tr_data = np.zeros((2, 2, 6), dtype='float32')
+        temp_tr_data[:, :, 0] = [[100.0, 200.0], [150.0, 250.0]]
+        temp_tr = RealTemperatureArray.add_transient_case(
+            'OUGV1', temp_ng, temp_tr_data, isubcase=3, times=times, is_msc=False)
+        self.assertEqual(temp_tr.thermal, 1)
+        self.assertEqual(temp_tr.data_code['thermal'], 1)
+
+        # 3. acoustic_flag exposed on RealEigenvectorArray.add_modal_case
+        modes = np.array([1, 2], dtype='int32')
+        eigns = np.array([100.0, 400.0], dtype='float32')
+        cycles = np.sqrt(eigns) / (2.0 * np.pi)
+        eig_data = np.zeros((2, 2, 6), dtype='float32')
+        eig_data[:, :, 0] = [[1.0, -1.0], [0.5, 0.5]]
+        eig_ac = RealEigenvectorArray.add_modal_case(
+            'OUGF1', temp_ng, eig_data, isubcase=4,
+            modes=modes, eigenvalues=eigns, mode_cycles=cycles,
+            is_msc=False, acoustic_flag=1)
+        self.assertEqual(eig_ac.acoustic_flag, 1)
+        self.assertEqual(eig_ac.data_code['acoustic_flag'], 1)
+
+        # 4. Round-trip write/read verifies Table 3 format_code=2, thermal=1, acoustic_flag=1
+        with tempfile.TemporaryDirectory() as tmpdir:
+            op2_path = os.path.join(tmpdir, 'test_flags.op2')
+            model = OP2(mode='nx', log=log)
+            model.displacements[1] = cdisp
+            model.temperatures[2] = temp_static
+            model.temperatures[3] = temp_tr
+            model.eigenvectors[4] = eig_ac
+            model.write_op2(op2_path, post=-1, endian=b'<', nastran_format='nx')
+
+            # Verify Table 3 wrote format_code=2, thermal=1, acoustic_flag=1
+            model2 = read_op2(op2_path, log=log)
+            self.assertIn(1, model2.displacements)
+            self.assertEqual(model2.displacements[1].format_code, 2)
+            self.assertIn(2, model2.temperatures)
+            self.assertEqual(model2.temperatures[2].thermal, 1)
+            self.assertIn(3, model2.temperatures)
+            self.assertEqual(model2.temperatures[3].thermal, 1)
+            self.assertIn(4, model2.eigenvectors_fluid)
+            self.assertEqual(model2.eigenvectors_fluid[4].acoustic_flag, 1)
+
+    def test_op2_missing_add_case_constructors(self):
+        """Tests ComplexShear num_wide=5 and newly added add_*_case constructors."""
+        from pyNastran.op2.tables.oes_stressStrain.complex.oes_shear import (
+            ComplexShearStressArray, ComplexShearStrainArray)
+        from pyNastran.op2.tables.oes_stressStrain.real.oes_bend import (
+            RealBendStressArray, RealBendStrainArray)
+        from pyNastran.op2.tables.oef_forces.oef_complex_force_objects import ComplexViscForceArray
+        from pyNastran.op2.tables.oef_forces.oef_force_objects import (
+            RealCShearForceArray, RealCGapForceArray, RealCWeldForceArray)
+
+        eids = np.array([10, 20], dtype='int32')
+        freqs = np.array([5.0, 10.0], dtype='float32')
+        times = np.array([0.1, 0.2], dtype='float32')
+
+        # ComplexShear num_wide == 5
+        cshear_s = ComplexShearStressArray.add_freq_case(
+            'OES1X', 'CSHEAR', eids, np.ones((2, 2, 2), dtype='complex64'), 1, freqs)
+        cshear_e = ComplexShearStrainArray.add_freq_case(
+            'OSTR1X', 'CSHEAR', eids, np.ones((2, 2, 2), dtype='complex64'), 1, freqs)
+        self.assertEqual(cshear_s.num_wide, 5)
+        self.assertEqual(cshear_e.num_wide, 5)
+        self.assertEqual(cshear_s.format_code, 2)
+
+        # ComplexViscForceArray.add_freq_case
+        cvisc = ComplexViscForceArray.add_freq_case(
+            'OEF1X', 'CVISC', eids, np.ones((2, 2, 2), dtype='complex64'), 1, freqs)
+        self.assertEqual(cvisc.element_type, 24)
+        self.assertEqual(cvisc.num_wide, 5)
+        self.assertEqual(cvisc.format_code, 2)
+
+        # RealCShearForceArray.add_static_case & add_transient_case
+        rshear_s = RealCShearForceArray.add_static_case(
+            'OEF1X', 'CSHEAR', eids, np.ones((1, 2, 16), dtype='float32'), 1)
+        rshear_t = RealCShearForceArray.add_transient_case(
+            'OEF1X', 'CSHEAR', eids, np.ones((2, 2, 16), dtype='float32'), 1, times)
+        self.assertEqual((rshear_s.element_type, rshear_s.num_wide), (4, 17))
+        self.assertEqual((rshear_t.element_type, rshear_t.num_wide), (4, 17))
+
+        # RealCGapForceArray.add_static_case & add_transient_case
+        rgap_s = RealCGapForceArray.add_static_case(
+            'OEF1X', 'CGAP', eids, np.ones((1, 2, 8), dtype='float32'), 1)
+        rgap_t = RealCGapForceArray.add_transient_case(
+            'OEF1X', 'CGAP', eids, np.ones((2, 2, 8), dtype='float32'), 1, times)
+        self.assertEqual((rgap_s.element_type, rgap_s.num_wide), (38, 9))
+        self.assertEqual((rgap_t.element_type, rgap_t.num_wide), (38, 9))
+
+        # RealCWeldForceArray.add_static_case & add_transient_case
+        rweld_s = RealCWeldForceArray.add_static_case(
+            'OEF1X', 'CWELD', eids, np.ones((1, 2, 8), dtype='float32'), 1)
+        rweld_t = RealCWeldForceArray.add_transient_case(
+            'OEF1X', 'WELD', eids, np.ones((2, 2, 8), dtype='float32'), 1, times)
+        self.assertEqual((rweld_s.element_type, rweld_s.num_wide), (200, 9))
+        self.assertEqual((rweld_t.element_type, rweld_t.num_wide), (200, 9))
+
+        # RealBendStressArray / RealBendStrainArray.add_static_case
+        bend_en = np.array([[10, 1], [10, 2], [20, 3], [20, 4]], dtype='int32')
+        bend_data = np.ones((1, 4, 9), dtype='float32')
+        rbend_s = RealBendStressArray.add_static_case('OES1X1', 'CBEND', bend_en, bend_data, 1)
+        rbend_e = RealBendStrainArray.add_static_case('OSTR1X', 'CBEND', bend_en, bend_data, 1)
+        self.assertEqual((rbend_s.element_type, rbend_s.num_wide, rbend_s.nelements), (69, 21, 2))
+        self.assertEqual((rbend_e.element_type, rbend_e.num_wide, rbend_e.nelements), (69, 21, 2))
+        self.assertEqual(rbend_s.s_code, 0)
+        self.assertEqual(rbend_e.s_code, 10)
+
     def test_op2_grid_point_forces_add(self):
         cls = RealGridPointForcesArray
         table_name = 'OGPFB1'

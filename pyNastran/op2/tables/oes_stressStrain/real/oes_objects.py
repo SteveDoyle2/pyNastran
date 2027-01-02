@@ -366,6 +366,18 @@ class OES_Object(BaseElement):
         return itable
 
 
+class _ClassBoolProperty:
+    """Descriptor returning ``class_value`` on the class and calling ``fget(self)`` on instances."""
+    def __init__(self, class_value: bool, fget):
+        self.class_value = class_value
+        self.fget = fget
+
+    def __get__(self, obj, objtype=None) -> bool:
+        if obj is None:
+            return self.class_value
+        return self.fget(obj)
+
+
 class StressObject(OES_Object):
     def __init__(self, data_code, isubcase):
         OES_Object.__init__(self, data_code, isubcase)
@@ -383,21 +395,22 @@ class StressObject(OES_Object):
             self.dt = dt
             self.add_new_transient(dt)
 
-    @property
-    def is_strain(self) -> bool:
+    def _is_strain(self) -> bool:
         class_name = self.__class__.__name__
         assert self.stress_bits[1] == 0, 'class_name=%s scode=%s stress_bits=%s' % (class_name, self.s_code, self.stress_bits)
         if self.table_name_str != 'OES1A':
             assert self.stress_bits[1] == self.stress_bits[3], 'class_name=%s scode=%s stress_bits=%s' % (class_name, self.s_code, self.stress_bits)
         return False
 
-    @property
-    def is_stress(self) -> bool:
+    def _is_stress(self) -> bool:
         class_name = self.__class__.__name__
         assert self.stress_bits[1] == 0, 'class_name=%s scode=%s stress_bits=%s' % (class_name, self.s_code, self.stress_bits)
         if self.table_name_str != 'OES1A':
             assert self.stress_bits[1] == self.stress_bits[3], 'class_name=%s scode=%s stress_bits=%s' % (class_name, self.s_code, self.stress_bits)
         return True
+
+    is_strain = _ClassBoolProperty(False, _is_strain)
+    is_stress = _ClassBoolProperty(True, _is_stress)
 
 
 class StrainObject(OES_Object):
@@ -416,19 +429,20 @@ class StrainObject(OES_Object):
             self.dt = dt
             self.add_new_transient(dt)
 
-    @property
-    def is_strain(self) -> bool:
+    def _is_strain(self) -> bool:
         class_name = self.__class__.__name__
         assert self.stress_bits[1] == 1, 'class_name=%s scode=%s stress_bits=%s; table_name=%r' % (class_name, self.s_code, self.stress_bits, self.table_name)
         assert self.stress_bits[1] == self.stress_bits[3], 'class_name=%s scode=%s stress_bits=%s; table_name=%r' % (class_name, self.s_code, self.stress_bits, self.table_name)
         return True
 
-    @property
-    def is_stress(self) -> bool:
+    def _is_stress(self) -> bool:
         class_name = self.__class__.__name__
         assert self.stress_bits[1] == 1, 'class_name=%s is_stress=False scode=%s stress_bits=%s; element_type=%s element_name=%s; table_name=%r' % (class_name, self.s_code, self.stress_bits, self.element_type, self.element_name, self.table_name)
         assert self.stress_bits[1] == self.stress_bits[3], 'class_name=%s scode=%s stress_bits=%s; table_name=%r' % (class_name, self.s_code, self.stress_bits, self.table_name)
         return False
+
+    is_strain = _ClassBoolProperty(True, _is_strain)
+    is_stress = _ClassBoolProperty(False, _is_stress)
 
 def get_scode(stress_bits: list[int]) -> int:
     """Convert MSB-first ``stress_bits`` ``[bit4, bit3, bit2, bit1, bit0]`` to integer ``s_code``."""
@@ -526,7 +540,7 @@ def _oes_data_code(table_name: str,
         'sort_code': sort_code,
         'sort_method' : sort_method,
         'is_msc': is_msc,
-        'format_code': 1, # real
+        'format_code': 2 if dtype_code == 1 else 1,  # 1=real, 2=real/imag
         'table_code': table_code,
         'tCode': tCode,
         'table_name': table_name, ## TODO: should this be a string?

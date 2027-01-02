@@ -99,6 +99,7 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CBUSH': 102,
     'CFAST': 126,
     'CWELD': 200,
+    'WELD': 200,
     'CBEAR': 280,
     'CGAP': 38,
 
@@ -194,7 +195,7 @@ def _oef_data_code(table_name: str,
         'sort_code': sort_code,
         'sort_method': sort_method,
         'is_msc': is_msc,
-        'format_code': 1,  # real
+        'format_code': 2 if dtype_code == 1 else 1,  # 1=real, 2=real/imag
         'table_code': table_code,
         'tCode': tcode,
         'table_name': table_name,  ## TODO: should this be a string?
@@ -2753,6 +2754,32 @@ class RealCShearForceArray(RealForceObject):
         # if not is_sort1:
         #     raise NotImplementedError('SORT2')
 
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element, data, isubcase: int,
+                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                        random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._set_case(table_name, element_name.upper(),
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 17
+        return set_static_case(cls, is_sort1, isubcase, data_code,
+                               set_element_case, (element, data))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element, data, isubcase: int, times,
+                           is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._set_case(table_name, element_name.upper(),
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 17
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  set_element_case, (element, data), times)
+
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
         obj = self if inplace else copy.deepcopy(self)
@@ -5280,6 +5307,32 @@ class RealCWeldForceArray(RealCBarFastForceArray):  # 34-CBAR
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealCBarFastForceArray.__init__(self, data_code, is_sort1, isubcase, dt)
 
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element, data, isubcase: int,
+                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                        random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._set_case(table_name, element_name.upper(),
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+        return set_static_case(cls, is_sort1, isubcase, data_code,
+                               set_element_case, (element, data))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element, data, isubcase: int, times,
+                           is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._set_case(table_name, element_name.upper(),
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  set_element_case, (element, data), times)
+
 
 class RealCWeldForceArrayMSC(RealCBarFastForceArray):  # 118-WELDP
     """118-WELDP"""
@@ -5887,6 +5940,32 @@ class RealCGapForceArray(RealForceObject):  # 38-CGAP
 
         if not is_sort1:
             raise NotImplementedError('SORT2; code_info=\n%s' % self.code_information())
+
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element, data, isubcase: int,
+                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                        random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._set_case(table_name, element_name.upper(),
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+        return set_static_case(cls, is_sort1, isubcase, data_code,
+                               set_element_case, (element, data))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element, data, isubcase: int, times,
+                           is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._set_case(table_name, element_name.upper(),
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  set_element_case, (element, data), times)
 
     def _reset_indices(self) -> None:
         self.itotal = 0

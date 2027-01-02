@@ -8,7 +8,9 @@ from pyNastran.utils.numpy_utils import integer_types, integer_float_types
 from pyNastran.op2.result_objects.op2_objects import (
     get_times_dtype, combination_inplace)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    StressObject, StrainObject, OES_Object, slice_eids_by_index)
+    StressObject, StrainObject, OES_Object, slice_eids_by_index,
+    oes_real_data_code, get_stress_bits_and_scode,
+    set_static_case, set_transient_case)
 from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
 from pyNastran.op2.tables.oef_forces.oef_force_objects import write_op2_rows
 from pyNastran.f06.f06_formatting import write_floats_13e, write_floats_8p1e
@@ -34,6 +36,66 @@ class RealBendArray(OES_Object):
             #pass
         #else:
             #raise NotImplementedError('SORT2')
+
+    @classmethod
+    def _add_case(cls,
+                  table_name: str, element_name: str, isubcase: int,
+                  is_sort1: bool, is_random: bool, is_msc: bool,
+                  random_code: int, title: str, subtitle: str, label: str):
+        is_strain = cls.is_strain
+        num_wide = 21
+        data_code = oes_real_data_code(
+            table_name, element_name.upper(), num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+        stress_bits, s_code = get_stress_bits_and_scode(is_strain)
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = s_code
+        data_code['element_name'] = element_name.upper()
+        data_code['element_type'] = 69
+        return data_code
+
+    @staticmethod
+    def _set_bend_case(cls, data_code, is_sort1: bool, isubcase: int,
+                       element_node: np.ndarray, data: np.ndarray, times):
+        assert element_node.ndim == 2 and element_node.shape[1] == 2, element_node.shape
+        assert data.ndim == 3 and data.shape[2] == 9, data.shape
+        ntotal = element_node.shape[0]
+        assert ntotal % 2 == 0, element_node.shape
+        assert data.shape[1] == ntotal, f'data.shape={data.shape} element_node.shape={element_node.shape}'
+        obj = cls(data_code, is_sort1, isubcase, times[0])
+        obj.element_node = element_node
+        obj.data = data
+        obj.ntimes = data.shape[0]
+        obj.ntotal = ntotal
+        obj.nelements = ntotal // 2
+        obj._times = times
+        return obj
+
+    @classmethod
+    def add_static_case(cls, table_name: str, element_name: str,
+                        element_node: np.ndarray, data: np.ndarray, isubcase: int,
+                        is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                        random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase,
+            is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        return set_static_case(cls, is_sort1, isubcase, data_code,
+                               cls._set_bend_case, (element_node, data))
+
+    @classmethod
+    def add_transient_case(cls, table_name: str, element_name: str,
+                           element_node: np.ndarray, data: np.ndarray, isubcase: int, times,
+                           is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                           random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        data_code = cls._add_case(
+            table_name, element_name, isubcase,
+            is_sort1, is_random, is_msc,
+            random_code, title, subtitle, label)
+        return set_transient_case(cls, is_sort1, isubcase, data_code,
+                                  cls._set_bend_case, (element_node, data), times)
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):

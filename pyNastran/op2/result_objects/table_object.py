@@ -144,10 +144,11 @@ def append_sort1_sort2(data1, data2, to_sort1=True):
     return out
 
 def oug_data_code(table_name: str,
-                  is_real: bool=False, is_complex:bool=False,
+                  is_real: bool=False, is_complex: bool=False,
                   is_sort1: bool=True, is_random: bool=False,
                   table_code: int=0,
-                  random_code=0, title='', subtitle='', label='', is_msc=True):
+                  random_code=0, title='', subtitle='', label='', is_msc=True,
+                  thermal: int=0, acoustic_flag: int | float=0):
     sort1_sort_bit = 0 if is_sort1 else 1
     random_sort_bit = 1 if is_random else 0
     sort_method = 1 if is_sort1 else 2
@@ -193,13 +194,14 @@ def oug_data_code(table_name: str,
         'sort_code': sort_code,
         'sort_method' : sort_method,
         'is_msc': is_msc,
-        'format_code': 1, # real
+        'format_code': 2 if is_complex else 1,  # 1=real, 2=real/imag
         'table_code': table_code,
         'tCode': tcode,
         'table_name': table_name, ## TODO: should this be a string?
         'device_code' : device_code,
         'random_code' : random_code,
-        'thermal': 0,
+        'thermal': thermal,
+        'acoustic_flag': acoustic_flag,
         'title' : title,
         'subtitle': subtitle,
         'label': label,
@@ -899,7 +901,7 @@ class TableArray(ScalarObject):  # displacement style table
         table_code = self.table_code
         isubcase = self.isubcase
         random_code = self.random_code
-        format_code = 1
+        format_code = 2 if self.is_complex else 1
         num_wide = self.num_wide
         acoustic_flag = self.acoustic_flag if hasattr(self, 'acoustic_flag') else 0
         thermal = self.thermal
@@ -913,7 +915,7 @@ class TableArray(ScalarObject):  # displacement style table
         field7 = 0
 
         if isinstance(acoustic_flag, float_types):
-            ftable3 = set_table3_field(ftable3, 12, b'f') # field 11
+            ftable3 = set_table3_field(ftable3, 13, b'f')  # word 13 (0-based 12)
 
         #print(self.get_stats())
         if self.analysis_code == 1:
@@ -985,7 +987,7 @@ class TableArray(ScalarObject):  # displacement style table
         table3 = [
             approach_code, table_code, 0, isubcase, field5,
             field6, field7, random_code, format_code, num_wide,
-            oCode, acoustic_flag, 0, 0, 0,
+            oCode, 0, acoustic_flag, 0, 0,
             0, 0, 0, 0, 0,
             0, 0, thermal, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -995,7 +997,7 @@ class TableArray(ScalarObject):  # displacement style table
         table3_names = [
             'approach_code', 'table_code', '0', 'isubcase', 'field5',
             'field6', 'field7', 'random_code', 'format_code', 'num_wide',
-            'oCode', 'acoustic_flag', 0, 0, 0,
+            'oCode', 0, 'acoustic_flag', 0, 0,
             0, 0, 0, 0, 0,
             0, 0, 'thermal', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1083,7 +1085,8 @@ class RealTableArray(TableArray):
     def add_static_case(cls, table_name, node_gridtype, data, isubcase,
                         is_sort1=True, is_random=False, is_msc=True,
                         table_code: int=0,
-                        random_code=0, title='', subtitle='', label=''):
+                        random_code=0, title='', subtitle='', label='',
+                        acoustic_flag: int | float=0):
         if table_code == 0:
             table_code = cls.table_code
         data_code = oug_data_code(table_name,
@@ -1092,7 +1095,8 @@ class RealTableArray(TableArray):
                                   table_code=table_code,
                                   random_code=random_code,
                                   title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc,
+                                  acoustic_flag=acoustic_flag)
 
         obj = set_static_case(cls, is_sort1, isubcase, data_code,
                               set_real_table, (node_gridtype, data))
@@ -1110,7 +1114,8 @@ class RealTableArray(TableArray):
                            times,
                            is_sort1=True, is_random=False, is_msc=True,
                            table_code: int=0,
-                           random_code=0, title='', subtitle='', label=''):
+                           random_code=0, title='', subtitle='', label='',
+                           acoustic_flag: int | float=0):
         if table_code == 0:
             table_code = cls.table_code
         data_code = oug_data_code(table_name,
@@ -1118,7 +1123,8 @@ class RealTableArray(TableArray):
                                   is_sort1=is_sort1, is_random=is_random,
                                   table_code=table_code,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc,
+                                  acoustic_flag=acoustic_flag)
         obj = set_transient_case(cls, is_sort1, isubcase, data_code,
                                  set_real_table, (node_gridtype, data), times)
         return obj
@@ -1128,7 +1134,8 @@ class RealTableArray(TableArray):
                        modes, eigenvalues, mode_cycles,
                        is_sort1=True, is_random=False, is_msc=True,
                        table_code=7, random_code=0,
-                       title='', subtitle='', label=''):
+                       title='', subtitle='', label='',
+                       acoustic_flag: int | float=0):
 
         #elif self.analysis_code == 2:  # real eigenvalues
             ## mode number
@@ -1144,7 +1151,8 @@ class RealTableArray(TableArray):
                                   is_real=True,
                                   is_sort1=is_sort1, is_random=is_random,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc, table_code=table_code)
+                                  is_msc=is_msc, table_code=table_code,
+                                  acoustic_flag=acoustic_flag)
         obj = set_modal_case(cls, is_sort1, isubcase, data_code,
                              set_real_table, (node_gridtype, data),
                              modes, eigenvalues, mode_cycles)
@@ -1165,7 +1173,8 @@ class RealTableArray(TableArray):
                           modes, eigenvalues, mode_cycles,
                           is_sort1=True, is_random=False, is_msc=True,
                           table_code: int=0,
-                          random_code=0, title='', subtitle='', label=''):
+                          random_code=0, title='', subtitle='', label='',
+                          acoustic_flag: int | float=0):
 
         #elif self.analysis_code == 2:  # real eigenvalues
             ## mode number
@@ -1184,7 +1193,8 @@ class RealTableArray(TableArray):
                                   is_sort1=is_sort1, is_random=is_random,
                                   table_code=table_code,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc,
+                                  acoustic_flag=acoustic_flag)
         obj = set_buckling_case(cls, is_sort1, isubcase, data_code,
                                 set_real_table, (node_gridtype, data),
                                 modes, eigenvalues, mode_cycles)
@@ -2044,7 +2054,8 @@ class ComplexTableArray(TableArray):
                       freqs: np.ndarray,
                       is_sort1=True, is_random=False, is_msc=True,
                       table_code: int=0,
-                      random_code=0, title='', subtitle='', label=''):
+                      random_code=0, title='', subtitle='', label='',
+                      acoustic_flag: int | float=0):
 
         if not table_name:
             table_name = 'OUGV1' if is_sort1 else 'OUGV2'
@@ -2056,7 +2067,8 @@ class ComplexTableArray(TableArray):
                                   is_sort1=is_sort1, is_random=is_random,
                                   table_code=table_code,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc,
+                                  acoustic_flag=acoustic_flag)
         #data_code['modes'] = modes
         #data_code['eigns'] = eigenvalues
         #data_code['mode_cycles'] = mode_cycles
@@ -2088,7 +2100,8 @@ class ComplexTableArray(TableArray):
                                eigis: np.ndarray,
                                is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
                                table_code: int=0,
-                               random_code=0, title='', subtitle='', label=''):
+                               random_code=0, title='', subtitle='', label='',
+                               acoustic_flag: int | float=0):
         #data_code = cls._add_case(
             #table_name, isubcase,
             #is_sort1, is_random, is_msc,
@@ -2100,7 +2113,8 @@ class ComplexTableArray(TableArray):
                                   is_complex=True,
                                   is_sort1=is_sort1, is_random=is_random,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc,
+                                  acoustic_flag=acoustic_flag)
 
         obj = set_complex_modes_case(cls, is_sort1, isubcase, data_code,
                                      set_complex_table, (node_gridtype, data),
