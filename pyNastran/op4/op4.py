@@ -106,7 +106,10 @@ class OP4:
         if line == '':
             op4.close()
             return None, None
-        ncols_str, nrows_str, form_str, matrix_type_str = line[0:32].split()
+        ncols_str = line[0:8]
+        nrows_str = line[8:16]
+        form_str = line[16:24]
+        matrix_type_str = line[24:32]
         nrows = int(nrows_str)
 
         try:
@@ -2324,17 +2327,14 @@ def _read_op4_ascii(op4_filename: PathLike,
                 break
             continue
 
-        # Matrix header: ncols, nrows, form, type, name, format_spec
+        # Matrix header: ncols, nrows, form, type, name, format_spec (4I8, A8)
         # Non-header lines (terminator data, trailing values) are skipped here.
         # TODO: replace try/except flow control with explicit header validation
-        parts = line[0:32].split()
-        if len(parts) != 4:
-            continue
         try:
-            ncols = int(parts[0])
-            nrows_raw = int(parts[1])
-            form = int(parts[2])
-            matrix_type = int(parts[3])
+            ncols = int(line[0:8])
+            nrows_raw = int(line[8:16])
+            form = int(line[16:24])
+            matrix_type = int(line[24:32])
         except ValueError:
             continue
         name = line[32:40].strip()
@@ -2480,15 +2480,14 @@ def _read_op4_ascii(op4_filename: PathLike,
             if not line:
                 i += 1
                 break
-            # Matrix header has 4 integers in first 32 chars
-            try:
-                hdr_fields = line[0:32].split()
-                if len(hdr_fields) == 4:
-                    int(hdr_fields[0]); int(hdr_fields[1])
-                    int(hdr_fields[2]); int(hdr_fields[3])
+            # Matrix header has 4 fixed-width 8-char integers in first 32 chars (4I8)
+            if len(line) >= 32:
+                try:
+                    int(line[0:8]); int(line[8:16])
+                    int(line[16:24]); int(line[24:32])
                     break
-            except (ValueError, IndexError):
-                pass
+                except ValueError:
+                    pass
             i += 1
 
         coo_cls = get_coo_type(use_sparray)
