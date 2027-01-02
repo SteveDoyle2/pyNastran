@@ -20,13 +20,14 @@ import sys
 #   neither or no tag (shallow clone) -> git_version.FALLBACK_VERSION (1.5.0.dev0)
 
 if is_pynastrangui_exe or is_installed:
-    # pyInstaller / 'setup.py install' write a frozen version.py
+    # pyInstaller / pip write a frozen version.py
+    # TODO: verify pip does it right...
     from pyNastran.version import __version__, __releaseDate__, __releaseDate2__
 else:
     # this is still a requirement, but disabling it so readthedocs works
-    if sys.version_info < (3, 10):  # pragma: no cover
+    if sys.version_info < (3, 11):  # pragma: no cover
         IMAJOR, MINOR1, MINOR2 = sys.version_info[:3]
-        raise ImportError('Upgrade your Python to >= 3.10.0; version=(%s.%s.%s)' % (
+        raise ImportError('Upgrade your Python to >= 3.11.0; version=(%s.%s.%s)' % (
             IMAJOR, MINOR1, MINOR2))
 
     def _installed_version() -> tuple[str, str]:
@@ -82,12 +83,16 @@ __author__ = 'Steven Doyle'
 __email__ = 'mesheb82@gmail.com'
 __desc__ = 'Nastran BDF/F06/OP2/OP4 File reader/editor/writer/viewer'
 __license__ = 'BSD-3'
-__copyright__ = f'Copyright {__license__}; 2011-2026'
+__copyright__ = f'Copyright {__license__}; 2011-2027'
 __pyside_copyright__ = 'Copyright LGPLv3 - pySide'
 __pyqt_copyright__ = 'Copyright GPLv3 - PyQt'
 __website__ = 'https://github.com/SteveDoyle2/pyNastran'
 
+# this flag gets set to False for release
+# used to disable modules for release
 DEV = 'dev' in __version__
+
+# flag that minimizes printing on CI
 IS_CI = (
     'TRAVIS' in os.environ or
     'TRAVIS_PYTHON_VERSION' in os.environ or
@@ -105,4 +110,6 @@ else:
 __issue__ = 'https://github.com/SteveDoyle2/pyNastran/issues'
 __discussion_forum__ = 'https://groups.google.com/forum/#!forum/pynastran-discuss'
 
-is_release = True  ## True=turns on skipping of tables that aren't supported
+# True=turns on skipping of tables that aren't supported
+# Not actually related to v1.5.0 or whatever...might not be active anymore
+is_release = True

@@ -13,7 +13,8 @@ from pyNastran.bdf.mesh_utils.test.all_tests import *
 from pyNastran.bdf.patran_utils.test_patran import *
 
 # bdf_interface
-from pyNastran.bdf.bdf_interface.dev.test_mass import *
+if pyNastran.DEV:
+    from pyNastran.bdf.bdf_interface.dev.test_mass import *
 from pyNastran.bdf.bdf_interface.test.test_pybdf import *
 from pyNastran.bdf.bdf_interface.test.test_assign_type import *
 from pyNastran.bdf.bdf_interface.test.test_assign_type_force import *

@@ -41,6 +41,8 @@ jobs:
         #  - qtpy==2.3.0        : first release after Python 3.11
         #  - python-docx==1.0.0 : first py3 wheel supporting Python 3.11 (0.8.11 broke on 3.10+)
         #  - imageio==2.25.0    : Jan 2023 release (same era as PyQt5 5.15.8 / h5py 3.8 / tables 3.8)
+        #  - natsort==8.3.0     : first release with Python 3.11 support (Feb 2023)
+        #  - openpyxl==3.1.0    : first release with Python 3.11 support (Jan 2023)
         #  - pillow==9.2.0      : constrained via constraints_oldest.txt (first with cp311 wheels)
         include:
           - label: 'minimal (cpylog + numpy)'
@@ -73,8 +75,8 @@ jobs:
             absent: 'h5py vtk qtpy PyQt5'
             gui: false
 
-          - label: 'gui-pyqt5 (pytables + vtk + pyqt5 + qtpy + docx + imageio)'
-            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1 tables==3.8.0 vtk==9.4.2 PyQt5==5.15.8 qtpy==2.3.0 python-docx==1.0.0 imageio==2.25.0'
+          - label: 'gui-pyqt5 (pytables + vtk + pyqt5 + qtpy + docx + imageio + natsort + openpyxl)'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1 tables==3.8.0 vtk==9.4.2 PyQt5==5.15.8 qtpy==2.3.0 python-docx==1.0.0 imageio==2.25.0 natsort==8.3.0 openpyxl==3.1.0'
             test-script: 'pyNastran/all_tests.py'
             absent: ''
             gui: true
