@@ -491,7 +491,12 @@ class PSHELL(Property):
     def _get_individual_ABD6(
             self, theta_offset: float=0.,
             degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Gets the 6 symmetric components [11, 12, 16, 22, 26, 66] of A, B, D."""
+        """
+        Gets the 6 symmetric components [11, 12, 16, 22, 26, 66] of A, B, D.
+
+        The ABD matrix is taken about the midplane to match Nastran
+        (z-offsets are not included).
+        """
         nprop = len(self.property_id)
         A6 = np.zeros((nprop, 6), dtype='float64')
         B6 = np.zeros((nprop, 6), dtype='float64')
@@ -502,8 +507,6 @@ class PSHELL(Property):
         thickness = self.total_thickness()
         theta = np.radians(theta_offset) if degrees else theta_offset
 
-        z0 = self.z[:, 0]
-        z1 = self.z[:, 1]
         mid1 = self.material_id[:, 0]
         mid2 = self.material_id[:, 1]
         mid4 = self.material_id[:, 3]
@@ -527,27 +530,27 @@ class PSHELL(Property):
         if np.any(has_mid2):
             if qbar1_full is not None and np.array_equal(mid2, mid1):
                 if np.all(has_mid2):
-                    d_fac = ((z1 ** 3 - z0 ** 3) / 3.0) * self.twelveIt3
+                    d_fac = (thickness ** 3 / 12.0) * self.twelveIt3
                     D6 = qbar1_full * d_fac[:, np.newaxis]
                 else:
-                    d_fac = ((z1[has_mid2] ** 3 - z0[has_mid2] ** 3) / 3.0) * self.twelveIt3[has_mid2]
+                    d_fac = (thickness[has_mid2] ** 3 / 12.0) * self.twelveIt3[has_mid2]
                     D6[has_mid2] = qbar1_full[has_mid2] * d_fac[:, np.newaxis]
             else:
                 q2, has_aniso2 = get_mat_q6(mid2[has_mid2], allowed_materials)
                 th2 = theta[has_mid2] if isinstance(theta, np.ndarray) else theta
                 qbar2 = rotate_q6(q2, th2, has_aniso=has_aniso2)
-                d_fac = ((z1[has_mid2] ** 3 - z0[has_mid2] ** 3) / 3.0) * self.twelveIt3[has_mid2]
+                d_fac = (thickness[has_mid2] ** 3 / 12.0) * self.twelveIt3[has_mid2]
                 D6[has_mid2] = qbar2 * d_fac[:, np.newaxis]
 
         if np.any(has_mid4):
             if qbar1_full is not None and np.array_equal(mid4, mid1):
-                b_fac = (z1 ** 2 - z0 ** 2) / 2.0
+                b_fac = thickness ** 2
                 B6 = qbar1_full * b_fac[:, np.newaxis]
             else:
                 q4, has_aniso4 = get_mat_q6(mid4[has_mid4], allowed_materials)
                 th4 = theta[has_mid4] if isinstance(theta, np.ndarray) else theta
                 qbar4 = rotate_q6(q4, th4, has_aniso=has_aniso4)
-                b_fac = (z1[has_mid4] ** 2 - z0[has_mid4] ** 2) / 2.0
+                b_fac = thickness[has_mid4] ** 2
                 B6[has_mid4] = qbar4 * b_fac[:, np.newaxis]
 
         return A6, B6, D6
