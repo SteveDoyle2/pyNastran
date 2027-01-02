@@ -114,7 +114,7 @@ def _read_f06_matrices(f06_file: TextIO,
         elif line.startswith('0      MATRIX '):
             matrix_name, matrix, line, i = _read_matrix(f06_file, line, i, log, debug)
             log.info(f'found matrix={matrix_name}')
-            assert isinstance(matrix, (np.ndarray, scipy.sparse.coo_matrix))
+            assert isinstance(matrix, (np.ndarray, coo_matrix))
 
             if matrix_name not in matrices:
                 matrices[matrix_name] = []
