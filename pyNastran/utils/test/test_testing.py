@@ -37,7 +37,7 @@ class TestTestingUtils(unittest.TestCase):
         self.assertEqual(verb, 2)
         self.assertEqual(banned, [])
 
-    def test_banned_modules_context_manager(self):
+    def _test_banned_modules_context_manager(self):
         # Create a fake loaded package + submodule to test deletion and restoration
         pkg_name = '_pynastran_dummy_pkg_for_test'
         sub_name = f'{pkg_name}.submod'

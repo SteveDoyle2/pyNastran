@@ -11,7 +11,7 @@ import numpy as np
 from qtpy import QtGui
 from qtpy.QtWidgets import (
     QLabel, QPushButton, QGridLayout, QApplication, QHBoxLayout, QVBoxLayout,
-    QSpinBox, QDoubleSpinBox, QColorDialog)
+    QSpinBox, QDoubleSpinBox, QColorDialog, QCheckBox)
 
 #from vtk import (
     #vtkLODActor,
@@ -152,9 +152,26 @@ class HighlightWindow(PyDialog):
         # Text Size
 
         model_name = self.model_name
+        self.pick_style_label = QLabel('Pick Style:')
+        self.pick_single_button = QPushButton('Single')
+        self.pick_area_button = QPushButton('Area')
+        self.pick_polygon_button = QPushButton('Polygon')
+        self.pick_visible_checkbox = QCheckBox('Front Face Only')
+        self.pick_visible_checkbox.setToolTip(
+            'Only pick visible (front-face) nodes/elements during Area/Polygon Pick')
+        for btn in (self.pick_single_button, self.pick_area_button, self.pick_polygon_button):
+            btn.setCheckable(True)
+        self.pick_area_button.setChecked(True)
+        init_vis = False
+        if self.win_parent is not None and hasattr(self.win_parent, 'mouse_actions'):
+            init_vis = self.win_parent.mouse_actions.is_pick_visible()
+        self.pick_visible_checkbox.setChecked(init_vis)
+
         self.nodes_label = QLabel('Nodes:')
         self.elements_label = QLabel('Elements:')
         self._create_node_element_edits(model_name)
+        self.nodes_edit.pick_visible = init_vis
+        self.elements_edit.pick_visible = init_vis
 
         #-----------------------------------------------------------------------
         # Highlight Color
@@ -179,8 +196,8 @@ class HighlightWindow(PyDialog):
         elif self.menu_type == 'mark':
             self.label_size_label = QLabel('Label Size:')
             self.label_size_edit = QSpinBox(self)
-            self.label_size_edit.setValue(self._default_annotation_size)
             self.label_size_edit.setRange(7, 30)
+            self.label_size_edit.setValue(int(getattr(self, '_annotation_size', self._default_annotation_size)))
             #self.label_size_button = QPushButton("Default")
         else:
             raise NotImplementedError(self.menu_type)
@@ -252,7 +269,16 @@ class HighlightWindow(PyDialog):
         ok_cancel_box.addWidget(self.clear_button)
         ok_cancel_box.addWidget(self.close_button)
 
+        pick_hbox = QHBoxLayout()
+        pick_hbox.addWidget(self.pick_style_label)
+        pick_hbox.addWidget(self.pick_single_button)
+        pick_hbox.addWidget(self.pick_area_button)
+        pick_hbox.addWidget(self.pick_polygon_button)
+        pick_hbox.addWidget(self.pick_visible_checkbox)
+        pick_hbox.addStretch()
+
         vbox = QVBoxLayout()
+        vbox.addLayout(pick_hbox)
         vbox.addLayout(grid)
         #vbox.addStretch()
         #vbox.addLayout(grid2)
@@ -262,8 +288,38 @@ class HighlightWindow(PyDialog):
         vbox.addLayout(ok_cancel_box)
         self.setLayout(vbox)
 
+    def on_pick_single(self) -> None:
+        self.pick_single_button.setChecked(True)
+        self.pick_area_button.setChecked(False)
+        self.pick_polygon_button.setChecked(False)
+        self.nodes_edit.pick_style = 'single'
+        self.elements_edit.pick_style = 'single'
+
+    def on_pick_area(self) -> None:
+        self.pick_single_button.setChecked(False)
+        self.pick_area_button.setChecked(True)
+        self.pick_polygon_button.setChecked(False)
+        self.nodes_edit.pick_style = 'area'
+        self.elements_edit.pick_style = 'area'
+
+    def on_pick_polygon(self) -> None:
+        self.pick_single_button.setChecked(False)
+        self.pick_area_button.setChecked(False)
+        self.pick_polygon_button.setChecked(True)
+        self.nodes_edit.pick_style = 'polygon'
+        self.elements_edit.pick_style = 'polygon'
+
+    def on_pick_visible(self) -> None:
+        is_vis = self.pick_visible_checkbox.isChecked()
+        self.nodes_edit.pick_visible = is_vis
+        self.elements_edit.pick_visible = is_vis
+
     def set_connections(self):
         """creates the actions for the menu"""
+        self.pick_single_button.clicked.connect(self.on_pick_single)
+        self.pick_area_button.clicked.connect(self.on_pick_area)
+        self.pick_polygon_button.clicked.connect(self.on_pick_polygon)
+        self.pick_visible_checkbox.clicked.connect(self.on_pick_visible)
         if self.menu_type == 'highlight':
             self._set_connections_highlight()
         elif self.menu_type == 'mark':
@@ -347,27 +403,33 @@ class HighlightWindow(PyDialog):
         if len(nodes) == 0 and len(elements) == 0:
             return False
 
-        if self.win_parent is not None:
-            gui = self.win_parent
+        gui = self.win_parent
+        all_nodes = gui.get_node_ids(model_name=self.model_name)
+        all_elements = gui.get_element_ids(model_name=self.model_name)
+        # Full grid arrays are required by create_highlighted_actors to index into gui.grid
+        grid_nodes = gui.node_ids
+        grid_elements = gui.element_ids
+        if self.model_name == 'main' and gui.group_active in gui.groups:
             group: Group = gui.groups[gui.group_active]
-            all_nodes = group.node_ids
-            all_elements = group.element_ids
-        nodes_filtered = np.intersect1d(all_nodes, nodes)
-        elements_filtered = np.intersect1d(all_elements, elements)
+            if len(group.node_ids):
+                all_nodes = group.node_ids
+            if len(group.element_ids):
+                all_elements = group.element_ids
+        nodes_filtered = np.intersect1d(all_nodes, nodes) if len(nodes) else np.array([], dtype=np.int32)
+        elements_filtered = np.intersect1d(all_elements, elements) if len(elements) else np.array([], dtype=np.int32)
         nnodes = len(nodes_filtered)
         nelements = len(elements_filtered)
         if nnodes == 0 and nelements == 0:
             return False
         self.on_remove_actors()
 
-        gui = self.parent()
         mouse_actions = gui.mouse_actions
         grid = mouse_actions.get_grid(self.model_name)
 
         actors = create_highlighted_actors(
             gui, grid,
-            all_nodes=all_nodes, nodes=nodes_filtered, set_node_scalars=True,
-            all_elements=all_elements, elements=elements_filtered, set_element_scalars=True,
+            all_nodes=grid_nodes, nodes=nodes_filtered if nnodes else None, set_node_scalars=True,
+            all_elements=grid_elements, elements=elements_filtered if nelements else None, set_element_scalars=True,
             add_actors=False)
 
         #make_highlight = self.menu_type == 'highlight'
@@ -377,9 +439,10 @@ class HighlightWindow(PyDialog):
 
         if make_labels:
             rend = gui.rend
+            label_size = float(self.label_size_edit.value())
             actors = create_mark_actors(
                 rend, make_node_labels, make_element_labels,
-                nnodes, nelements, actors, label_size=self._annotation_size,
+                nnodes, nelements, actors, label_size=label_size,
                 gui=gui)
 
         if actors:

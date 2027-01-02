@@ -364,7 +364,7 @@ def create_highlighted_ugrids(gui, grid: vtkUnstructuredGrid,
 
         ugrid = create_unstructured_point_grid(points2, nnodes)
         if set_node_scalars:
-            point_ids_array: vtkDataArray = numpy_to_vtk(nodes) # ??? , deep=1)
+            point_ids_array: vtkDataArray = numpy_to_vtk(nodes, deep=1)
             point_data2: vtkPointData = ugrid.GetPointData()
             point_data2.SetScalars(point_ids_array)
         ugrid_node = ugrid
@@ -375,7 +375,7 @@ def create_highlighted_ugrids(gui, grid: vtkUnstructuredGrid,
         selection_node = create_vtk_selection_node_by_cell_ids(cell_ids)
         ugrid = extract_selection_node_from_grid_to_ugrid(grid, selection_node)
         if set_element_scalars:
-            element_ids_array: vtkDataArray = numpy_to_vtk(elements) # ???, deep=1)
+            element_ids_array: vtkDataArray = numpy_to_vtk(elements, deep=1)
             point_data: vtkPointData = ugrid.GetPointData()
             cell_data: vtkCellData = ugrid.GetCellData()
             point_data.SetScalars(None)
@@ -394,13 +394,13 @@ def create_highlighted_actors(gui, grid: vtkUnstructuredGrid,
         all_nodes=all_nodes, nodes=nodes, set_node_scalars=set_node_scalars,
         all_elements=all_elements, elements=elements, set_element_scalars=set_element_scalars)
 
-    if nodes is not None:
+    if ugrid_node is not None:
         actor = create_highlighted_actor(
             gui, ugrid_node, representation='points',
             add_actor=add_actors)
         actors.append(actor)
 
-    if elements is not None:
+    if ugrid_element is not None:
         actor = create_highlighted_actor(
             gui, ugrid_element, representation='wire',
             add_actor=add_actors)

@@ -18,9 +18,11 @@ from qtpy.QtWidgets import QMenu, QInputDialog
 
 from pyNastran.bdf.utils import write_patran_syntax_dict
 
-from pyNastran.gui.vtk_common_core import vtkIdTypeArray
-from pyNastran.gui.vtk_rendering_core import vtkRenderer
-from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkSelectionNode
+from pyNastran.gui.vtk_common_core import vtkIdTypeArray, vtkPoints
+from pyNastran.gui.vtk_rendering_core import (
+    vtkActor, vtkBillboardTextActor3D, vtkPolyDataMapper, vtkRenderer)
+from pyNastran.gui.vtk_interface import (
+    vtkCellArray, vtkLine, vtkPolyData, vtkUnstructuredGrid, vtkSelectionNode, vtkVertex)
 
 from pyNastran.gui.gui_objects.settings import Settings
 
@@ -28,6 +30,7 @@ from pyNastran.gui.menus.highlight.vtk_utils import create_highlighted_actor
 
 from pyNastran.gui.styles.highlight_style import HighlightStyle
 from pyNastran.gui.styles.area_pick_style import AreaPickStyle
+from pyNastran.gui.styles.polygon_pick_style import PolygonPickStyle
 from pyNastran.gui.styles.zoom_style import ZoomStyle
 #from pyNastran.gui.styles.probe_style import ProbeResultStyle
 from pyNastran.gui.styles.rotation_center_style import RotationCenterStyle
@@ -48,11 +51,14 @@ class MouseActions:
         self._zoom = []
         self._picker_points = []
         self._measure_distance_pick_points = []
+        self._measure_distance_nids: list[Optional[int]] = []
+        self._measure_distance_actors: list = []
         self.revert = None
         self.style = None
         self.cleanup_observer = None
         self.left_button_down_cleanup = None
         self._depress_when_done = []
+        self._pick_visible = False
 
     def setup_mouse_buttons(self,
                             mode: str='',
@@ -256,6 +262,8 @@ class MouseActions:
                 # revert on_measure_distance
                 measure_distance_button.setChecked(False)
                 self._measure_distance_pick_points = []
+                self._measure_distance_nids = []
+                self.clear_measure_distance_actors(render=True)
                 self.setup_mouse_buttons(mode='default')
                 return
 
@@ -266,6 +274,20 @@ class MouseActions:
                 # revert on_measure_distance
                 zoom_button.setChecked(False)
                 self._zoom = []
+                self.setup_mouse_buttons(mode='default')
+                return
+
+        if active_name != 'area_pick' and 'area_pick' in self.actions:
+            area_button = self.actions['area_pick']
+            if area_button.isChecked():
+                area_button.setChecked(False)
+                self.setup_mouse_buttons(mode='default')
+                return
+
+        if active_name != 'polygon_pick' and 'polygon_pick' in self.actions:
+            poly_button = self.actions['polygon_pick']
+            if poly_button.isChecked():
+                poly_button.setChecked(False)
                 self.setup_mouse_buttons(mode='default')
                 return
 
@@ -508,13 +530,33 @@ class MouseActions:
             return None
         return name
 
+    def is_pick_visible(self) -> bool:
+        """Returns whether front-face (visible-only) picking is enabled."""
+        if 'pick_visible' in self.actions:
+            return bool(self.actions['pick_visible'].isChecked())
+        return bool(self._pick_visible)
+
+    def on_pick_visible(self, pick_visible: Optional[bool]=None) -> None:
+        """Toggles front-face (visible-only) picking for Area Pick and Polygon Pick."""
+        if isinstance(pick_visible, bool):
+            self._pick_visible = pick_visible
+            if 'pick_visible' in self.actions:
+                self.actions['pick_visible'].setChecked(pick_visible)
+        elif 'pick_visible' in self.actions:
+            self._pick_visible = bool(self.actions['pick_visible'].isChecked())
+        else:
+            self._pick_visible = not self._pick_visible
+        mode_str = 'front-face (visible only)' if self._pick_visible else 'depth (through model)'
+        self.gui.log_info(f'Pick mode: {mode_str}')
+
     def on_area_pick(self, is_eids: bool=True,
                      is_nids: bool=True,
                      representation: str='wire+point',
                      name=None,
                      callback: Optional[Callable]=None,
                      cleanup: bool=True,
-                     force: bool=False) -> Optional[AreaPickStyle]:
+                     force: bool=False,
+                     pick_visible: Optional[bool]=None) -> Optional[AreaPickStyle]:
         """Creates a box picker"""
         style = None
         if name is None:
@@ -533,11 +575,48 @@ class MouseActions:
 
         if callback is None:
             callback = self.on_area_pick_callback
+        if pick_visible is None:
+            pick_visible = self.is_pick_visible()
         style = AreaPickStyle(parent=self, is_eids=is_eids, is_nids=is_nids,
                               representation=representation,
-                              name=name, callback=callback, cleanup=cleanup)
+                              name=name, callback=callback, cleanup=cleanup,
+                              pick_visible=pick_visible)
         self.setup_mouse_buttons(mode='style', revert=True,
                                  style=style) #, style_name='area_pick'
+        return style
+
+    def on_polygon_pick(self, is_eids: bool=True,
+                        is_nids: bool=True,
+                        representation: str='wire+point',
+                        name=None,
+                        callback: Optional[Callable]=None,
+                        cleanup: bool=True,
+                        force: bool=False,
+                        pick_visible: Optional[bool]=None) -> Optional[PolygonPickStyle]:
+        """Creates a freehand polygon picker."""
+        style = None
+        if name is None:
+            name = self.gui.name
+        self.revert_pressed('polygon_pick')
+
+        is_checked = self.actions['polygon_pick'].isChecked()
+        if not is_checked:
+            self.setup_mouse_buttons(mode='default')
+            if not force:
+                return style
+
+        self._picker_points = []
+
+        if callback is None:
+            callback = self.on_area_pick_callback
+        if pick_visible is None:
+            pick_visible = self.is_pick_visible()
+        style = PolygonPickStyle(parent=self, is_eids=is_eids, is_nids=is_nids,
+                                 representation=representation,
+                                 name=name, callback=callback, cleanup=cleanup,
+                                 pick_visible=pick_visible)
+        self.setup_mouse_buttons(mode='style', revert=True,
+                                 style=style)
         return style
 
 
@@ -668,6 +747,139 @@ class MouseActions:
         prefix = ', '.join(parts) + '; ' if parts else ''
         gui.log_info(f'{prefix}xyz=({x1}, {y1}, {z1}); pierce_xyz=({x2}, {y2}, {z2})')
 
+    def clear_measure_distance_actors(self, render: bool=False) -> None:
+        """Removes any active Measure Distance line/point/label actors."""
+        if not self._measure_distance_actors:
+            return
+        for actor in self._measure_distance_actors:
+            self.rend.RemoveActor(actor)
+        self._measure_distance_actors = []
+        if render and self.vtk_interactor is not None:
+            self.vtk_interactor.Render()
+
+    def _measure_distance_cleanup_callback(self, unused_obj, unused_event) -> None:
+        """Clears the Measure Distance visual overlay on the next left click."""
+        self.clear_measure_distance_actors(render=True)
+        if self.cleanup_observer is not None:
+            self.vtk_interactor.RemoveObserver(self.cleanup_observer)
+            self.cleanup_observer = None
+
+    def _set_status_message(self, message: str, timeout_ms: int=0) -> None:
+        status_bar = getattr(self.gui, 'statusBar', None)
+        if callable(status_bar):
+            bar = status_bar()
+            if bar is not None:
+                bar.showMessage(message, timeout_ms)
+
+    def _build_measure_point_actor(self, point: np.ndarray) -> vtkActor:
+        """Builds a visible point marker actor for Point 1."""
+        pts = vtkPoints()
+        pts.InsertNextPoint(float(point[0]), float(point[1]), float(point[2]))
+        verts = vtkCellArray()
+        vert = vtkVertex()
+        vert.GetPointIds().SetId(0, 0)
+        verts.InsertNextCell(vert)
+
+        poly = vtkPolyData()
+        poly.SetPoints(pts)
+        poly.SetVerts(verts)
+
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        mapper.SetResolveCoincidentTopologyToPolygonOffset()
+
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        prop = actor.GetProperty()
+        prop.SetColor(1.0, 0.75, 0.0)
+        prop.SetPointSize(10.0)
+        prop.RenderPointsAsSpheresOn()
+        actor.PickableOff()
+        return actor
+
+    def _build_measure_ruler_actors(self, p1: np.ndarray, p2: np.ndarray,
+                                    dxyz: np.ndarray, mag: float) -> list:
+        """Builds endpoint + line + 3D billboard distance label actors."""
+        pts = vtkPoints()
+        pts.InsertNextPoint(float(p1[0]), float(p1[1]), float(p1[2]))
+        pts.InsertNextPoint(float(p2[0]), float(p2[1]), float(p2[2]))
+
+        verts = vtkCellArray()
+        for idx in (0, 1):
+            vert = vtkVertex()
+            vert.GetPointIds().SetId(0, idx)
+            verts.InsertNextCell(vert)
+
+        lines = vtkCellArray()
+        line = vtkLine()
+        line.GetPointIds().SetId(0, 0)
+        line.GetPointIds().SetId(1, 1)
+        lines.InsertNextCell(line)
+
+        poly = vtkPolyData()
+        poly.SetPoints(pts)
+        poly.SetVerts(verts)
+        poly.SetLines(lines)
+
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        mapper.SetResolveCoincidentTopologyToPolygonOffset()
+
+        line_actor = vtkActor()
+        line_actor.SetMapper(mapper)
+        prop = line_actor.GetProperty()
+        prop.SetColor(1.0, 0.75, 0.0)
+        prop.SetLineWidth(3.0)
+        prop.SetPointSize(10.0)
+        prop.RenderPointsAsSpheresOn()
+        line_actor.PickableOff()
+
+        mid = 0.5 * (p1 + p2)
+        label_actor = vtkBillboardTextActor3D()
+        label_actor.SetPosition(float(mid[0]), float(mid[1]), float(mid[2]))
+        label_actor.SetInput(
+            f'd = {mag:.4g}\n(dx={dxyz[0]:.4g}, dy={dxyz[1]:.4g}, dz={dxyz[2]:.4g})')
+        tprop = label_actor.GetTextProperty()
+        tprop.SetFontSize(14)
+        tprop.BoldOn()
+        tprop.SetColor(1.0, 0.95, 0.5)
+        tprop.SetBackgroundColor(0.1, 0.1, 0.1)
+        tprop.SetBackgroundOpacity(0.75)
+        tprop.SetJustificationToCentered()
+        tprop.SetVerticalJustificationToCentered()
+        label_actor.PickableOff()
+
+        return [line_actor, label_actor]
+
+    def measure_distance_between_points(self,
+                                        p1: np.ndarray,
+                                        p2: np.ndarray,
+                                        nid1: Optional[int]=None,
+                                        nid2: Optional[int]=None,
+                                        render: bool=True) -> tuple[np.ndarray, float]:
+        """Draws the 3D ruler between ``p1`` and ``p2`` and returns ``(dxyz, mag)``."""
+        p1 = np.asarray(p1, dtype=np.float64)
+        p2 = np.asarray(p2, dtype=np.float64)
+        dxyz = p2 - p1
+        mag = float(np.linalg.norm(dxyz))
+
+        self.clear_measure_distance_actors(render=False)
+        actors = self._build_measure_ruler_actors(p1, p2, dxyz, mag)
+        for actor in actors:
+            self.rend.AddActor(actor)
+        self._measure_distance_actors = actors
+
+        nid_prefix = ''
+        if nid1 is not None and nid2 is not None:
+            nid_prefix = f' (nid {nid1} -> {nid2})'
+        self.gui.log_info(f'Node-Node{nid_prefix}: dxyz={dxyz} mag={mag}')
+        self._set_status_message(
+            f'Distance: {mag:.4g}  (dx={dxyz[0]:.4g}, dy={dxyz[1]:.4g}, dz={dxyz[2]:.4g})',
+            timeout_ms=8000)
+        if render and self.vtk_interactor is not None:
+            self.vtk_interactor.Render()
+        return dxyz, mag
+
     def on_measure_distance(self) -> None:
         self.revert_pressed('measure_distance')
         measure_distance_button = self.actions['measure_distance']
@@ -675,44 +887,65 @@ class MouseActions:
         if not is_checked:
             # revert on_measure_distance
             self._measure_distance_pick_points = []
+            self._measure_distance_nids = []
+            self.clear_measure_distance_actors(render=True)
+            self._set_status_message('')
             self.setup_mouse_buttons(mode='default')
             return
         self._measure_distance_pick_points = []
+        self._measure_distance_nids = []
+        self.clear_measure_distance_actors(render=True)
+        self._set_status_message('Measure Distance: Pick point 1')
         self.setup_mouse_buttons('measure_distance',
                                  left_button_down=self._measure_distance_picker)
 
     def _measure_distance_picker(self, unused_obj, unused_event) -> None:
-        """picking is based on the two closest nodes"""
+        """picking is based on the two closest nodes, with 3D line/point/label feedback"""
         picker = self.cell_picker
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
         cell_id = self.get_picked_cell_id(picker)
-        #print('_measure_distance_picker', cell_id)
-
         if cell_id < 0:
-            #self.picker_textActor.VisibilityOff()
-            pass
+            return
+
+        world_position = picker.GetPickPosition()
+        grid = self.get_picked_grid(picker)
+        closest_point = self._get_closest_node_xyz(cell_id, world_position, grid=grid)
+
+        nid: Optional[int] = None
+        if grid is self.gui.grid and 0 <= cell_id < grid.GetNumberOfCells():
+            point_id = find_point_id_closest_to_xyz(grid, cell_id, world_position)
+            if (point_id is not None and self.gui.node_ids is not None and
+                    0 <= point_id < len(self.gui.node_ids)):
+                nid = int(self.gui.node_ids[point_id])
+
+        if len(self._measure_distance_pick_points) == 0:
+            self._measure_distance_pick_points.append(closest_point)
+            self._measure_distance_nids.append(nid)
+            self.clear_measure_distance_actors(render=False)
+            pt_actor = self._build_measure_point_actor(closest_point)
+            self.rend.AddActor(pt_actor)
+            self._measure_distance_actors = [pt_actor]
+            nid_str = f' (nid={nid})' if nid is not None else ''
+            self.gui.log_info(f'point1{nid_str} = {closest_point}')
+            self._set_status_message('Measure Distance: Pick point 2')
+            self.vtk_interactor.Render()
         else:
-            world_position = picker.GetPickPosition()
-            grid = self.get_picked_grid(picker)
-            closest_point = self._get_closest_node_xyz(cell_id, world_position, grid=grid)
+            nid_str = f' (nid={nid})' if nid is not None else ''
+            self.gui.log_info(f'point2{nid_str} = {closest_point}')
+            p1 = self._measure_distance_pick_points[0]
+            nid1 = self._measure_distance_nids[0] if self._measure_distance_nids else None
+            self._measure_distance_pick_points = []
+            self._measure_distance_nids = []
 
-            if len(self._measure_distance_pick_points) == 0:
-                self._measure_distance_pick_points.append(closest_point)
-                self.gui.log_info('point1 = %s' % str(closest_point))
-            else:
-                self.gui.log_info('point2 = %s' % str(closest_point))
-                p1 = self._measure_distance_pick_points[0]
-                dxyz = closest_point - p1
-                mag = np.linalg.norm(dxyz)
+            self.measure_distance_between_points(p1, closest_point, nid1=nid1, nid2=nid, render=True)
 
-                self._measure_distance_pick_points = []
-                self.gui.log_info('Node-Node: dxyz=%s mag=%s' % (str(dxyz), str(mag)))
-
-                measure_distance_button = self.actions['measure_distance']
-                measure_distance_button.setChecked(False)
-                self.setup_mouse_buttons(mode='default')
+            measure_distance_button = self.actions['measure_distance']
+            measure_distance_button.setChecked(False)
+            self.cleanup_observer = self.setup_mouse_buttons(
+                mode='default',
+                left_button_down_cleanup=self._measure_distance_cleanup_callback)
 
     def _highlight_picker_node(self, cell_id: int, grid, node_xyz) -> vtkLODActor:
         """won't handle multiple cell_ids/node_xyz"""

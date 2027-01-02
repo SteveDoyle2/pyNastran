@@ -36,7 +36,7 @@ jobs:
         #  - matplotlib==3.6.1  : oldest allowed by pyproject.toml ('matplotlib>3.6,<4') with cp311 wheels
         #  - h5py==3.8.0        : first release with cp311 wheels
         #  - tables==3.8.0      : first PyTables release with cp311 wheels
-        #  - vtk==9.4.0         : oldest the GUI supports (base_utils.py raises on <9.4)
+        #  - vtk==9.4.2         : oldest allowed by pyproject.toml ('vtk>=9.4.2,<9.8')
         #  - PyQt5==5.15.8      : first manylinux_2_17 wheel after Python 3.11 (<5.15.12)
         #  - qtpy==2.3.0        : first release after Python 3.11
         #  - python-docx==1.0.0 : first py3 wheel supporting Python 3.11 (0.8.11 broke on 3.10+)
@@ -74,7 +74,7 @@ jobs:
             gui: false
 
           - label: 'gui-pyqt5 (pytables + vtk + pyqt5 + qtpy + docx + imageio)'
-            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1 tables==3.8.0 vtk==9.4.0 PyQt5==5.15.8 qtpy==2.3.0 python-docx==1.0.0 imageio==2.25.0'
+            packages: 'cpylog==1.6.0 numpy==1.25.1 scipy==1.12.0 matplotlib==3.6.1 tables==3.8.0 vtk==9.4.2 PyQt5==5.15.8 qtpy==2.3.0 python-docx==1.0.0 imageio==2.25.0'
             test-script: 'pyNastran/all_tests.py'
             absent: ''
             gui: true

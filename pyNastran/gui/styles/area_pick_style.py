@@ -30,7 +30,7 @@ from vtkmodules.vtkRenderingCore import vtkRenderedAreaPicker
 
 from pyNastran.gui.utils.vtk.gui_utils import add_actors_to_gui
 from pyNastran.gui.styles.area_pick_utils import (
-    get_actors_by_area_picker)
+    get_actors_by_area_picker, get_actors_by_visible_box)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.typing import Actor
@@ -62,7 +62,8 @@ class AreaPickStyle(vtkInteractorStyleRubberBandZoom):  # works
                  representation: str='wire',
                  name=None,
                  callback: Optional[Callable]=None,
-                 cleanup: bool=True):
+                 cleanup: bool=True,
+                 pick_visible: Optional[bool]=None):
         """creates the AreaPickStyle instance"""
         # for vtkInteractorStyleRubberBandZoom
         self.AddObserver("LeftButtonPressEvent", self._left_button_press_event)
@@ -78,7 +79,10 @@ class AreaPickStyle(vtkInteractorStyleRubberBandZoom):  # works
         assert is_eids or is_nids, f'is_eids={is_eids!r} is_nids={is_nids!r}, must not both be False'
         self.callback = callback
         self.cleanup = cleanup
-        self._pick_visible = False
+        if pick_visible is None:
+            is_vis_fn = getattr(parent, 'is_pick_visible', None)
+            pick_visible = bool(is_vis_fn()) if callable(is_vis_fn) else False
+        self._pick_visible = bool(pick_visible)
         self.name = name
         assert name is not None
         self.actors: list[Actor] = []
@@ -131,12 +135,24 @@ class AreaPickStyle(vtkInteractorStyleRubberBandZoom):  # works
     def _pick_visible_ids(self,
                           xmin: float, ymin: float,
                           xmax: float, ymax: float) -> None:
-        """Does an area pick of all the visible ids inside the box"""
-        #vtkSelectVisiblePoints()
-        #vcs = vtkVisibleCellSelector()
-        area_picker = vtkRenderedAreaPicker()
-        area_picker.AreaPick(xmin, ymin, xmax, ymax, self.parent.rend)
-        #area_picker.Pick()
+        """Does a front-face (visible-only) area pick inside the box."""
+        gui = self.parent
+        actors, eids, nids = get_actors_by_visible_box(
+            gui, int(xmin), int(ymin), int(xmax), int(ymax), self.name,
+            is_nids=self.is_nids, is_eids=self.is_eids,
+            representation=self.representation, add_actors=False)
+
+        self.actors = actors
+        add_actors_to_gui(gui, actors, render=False)
+
+        if self.callback is not None:
+            self.callback(eids, nids, self.name)
+
+        self.area_pick_button.setChecked(False)
+
+        if self.cleanup:
+            self.cleanup_observer = self.parent.setup_mouse_buttons(
+                mode='default', left_button_down_cleanup=self.cleanup_callback)
 
     def _pick_depth_ids(self,
                         xmin: float, ymin: float,

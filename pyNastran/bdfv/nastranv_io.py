@@ -466,6 +466,48 @@ class NastranV:
         self._register_shell_thickness(model, name=name)
         return ugrid
 
+    def _create_nastran_coords(self, model: BDF, dim_max: float) -> None:
+        """
+        Creates the Nastran coordinate systems (matching NastranIO._create_nastran_coords).
+        """
+        cid_types = {
+            'R': 'xyz',
+            'C': 'Rtz',
+            'S': 'Rtp',
+        }
+        gui: MainWindow = self.gui
+        gui.create_global_axes(dim_max)
+        if not gui.settings.nastran_settings.create_coords:
+            return
+        coord = model.coord
+        if coord.n == 0:
+            return
+        try:
+            origins = coord.origin
+            i_vecs = coord.i
+            j_vecs = coord.j
+            k_vecs = coord.k
+        except Exception as error:
+            gui.log.warning(f'cannot build coordinate system actors: {error}')
+            return
+
+        order = np.argsort(coord.coord_id)
+        for idx in order:
+            cid = int(coord.coord_id[idx])
+            if cid in (0, -1):
+                continue
+            ctype_raw = str(coord.coord_type[idx])
+            cid_type = cid_types.get(ctype_raw)
+            if cid_type is None:
+                continue
+            origin = origins[idx]
+            beta = np.column_stack([i_vecs[idx], j_vecs[idx], k_vecs[idx]])
+            if not (np.all(np.isfinite(origin)) and np.all(np.isfinite(beta))):
+                continue
+            gui.tool_actions.create_coordinate_system(
+                cid, dim_max, label=f'{cid}', origin=origin,
+                matrix_3x3=beta, coord_type=cid_type)
+
     def _register_shell_thickness(self, model: BDF, name: str='main') -> None:
         """Lazily register vectorized 2D shell thickness + ZOFFS for nastranv."""
         gui = self.gui
@@ -642,7 +684,7 @@ class NastranV:
         gui.log_info("xmin=%s xmax=%s dx=%s" % (xmin, xmax, xmax-xmin))
         gui.log_info("ymin=%s ymax=%s dy=%s" % (ymin, ymax, ymax-ymin))
         gui.log_info("zmin=%s zmax=%s dz=%s" % (zmin, zmax, zmax-zmin))
-        gui.create_global_axes(dim_max)
+        self._create_nastran_coords(model, float(dim_max))
 
         points = numpy_to_vtk_points(xyz_cid0)
 

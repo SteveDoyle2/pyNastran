@@ -414,6 +414,14 @@ class CaseControlDeck:
             subcase_from = self.subcases[i_from_subcase]
             subcase_to = copy.deepcopy(subcase_from)
             subcase_to.id = i_to_subcase
+            if i_from_subcase == 0 and i_to_subcase > 0:
+                # Global STATSUB = N above subcases references SUBCASE N as the
+                # preload/buckling source and must not make SUBCASE N self-reference.
+                for key in list(subcase_to.params.keys()):
+                    if str(key).split('(', 1)[0].strip().upper() == 'STATSUB':
+                        val = subcase_to.params[key][0]
+                        if isinstance(val, int) and val == i_to_subcase:
+                            del subcase_to.params[key]
             #for key, param in sorted(subcase_from.params.items()):
                 #print("going to copy key=%s param=%s" % (key, param))
             self.subcases[i_to_subcase] = subcase_to

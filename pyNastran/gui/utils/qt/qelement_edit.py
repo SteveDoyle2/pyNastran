@@ -9,6 +9,8 @@ defines:
  - QNodeElementTextEdit
 
 """
+from __future__ import annotations
+from typing import Optional
 import numpy as np
 from qtpy import QtCore
 from qtpy.QtGui import QFocusEvent
@@ -22,7 +24,8 @@ class QNodeElementLineEdit(QLineEdit):
     def __init__(self, win_parent, name: str, parent=None,
                  is_eids: bool=True, is_nids: bool=True,
                  representation: str='wire', pick_style: str='area',
-                 max_length: int=32767, cleanup: bool=True, *args, **kwargs):
+                 max_length: int=32767, cleanup: bool=True,
+                 pick_visible: Optional[bool]=None, *args, **kwargs):
         """
         A node/element picker
 
@@ -53,9 +56,10 @@ class QNodeElementLineEdit(QLineEdit):
         self.is_nids = is_nids
         self.representation = representation
         self.pick_style = pick_style
+        self.pick_visible = pick_visible
         self.cleanup = cleanup
         assert self.representation in {'wire', 'points', 'surface', 'points+wire', 'points+surface'}, f'representation={representation!r}'
-        assert self.pick_style in {'area', 'single'}, f'pick_style={pick_style!r}'
+        assert self.pick_style in {'area', 'polygon', 'single'}, f'pick_style={pick_style!r}'
         if max_length != 32767:
             self.setMaxLength(max_length) # default is 32767
 
@@ -100,7 +104,17 @@ class QNodeElementLineEdit(QLineEdit):
                 name=self.name,
                 callback=self.on_focus_callback,
                 cleanup=self.cleanup,
-                force=True)
+                force=True,
+                pick_visible=self.pick_visible)
+        elif self.pick_style == 'polygon':
+            style = gui.mouse_actions.on_polygon_pick(
+                is_eids=self.is_eids, is_nids=self.is_nids,
+                representation=self.representation,
+                name=self.name,
+                callback=self.on_focus_callback,
+                cleanup=self.cleanup,
+                force=True,
+                pick_visible=self.pick_visible)
         elif self.pick_style == 'single':
             style = gui.mouse_actions.on_highlight(
                 is_eids=self.is_eids, is_nids=self.is_nids,
@@ -110,7 +124,7 @@ class QNodeElementLineEdit(QLineEdit):
                 cleanup=self.cleanup,
                 force=True)
         else:  # pragma: no cover
-            raise NotImplementedError(f'pick_style={self.pick_style!r} and must be [area, single]')
+            raise NotImplementedError(f'pick_style={self.pick_style!r} and must be [area, polygon, single]')
         del style
 
         # if style has updated the gui
@@ -221,7 +235,8 @@ class QNodeElementTextEdit(QTextEdit):
     def __init__(self, win_parent, name: str, parent=None,
                  is_eids: bool=True, is_nids: bool=True,
                  representation: str='wire', pick_style: str='area',
-                 max_length: int=32767, cleanup: bool=True, *args, **kwargs):
+                 max_length: int=32767, cleanup: bool=True,
+                 pick_visible: Optional[bool]=None, *args, **kwargs):
         """
         A node/element picker
 
@@ -252,9 +267,10 @@ class QNodeElementTextEdit(QTextEdit):
         self.is_nids = is_nids
         self.representation = representation
         self.pick_style = pick_style
+        self.pick_visible = pick_visible
         self.cleanup = cleanup
         assert self.representation in {'wire', 'points', 'surface', 'points+wire', 'points+surface'}, f'representation={representation!r}'
-        assert self.pick_style in {'area', 'single'}, f'pick_style={pick_style!r}'
+        assert self.pick_style in {'area', 'polygon', 'single'}, f'pick_style={pick_style!r}'
         #if max_length != 32767:
             #self.setMaxLength(max_length) # default is 32767
 
@@ -317,7 +333,17 @@ class QNodeElementTextEdit(QTextEdit):
                 name=self.name,
                 callback=self.on_focus_callback,
                 cleanup=self.cleanup,
-                force=True)
+                force=True,
+                pick_visible=self.pick_visible)
+        elif self.pick_style == 'polygon':
+            style = gui.mouse_actions.on_polygon_pick(
+                is_eids=self.is_eids, is_nids=self.is_nids,
+                representation=self.representation,
+                name=self.name,
+                callback=self.on_focus_callback,
+                cleanup=self.cleanup,
+                force=True,
+                pick_visible=self.pick_visible)
         elif self.pick_style == 'single':
             style = gui.mouse_actions.on_highlight(
                 is_eids=self.is_eids, is_nids=self.is_nids,
@@ -327,7 +353,7 @@ class QNodeElementTextEdit(QTextEdit):
                 cleanup=self.cleanup,
                 force=True)
         else:  # pragma: no cover
-            raise NotImplementedError(f'pick_style={self.pick_style!r} and must be [area, single]')
+            raise NotImplementedError(f'pick_style={self.pick_style!r} and must be [area, polygon, single]')
         del style
 
         # if style has updated the gui

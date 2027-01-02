@@ -199,8 +199,8 @@ jobs:
           QT_QPA_PLATFORM: xcb
           PYTHONFAULTHANDLER: '1'
         # xcb needs a running X server, even with software OpenGL rendering.
-        # -maxclients 1024 raises Xvfb's default 256-client limit (VTK 9.4.0
-        # opens an X11 connection per render window across the full GUI suite).
+        # -maxclients 1024 raises Xvfb's default 256-client limit as a safety margin
+        # across the full GUI test suite.
         # -u + -X faulthandler (and PYTHONFAULTHANDLER=1 for subprocesses) flush
         # stdout/stderr and print the Python stack trace on SIGSEGV/fatal signals.
         run: >-

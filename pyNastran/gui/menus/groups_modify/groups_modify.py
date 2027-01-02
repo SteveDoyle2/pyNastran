@@ -143,10 +143,24 @@ class GroupsModify(PyDialog):
         #self.pick_node_button = QPushButton('Node')
         self.pick_element_button = QPushButton('Element')
         self.pick_area_button = QPushButton('Area')
+        self.pick_polygon_button = QPushButton('Polygon')
+        self.pick_visible_checkbox = QCheckBox('Front Face Only')
+        self.pick_visible_checkbox.setToolTip(
+            'Only pick visible (front-face) elements during Area/Polygon Pick')
+
+        for btn in (self.pick_element_button, self.pick_area_button, self.pick_polygon_button):
+            btn.setCheckable(True)
+        self.pick_area_button.setChecked(True)
+
+        init_vis = False
+        if self.win_parent is not None and hasattr(self.win_parent, 'mouse_actions'):
+            init_vis = self.win_parent.mouse_actions.is_pick_visible()
+        self.pick_visible_checkbox.setChecked(init_vis)
 
         png_filename = os.path.join(ICON_PATH, 'tarea_pick.png')
         area_icon = QIcon(png_filename)
         self.pick_area_button.setIcon(area_icon)
+        self.pick_polygon_button.setIcon(area_icon)
         #self.pick_node_button.setIcon(icon)
         #self.pick_area_button.setIcon(icon)
 
@@ -313,6 +327,8 @@ class GroupsModify(PyDialog):
         hbox.addWidget(self.pick_style_label)
         hbox.addWidget(self.pick_element_button)
         hbox.addWidget(self.pick_area_button)
+        hbox.addWidget(self.pick_polygon_button)
+        hbox.addWidget(self.pick_visible_checkbox)
         hbox.addStretch()
 
         grid = QGridLayout()
@@ -420,17 +436,37 @@ class GroupsModify(PyDialog):
             self.name_edit.setStyleSheet(QLINEEDIT_GOOD)
 
     def on_pick_element(self) -> None:
+        self.pick_element_button.setChecked(True)
+        self.pick_area_button.setChecked(False)
+        self.pick_polygon_button.setChecked(False)
         self.add_edit.pick_style = 'single'
         self.remove_edit.pick_style = 'single'
 
     def on_pick_area(self) -> None:
+        self.pick_element_button.setChecked(False)
+        self.pick_area_button.setChecked(True)
+        self.pick_polygon_button.setChecked(False)
         self.add_edit.pick_style = 'area'
         self.remove_edit.pick_style = 'area'
+
+    def on_pick_polygon(self) -> None:
+        self.pick_element_button.setChecked(False)
+        self.pick_area_button.setChecked(False)
+        self.pick_polygon_button.setChecked(True)
+        self.add_edit.pick_style = 'polygon'
+        self.remove_edit.pick_style = 'polygon'
+
+    def on_pick_visible(self) -> None:
+        is_vis = self.pick_visible_checkbox.isChecked()
+        self.add_edit.pick_visible = is_vis
+        self.remove_edit.pick_visible = is_vis
 
     def set_connections(self) -> None:
         """creates the actions for the menu"""
         self.pick_element_button.clicked.connect(self.on_pick_element)
         self.pick_area_button.clicked.connect(self.on_pick_area)
+        self.pick_polygon_button.clicked.connect(self.on_pick_polygon)
+        self.pick_visible_checkbox.clicked.connect(self.on_pick_visible)
 
         self.name_set.clicked.connect(self.on_set_name)
         self.name_button.clicked.connect(self.on_default_name)

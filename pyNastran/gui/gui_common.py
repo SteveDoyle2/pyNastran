@@ -375,6 +375,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 'highlight_cell' : False,
                 'highlight_node' : False,
                 'area_pick' : False,
+                'polygon_pick' : False,
+                'pick_visible' : False,
                 'highlight' : False,
                 'zoom' : False,
                 'show_ruler' : False,
@@ -533,7 +535,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('font_size_decrease', 'Decrease Font Size', 'text_down.png', 'Decrease Font Size', self.on_decrease_font_size, is_visible),
 
                 # picking
-                ('area_pick',                'Area Pick', 'tarea_pick.png', 'Get a list of nodes/elements', self.mouse_actions.on_area_pick, is_visible),
+                ('area_pick',                'Area Pick',               'tarea_pick.png', 'Get a list of nodes/elements inside a box', self.mouse_actions.on_area_pick, is_visible),
+                ('polygon_pick',             'Polygon Pick',            'tarea_pick.png', 'Get a list of nodes/elements inside a freehand polygon', self.mouse_actions.on_polygon_pick, is_visible),
+                ('pick_visible',             'Pick Front Face Only',    '',               'Only pick visible (front-face) nodes/elements during Area/Polygon Pick', self.mouse_actions.on_pick_visible, is_visible),
                 ('highlight',                'Highlight', 'thighlight.png', 'Highlight a list of nodes/elements', self.mouse_actions.on_highlight, is_visible),
                 ('highlight_nodes_elements', 'Highlight', 'thighlight.png', 'Highlight a list of nodes/elements', self.highlight_obj.set_menu, is_visible),
                 ('mark_nodes_elements',      'Mark',      'tmark.png',      'Mark a list of nodes/elements', self.mark_obj.set_menu, is_visible),
@@ -667,7 +671,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             #'anti_alias_4', 'anti_alias_8',],
         ]
 
-        menu_model = ['model_browser', 'goto_id', 'show_all_elements']
+        menu_model = ['model_browser', 'goto_id', 'show_all_elements',
+                      ['Picking', 'area_pick', 'polygon_pick', 'pick_visible']]
         if self.is_groups:
             menu_model += ['', 'modify_groups', 'create_groups_by_property_id',
                            'create_groups_by_visible_result',
@@ -710,7 +715,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'rotation_center', 'measure_distance',
             'probe_result', 'probe_result_all',
             #'highlight_cell', 'highlight_node',
-            'area_pick', 'highlight_nodes_elements', 'mark_nodes_elements',
+            'area_pick', 'polygon_pick', 'highlight_nodes_elements', 'mark_nodes_elements',
             'wireframe', 'surface', 'edges']
         toolbar_tools += [
             'camera_reset',

@@ -326,14 +326,26 @@ class MomentOfInertiaWindow(PyDialog):
             #pick_style='area', tab_to_next=False, max_length=MAX_LENGTH)
 
         self.element_label = QLabel('Elements:')
+        self.pick_style_label = QLabel('Pick Style:')
+        self.pick_style_pulldown = QComboBox()
+        self.pick_style_pulldown.addItems(['Area', 'Polygon', 'Single'])
+        self.pick_visible_checkbox = QCheckBox('Front Face Only')
+        self.pick_visible_checkbox.setToolTip(
+            'Only pick visible (front-face) elements during Area/Polygon Pick')
+        init_vis = False
+        if self.win_parent is not None and hasattr(self.win_parent, 'mouse_actions'):
+            init_vis = self.win_parent.mouse_actions.is_pick_visible()
+        self.pick_visible_checkbox.setChecked(init_vis)
         if USE_LINE_EDIT:
             self.element_edit = QElementLineEdit(
                 self, self.model_name, parent=gui,
-                pick_style='area', tab_to_next=False, max_length=MAX_LENGTH)
+                pick_style='area', tab_to_next=False, max_length=MAX_LENGTH,
+                pick_visible=init_vis)
         else:
             self.element_edit = QElementTextEdit(
                 self, self.model_name, parent=gui,
-                pick_style='area', tab_to_next=False)
+                pick_style='area', tab_to_next=False,
+                pick_visible=init_vis)
         self.on_element_node_checkbox()
 
         #self.node_element_label = QLabel('Nodes/Elements:')
@@ -496,8 +508,15 @@ class MomentOfInertiaWindow(PyDialog):
         grid_node_element.addWidget(self.element_label, 1, 0)
         grid_node_element.addWidget(self.element_edit, 1, 1)
 
+        pick_hbox = QHBoxLayout()
+        pick_hbox.addWidget(self.element_node_checkbox)
+        pick_hbox.addStretch()
+        pick_hbox.addWidget(self.pick_style_label)
+        pick_hbox.addWidget(self.pick_style_pulldown)
+        pick_hbox.addWidget(self.pick_visible_checkbox)
+
         element_node_box = QVBoxLayout()
-        element_node_box.addWidget(self.element_node_checkbox)
+        element_node_box.addLayout(pick_hbox)
         element_node_box.addLayout(grid_node_element)
         vbox.addLayout(element_node_box)
 
@@ -574,6 +593,8 @@ class MomentOfInertiaWindow(PyDialog):
         self.point_size_edit.valueChanged.connect(self.on_plane_point_size)
         self.line_width_edit.valueChanged.connect(self.on_plane_line_width)
         self.element_node_checkbox.clicked.connect(self.on_element_node_checkbox)
+        self.pick_style_pulldown.currentTextChanged.connect(self.on_pick_style_changed)
+        self.pick_visible_checkbox.clicked.connect(self.on_pick_visible_checkbox)
 
         self.export_checkbox.clicked.connect(self.on_export_checkbox)
         self.csv_button.clicked.connect(self.on_browse_csv)
@@ -620,6 +641,15 @@ class MomentOfInertiaWindow(PyDialog):
         #self.node_edit.setEnabled(is_checked)
         self.element_label.setEnabled(is_checked)
         self.element_edit.setEnabled(is_checked)
+        self.pick_style_label.setEnabled(is_checked)
+        self.pick_style_pulldown.setEnabled(is_checked)
+        self.pick_visible_checkbox.setEnabled(is_checked)
+
+    def on_pick_style_changed(self, text: str) -> None:
+        self.element_edit.pick_style = text.lower()
+
+    def on_pick_visible_checkbox(self) -> None:
+        self.element_edit.pick_visible = self.pick_visible_checkbox.isChecked()
 
     def on_plane_color(self) -> None:
         """ Choose a plane color"""
