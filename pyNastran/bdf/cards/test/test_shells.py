@@ -1497,6 +1497,20 @@ class TestShells(unittest.TestCase):
         assert np.allclose(A[0, 0], Q11 * t)
         assert np.allclose(D[0, 0], Q11 * twelveIt3 * t ** 3 / 12.)
 
+    def test_pshell_abd_membrane_bending_coupling(self):
+        """the membrane-bending coupling of a PSHELL is T^2 * G4"""
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        nu = 0.3
+        t = 0.1
+        model.add_mat1(1, 1.0e7, None, nu)
+        model.add_mat1(2, 2.0e5, None, nu)
+        pshell = model.add_pshell(10, mid1=1, t=t, mid2=1, mid3=1, mid4=2)
+        model.cross_reference()
+        A, B, D = pshell.get_individual_ABD_matrices()
+        Q11 = 2.0e5 / (1. - nu ** 2)
+        assert np.allclose(B[0, 0], Q11 * t ** 2)
+
     def test_abd_1(self):
         """tests some ABD matrix functionality for a PCOMP"""
         log = SimpleLogger(level=LOG_LEVEL)

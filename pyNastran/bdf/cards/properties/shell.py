@@ -3067,6 +3067,9 @@ class PSHELL(Property):
         theta_offset : float
             rotates the ABD matrix; measured in degrees
 
+        The ABD matrix is taken about the midplane to match Nastran
+        (z-offsets are not included).
+
         Understanding Classical Lamination Theory
         """
         #mids = self.get_material_ids()
@@ -3089,8 +3092,6 @@ class PSHELL(Property):
         A = np.zeros((3, 3), dtype='float64')
         B = np.zeros((3, 3), dtype='float64')
         D = np.zeros((3, 3), dtype='float64') # TODO: 2x2 matrix?
-        z0 = self.z1
-        z1 = self.z2
 
         if self.mid1_ref and thickness != 0.0:
             Qbar1 = get_Qbar_matrix(self.mid1_ref, theta=theta)
@@ -3104,7 +3105,7 @@ class PSHELL(Property):
         #Qbar3 = get_Qbar_matrix(self.mid3_ref, theta=0.)
         if self.mid4_ref:
             Qbar4 = get_Qbar_matrix(self.mid4_ref, theta=theta)
-            B += Qbar4 * (z1 ** 2 - z0 ** 2) / 2.
+            B += Qbar4 * thickness ** 2
 
         unused_ts = self.tst * thickness
 
