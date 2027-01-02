@@ -66,6 +66,66 @@ def _load_h5_dvprel1(model: BDF, group: Group) -> None:
         )
 
 
+def _load_h5_dtable(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DESIGN/DTABLE group.
+
+    IDENTITY: START, LEN, DOMAIN_ID
+    VALUES:   LABEL, VALUE, [VALUEI]
+    """
+    identity = group['IDENTITY'].read()
+    if len(identity) == 0 or not (identity['LEN'] > 0).any():
+        return
+    values = group['VALUES'].read()
+    default_values: dict[str, float] = {}
+    for row in identity:
+        i0 = int(row['START'])
+        n = int(row['LEN'])
+        for vrow in values[i0:i0 + n]:
+            label = vrow['LABEL'].decode('latin1').strip()
+            default_values[label] = float(vrow['VALUE'])
+    if default_values:
+        model.add_dtable(default_values)
+
+
+def _load_h5_dconstr(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DESIGN/DCONSTR table.
+
+    Columns: DCID, RID, LALLOW, UALLOW, LOWFQ, HIGHFQ, DTYPE, DOMAIN_ID
+    """
+    data = table.read()
+    for row in data:
+        model.add_dconstr(
+            int(row['DCID']),
+            int(row['RID']),
+            lid=float(row['LALLOW']),
+            uid=float(row['UALLOW']),
+            lowfq=float(row['LOWFQ']),
+            highfq=float(row['HIGHFQ']),
+        )
+
+
+def _load_h5_dconadd(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DESIGN/DCONADD group.
+
+    IDENTITY: DCID, DCLIST_POS, DCLIST_LEN, DOMAIN_ID
+    DCLIST:   DC
+    """
+    identity = group['IDENTITY'].read()
+    dclist = group['DCLIST'].read() if (identity['DCLIST_LEN'] > 0).any() else None
+    for row in identity:
+        dcid = int(row['DCID'])
+        n = int(row['DCLIST_LEN'])
+        if dclist is not None and n > 0:
+            i0 = int(row['DCLIST_POS'])
+            dconstrs = dclist['DC'][i0:i0 + n].tolist()
+        else:
+            dconstrs = []
+        model.add_dconadd(dcid, dconstrs)
+
+
 def load_h5_design(model: BDF, input_group: Group) -> None:
     log = model.log
     for h5_element in input_group._f_iter_nodes():
@@ -73,12 +133,18 @@ def load_h5_design(model: BDF, input_group: Group) -> None:
             name = get_group_name(h5_element)
             if name == 'DVPREL1':
                 _load_h5_dvprel1(model, h5_element)
+            elif name == 'DTABLE':
+                _load_h5_dtable(model, h5_element)
+            elif name == 'DCONADD':
+                _load_h5_dconadd(model, h5_element)
             else:
                 log.warning(f'skipping {name} in load_h5_design')
         elif isinstance(h5_element, Table):
             name = get_group_name(h5_element)
             if name == 'DESVAR':
                 _load_h5_desvar(model, h5_element)
+            elif name == 'DCONSTR':
+                _load_h5_dconstr(model, h5_element)
             else:
                 log.warning(f'skipping {name} in load_h5_design')
         else:

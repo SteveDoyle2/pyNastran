@@ -79,7 +79,10 @@ def load_h5_element(model: BDF, input_group: Group):
     for h5_element in input_group._f_iter_nodes():
         if h5_element._c_classid == 'GROUP':
             class_name = get_group_name(h5_element)
-            log.warning(f'skipping {class_name} in _load_h5_element')
+            if class_name == 'RBE2':
+                _load_h5_rbe2(model, h5_element)
+            else:
+                log.warning(f'skipping {class_name} in _load_h5_element')
             continue
 
         element_name = h5_element.name
@@ -172,6 +175,12 @@ def load_h5_element(model: BDF, input_group: Group):
         elif element_name == 'CVISC':
             elem = model.cvisc
             _read_cvisc(name, data, elem)
+        elif element_name == 'CAERO1':
+            _load_h5_caero1(model, data)
+            continue
+        elif element_name == 'RBAR':
+            _load_h5_rbar(model, data)
+            continue
         else:
             log.warning(f'skipping {element_name} in _load_h5_element')
             #print(f'skipping {element_name} in _load_h5_element')
@@ -571,3 +580,78 @@ def _read_chbdye(name: str, group: Table, elem: CHBDYE) -> None:
         #obj = geom_model.add_celas1(eid, pid, nids, c1=c1, c2=c2, comment='')
         #obj.validate()
     elem._save(element_id, side, iview, radmid)
+
+
+def _load_h5_caero1(model: BDF, data: np.ndarray) -> None:
+    """
+    Loads the /NASTRAN/INPUT/ELEMENT/CAERO1 table.
+
+    Columns: EID, PID, CP, NSPAN, NCHORD, LSPAN, LCHORD, IGID,
+             X1, Y1, Z1, X12, X4, Y4, Z4, X43, DOMAIN_ID
+    """
+    for row in data:
+        p1 = np.array([float(row['X1']), float(row['Y1']), float(row['Z1'])], dtype='float64')
+        p4 = np.array([float(row['X4']), float(row['Y4']), float(row['Z4'])], dtype='float64')
+        model.add_caero1(
+            int(row['EID']),
+            int(row['PID']),
+            int(row['IGID']),
+            p1,
+            float(row['X12']),
+            p4,
+            float(row['X43']),
+            cp=int(row['CP']),
+            nspan=int(row['NSPAN']),
+            lspan=int(row['LSPAN']),
+            nchord=int(row['NCHORD']),
+            lchord=int(row['LCHORD']),
+        )
+
+
+def _format_h5_dof(val: int) -> str:
+    ival = int(val)
+    return '' if ival == 0 else str(ival)
+
+
+def _load_h5_rbar(model: BDF, data: np.ndarray) -> None:
+    """
+    Loads the /NASTRAN/INPUT/ELEMENT/RBAR table.
+
+    Columns: EID, GA, GB, CNA, CNB, CMA, CMB, ALPHA, DOMAIN_ID
+    """
+    for row in data:
+        model.add_rbar(
+            int(row['EID']),
+            [int(row['GA']), int(row['GB'])],
+            _format_h5_dof(row['CNA']),
+            _format_h5_dof(row['CNB']),
+            _format_h5_dof(row['CMA']),
+            _format_h5_dof(row['CMB']),
+            alpha=float(row['ALPHA']),
+        )
+
+
+def _load_h5_rbe2(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/ELEMENT/RBE2 group.
+
+    IDENTITY: EID, GN, CM, GM_POS, GM_LEN, ALPHA, DOMAIN_ID
+    GM:       ID
+    """
+    identity = group['IDENTITY'].read()
+    gm_table = group['GM'].read() if (identity['GM_LEN'] > 0).any() else None
+    for row in identity:
+        n = int(row['GM_LEN'])
+        if gm_table is not None and n > 0:
+            i0 = int(row['GM_POS'])
+            gmi = gm_table['ID'][i0:i0 + n].tolist()
+        else:
+            gmi = []
+        model.add_rbe2(
+            int(row['EID']),
+            int(row['GN']),
+            _format_h5_dof(row['CM']),
+            gmi,
+            alpha=float(row['ALPHA']),
+        )
+

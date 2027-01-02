@@ -508,6 +508,20 @@ def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
         nfractions = identity['DIS_LEN']
         fractions = group['DIS'].read()
         model.aefact._save(aefact_id, nfractions, fractions)
+    elif group_name == 'FLFACT':
+        # IDENTITY: ('SID', 'FIS_POS', 'FIS_LEN', 'DOMAIN_ID')
+        # FIS:      ('FI',)
+        identity = group['IDENTITY'].read()
+        fis = group['FIS'].read() if (identity['FIS_LEN'] > 0).any() else None
+        for row in identity:
+            sid = int(row['SID'])
+            n = int(row['FIS_LEN'])
+            if fis is not None and n > 0:
+                i0 = int(row['FIS_POS'])
+                factors = fis['FI'][i0:i0 + n].tolist()
+            else:
+                factors = []
+            model.add_flfact(sid, factors)
     else:
         raise NotImplementedError(group_name)
 
@@ -528,6 +542,35 @@ def load_h5_parameter(model: BDF, group: Group, encoding: str='latin1'):
             #model.log.warning(f'skipping {element_name} in load_h5_parameter')
         if name == 'TSTEPNL':
             _load_h5_tstepnl(model, data)
+        elif name == 'AERO':
+            #('ACSID', 'VELOCITY', 'REFC', 'RHOREF', 'SYMXZ', 'SYMXY', 'DOMAIN_ID')
+            acsid = int(data['ACSID'][0])
+            velocity = float(data['VELOCITY'][0])
+            cref = float(data['REFC'][0])
+            rho_ref = float(data['RHOREF'][0])
+            sym_xz = int(data['SYMXZ'][0])
+            sym_xy = int(data['SYMXY'][0])
+            model.add_aero(velocity, cref, rho_ref, acsid=acsid,
+                           sym_xz=sym_xz, sym_xy=sym_xy, comment='')
+        elif name == 'FLUTTER':
+            #('SID', 'METHOD', 'DENS', 'MACH', 'RFREQ', 'IMETH', 'SFLG', 'NVALUE', 'OMAX', 'EPS', 'DOMAIN_ID')
+            for row in data:
+                method = row['METHOD'].decode(encoding).strip()
+                imethod = row['IMETH'].decode(encoding).strip() or 'L'
+                nvalue = int(row['NVALUE'])
+                omax = float(row['OMAX'])
+                eps = float(row['EPS'])
+                model.add_flutter(
+                    int(row['SID']),
+                    method,
+                    int(row['DENS']),
+                    int(row['MACH']),
+                    int(row['RFREQ']),
+                    imethod=imethod,
+                    nvalue=nvalue if nvalue != 0 else None,
+                    omax=omax if omax != 0.0 else None,
+                    epsilon=eps if eps != 0.0 else 1e-3,
+                )
         elif name == 'AEROS':
             #('ACSID', 'RCSID', 'REFC', 'REFB', 'REFS', 'SYMXZ', 'SYMXY', 'DOMAIN_ID')
             acsid = data['ACSID'][0]

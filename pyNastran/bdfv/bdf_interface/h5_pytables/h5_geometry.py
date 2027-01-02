@@ -25,7 +25,8 @@ from pyNastran.bdfv.bdf_interface.h5_pytables.h5_parameter import load_h5_parame
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_properties import load_h5_property
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_materials import load_h5_material
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_constraint import load_h5_constraint
-from pyNastran.bdfv.bdf_interface.h5_pytables.h5_elements import load_h5_element, load_h5_table
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_elements import load_h5_element
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_tables import load_h5_table
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_dynamic import load_h5_dynamic
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_design import load_h5_design
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_loads import load_h5_load
