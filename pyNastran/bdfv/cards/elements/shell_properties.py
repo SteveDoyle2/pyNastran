@@ -527,16 +527,16 @@ class PSHELL(Property):
         if np.any(has_mid2):
             if qbar1_full is not None and np.array_equal(mid2, mid1):
                 if np.all(has_mid2):
-                    d_fac = ((z1 ** 3 - z0 ** 3) / 3.0) * self.twelveIt3
+                    d_fac = (thickness ** 3 / 12.0) * self.twelveIt3
                     D6 = qbar1_full * d_fac[:, np.newaxis]
                 else:
-                    d_fac = ((z1[has_mid2] ** 3 - z0[has_mid2] ** 3) / 3.0) * self.twelveIt3[has_mid2]
+                    d_fac = (thickness[has_mid2] ** 3 / 12.0) * self.twelveIt3[has_mid2]
                     D6[has_mid2] = qbar1_full[has_mid2] * d_fac[:, np.newaxis]
             else:
                 q2, has_aniso2 = get_mat_q6(mid2[has_mid2], allowed_materials)
                 th2 = theta[has_mid2] if isinstance(theta, np.ndarray) else theta
                 qbar2 = rotate_q6(q2, th2, has_aniso=has_aniso2)
-                d_fac = ((z1[has_mid2] ** 3 - z0[has_mid2] ** 3) / 3.0) * self.twelveIt3[has_mid2]
+                d_fac = (thickness[has_mid2] ** 3 / 12.0) * self.twelveIt3[has_mid2]
                 D6[has_mid2] = qbar2 * d_fac[:, np.newaxis]
 
         if np.any(has_mid4):

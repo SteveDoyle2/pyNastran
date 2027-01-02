@@ -3098,7 +3098,9 @@ class PSHELL(Property):
 
         if self.mid2_ref and self.twelveIt3 != 0.0:
             Qbar2 = get_Qbar_matrix(self.mid2_ref, theta=theta)
-            D += Qbar2 * (z1 ** 3 - z0 ** 3) / 3. * self.twelveIt3
+            # 12I/T^3 is the ratio of I to T^3/12; z1/z2 are only the fiber
+            # distances for stress recovery
+            D += Qbar2 * thickness ** 3 / 12. * self.twelveIt3
         #Qbar3 = get_Qbar_matrix(self.mid3_ref, theta=0.)
         if self.mid4_ref:
             Qbar4 = get_Qbar_matrix(self.mid4_ref, theta=theta)
